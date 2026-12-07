@@ -3,6 +3,8 @@
  * things a PC renderer has to handle.
  *
  *   QPR2_D3D_TRACE=path   write a report there every 300 frames
+ *   QPR2_D3D_SHADERS=dir  save each shader the game creates into that folder
+ *                         (game data: never commit it)
  *
  * Calls made by the library to itself are counted but their values are not
  * kept: only the game's own calls are what a replacement must answer. */
@@ -80,6 +82,49 @@ static void report(void)
     fclose(f);
 }
 
+static const char *s_shaders;
+
+/* Save a block of game memory, named by its content so repeats are skipped. */
+static uint32_t save(const char *kind, uint32_t name, uint32_t address, uint32_t bytes)
+{
+    const uint8_t *data = (const uint8_t *)XBOX_PTR(address);
+    char path[600];
+    uint32_t i;
+    FILE *f;
+
+    if (!name)
+        for (name = 2166136261u, i = 0; i < bytes; i++)
+            name = (name ^ data[i]) * 16777619u;
+    snprintf(path, sizeof path, "%s/%s_%08X.bin", s_shaders, kind, name);
+    f = fopen(path, "wb");
+    if (f) {
+        fwrite(data, 1, bytes, f);
+        fclose(f);
+    }
+    return name;
+}
+
+/* D3DDevice_CreateVertexShader(declaration, function, handle, usage) and
+ * D3DDevice_CreatePixelShader(definition, handle). */
+static void save_shader(const char *function)
+{
+    if (!strcmp(function, "D3DDevice_CreatePixelShader")) {
+        save("ps", 0, MEM32(g_esp + 4u), 240u);
+    } else if (!strcmp(function, "D3DDevice_CreateVertexShader")) {
+        uint32_t declaration = MEM32(g_esp + 4u), program = MEM32(g_esp + 8u);
+        uint32_t header, name, length;
+        if (!program)
+            return;
+        header = MEM32(program);        /* type, instruction count */
+        if ((header & 0xFFFFu) != 0x2078u || (header >> 16) > 136u)
+            return;
+        name = save("vs", 0, program, 4u + 16u * (header >> 16));
+        for (length = 0; length < 64u && MEM32(declaration + 4u * length) != 0xFFFFFFFFu; length++)
+            ;
+        save("vd", name, declaration, 4u * (length + 1u));
+    }
+}
+
 void D3DTrace_Call(int index)
 {
     static int started;
@@ -95,7 +140,12 @@ void D3DTrace_Call(int index)
             fprintf(stderr, "[D3D-TRACE] recording to %s\n", s_path);
             atexit(report);
         }
+        s_shaders = getenv("QPR2_D3D_SHADERS");
+        if (s_shaders && !*s_shaders)
+            s_shaders = NULL;
     }
+    if (s_shaders && index < FUNCTIONS)
+        save_shader(d3d_functions[index].name);
     if (!s_path || index >= FUNCTIONS)
         return;
 

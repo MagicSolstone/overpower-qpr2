@@ -51,7 +51,7 @@ PC equivalent.
 | # | Stage | Done when |
 |---|---|---|
 | 1 | Record what the game uses | Done |
-| 2 | Translate the shaders to PC shaders | Every vertex and pixel shader seen compiles |
+| 2 | Translate the shaders to PC shaders | Vertex shaders done; pixel shaders to do |
 | 3 | Second window drawing the same geometry with those vertex shaders, flat colours | The track and riders have the right shape and move correctly |
 | 4 | Textures, pixel shaders, blending and depth | A race looks nearly the same in both windows |
 | 5 | Off-screen targets, visibility tests, menus and video | No visible differences in normal play |
@@ -61,10 +61,47 @@ PC equivalent.
 earlier estimate of 20 to 50 sessions to a first race with errors still stands
 and is low confidence.
 
+## Stage 2: shaders
+
+To save the shaders the game creates, set a folder before starting it. The files
+are game data and stay in the ignored `logs\` folder.
+
+```powershell
+New-Item -ItemType Directory -Force logs\shaders; $env:QPR2_D3D_SHADERS = "$PWD\logs\shaders"
+```
+
+One scripted run saved 12 different vertex shaders and 39 different pixel
+shaders (more than it selected for drawing).
+
+### Vertex shaders (done 2026-12-07)
+
+`src\render\vsh_hlsl.c` translates them. All 12 gave the same outputs as the
+runtime's interpreter, within 0.1%, over 32,768 random vertices each on an RTX
+5070. Dropping one detail on purpose made 5 of them fail, so the test does
+catch mistakes.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\test_shaders.ps1
+```
+
+Not yet checked: that the programs the game hands to the library are exactly
+what reaches the chip. Stage 3 will show it.
+
+For drawing, two things remain: the programs output screen pixels, which a PC
+vertex shader has to convert back, and they read the viewport from constants 58
+and 59, which the library sets itself.
+
+### Pixel shaders (next)
+
+The 39 use 1 to 8 combiner stages. Textures are nearly all plain 2D; a few use
+special texture modes. The runtime's `nv2a_combiner.c` can serve as the test
+reference.
+
 ## Reuse
 
-The XboxRecomp toolkit (MIT) has translators for Xbox vertex shader programs and
-register combiners in `third_party\xboxrecomp\src\d3d` (`d3d8_vsh.c`,
-`d3d8_combiners.c`). Whether they handle this game's shaders is untested; that
-is stage 2. Check the toolkit's `LICENSES` folder before copying any of its code
-into this repo, as some parts may come from emulators under other licences.
+The XboxRecomp toolkit (MIT) has translators in
+`third_party\xboxrecomp\src\d3d`. **Its vertex translator (`d3d8_vsh.c`) reads
+instruction fields from the wrong words**, compared with the interpreter that
+runs this game, so it is not used. Its combiner translator (`d3d8_combiners.c`)
+is unchecked. Check the toolkit's `LICENSES` folder before copying any of its
+code into this repo, as some parts may come from emulators under other licences.

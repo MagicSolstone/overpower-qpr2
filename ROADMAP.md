@@ -118,8 +118,8 @@ D3D library with PC graphics calls (see
 
 ## PC renderer
 
-Started 2026-12-07, ahead of the map work. Stage 1 of 6 is done: see
-[docs/renderer.md](docs/renderer.md).
+Started 2026-12-07, ahead of the map work. Stage 1 of 6 is done, and the vertex
+shader half of stage 2: see [docs/renderer.md](docs/renderer.md).
 
 ## Graphics interface
 
