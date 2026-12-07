@@ -29,6 +29,14 @@ if ($LASTEXITCODE -ne 0) { throw 'compile failed' }
 & "$out\gfx_oracle.exe" (Join-Path $root 'recomp\game\default.xbe')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+# Frame timing, linked the same way.
+$cl = "cl /nologo /O2 /fp:precise /W3 /D_CRT_SECURE_NO_WARNINGS /I `"$root\src\decomp`" " +
+      "/Fo`"$out\\`" /Fe`"$out\timing_oracle.exe`" `"$PSScriptRoot\timing_oracle.c`" `"$root\src\decomp\timing.c`" `"$out\gfx_space.obj`" /link /BASE:0x10000 /FIXED /DYNAMICBASE:NO /INCREMENTAL:NO"
+cmd /c "`"$vcvars`" >nul 2>&1 && $cl"
+if ($LASTEXITCODE -ne 0) { throw 'compile failed' }
+
+& "$out\timing_oracle.exe" (Join-Path $root 'recomp\game\default.xbe')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # Refresh the progress bars once everything matches.
 $python = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
 if (-not (Test-Path $python)) { $python = 'py' }

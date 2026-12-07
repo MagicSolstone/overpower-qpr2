@@ -32,7 +32,7 @@ choice applies to the launcher only; there is no Nintendo option.
 | 6 | In-game button pictures per controller type | 4 (texture formats) |
 | 7 | Custom maps as new entries in the select screen | 3, 5 |
 | 8 | 4-player split screen | 3 |
-| 9 | Frame rates above 60 | 3 |
+| 9 | Frame rate choices: 30, 60, 120, 144 and uncapped, with lower rates for possible Android devices. All but uncapped are in as of 2026-12-07 (experimental) | 3 |
 | 10 | Further graphics and lighting work | 1 |
 
 ## Profiling result (2026-12-07, one race, Benchmark build with PC sampling)
@@ -133,10 +133,11 @@ shader-constant functions in the same area (`0x000E3000` to `0x000E9FFF`).
 - Mipmaps first cost about 12 fps in a busy stretch (46 against 58) because
   textures were recreated on every change. Refilling them removed the gap
   (58 against 58 in the same scripted run).
-- Above 60 fps some race timing runs fast (launcher help for the frame limit).
-  Lifting the cap means finding and rewriting that timing code. This is the
-  first decompilation target. `recomp\src\qpr2_game_timing.c` only measures
-  timing; it does not change it.
+- Above 60 fps the race runs fast: it steps at 1/refresh rate and rounds short
+  frames up to a whole step. Found and measured 2026-12-07; see
+  [docs/frame-timing.md](docs/frame-timing.md). A step rate of 120 gave correct
+  speed at 120 fps; handling at that rate is untested. It can now be chosen in
+  the launcher.
 - Split screen: public sources disagree on whether the Xbox original supports 2
   or 4 players. Check the in-game menu with four controllers.
 - Map data: the archive unpacks to `recomp\game\ATV\`. It holds `Levels\` and

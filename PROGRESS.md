@@ -6,14 +6,15 @@ Updated 2026-12-07 by `tools\progress.py`. Do not edit by hand.
 
 | Category | Progress | Bytes done | Functions | Bytes |
 |---|---|---|---|---|
-| **All game code** | `█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.34% | 33 / 5,964 | 4,033 / 1,169,199 |
+| **All game code** | `█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.35% | 34 / 5,964 | 4,124 / 1,169,199 |
 | Graphics | `█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 4.16% | 26 / 194 | 3,445 / 82,814 |
 | Audio | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 21 | 0 / 3,147 |
 | Input | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 4 | 0 / 1,321 |
 | Video | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 3 | 0 / 543 |
 | Math | total not yet known | | 5 done | 508 done |
+| Timing | total not yet known | | 1 done | 91 done |
 | Strings | total not yet known | | 2 done | 80 done |
-| Not sorted yet | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 5,735 | 0 / 1,080,786 |
+| Not sorted yet | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 5,734 | 0 / 1,080,695 |
 
 Categories are a first sort by which Microsoft library a function calls. Riders,
 ATVs, physics, maps, AI and menus are inside "Not sorted yet" until identified.
@@ -40,6 +41,7 @@ they do not count above.
 
 | Address | Name | Category |
 |---|---|---|
+| `0x000188B0` | `Game_WaitFrame` | Timing |
 | `0x00019480` | `Box_Merge` | Math |
 | `0x00019580` | `Box_AddSphere` | Math |
 | `0x0003FAA0` | `Float_Wrap` | Math |

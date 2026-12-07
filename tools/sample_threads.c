@@ -15,7 +15,7 @@
 
 #define MAX_THREADS 512
 #define MAX_PICK 4
-#define MAX_DEPTH 24
+#define MAX_DEPTH 48
 #define MAX_SAMPLES 120000
 
 typedef struct { DWORD64 pc[MAX_DEPTH]; int depth; } Sample;
@@ -130,7 +130,7 @@ static void report(HANDLE process, const Thread *t, const char *exe)
     print("where the instruction pointer was, by module", modules, nm, t->count, 8);
     print("function running (self)", self, ns, t->count, 25);
     print("nearest function in the game exe (includes its library and driver calls)", owner, no, t->count, 30);
-    print("function anywhere on the stack (inclusive)", inclusive, ni, t->count, 40);
+    print("function anywhere on the stack (inclusive)", inclusive, ni, t->count, 140);
     print("hottest source lines in the game exe", lines, nl, t->count, 40);
     free(self); free(owner); free(inclusive); free(lines);
 }

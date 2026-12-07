@@ -89,6 +89,9 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-renderer.
     refilled rather than recreated.
 - The first launch after any renderer shader change compiles shaders for a
   while, and menus can drop to about 10 fps until it finishes.
+- Frame rate: the launcher's **Frame rate** and **Race physics rate** settings
+  are described in [docs/frame-timing.md](docs/frame-timing.md). Choosing a
+  frame rate replaces the limit settings below.
 - Game speed: the recomp runs menus at 120 fps and relies on detecting races to
   hold them at 60. Detection did not trigger in a launcher run here, so set the
   launcher's **Menu frame rate limit** to 60 fps. This holds everything at 60.
@@ -123,6 +126,13 @@ time and writes a report to `logs\`. It slows the game while it runs.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\profile_game.ps1
+```
+
+With a race running, this shows the race speed against real time (see
+[docs/frame-timing.md](docs/frame-timing.md)):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\game_speed.ps1
 ```
 
 ## Roadmap

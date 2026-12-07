@@ -11,5 +11,7 @@ extern ptrdiff_t g_xbox_mem_offset;
 
 #define G32(address) \
     (*(volatile uint32_t *)((uintptr_t)(uint32_t)(address) + g_xbox_mem_offset))
+#define GFLOAT(address) \
+    (*(volatile float *)((uintptr_t)(uint32_t)(address) + g_xbox_mem_offset))
 
 #endif

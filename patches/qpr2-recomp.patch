@@ -18,10 +18,25 @@ index 0a990b2..8920c07 100644
      target_link_libraries(${PROJECT_NAME} PRIVATE
          d3d11
 diff --git a/launcher/settings-schema.json b/launcher/settings-schema.json
-index 7e75882..d9e7a42 100644
+index 7e75882..37bece0 100644
 --- a/launcher/settings-schema.json
 +++ b/launcher/settings-schema.json
-@@ -86,8 +86,8 @@
+@@ -22,6 +22,14 @@
+       {"value": "none", "label": "Disabled"}]
+   },
+   "settings": [
++    {"id": "qpr2_frame_rate", "scope": "game", "page": "performance", "group": "Frame rate",
++      "type": "choice", "env": "QPR2_FRAME_RATE", "default": "",
++      "label": "Frame rate", "help": "Holds menus and races to this rate at normal game speed, and replaces the two frame limit settings under Experiments. Above 60 the race physics rate is raised to match. Default: the game's usual timing (races at 60).",
++      "choices": [{"value": "", "label": "Default"}, {"value": "30", "label": "30 fps"}, {"value": "60", "label": "60 fps"}, {"value": "120", "label": "120 fps"}, {"value": "144", "label": "144 fps"}]},
++    {"id": "qpr2_physics_rate", "scope": "game", "page": "performance", "group": "Frame rate",
++      "type": "choice", "env": "QPR2_PHYSICS_RATE", "default": "",
++      "label": "Race physics rate", "help": "Steps per second of the race simulation. The original is 60. Experimental: handling, jumps and opponents may behave differently at a higher rate. Never lower than the frame rate.",
++      "choices": [{"value": "", "label": "Default (60)"}, {"value": "120", "label": "120"}, {"value": "144", "label": "144"}]},
+     {"id": "raster_threads",
+       "scope": "game",
+       "page": "performance",
+@@ -86,8 +94,8 @@
        "type": "toggle", "env": "RECOMP_GPU_COMPLETION_REUSE", "default": "0", "requires": "completion_token",
        "label": "Reuse confirmed GPU completion", "help": "Benchmark candidate. Consecutive guest completions reuse the last confirmed marker when no GPU work has been submitted since it."},
      {"id": "completion_async", "scope": "game", "page": "performance", "group": "Experiments",
@@ -45,6 +60,30 @@ index a58a412..51c47df 100644
      $liftStamp = "analysis/clean-v1-lift.txt"
      $lifted = (Test-Path $liftStamp) -and ((Get-Content $liftStamp -Raw).Trim() -eq $liftKey) -and
          (Test-Path "src/generated/qpr2_build_config.h") -and
+diff --git a/src/main.c b/src/main.c
+index 9e182be..1f23cc9 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -37,6 +37,9 @@ extern void qpr2_mesh_args_dump(void);
+ #include "qpr2_input_config.h"
+ #include "platform/frame_trace.h"
+ #include "platform/thread_cpu.h"
++#ifdef QPR2_HAS_DECOMP
++#include "rates.h"
++#endif
+ 
+ extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
+ extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi;
+@@ -416,6 +419,9 @@ static int qpr2_guest_main(void)
+             fprintf(stderr, "[FRAME-TRACE] could not start recorder\n");
+     }
+     xbox_WatchdogStart();
++#ifdef QPR2_HAS_DECOMP
++    Rates_Init();           /* before the first frame is shown */
++#endif
+     qpr2_display_start();
+     /* The thread that runs the title's main loop, for the [THREAD-CPU] report. */
+     xbox_ThreadCpuRegister("guest-main");
 diff --git a/src/recomp_manual.c b/src/recomp_manual.c
 index 637479b..485a66a 100644
 --- a/src/recomp_manual.c

@@ -8,6 +8,9 @@
 #include "recomp/gen/recomp_types.h"
 #include "game.h"
 #include "gfx.h"
+#include "recomp/gen/recomp_funcs.h"
+#include "rates.h"
+#include "timing.h"
 
 #define GUEST(type, address) ((type *)XBOX_PTR(address))
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))     /* n-th stack argument */
@@ -132,3 +135,34 @@ ADAPTER(000E7C70, Gfx_Blend_InvDstAlpha_One,
         Gfx_Blend_InvDstAlpha_One())
 ADAPTER(000E7D60, Gfx_Blend_SrcAlpha_One_AddSigned,
         Gfx_Blend_SrcAlpha_One_AddSigned())
+
+void Timer_Update(uint32_t timer)
+{
+    g_ecx = timer;
+    g_esp -= 4;                 /* placeholder return address */
+    MEM32(g_esp) = 0;
+    sub_000F5980();
+}
+
+void decomp_000188B0(void)
+{
+    float seconds;
+    FIRST_CALL("Game_WaitFrame");
+
+    /* PC settings (rates.c). Both are off unless chosen. */
+    if (Rates_Physics() && MEM32(RACE_STEP_RATE))
+        MEM32(RACE_STEP_RATE) = Rates_Physics();
+    if (Rates_Frame()) {
+        /* Never shorter than 1/rate: the race counts a shorter frame as a
+         * whole step and drops its leftover, which changes the game speed. */
+        Rates_Sleep();
+        seconds = Game_WaitFrame(1.0f / Rates_Frame());
+        Rates_FrameStarted();
+    } else {
+        seconds = Game_WaitFrame(MEMF(SHORTEST_FRAME));
+    }
+
+    g_fp_top = (g_fp_top + 7) & 7;      /* returned in x87 ST0 */
+    g_fp_stack[g_fp_top] = seconds;
+    RETURN(0);
+}

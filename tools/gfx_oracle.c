@@ -9,19 +9,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <windows.h>
+#include "oracle_image.h"
 #include "d3d.h"
 #include "gfx.h"
 
 ptrdiff_t g_xbox_mem_offset = 0;
 
-#define IMAGE_LOW  0x00010000u
-#define IMAGE_HIGH 0x00210000u
 #define CASES 20000
-
-/* The game needs the addresses from 0x11000 up; gfx_space.asm reserves them. */
-extern uint8_t game_space[];
-#define GAME_SPACE_SIZE 0x200000u
 
 /* ---- recorders ------------------------------------------------------- */
 
@@ -71,36 +65,11 @@ static void __stdcall x_clear(uint32_t n, uint32_t r, uint32_t f, uint32_t c, ui
 }
 static void __stdcall x_swap_callback(uint32_t f) { D3DDevice_SetSwapCallback(f); }
 
-static void redirect(uint32_t address, void *target)
-{
-    uint8_t *code = (uint8_t *)(uintptr_t)address;
-    code[0] = 0xE9;                                     /* jmp rel32 */
-    *(uint32_t *)(code + 1) = (uint32_t)(uintptr_t)target - (address + 5);
-}
-
 /* ---- the image ------------------------------------------------------- */
 
 static void load(const char *path)
 {
-    static uint8_t file[4 * 1024 * 1024];
-    FILE *f = fopen(path, "rb");
-    size_t size = f ? fread(file, 1, sizeof file, f) : 0;
-    uint32_t base, count, headers, i;
-
-    if (!f || size < 0x1000) {
-        fprintf(stderr, "cannot read %s\n", path);
-        exit(2);
-    }
-    fclose(f);
-    base = *(uint32_t *)(file + 0x104);
-    count = *(uint32_t *)(file + 0x11C);
-    headers = *(uint32_t *)(file + 0x120) - base;
-    for (i = 0; i < count; i++) {
-        const uint32_t *h = (const uint32_t *)(file + headers + i * 56);
-        uint32_t va = h[1], raw = h[3], raw_size = h[4];
-        if (va >= IMAGE_LOW && va + raw_size <= IMAGE_HIGH)
-            memcpy((void *)(uintptr_t)va, file + raw, raw_size);
-    }
+    load_image(path);
     redirect(0x00193BC0, (void *)x_simple);
     redirect(0x00193370, (void *)x_stencil_enable);
     redirect(0x00193400, (void *)x_stencil_fail);
@@ -304,16 +273,6 @@ int main(int argc, char **argv)
         return 2;
     }
     setvbuf(stdout, NULL, _IONBF, 0);
-    if ((uintptr_t)game_space > 0x00011000u ||
-        (uintptr_t)game_space + GAME_SPACE_SIZE < IMAGE_HIGH) {
-        fprintf(stderr, "test is not linked over the game's addresses\n");
-        return 2;
-    }
-    {
-        DWORD old;
-        if (!VirtualProtect(game_space, GAME_SPACE_SIZE, PAGE_EXECUTE_READWRITE, &old))
-            return 2;
-    }
     load(argv[1]);
     return test_all();
 }
