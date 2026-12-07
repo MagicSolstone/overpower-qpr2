@@ -1,5 +1,26 @@
 # Goals and roadmap
 
+## End goal (stated 2026-12-07)
+
+A rebuild that feels like the original but is a modern game: fast, better
+looking, free of the Xbox's memory and processor limits, with 4 players, more
+riders, bigger maps, and room to mod in maps, vehicles and more.
+
+## Phases
+
+Each phase leaves the game playable. Sizes are rough guesses, low confidence.
+
+| Phase | What you get | Main work | Size |
+|---|---|---|---|
+| 1. Sharper | High-resolution textures, button pictures, fonts | Texture swap in the renderer | Days |
+| 2. Smooth | Steady 60, then 120+; better lighting | Our own renderer, fed by the game's graphics calls instead of emulating the graphics chip | Months |
+| 3. Moddable | New and edited tracks and vehicles | Work out the file formats; viewer, then editor; decompile the loading code | Weeks to months |
+| 4. Bigger | More riders, 4 players, larger maps | Decompile the race update, physics, AI, cameras, HUD and their fixed limits | Months |
+| 5. Native | No emulated console at all | Decompile the rest; replace audio, input, files and memory | Likely over a year in total |
+
+Phases 2 to 4 can overlap. The Xbox limits go away piece by piece: code that is
+still recompiled uses the console's memory layout.
+
 ## Goals
 
 1. A fully working game that can be extended: 4-player split screen, high frame
@@ -118,10 +139,10 @@ D3D library with PC graphics calls (see
 
 ## Textures
 
-Replacement works (2026-12-07): PlayStation button pictures show in the menus.
-Next candidates are the three fonts, the logos and the menu art. A launcher
-choice for the button style is still to do. See
-[docs/textures.md](docs/textures.md).
+Replacement works at any size (2026-12-07), drawn by the renderer from PC
+memory. PlayStation button pictures show in the menus. Next candidates are the
+three fonts, the logos, the menu art and the track surfaces. A launcher choice
+for the button style is still to do. See [docs/textures.md](docs/textures.md).
 
 ## PC renderer
 

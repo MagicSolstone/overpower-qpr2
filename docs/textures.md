@@ -1,18 +1,21 @@
 # Replacing textures
 
-You can swap any image the game loads for your own. First confirmed
-2026-12-07 with PlayStation button pictures in the menus.
+You can swap the game's textures for your own, at higher resolution. The game
+keeps its originals and the renderer draws your picture instead, so the
+console's 64 MB does not limit it. First confirmed 2026-12-07 with PlayStation
+buttons in the menus and 4096x2048 test ground in a race.
 
 ## Use replacements
 
-Put them in `mods\textures\`, named after the image they replace
-(`tex_8B06FCBC.dds`), and start the game as usual. Remove the folder, or the
-file, to get the original back. The folder is ignored by git, because
-replacements made from game art must not be committed.
+Put PNG files (JPG and BMP also accepted) in `mods\textures\`, named after the
+texture they replace (`tex_E575E9F9.png`), and start the game as usual. Remove
+a file to get its original back. The folder is ignored by git, because pictures
+made from game art must not be committed.
 
-The run log says `[TEXTURES] replaced with ...` for each one used.
+The run log says how many were found, and `[TEXTURES] drawing ...` for each one
+used.
 
-## Find the image to replace
+## Find the texture to replace
 
 Save every image the game loads while you play. Only what gets loaded is saved,
 so visit the screens and tracks you care about.
@@ -31,49 +34,44 @@ Then make contact sheets, biggest first, each image labelled with its number:
 py -3 tools\dds.py sheet logs\textures logs\textures\sheets
 ```
 
-One run through the menus into the first track saved 244 images.
+One run through the menus into the first track saved 243 images.
 
 ## Make a replacement
 
 ```powershell
-py -3 tools\dds.py png logs\textures\tex_XXXXXXXX.dds picture.png
+py -3 tools\dds.py png logs\textures\tex_XXXXXXXX.dds mods\textures\tex_XXXXXXXX.png
 ```
 
-Edit the picture. Keep the same layout; you can make it larger, using
-power-of-two sides (256, 512, 1024). Then:
-
-```powershell
-py -3 tools\dds.py dds picture.png mods\textures\tex_XXXXXXXX.dds
-```
-
-`tools\dds.py` is slow on large pictures and reads only 8-bit, non-interlaced
-PNG.
+Edit that PNG. Keep the same layout and shape; make it as large as 8192 on a
+side.
 
 ## PlayStation buttons
 
 Needs the button picture saved first (see above).
 
 ```powershell
-py -3 tools\playstation_buttons.py logs\textures\tex_8B06FCBC.dds mods\textures
+py -3 tools\playstation_buttons.py logs\textures\tex_E575E9F9.dds mods\textures
 ```
 
 A becomes cross, B circle, X square and Y triangle. L and R are unchanged.
 
 ## Limits
 
-- The game still runs in the console's 64 MB. Replacements here are
-  uncompressed, so one at double size takes about 16 times the memory of a
-  compressed original. A few are fine; replacing everything this way is not
-  expected to fit, and that has not been tried.
-- A replacement file may be at most 12 MB (checked when it is loaded).
-- Only DDS replacements have been tested. PNG, TGA and BMP files are accepted,
-  but whether the game's loader decodes them is unchecked.
-- Images the game builds or loads another way (video frames, and anything not
-  in the saved list) cannot be replaced like this.
+- Only the game's compressed textures can be replaced. All images saved so far
+  are; video frames and textures the game draws itself are not.
+- A picture is read from disk the first time it is drawn, on the renderer's
+  thread, and then kept in memory. Many large ones may cause a pause when a
+  track first appears. Not measured.
+- Draws that use the renderer's other texture path would show the original.
+  None have been seen.
+- Turning off hardware textures (`RECOMP_GPU_HW_TEXTURES=0`) turns off
+  replacements.
 
 ## How it works
 
-The game loads its images with the library function
-`D3DXCreateTextureFromFileInMemoryEx`. `src\render\textures.c` runs as that
-function starts, checksums the file the game is about to load, and if there is
-a replacement with that number, points the call at it instead.
+- `src\render\textures.c` saves images as the game loads them with
+  `D3DXCreateTextureFromFileInMemoryEx`.
+- `src\render\hd_textures.c` loads your pictures and registers with the
+  renderer (`patches\xboxrecomp-renderer.patch`), which asks for a replacement
+  when it sends a texture to the graphics card.
+- Both identify a texture by a checksum of its full-size level.

@@ -1,8 +1,8 @@
 diff --git a/src/kernel/nv2a_gpu_hardware.inc b/src/kernel/nv2a_gpu_hardware.inc
-index 9056d40..8d4d664 100644
+index 9056d40..36bab04 100644
 --- a/src/kernel/nv2a_gpu_hardware.inc
 +++ b/src/kernel/nv2a_gpu_hardware.inc
-@@ -392,14 +392,65 @@ static unsigned gpu_hw_variant(const GpuRovFlags *f,int simple,unsigned literal,
+@@ -392,13 +392,77 @@ static unsigned gpu_hw_variant(const GpuRovFlags *f,int simple,unsigned literal,
   * stays for the general shader, direct texel loads and GPU-produced
   * (bridge) textures. */
  static int s_hw_textures=-1;
@@ -34,6 +34,7 @@ index 9056d40..8d4d664 100644
  {
 -    if(t->hw_srv)ID3D11ShaderResourceView_Release((ID3D11ShaderResourceView*)t->hw_srv);
 -    if(t->hw)ID3D11Texture2D_Release((ID3D11Texture2D*)t->hw);
+-    t->hw=t->hw_srv=NULL;t->hw_version=0;
 +    if(t->hw && t->hw_srv) {
 +        unsigned i=s_hw_spare_next++%GPU_HW_SPARES;
 +        if(s_hw_spare[i].texture) {
@@ -42,8 +43,8 @@ index 9056d40..8d4d664 100644
 +        }
 +        s_hw_spare[i].texture=(ID3D11Texture2D*)t->hw;s_hw_spare[i].view=(ID3D11ShaderResourceView*)t->hw_srv;
 +    }
-     t->hw=t->hw_srv=NULL;t->hw_version=0;
- }
++    t->hw=t->hw_srv=NULL;t->hw_version=0;t->replaced=0;
++}
 +/* A retired or new texture of this shape, with its view. */
 +static int gpu_hw_texture_take(unsigned w,unsigned h,unsigned faces,unsigned levels,
 +                               ID3D11Texture2D **texture,ID3D11ShaderResourceView **view)
@@ -69,10 +70,22 @@ index 9056d40..8d4d664 100644
 +    if(!g.selftest)++s_hw_texture_created;
 +    return 1;
 +}
++static NvGpuFindReplacement s_hw_find_replacement;
++void nv_gpu_set_texture_replacer(NvGpuFindReplacement find){s_hw_find_replacement=find;}
++/* Asks the title for a replacement. Only compressed 2D textures: their guest
++ * bytes are the same as in the title's files, and none are rewritten per frame. */
++static int gpu_hw_replacement(const GpuTexture *t,NvGpuReplacement *out)
++{
++    unsigned format=t->meta.format;
++    if(!s_hw_find_replacement || g.selftest || t->meta.cube || !t->raw ||
++       (format!=0x0C && format!=0x0E && format!=0x0F))return 0;
++    size_t bytes=(size_t)((t->meta.width+3)/4)*((t->meta.height+3)/4)*(format==0x0C?8u:16u);
++    if(bytes>t->bytes || !s_hw_find_replacement(t->raw,bytes,out))return 0;
++    return out->pixels && out->width && out->height && out->width<=16384u && out->height<=16384u;
+ }
  static ID3D11ShaderResourceView *gpu_hw_texture_view(GpuTexture *t)
  {
-     /* A GPU-produced texture: its scaled snapshot when it has one. */
-@@ -414,38 +465,41 @@ static ID3D11ShaderResourceView *gpu_hw_texture_view(GpuTexture *t)
+@@ -414,38 +478,48 @@ static ID3D11ShaderResourceView *gpu_hw_texture_view(GpuTexture *t)
              ++g.scaled.texture_published;
      }
      if(t->hw_srv && t->hw_version==t->version)return (ID3D11ShaderResourceView*)t->hw_srv;
@@ -85,6 +98,13 @@ index 9056d40..8d4d664 100644
 -    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.Usage=D3D11_USAGE_IMMUTABLE;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
 -    D3D11_SUBRESOURCE_DATA data[6];
 -    for(unsigned f=0;f<faces;f++){data[f].pSysMem=t->decoded+(size_t)f*w*h;data[f].SysMemPitch=w*4u;data[f].SysMemSlicePitch=w*h*4u;}
++    /* Shaders address textures by proportion of the guest size, so a larger
++     * host image needs nothing else. */
++    const uint32_t *pixels=t->decoded;
++    NvGpuReplacement replacement;
++    if(gpu_hw_replacement(t,&replacement)) {
++        w=replacement.width;h=replacement.height;pixels=replacement.pixels;t->replaced=1;
++    }
 +    unsigned levels=1;
 +    if(gpu_hw_mipmaps_enabled())for(unsigned side=w>h?w:h;side>1;side/=2)levels++;
      ID3D11Texture2D *texture=NULL;ID3D11ShaderResourceView *view=NULL;
@@ -96,7 +116,7 @@ index 9056d40..8d4d664 100644
 +    if(!gpu_hw_texture_take(w,h,faces,levels,&texture,&view))return NULL;
 +    for(unsigned f=0;f<faces;f++)
 +        ID3D11DeviceContext_UpdateSubresource(g.context,(ID3D11Resource*)texture,f*levels,NULL,
-+                                              t->decoded+(size_t)f*w*h,w*4u,0);
++                                              pixels+(size_t)f*w*h,w*4u,0);
 +    if(levels>1)ID3D11DeviceContext_GenerateMips(g.context,view);
      t->hw=texture;t->hw_srv=view;t->hw_version=t->version;
 -    if(!g.selftest)++s_hw_texture_created;
@@ -129,7 +149,21 @@ index 9056d40..8d4d664 100644
              if(FAILED(ID3D11Device_CreateSamplerState(g.device,&d,&s_hw_samplers[i].state)))return NULL;
              s_hw_samplers[i].key=key;return s_hw_samplers[i].state;
          }
-@@ -848,9 +902,9 @@ static void gpu_hw_report(void)
+@@ -465,7 +539,12 @@ static unsigned gpu_hw_state_textures(const NvGpuState *s,ID3D11ShaderResourceVi
+         uint32_t mode=(s->rc.stage_program>>(st*5))&31u;
+         if(!s_hw_textures || !t->valid || mode<1 || mode>3 || t->cache_slot>=128)continue;
+         ID3D11ShaderResourceView *v=gpu_hw_texture_view(&g.cache[t->cache_slot]);
+-        ID3D11SamplerState *smp=v?gpu_hw_sampler(t):NULL;
++        /* A replacement is usually larger than the guest drew for, so a
++         * smoothly filtered one gets mipmaps even if the original had none. */
++        NvGpuTexture sampled=*t;
++        if(v && g.cache[t->cache_slot].replaced && ((t->filter>>16)&255u)==2u)
++            sampled.filter=(t->filter&~0x00FF0000u)|0x00060000u;
++        ID3D11SamplerState *smp=v?gpu_hw_sampler(&sampled):NULL;
+         if(!v || !smp)continue;
+         view[st]=v;sampler[st]=smp;mask|=1u<<st;
+     }
+@@ -848,9 +927,9 @@ static void gpu_hw_report(void)
  {
      if(!s_hw.ready && !s_hw.fallbacks)return;
      if(s_hw_texture_created || s_hw_texture_stages)
@@ -142,6 +176,36 @@ index 9056d40..8d4d664 100644
      fprintf(stderr,"[GPU-HARDWARE] enabled=%d batches=%llu draws=%llu triangles=%llu loads=%llu stores=%llu clears=%llu clear_inits=%llu tested_visibility_runs=%llu fallbacks=%llu",
          s_hw.enabled,(unsigned long long)s_hw.batches,(unsigned long long)s_hw.draws,(unsigned long long)s_hw.triangles,
          (unsigned long long)s_hw.loads,(unsigned long long)s_hw.stores,(unsigned long long)s_hw.clears,(unsigned long long)s_hw.clear_inits,
+diff --git a/src/kernel/nv2a_gpu_raster.c b/src/kernel/nv2a_gpu_raster.c
+index cb10b34..318062e 100644
+--- a/src/kernel/nv2a_gpu_raster.c
++++ b/src/kernel/nv2a_gpu_raster.c
+@@ -70,6 +70,7 @@ typedef struct {
+      * (nv2a_gpu_hardware.inc), made on first use; hw_version is the version
+      * it holds. Bridge (GPU-produced) textures stay in the atlas only. */
+     void *hw,*hw_srv;uint64_t hw_version;
++    int replaced;                    /* hw holds the title's own image */
+ } GpuTexture;
+ typedef NvGpuScaledSample GpuSurface;
+ #include "nv2a_gpu_surface_copy.h"
+diff --git a/src/kernel/nv2a_gpu_raster.h b/src/kernel/nv2a_gpu_raster.h
+index 7d22fb2..ac6da88 100644
+--- a/src/kernel/nv2a_gpu_raster.h
++++ b/src/kernel/nv2a_gpu_raster.h
+@@ -3,6 +3,13 @@
+ #include <stddef.h>
+ #include "nv2a_gpu_types.h"
+ #include "nv2a_gpu_raw_types.h"
++/* A host image to draw instead of a guest texture: width*height B8G8R8A8
++ * pixels of the largest level, which must stay valid. The title registers a
++ * finder, which is asked once each time a compressed 2D texture is uploaded;
++ * level0 is the guest's largest level. Hardware texture units only. */
++typedef struct {unsigned width,height;const uint32_t *pixels;} NvGpuReplacement;
++typedef int (*NvGpuFindReplacement)(const uint8_t *level0,size_t bytes,NvGpuReplacement *out);
++void nv_gpu_set_texture_replacer(NvGpuFindReplacement find);
+ #define NV_GPU_TILE_SIZE 16
+ #define NV_GPU_MAX_TRIANGLES 8192
+ #define NV_GPU_MAX_STATES 1024
 diff --git a/src/kernel/nv2a_gpu_rov.hlsl b/src/kernel/nv2a_gpu_rov.hlsl
 index 30a6f78..4939a33 100644
 --- a/src/kernel/nv2a_gpu_rov.hlsl

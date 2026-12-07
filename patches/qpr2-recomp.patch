@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0a990b2..e23406d 100644
+index 0a990b2..5640ffd 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -111,6 +111,21 @@ add_executable(${PROJECT_NAME} WIN32
+@@ -111,6 +111,22 @@ add_executable(${PROJECT_NAME} WIN32
  )
  
  target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
@@ -19,7 +19,8 @@ index 0a990b2..e23406d 100644
 +if(QPR2_RENDER_SOURCES)
 +    target_sources(${PROJECT_NAME} PRIVATE ${QPR2_RENDER_SOURCES})
 +    target_include_directories(${PROJECT_NAME} PRIVATE
-+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/render" "${CMAKE_CURRENT_SOURCE_DIR}/src")
++        "${CMAKE_CURRENT_SOURCE_DIR}/../src/render" "${CMAKE_CURRENT_SOURCE_DIR}/src"
++        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/xboxrecomp/src/kernel")
 +endif()
  if(WIN32)
      target_link_libraries(${PROJECT_NAME} PRIVATE
@@ -80,25 +81,27 @@ index a58a412..28cd1d7 100644
      # already in the environment, so the pair differs in exactly that set.
      foreach ($name in $x2Variables) { $settings[$name] = "0" }
 diff --git a/src/main.c b/src/main.c
-index 9e182be..1f23cc9 100644
+index 9e182be..7715682 100644
 --- a/src/main.c
 +++ b/src/main.c
-@@ -37,6 +37,9 @@ extern void qpr2_mesh_args_dump(void);
+@@ -37,6 +37,10 @@ extern void qpr2_mesh_args_dump(void);
  #include "qpr2_input_config.h"
  #include "platform/frame_trace.h"
  #include "platform/thread_cpu.h"
 +#ifdef QPR2_HAS_DECOMP
 +#include "rates.h"
++#include "hd_textures.h"
 +#endif
  
  extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
  extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi;
-@@ -416,6 +419,9 @@ static int qpr2_guest_main(void)
+@@ -416,6 +420,10 @@ static int qpr2_guest_main(void)
              fprintf(stderr, "[FRAME-TRACE] could not start recorder\n");
      }
      xbox_WatchdogStart();
 +#ifdef QPR2_HAS_DECOMP
 +    Rates_Init();           /* before the first frame is shown */
++    HdTextures_Init();
 +#endif
      qpr2_display_start();
      /* The thread that runs the title's main loop, for the [THREAD-CPU] report. */

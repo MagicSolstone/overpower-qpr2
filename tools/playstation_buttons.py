@@ -1,6 +1,6 @@
 """Make a replacement for the game's button picture with PlayStation symbols.
 
-    py -3 tools\\playstation_buttons.py <saved tex_8B06FCBC.dds> <out folder>
+    py -3 tools\\playstation_buttons.py <saved button picture .dds> <out folder>
 
 Starts from your own saved copy of the picture, enlarges it, and redraws the
 four coloured buttons by position: A becomes cross, B circle, X square and Y
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import dds
 
-SCALE = 2
+SCALE = 4
 # the Xbox button colour (hue, 0..1) tells which button each disc is
 SYMBOLS = ((0.58, "square", (255, 130, 200)),    # X, blue
            (0.40, "cross", (125, 170, 255)),     # A, green
@@ -120,8 +120,7 @@ def main(source, out):
         button(big, tuple(SCALE * v for v in (left, top, right, bottom)), name, colour)
         done.append(name)
     out.mkdir(parents=True, exist_ok=True)
-    dds.save_dds(big, out / Path(source).name)
-    dds.save_png(big, out / (Path(source).stem + ".preview.png"))
+    dds.save_png(big, out / (Path(source).stem + ".png"))
     print(f"redrew {len(done)} buttons: {' '.join(done)}")
 
 
