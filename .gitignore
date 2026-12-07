@@ -1,0 +1,19 @@
+# Upstream recomp checkout (includes generated C and your game files)
+/recomp/
+
+# Downloaded third-party tools
+/external/
+
+# Never commit game data
+*.xbe
+*.iso
+*.xiso
+*.BAD
+*.BAH
+
+# Build output and analysis databases
+/build*/
+*.gpr
+*.rep/
+logs/
+__pycache__/

@@ -1,0 +1,10 @@
+/* Every decompiled function: address, name, category.
+ * The build replaces the recompiled version of each one, and tools\progress.py
+ * counts them. One DECOMP(...) per line. */
+DECOMP(000CE420, Vec3_Rotate,        Math)
+DECOMP(000CE480, Vec3_InverseRotate, Math)
+DECOMP(00019480, Box_Merge,          Math)
+DECOMP(00019580, Box_AddSphere,      Math)
+DECOMP(0003FAA0, Float_Wrap,         Math)
+DECOMP(000E12E0, Str_Compare,        Strings)
+DECOMP(000E1310, Str_Copy,           Strings)

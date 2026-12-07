@@ -1,0 +1,159 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0a990b2..8920c07 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -111,6 +111,14 @@ add_executable(${PROJECT_NAME} WIN32
+ )
+ 
+ target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
++
++# Functions decompiled in the parent project.
++file(GLOB QPR2_DECOMP_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../src/decomp/*.c")
++if(QPR2_DECOMP_SOURCES)
++    target_sources(${PROJECT_NAME} PRIVATE ${QPR2_DECOMP_SOURCES})
++    target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src/decomp")
++    target_compile_definitions(${PROJECT_NAME} PRIVATE QPR2_HAS_DECOMP=1)
++endif()
+ if(WIN32)
+     target_link_libraries(${PROJECT_NAME} PRIVATE
+         d3d11
+diff --git a/rebuild-and-run.ps1 b/rebuild-and-run.ps1
+index a58a412..51c47df 100644
+--- a/rebuild-and-run.ps1
++++ b/rebuild-and-run.ps1
+@@ -306,6 +306,8 @@ function Invoke-Qpr2BuildAndRun {
+     $manifest | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 $manifestPath
+     $pipelineHash = (Get-FileHash "tools/qpr2_pipeline.py" -Algorithm SHA256).Hash
+     $liftKey = "$($runtime.LiftIdentity)/$xbeHash/$pipelineHash"
++    # Adding a decompiled function changes which functions are lifted.
++    if (Test-Path "../src/decomp/functions.def") { $liftKey += "/$((Get-FileHash '../src/decomp/functions.def').Hash)" }
+     $liftStamp = "analysis/clean-v1-lift.txt"
+     $lifted = (Test-Path $liftStamp) -and ((Get-Content $liftStamp -Raw).Trim() -eq $liftKey) -and
+         (Test-Path "src/generated/qpr2_build_config.h") -and
+diff --git a/src/recomp_manual.c b/src/recomp_manual.c
+index 637479b..485a66a 100644
+--- a/src/recomp_manual.c
++++ b/src/recomp_manual.c
+@@ -188,12 +188,23 @@ static uint8_t g_qpr2_io_port_80c0;
+ #include "qpr2_callbacks.def"
+ #undef QPR2_CALLBACK
+ 
++#ifdef QPR2_HAS_DECOMP
++#define DECOMP(address, name, category) extern void decomp_##address(void);
++#include "functions.def"
++#undef DECOMP
++#endif
++
+ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
+ {
+     switch (xbox_va) {
+ #define QPR2_CALLBACK(address, level) case 0x##address##u: return qpr2_recovered_##address;
+ #include "qpr2_callbacks.def"
+ #undef QPR2_CALLBACK
++#ifdef QPR2_HAS_DECOMP
++#define DECOMP(address, name, category) case 0x##address##u: return decomp_##address;
++#include "functions.def"
++#undef DECOMP
++#endif
+     default: return NULL;
+     }
+ }
+diff --git a/tools/qpr2_debug_aliases.json b/tools/qpr2_debug_aliases.json
+index 94efffd..be1c589 100644
+--- a/tools/qpr2_debug_aliases.json
++++ b/tools/qpr2_debug_aliases.json
+@@ -36,5 +36,43 @@
+       "subsystem": "input",
+       "evidence": "Live XPP controller setup and endpoint registration, see KNOWN_FUNCTION_RANGES"
+     }
++  },
++  "1e3c2fcebf62709f2f867da846942470ef3455da6c46a0f3eb2f18aec93bd22f": {
++    "0x0007F9F0": {
++      "name": "preview path callback",
++      "kind": "confirmed_role",
++      "subsystem": "preview",
++      "evidence": "Recovered path interpolation and camera output in src/qpr2_v43_callbacks.c"
++    },
++    "0x000AB8B0": {
++      "name": "race vtable callback",
++      "kind": "confirmed_role",
++      "subsystem": "race",
++      "evidence": "Observed in race dispatch and recovered from the vtable, see KNOWN_FUNCTION_RANGES"
++    },
++    "0x000CA76D": {
++      "name": "xbe_entry_point",
++      "kind": "verified_entry",
++      "subsystem": "startup",
++      "evidence": "Decoded entry point in the XBE header"
++    },
++    "0x001A7450": {
++      "name": "XPP USB host initialization",
++      "kind": "confirmed_role",
++      "subsystem": "input",
++      "evidence": "Live USB callback and USBH pool initialization, see KNOWN_FUNCTION_RANGES"
++    },
++    "0x001A7D43": {
++      "name": "XPP input completion",
++      "kind": "confirmed_role",
++      "subsystem": "input",
++      "evidence": "Recovered USB input report publication in src/qpr2_callbacks.c"
++    },
++    "0x001A864E": {
++      "name": "XPP SET_CONFIGURATION completion",
++      "kind": "confirmed_role",
++      "subsystem": "input",
++      "evidence": "Live XPP controller setup and endpoint registration, see KNOWN_FUNCTION_RANGES"
++    }
+   }
+ }
+diff --git a/tools/qpr2_pipeline.py b/tools/qpr2_pipeline.py
+index 597551e..9151a56 100644
+--- a/tools/qpr2_pipeline.py
++++ b/tools/qpr2_pipeline.py
+@@ -160,7 +160,16 @@ KNOWN_DIRECT_OVERRIDES = {
+     ),
+ }
+ 
++# A second USA disc image has the same code under a different full-file hash.
++# Give it every address-specific correction recorded for the verified build.
++_VERIFIED_XBE = "5e9788296601bae4401e31ae1f5e25a8a732cb0bd0588576182d3aa69f859383"
++_USA_XBE_ALIAS = "1e3c2fcebf62709f2f867da846942470ef3455da6c46a0f3eb2f18aec93bd22f"
++for _table in (KNOWN_FUNCTION_SPLITS, KNOWN_TABLE_ENTRIES, KNOWN_FUNCTION_RANGES,
++               KNOWN_RUNTIME_PATCHES, KNOWN_DIRECT_OVERRIDES):
++    _table[_USA_XBE_ALIAS] = _table[_VERIFIED_XBE]
++
+ PROJECT_ROOT = Path(__file__).resolve().parents[1]
++DECOMP_LIST = PROJECT_ROOT.parent / "src" / "decomp" / "functions.def"
+ DEFAULT_XBE = PROJECT_ROOT / "game" / "default.xbe"
+ DEFAULT_TOOLKIT = PROJECT_ROOT / "third_party" / "xboxrecomp"
+ ANALYSIS_ROOT = PROJECT_ROOT / "analysis"
+@@ -586,10 +595,17 @@ def write_manual_entry_points(output_dir: Path, manifest: Path, digest: str) ->
+     """Give the lifter stable names for the title's direct-call overrides."""
+     entries = {f"{address:08X}": f"sub_{address:08X}"
+                for address in KNOWN_DIRECT_OVERRIDES.get(digest, ())}
++    handlers = {address: f"qpr2_recovered_{address}" for address in entries}
++    # Functions decompiled in the parent project replace the recompiled ones.
++    # Their addresses are only meaningful for a recognised build.
++    if digest in KNOWN_DIRECT_OVERRIDES and DECOMP_LIST.is_file():
++        for address in re.findall(r"^DECOMP\(([0-9A-F]{8}),", DECOMP_LIST.read_text(encoding="utf-8"), re.M):
++            entries[address] = f"sub_{address}"
++            handlers[address] = f"decomp_{address}"
+     manifest.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
+     wrappers = ['#include "recomp_funcs.h"', '']
+     for address, name in entries.items():
+-        handler = f"qpr2_recovered_{address}"
++        handler = handlers[address]
+         wrappers.extend((f"void {handler}(void);",
+                          f"void {name}(void) {{ {handler}(); }}"))
+     (output_dir / "qpr2_manual_entries.c").write_text(
+diff --git a/tools/qpr2_runtime.psd1 b/tools/qpr2_runtime.psd1
+index 29e07fa..1e54d3e 100644
+--- a/tools/qpr2_runtime.psd1
++++ b/tools/qpr2_runtime.psd1
+@@ -1,5 +1,5 @@
+ @{
+-    XbeSha256 = "5e9788296601bae4401e31ae1f5e25a8a732cb0bd0588576182d3aa69f859383"
++    XbeSha256 = "1e3c2fcebf62709f2f867da846942470ef3455da6c46a0f3eb2f18aec93bd22f"
+     Runtime = @{
+         RECOMP_AC97_READY = "1"
+         RECOMP_APU_DSP_ACK = "off"

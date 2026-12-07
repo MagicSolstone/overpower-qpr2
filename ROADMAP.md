@@ -1,0 +1,82 @@
+# Goals and roadmap
+
+## Goals
+
+1. A fully working game that can be extended: 4-player split screen, high frame
+   rates, better graphics, shadows and lighting.
+2. Modded maps: a tool that reads, edits and saves maps, with custom maps in the
+   in-game select screen as races (with waypoints), freeroam trick maps or
+   challenge maps.
+3. A launcher for settings, and support for different controllers with Xbox,
+   PlayStation or Nintendo button pictures and layouts.
+
+## Decision: settings live in the launcher
+
+The recomp already has a launcher (`recomp\QPR2 Launcher.bat`). Adding menus
+inside the game means understanding its UI code first. Revisit after that.
+
+Its settings list already includes internal resolution up to 5x, native 16:9,
+experimental ray-traced sun shadows, button remapping, stick settings and
+vibration. None of these has been tested here yet. Its Xbox/PlayStation prompt
+choice applies to the launcher only; there is no Nintendo option.
+
+## Order of work
+
+| # | Milestone | Depends on |
+|---|---|---|
+| 1 | Boot to menus and finish a race reliably | |
+| 2 | Try the launcher: resolution, widescreen, shadows, controllers | 1 |
+| 3 | First function rewritten in readable C and verified in game (done 2026-12-07; see [PROGRESS.md](PROGRESS.md)) | 1 |
+| 4 | Map formats documented, then a read-only map viewer | |
+| 5 | Map editing and saving; replace an existing track | 4 |
+| 6 | In-game button pictures per controller type | 4 (texture formats) |
+| 7 | Custom maps as new entries in the select screen | 3, 5 |
+| 8 | 4-player split screen | 3 |
+| 9 | Frame rates above 60 | 3 |
+| 10 | Further graphics and lighting work | 1 |
+
+## Profiling result (2026-12-07, one race, Benchmark build with PC sampling)
+
+Run `20261207-132101`, with all the recomp's build-specific fixes applied.
+Ryzen 7 5800XT, RTX 5070, original resolution. The build is instrumented, so the
+normal build may be somewhat faster (not measured).
+
+- 3,810 race frames, about 49 fps on average: 39% on time (17.5 ms or less),
+  28% up to 22 ms, 33% slower.
+
+| Per frame (mean) | On time | Over 22 ms |
+|---|---|---|
+| Frame time | 16.7 ms | 26.0 ms |
+| Graphics-chip emulation (`fifo_ms`) | 15.6 ms | 25.5 ms |
+| Draw requests | 718 | 1,474 |
+
+- The game thread was about 30% busy in a sampled window, and mostly waiting.
+  The graphics-emulation thread was about 78% busy in the same window.
+- The recomp and its runtime were at the newest upstream commit.
+- The launcher warns that local shader programs are incomplete. This run shows
+  no draws on that shader path, so it is unlikely to matter here (unconfirmed).
+
+Conclusion: rewriting game logic will not fix the dips. The lever is the graphics
+path: either optimise the emulation, or replace the game's calls into the Xbox
+D3D library with PC graphics calls (see
+[docs/feasibility.md](docs/feasibility.md)).
+
+## Graphics interface
+
+The 64 library functions the game calls are named. See
+[docs/graphics-interface.md](docs/graphics-interface.md). Next: rewrite the
+game's own graphics layer (largely `0x000E3000` to `0x000E9FFF`) in C.
+
+## Known constraints
+
+- Above 60 fps some race timing runs fast (launcher help for the frame limit).
+  Lifting the cap means finding and rewriting that timing code. This is the
+  first decompilation target. `recomp\src\qpr2_game_timing.c` only measures
+  timing; it does not change it.
+- Split screen: public sources disagree on whether the Xbox original supports 2
+  or 4 players. Check the in-game menu with four controllers.
+- Map data: the archive unpacks to `recomp\game\ATV\`. It holds `Levels\` and
+  files such as `.row`, `.kdt`, `.aid`, `.cam` (19 of each) and `.bog`. Their
+  meanings are not yet known.
+- HawKDesigns mentioned an unreleased level viewer/editor. Ask before
+  duplicating it.

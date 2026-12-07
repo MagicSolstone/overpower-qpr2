@@ -1,0 +1,104 @@
+# qpr2-decomp
+
+A functionally equivalent (not byte-matching) decompilation of the original Xbox
+release of ATV: Quad Power Racing 2, using a static recompilation as scaffolding:
+replace one generated function at a time with readable C inside a game that runs.
+
+## Rules
+
+- No game files, `default.xbe`, assets, or recompiler-generated C in this repo.
+- One target build only (below). Function addresses differ between releases.
+- A function counts as done when the game behaves the same with it swapped in.
+- Decompiled code is derived from the original game, so a license on this repo
+  cannot grant rights to it.
+
+## Target build
+
+North American retail (USA disc image).
+[HawKDesigns/qpr2-recomp](https://github.com/HawKDesigns/qpr2-recomp/blob/main/docs/KNOWN_BUILD.md)
+documents a file with a different SHA-256
+(`5e9788296601bae4401e31ae1f5e25a8a732cb0bd0588576182d3aa69f859383`). Ours has
+the same size, title ID and entry point, and its bytes agree with all 70 of the
+recomp's hand-recovered functions. The cause of the hash difference is unknown.
+The local clone therefore needs the patch described under "Local changes".
+
+| | |
+|---|---|
+| Title ID | `0x4143000A` |
+| `default.xbe` size | 1,904,640 bytes |
+| SHA-256 | `1e3c2fcebf62709f2f867da846942470ef3455da6c46a0f3eb2f18aec93bd22f` |
+| Image base / entry | `0x00010000` / `0x000CA76D` |
+
+## Setup
+
+Check what is missing:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\check_setup.ps1
+```
+
+1. Install Git, Python 3.10+, CMake 3.20+, Visual Studio 2022 C++ build tools.
+2. Clone the recomp into `recomp\` (ignored by this repo):
+   `git clone --branch clean-v1-v017 --recurse-submodules https://github.com/HawKDesigns/qpr2-recomp.git recomp`
+3. Install Capstone: `py -3 -m pip install capstone`
+4. Extract your own disc image into `recomp\game\` with
+   [extract-xiso](https://github.com/XboxDev/extract-xiso), kept in `external\`:
+
+```powershell
+.\external\extract-xiso\bin\artifacts\extract-xiso.exe -d recomp\game "C:\path\to\your-game.iso"
+```
+
+5. Build and run (the first build also analyzes and lifts the XBE):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File recomp\rebuild-and-run.ps1
+```
+
+## Local changes to the recomp
+
+`recomp\` is not tracked here, so our changes to it are kept in `patches\`.
+After a fresh clone:
+
+```powershell
+git -C recomp apply ..\patches\qpr2-recomp.patch
+```
+
+```powershell
+git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-ntsc-factory-region.patch
+```
+
+- `qpr2-recomp.patch`: accepts our XBE hash **and applies every build-specific
+  fix to it** (the recomp keys splits, entry points, patches and overrides by
+  hash; changing only the launcher's check silently skips them all). It also
+  builds `src\decomp\` into the game in place of the recompiled functions.
+- `xboxrecomp-ntsc-factory-region.patch`: answers the factory video region query,
+  without which the game picks PAL assets on a USA disc.
+- Game speed: the recomp runs menus at 120 fps and relies on detecting races to
+  hold them at 60. Detection did not trigger in a launcher run here, so set the
+  launcher's **Menu frame rate limit** to 60 fps. This holds everything at 60.
+
+## Decompiling a function
+
+1. Write readable C in `src\decomp\` and declare it in `game.h`.
+2. Add `DECOMP(address, name, category)` to `src\decomp\functions.def`.
+3. Add the adapter `decomp_<address>` to `src\decomp\recomp_glue.c`. It reads
+   the arguments from the emulated registers and stack.
+4. Add a comparison case to `tools\decomp_oracle.c` (and any new `.c` file to
+   `tools\test_decomp.ps1`).
+5. Run the test. It runs the original machine code beside the C on random
+   inputs, then refreshes [PROGRESS.md](PROGRESS.md) and `progress.html`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\test_decomp.ps1
+```
+
+6. Rebuild and play. Each function logs `[DECOMP] first call` the first time the
+   game uses it.
+
+Functions that cannot be tested this way (they need game state or hardware) need
+their own check in game.
+
+## Roadmap
+
+Project goals and milestones are in [ROADMAP.md](ROADMAP.md); effort estimates
+are in [docs/feasibility.md](docs/feasibility.md).

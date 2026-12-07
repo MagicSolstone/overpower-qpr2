@@ -1,0 +1,25 @@
+# Builds the 32-bit comparison test and runs it against your default.xbe.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$out = Join-Path $root 'build-test'
+New-Item -ItemType Directory -Force $out | Out-Null
+
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$vs = & $vswhere -products * -latest -property installationPath
+$vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars32.bat'
+
+$sources = @("$PSScriptRoot\decomp_oracle.c", "$root\src\decomp\math.c", "$root\src\decomp\string.c") |
+    ForEach-Object { "`"$_`"" }
+$cl = "cl /nologo /O2 /fp:precise /W3 /D_CRT_SECURE_NO_WARNINGS /I `"$root\src\decomp`" " +
+      "/Fo`"$out\\`" /Fe`"$out\decomp_oracle.exe`" $($sources -join ' ')"
+cmd /c "`"$vcvars`" >nul 2>&1 && $cl"
+if ($LASTEXITCODE -ne 0) { throw 'compile failed' }
+
+& "$out\decomp_oracle.exe" (Join-Path $root 'recomp\game\default.xbe')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# Refresh the progress bars once everything matches.
+$python = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
+if (-not (Test-Path $python)) { $python = 'py' }
+& $python "$PSScriptRoot\progress.py"
+exit $LASTEXITCODE

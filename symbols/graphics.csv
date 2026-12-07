@@ -1,0 +1,65 @@
+address,name,stack_args,registers,gpu_methods,confidence,evidence
+00171B80,D3DXGetErrorStringA,3,,,high,Maps D3DERR codes to strings
+001722D4,D3DXCreateTexture,8,,,high,Checks requirements then calls CreateTexture2
+001725C4,D3DXCreateTextureFromFileInMemoryEx,15,,,high,Parses an image in memory using 15 arguments
+0018EB98,XGBytesPerPixelFromFormat,1,,,high,Format number to 4 2 1 or 0
+0018F40A,XGSwizzleRect,8,,,high,Block copies into swizzled layout; takes rect and point
+0019048C,XGSetTextureHeader,9,,,high,Fills a caller-owned texture header with depth 1
+00193150,D3DDevice_SetRenderState_FogColor,1,,02A8,high,Swaps red and blue then sets fog colour
+001931B0,D3DDevice_SetRenderState_CullMode,1,,0308 039C,high,Cull enable and cull face
+001932D0,D3DDevice_SetRenderState_ZEnable,1,,030C 1D78,high,Depth test enable; value 2 selects W buffering
+00193370,D3DDevice_SetRenderState_StencilEnable,1,,032C 1D84,high,Stencil test enable
+00193400,D3DDevice_SetRenderState_StencilFail,1,,0370 1D84,high,Stencil fail operation
+001935D0,D3DDevice_SetRenderState_YuvEnable,1,,,medium,Stores the render state slot in YuvEnable position
+00193880,D3DDevice_SetRenderState_MultiSampleAntiAlias,1,,1D7C,high,Anti-aliasing control
+00193A20,D3DDevice_SetRenderState_FillMode,1,,038C,high,Front and back polygon mode
+00193BC0,D3DDevice_SetRenderState_Simple,0,ecx edx,,high,Appends one command and value to the command buffer
+00193BF0,D3DDevice_SetTextureState_TexCoordIndex,2,,,high,Selects texture coordinate generation for a stage
+00194C30,D3DDevice_SetStreamSource,3,,,high,"Stream number, vertex buffer, stride"
+001953D0,D3DDevice_CreateVertexShader,4,,,high,Reads vertex shader token headers 2078 and 7378
+00195520,D3DDevice_DeleteVertexShader,1,,,high,Drops a shader handle reference and frees it
+00195660,D3DDevice_SetVertexShader,1,,1E94 1EA0,high,Selects fixed function or program mode
+001957C0,D3DDevice_SetVertexShaderConstant1,0,ecx edx,1EA4,high,Uploads one 4-float constant
+00195820,D3DDevice_SetVertexShaderConstant4,0,ecx edx,1EA4,high,Uploads four 4-float constants
+001959B0,D3DDevice_SetVertexShaderConstantNotInline,1,ecx edx,,high,Uploads a counted block of constants
+00195A50,D3DDevice_GetDisplayMode,1,,,high,"Returns width, height, refresh, flags, format"
+00195B50,D3DDevice_SetRenderTarget,2,,,high,Forwards colour and depth surfaces to the target setup
+00195B70,D3DDevice_GetBackBuffer2,1,,,high,Returns a back buffer surface with a new reference
+00195BC0,D3DDevice_SetGammaRamp,2,,,high,Copies a 768-byte gamma ramp
+00195C40,D3DDevice_GetDepthStencilSurface2,0,,,high,Returns the depth surface with a new reference
+00195D90,D3DDevice_SetViewport,1,,,high,Clamps a rectangle and depth range to the target
+00195F00,D3DDevice_SetTexture,2,,,high,Programs texture offset and format for a stage
+001960C0,D3DDevice_SetPalette,2,,1B20,high,Programs the texture palette for a stage
+00196160,D3DDevice_SetIndices,2,,,high,Index buffer and base vertex index
+001961F0,D3DDevice_Release,0,,,high,Counts down and tears down the device
+00196230,D3DDevice_BeginVisibilityTest,0,,17C8,high,Clears and enables the pixel counter
+001962E0,D3DDevice_EndVisibilityTest,1,,17CC,high,Stops the pixel counter and requests a report
+00196350,D3DDevice_GetVisibilityTestResult,3,,,high,Returns pixel count or test-incomplete error
+001963F0,D3DDevice_SetSwapCallback,1,,,medium,Stores a callback that reads swap data fields
+00196840,D3DDevice_CreateVertexBuffer2,1,,,high,Resource header of vertex buffer type
+00196890,D3DVertexBuffer_Lock2,2,,1710,high,Invalidates vertex cache and returns the data pointer
+00196920,D3DDevice_CreateIndexBuffer2,1,,,high,Resource header of index buffer type
+00196960,D3DDevice_CreatePalette2,1,,,high,Resource header of palette type
+001969C0,D3DPalette_Lock2,2,,,medium,Returns data pointer; used beside CreatePalette2
+00197CB0,D3DResource_Release,1,,,high,Counts down any graphics resource
+001985B0,D3DDevice_Clear,6,,0208,high,"Count, rects, flags, colour, depth, stencil"
+0019BBC0,D3DSurface_GetDesc,2,,,high,Surface description
+0019BBE0,D3DSurface_LockRect,4,,,high,Locks a surface rectangle
+0019F1F0,Direct3D_CreateDevice,6,,,high,Creates the single device
+001A02B0,D3DDevice_Swap,1,,,high,Presents the frame
+001A0460,Direct3DCreate8,1,,,medium,Stub that returns 1 before CreateDevice
+001A0470,Direct3D_CheckDeviceFormat,6,,,high,Validates a format for a usage
+001A04F0,Direct3D_GetDeviceCaps,3,,,high,Copies the fixed capability table
+001A0530,D3DDevice_DrawVertices,3,,17FC 1810,high,Draws a vertex range
+001A0600,D3DDevice_DrawIndexedVertices,3,,17FC 1800,high,Draws from an index list
+001A08D0,D3DDevice_SetVertexData2f,3,,1880,high,Immediate 2-float vertex attribute
+001A0910,D3DDevice_SetVertexData4f,5,,,high,Immediate 4-float vertex attribute
+001A0980,D3DDevice_SetVertexData4ub,5,,1940,high,Immediate 4-byte vertex attribute
+001A09E0,D3DDevice_Begin,1,,17FC,high,Starts immediate drawing
+001A0A20,D3DDevice_End,0,,17FC,high,Ends immediate drawing
+001A0A70,D3DDevice_CreateTexture2,7,,,high,"Width, height, depth, levels, usage, format, type"
+001A0B40,D3DTexture_GetLevelDesc,3,,,high,Description of one mip level
+001A0B60,D3DTexture_GetSurfaceLevel2,2,,,high,Returns a surface for one mip level
+001A0BB0,D3DTexture_LockRect,5,,,high,Locks a rectangle of one mip level
+001A0BE0,D3DDevice_CreatePixelShader,2,,,high,Copies a 240-byte pixel shader definition
+001A0C30,D3DDevice_SetPixelShader,1,,1E78,high,Loads the register combiner setup
