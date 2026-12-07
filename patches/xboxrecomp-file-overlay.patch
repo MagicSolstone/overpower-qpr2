@@ -1,0 +1,26 @@
+diff --git a/src/kernel/kernel_path.c b/src/kernel/kernel_path.c
+index 3c719cf..3a3ac77 100644
+--- a/src/kernel/kernel_path.c
++++ b/src/kernel/kernel_path.c
+@@ -656,6 +656,21 @@ translate:
+                 host_path_buf[--n] = L'\0';
+         }
+ 
++        /* RECOMP_FILE_OVERLAY=dir: a file there is served in place of the
++         * disc file with the same path, so mods never touch the disc folder. */
++        if (base_dir == s_game_dir && !sub_dir && remainder_wide[0]) {
++            const WCHAR *overlay = _wgetenv(L"RECOMP_FILE_OVERLAY");
++            WCHAR modded[MAX_PATH];
++            if (overlay && *overlay &&
++                swprintf_s(modded, MAX_PATH, L"%s\\%s", overlay, remainder_wide) > 0) {
++                DWORD found = GetFileAttributesW(modded);
++                if (found != INVALID_FILE_ATTRIBUTES && !(found & FILE_ATTRIBUTE_DIRECTORY)) {
++                    wcscpy_s(host_path_buf, buf_size, modded);
++                    fprintf(stderr, "  [OVERLAY] %s\n", xbox_path);
++                }
++            }
++        }
++
+         XBOX_TRACE(XBOX_LOG_PATH, "%s -> %S", xbox_path, host_path_buf);
+         xbox_remember_host_path(host_path_buf);
+         return TRUE;

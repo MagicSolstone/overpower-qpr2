@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>QPR2 track editor</title>
+<style>
+  html,body{margin:0;height:100%;background:#181a1e;color:#ddd;font:13px system-ui,sans-serif}
+  body{display:grid;grid-template-columns:1fr 330px}
+  canvas{width:100%;height:100vh;display:block;cursor:grab}
+  aside{overflow:auto;height:100vh;box-sizing:border-box;padding:10px;background:#22252b}
+  h2{font-size:13px;margin:14px 0 6px;color:#9cf}
+  label{display:grid;grid-template-columns:150px 1fr;align-items:center;gap:6px;margin:2px 0;overflow:hidden}
+  input,select,button{background:#15171b;color:#eee;border:1px solid #444;border-radius:3px;padding:3px 5px;font:inherit;min-width:0}
+  button{cursor:pointer;padding:5px 10px}
+  #kinds label{display:inline-flex;gap:3px;margin-right:8px}
+  #status{margin:8px 0;color:#fd8;min-height:1.3em}
+</style>
+<canvas></canvas>
+<aside>
+  <label>Track <select id="track"></select></label>
+  <p><button id="save">Save</button> <button id="revert">Remove my changes</button></p>
+  <div id="status"></div>
+  <div>Drag a box to move it. To turn the selected box, drag its white grip (Shift snaps) or press Q and E.
+  Drag the ground to pan, wheel to zoom.</div>
+  <h2>Show</h2><div id="kinds"></div>
+  <h2>Selected box</h2><div id="box">Click a box on the map.</div>
+  <h2>Track settings</h2><div id="settings"></div>
+</aside>
+<script>
+const COLOURS={checkpoint:"#ff4040","start line":"#ffffff",grid:"#40ff60",respawn:"#40d0ff",
+  "trick box":"#ff60ff",arch:"#e05050",object:"#ff9020",other:"#ffd040"};
+const $=s=>document.querySelector(s), cv=$("canvas"), ctx=cv.getContext("2d");
+let track=null, ground=null, view={x:0,z:0,scale:1}, picked=null, held=null, dirty=false;
+const shown=new Set(["checkpoint","start line","grid","respawn","trick box","arch","object"]);
+
+function say(text){$("#status").textContent=text}
+async function api(url,body){
+  const r=await fetch(url,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const j=await r.json(); if(!r.ok) throw new Error(j.error||r.status); return j}
+
+// the ground is painted once into a large picture, then moved and scaled
+function paintGround(){
+  const xs=track.triangles.flatMap(t=>[t[0],t[3],t[6]]), zs=track.triangles.flatMap(t=>[t[2],t[5],t[8]]);
+  const least=(a,v)=>Math.min(a,v), most=(a,v)=>Math.max(a,v);
+  const left=xs.reduce(least,Infinity), right=xs.reduce(most,-Infinity), low=zs.reduce(least,Infinity), top=zs.reduce(most,-Infinity);
+  const scale=3000/Math.max(right-left,top-low);
+  const c=document.createElement("canvas"); c.width=(right-left)*scale+2; c.height=(top-low)*scale+2;
+  const g=c.getContext("2d");
+  track.triangles.forEach((t,i)=>{g.fillStyle=g.strokeStyle=track.shades[i];g.beginPath();
+    g.moveTo((t[0]-left)*scale,(top-t[2])*scale);g.lineTo((t[3]-left)*scale,(top-t[5])*scale);
+    g.lineTo((t[6]-left)*scale,(top-t[8])*scale);g.closePath();g.fill();g.stroke()});
+  ground={image:c,left,top,scale};
+  view={x:(left+right)/2,z:(low+top)/2,scale:Math.min(cv.clientWidth/(right-left),cv.clientHeight/(top-low))*0.95};
+}
+
+// height of the surface at a point: the one nearest to the height asked about
+function heightAt(x,z,near){
+  let best=null;
+  for(const t of track.triangles){
+    const d=(t[5]-t[8])*(t[0]-t[6])+(t[6]-t[3])*(t[2]-t[8]); if(Math.abs(d)<1e-6) continue;
+    const a=((t[5]-t[8])*(x-t[6])+(t[6]-t[3])*(z-t[8]))/d, b=((t[8]-t[2])*(x-t[6])+(t[0]-t[6])*(z-t[8]))/d;
+    if(a<0||b<0||a+b>1) continue;
+    const y=a*t[1]+b*t[4]+(1-a-b)*t[7];
+    if(best===null||Math.abs(y-near)<Math.abs(best-near)) best=y;
+  }
+  return best;
+}
+
+const toScreen=(x,z)=>[(x-view.x)*view.scale+cv.width/2,(view.z-z)*view.scale+cv.height/2];
+const toWorld=(sx,sy)=>[(sx-cv.width/2)/view.scale+view.x,view.z-(sy-cv.height/2)/view.scale];
+
+// the box's footprint: width along its first axis, depth along its third
+function corners(b){
+  const r=b.rotation, w=b.size[0]/2, d=b.size[2]/2, p=b.position;
+  return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([i,k])=>[p[0]+r[0]*w*i+r[6]*d*k, p[2]+r[2]*w*i+r[8]*d*k]);
+}
+
+function draw(){
+  if(!track) return;
+  cv.width=cv.clientWidth; cv.height=cv.clientHeight;
+  const [ix,iy]=toScreen(ground.left,ground.top), k=view.scale/ground.scale;
+  ctx.drawImage(ground.image,ix,iy,ground.image.width*k,ground.image.height*k);
+  for(const b of track.boxes){
+    if(!shown.has(b.kind)) continue;
+    ctx.strokeStyle=COLOURS[b.kind]; ctx.lineWidth=b===picked?4:1.5;
+    if(b.kind==="arch"){      // its shape from above, where it now stands
+      const c=b.rotation[0], s=b.rotation[6], p=b.position;
+      ctx.fillStyle=b===picked?"#ff9090":COLOURS.arch; ctx.beginPath();
+      for(const t of b.shape){
+        for(let i=0;i<6;i+=2) ctx[i?"lineTo":"moveTo"](...toScreen(p[0]+t[i]*c+t[i+1]*s, p[2]+t[i+1]*c-t[i]*s));
+        ctx.closePath()}
+      ctx.fill();
+      const [sx,sy]=toScreen(p[0],p[2]);
+      ctx.beginPath(); ctx.arc(sx,sy,b===picked?5:3,0,7); ctx.fill();
+      if(b===picked||view.scale>0.6){ctx.font="12px system-ui"; ctx.lineWidth=3; ctx.strokeStyle="#000";
+        ctx.strokeText(b.name,sx+7,sy+14); ctx.fillStyle="#fff"; ctx.fillText(b.name,sx+7,sy+14)}
+      continue;
+    }
+    if(b.kind==="object"){   // its real outline is not read yet: a small mark
+      const [sx,sy]=toScreen(b.position[0],b.position[2]), r=b===picked?5:2.5;
+      ctx.fillStyle=COLOURS.object; ctx.fillRect(sx-r,sy-r,2*r,2*r);
+      if(b===picked){ctx.font="12px system-ui"; ctx.lineWidth=3; ctx.strokeStyle="#000";
+        ctx.strokeText(b.name,sx+9,sy-7); ctx.fillStyle="#fff"; ctx.fillText(b.name,sx+9,sy-7)}
+      continue;
+    }
+    ctx.beginPath(); corners(b).forEach((c,i)=>ctx[i?"lineTo":"moveTo"](...toScreen(...c))); ctx.closePath(); ctx.stroke();
+    const [sx,sy]=toScreen(b.position[0],b.position[2]);
+    const len=14; ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(sx+b.rotation[6]*len,sy-b.rotation[8]*len); ctx.stroke();
+    ctx.fillStyle=COLOURS[b.kind]; ctx.beginPath(); ctx.arc(sx,sy,b===picked?5:3,0,7); ctx.fill();
+    if(b===picked||(b.kind==="checkpoint"&&view.scale>0.6)){
+      ctx.font="12px system-ui"; ctx.lineWidth=3; ctx.strokeStyle="#000";
+      ctx.strokeText(b.name,sx+7,sy-5); ctx.fillStyle="#fff"; ctx.fillText(b.name,sx+7,sy-5)}
+  }
+  if(picked&&shown.has(picked.kind)){
+    const [sx,sy]=toScreen(picked.position[0],picked.position[2]), [hx,hy]=handle(picked);
+    ctx.strokeStyle="#fff"; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(hx,hy); ctx.stroke();
+    ctx.fillStyle="#fff"; ctx.strokeStyle="#000"; ctx.beginPath(); ctx.arc(hx,hy,7,0,7); ctx.fill(); ctx.stroke();
+  }
+}
+
+// the round grip in front of the selected box, for turning it
+function handle(b){
+  const [sx,sy]=toScreen(b.position[0],b.position[2]), h=heading(b)*Math.PI/180;
+  return [sx+Math.sin(h)*40, sy-Math.cos(h)*40];
+}
+
+function field(parent,text,value,onchange,type="text"){
+  const l=document.createElement("label"), i=document.createElement("input");
+  l.append(text,i); i.type=type; i.value=value; i.title=text; i.onchange=()=>{onchange(i.value);dirty=true;draw()};
+  parent.append(l); return i;
+}
+
+const heading=b=>Math.atan2(b.rotation[6],b.rotation[8])*180/Math.PI;
+function turn(b,degrees){
+  const d=(degrees-heading(b))*Math.PI/180, c=Math.cos(d), s=Math.sin(d), r=b.rotation;
+  for(let i=0;i<9;i+=3){const x=r[i], z=r[i+2]; r[i]=x*c+z*s; r[i+2]=-x*s+z*c}
+}
+
+function showBox(){
+  const el=$("#box"); el.textContent="";
+  if(!picked){el.textContent="Click a box on the map.";return}
+  const b=picked, n=v=>Math.round(v*100)/100;
+  const object=b.kind==="object", arch=b.kind==="arch";
+  const named=field(el,"Name",b.name,v=>b.name=v); named.maxLength=63; named.disabled=object||arch;
+  ["X","Height","Z"].forEach((t,i)=>field(el,t,n(b.position[i]),v=>b.position[i]=+v,"number"));
+  if(!arch) (object?["Stretch wide","Stretch tall","Stretch deep"]:["Width","Tall","Depth"]).forEach((t,i)=>
+    field(el,t,n(b.size[i]),v=>b.size[i]=Math.max(object?0.05:0,+v),"number"));
+  field(el,arch?"Turned by (degrees)":"Heading (degrees)",n(heading(b)),v=>turn(b,+v),"number");
+}
+
+function showSettings(){
+  const el=$("#settings"); el.textContent="";
+  for(const [k,v] of Object.entries(track.settings)){
+    const i=field(el,k,v,x=>track.settings[k]=x); if(k==="mTrackName") i.disabled=true}
+  const hex=c=>"#"+["R","G","B"].map(k=>Math.round(Math.min(1,Math.max(0,+c[k]))*255).toString(16).padStart(2,"0")).join("");
+  for(const [name,c] of Object.entries(track.colours))
+    field(el,name,hex(c),v=>["R","G","B"].forEach((k,i)=>c[k]=(parseInt(v.slice(1+2*i,3+2*i),16)/255).toFixed(3)),"color");
+}
+
+async function open(name){
+  say("Loading "+name+"..."); picked=null; dirty=false;
+  track=await api("/api/track/"+name);
+  track.name=name; track.original=JSON.stringify(track.boxes);
+  paintGround(); showBox(); showSettings(); draw();
+  say(track.modded?"Showing your changed version.":"");
+}
+
+cv.onpointerdown=e=>{
+  const x=e.offsetX, y=e.offsetY; let best=null, dist=12;
+  if(picked&&shown.has(picked.kind)){
+    const [hx,hy]=handle(picked);
+    if(Math.hypot(hx-x,hy-y)<11){held={x,y,turning:picked}; cv.setPointerCapture(e.pointerId); return}
+  }
+  for(const b of track.boxes){ if(!shown.has(b.kind)) continue;
+    const [sx,sy]=toScreen(b.position[0],b.position[2]); let d=Math.hypot(sx-x,sy-y);
+    if(b.kind==="arch"){    // anywhere on its shape, though a box's middle wins
+      const c=b.rotation[0], s=b.rotation[6], p=b.position;
+      for(const t of b.shape) for(let i=0;i<6;i+=2){
+        const [vx,vy]=toScreen(p[0]+t[i]*c+t[i+1]*s, p[2]+t[i+1]*c-t[i]*s);
+        d=Math.min(d,Math.max(8,Math.hypot(vx-x,vy-y)))}}
+    if(d<dist){best=b;dist=d}}
+  if(best){picked=best;showBox()}
+  held={x,y,box:best,start:best&&[...best.position],moved:false}; cv.setPointerCapture(e.pointerId); draw();
+};
+cv.onpointermove=e=>{
+  if(!held) return; const dx=e.offsetX-held.x, dy=e.offsetY-held.y;
+  if(held.turning){
+    const [sx,sy]=toScreen(held.turning.position[0],held.turning.position[2]);
+    let degrees=Math.atan2(e.offsetX-sx,sy-e.offsetY)*180/Math.PI;
+    if(e.shiftKey) degrees=Math.round(degrees/15)*15;
+    turn(held.turning,degrees); dirty=true; showBox(); draw(); return;
+  }
+  held.x=e.offsetX; held.y=e.offsetY; if(!dx&&!dy) return; held.moved=true;
+  if(held.box){held.box.position[0]+=dx/view.scale; held.box.position[2]-=dy/view.scale}
+  else{view.x-=dx/view.scale; view.z+=dy/view.scale}
+  draw();
+};
+cv.onpointerup=()=>{
+  if(held&&held.box&&held.moved){
+    // keep the same height above the ground
+    const p=held.box.position, s=held.start;
+    // an arch's middle is high up: ask about the ground under its feet
+    const was=heightAt(s[0],s[2],held.box.kind==="arch"?s[1]-held.box.size[1]/2:s[1]);
+    const now=was===null?null:heightAt(p[0],p[2],was);
+    if(now!==null) p[1]=s[1]+now-was;
+    dirty=true; showBox(); draw();
+  }
+  held=null;
+};
+cv.onwheel=e=>{
+  e.preventDefault(); const before=toWorld(e.offsetX,e.offsetY);
+  view.scale*=Math.exp(-e.deltaY*0.0012); const after=toWorld(e.offsetX,e.offsetY);
+  view.x+=before[0]-after[0]; view.z+=before[1]-after[1]; draw();
+};
+onresize=draw;
+onkeydown=e=>{
+  const step={q:-5,e:5}[e.key.toLowerCase()];
+  if(!step||!picked||/INPUT|SELECT/.test(document.activeElement.tagName)) return;
+  turn(picked,heading(picked)+step); dirty=true; showBox(); draw();
+};
+onbeforeunload=e=>{if(dirty)e.preventDefault()};
+
+$("#save").onclick=async()=>{
+  const original=JSON.parse(track.original);
+  const boxes=track.boxes.filter((b,i)=>JSON.stringify(b)!==JSON.stringify(original[i]));
+  try{
+    const r=await api("/api/track/"+track.name,{boxes,settings:track.settings,colours:track.colours});
+    dirty=false; track.original=JSON.stringify(track.boxes);
+    say(r.saved.length?"Saved: "+r.saved.join(", ")+". Start the game to see it.":"Nothing changed.");
+  }catch(err){say("Not saved: "+err.message)}
+};
+$("#revert").onclick=async()=>{
+  if(!confirm("Remove all your changes to "+track.name+"?")) return;
+  await api("/api/revert/"+track.name,{}); await open(track.name); say("Back to the original.");
+};
+
+(async()=>{
+  const names=await api("/api/tracks");
+  for(const n of names) $("#track").add(new Option(n,n));
+  $("#track").onchange=e=>{if(!dirty||confirm("Discard unsaved changes?")) open(e.target.value); else e.target.value=track.name};
+  for(const kind of Object.keys(COLOURS)){
+    const l=document.createElement("label"), i=document.createElement("input");
+    i.type="checkbox"; i.checked=shown.has(kind); l.style.color=COLOURS[kind]; l.append(i,kind);
+    i.onchange=()=>{i.checked?shown.add(kind):shown.delete(kind);draw()}; $("#kinds").append(l);
+  }
+  await open(names[0]);
+})();
+</script>
+</html>

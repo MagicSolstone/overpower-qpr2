@@ -71,6 +71,10 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-ntsc-fact
 git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-renderer.patch
 ```
 
+```powershell
+git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-file-overlay.patch
+```
+
 - `qpr2-recomp.patch`: accepts our XBE hash **and applies every build-specific
   fix to it** (the recomp keys splits, entry points, patches and overrides by
   hash; changing only the launcher's check silently skips them all). It also
@@ -79,7 +83,9 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-renderer.
   crowded races; switch it off in the launcher if the picture glitches).
 - `xboxrecomp-ntsc-factory-region.patch`: answers the factory video region query,
   without which the game picks PAL assets on a USA disc.
-- `xboxrecomp-renderer.patch`: two picture fixes.
+- `xboxrecomp-file-overlay.patch`: files in `mods\files\` are read in place of
+  the disc's.
+- `xboxrecomp-renderer.patch`: texture replacement, and two picture fixes.
   - Closes one-pixel holes along triangle edges: the pixel shader re-tested
     coverage the graphics card had already decided, and rejected some pixels.
   - Draws distant textures from smaller copies (mipmaps) when the game asks.
@@ -151,8 +157,14 @@ get PlayStation button pictures.
 
 ## Tracks
 
-How to change game files, what the track files are, and a viewer for the
-tracks are in [docs/track-format.md](docs/track-format.md).
+To edit tracks, run this and open <http://127.0.0.1:8137>:
+
+```powershell
+py -3 tools\track_editor.py
+```
+
+What it can change, the track file formats and the road to brand new tracks are
+in [docs/track-format.md](docs/track-format.md).
 
 ## PC renderer
 

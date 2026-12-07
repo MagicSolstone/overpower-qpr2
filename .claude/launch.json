@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "track-editor",
+      "runtimeExecutable": "py",
+      "runtimeArgs": ["-3", "tools/track_editor.py"],
+      "port": 8137
+    }
+  ]
+}

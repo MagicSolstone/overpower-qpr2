@@ -56,7 +56,7 @@ index 7e75882..37bece0 100644
        "type": "toggle", "env": "RECOMP_GPU_READONLY_DEPTH", "default": "0", "requires": "target_queue",
        "badge": "Experimental", "label": "Skip waits for read-only depth",
 diff --git a/rebuild-and-run.ps1 b/rebuild-and-run.ps1
-index a58a412..28cd1d7 100644
+index a58a412..91b8ff2 100644
 --- a/rebuild-and-run.ps1
 +++ b/rebuild-and-run.ps1
 @@ -306,6 +306,9 @@ function Invoke-Qpr2BuildAndRun {
@@ -69,7 +69,7 @@ index a58a412..28cd1d7 100644
      $liftStamp = "analysis/clean-v1-lift.txt"
      $lifted = (Test-Path $liftStamp) -and ((Get-Content $liftStamp -Raw).Trim() -eq $liftKey) -and
          (Test-Path "src/generated/qpr2_build_config.h") -and
-@@ -527,6 +530,10 @@ function Invoke-Qpr2BuildAndRun {
+@@ -527,6 +530,13 @@ function Invoke-Qpr2BuildAndRun {
          }
      }
      $manifest["launcher_settings"] = $launcherApplied
@@ -77,6 +77,9 @@ index a58a412..28cd1d7 100644
 +    # there. A QPR2_TEXTURES already in the environment wins.
 +    $textureMods = Join-Path (Split-Path $root -Parent) "mods\textures"
 +    if (Test-Path -LiteralPath $textureMods) { $settings["QPR2_TEXTURES"] = $textureMods }
++    # Likewise modded disc files (made by tools\track_editor.py).
++    $fileMods = Join-Path (Split-Path $root -Parent) "mods\files"
++    if (Test-Path -LiteralPath $fileMods) { $settings["RECOMP_FILE_OVERLAY"] = $fileMods }
      # X2: a removal set is forced off, over the profile and over any value
      # already in the environment, so the pair differs in exactly that set.
      foreach ($name in $x2Variables) { $settings[$name] = "0" }
