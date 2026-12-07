@@ -144,6 +144,14 @@ memory. PlayStation button pictures show in the menus. Next candidates are the
 three fonts, the logos, the menu art and the track surfaces. A launcher choice
 for the button style is still to do. See [docs/textures.md](docs/textures.md).
 
+## Tracks
+
+Started 2026-12-07. Loose files override the game's archive, the collision
+surface of all 19 tracks is read and drawn, and settings in `Setup\Tracks.xml`
+take effect. Next: a mod folder that applies changes safely, then the visible
+world (`.row`) and the collision tree. See
+[docs/track-format.md](docs/track-format.md).
+
 ## PC renderer
 
 Started and paused 2026-12-07: the recomp's renderer already does most of what

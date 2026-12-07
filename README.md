@@ -149,6 +149,11 @@ Any image the game loads can be replaced with your own, by putting it in
 `mods\textures\`. See [docs/textures.md](docs/textures.md), including how to
 get PlayStation button pictures.
 
+## Tracks
+
+How to change game files, what the track files are, and a viewer for the
+tracks are in [docs/track-format.md](docs/track-format.md).
+
 ## PC renderer
 
 Plan and findings are in [docs/renderer.md](docs/renderer.md). The hooks in
