@@ -39,8 +39,31 @@ A replacement renderer must also handle these:
 - **Shaders.** Vertex shader programs and pixel shader (register combiner)
   definitions are Xbox-specific and need translating.
 
+## The game's own graphics layer
+
+Thin wrappers around the library that skip a change when the game's cached copy
+already matches. Decompiled so far, in `src\decomp\`:
+
+| File | Contents |
+|---|---|
+| `gfx.h` | Names for the cached globals and library state slots |
+| `gfx_state.c` | Stencil, texture, palette, clear, viewport and swap functions |
+| `gfx_blend.c` | 11 blend presets, originally near-identical copies |
+| `d3d.h` | Library functions this code calls: the seam for a native renderer |
+
+`State5268` and `State526C` are named by address because their meaning is not yet
+known.
+
+Still to do: drawing, vertex shader constants, and the larger functions such as
+`0x000E5430`, `0x000E80F0` and `0x000E8FC0`.
+
 ## Clue for frame timing
 
-The game registers a swap callback at `0x000E3BD0`. It records two timing fields
-and adds the missed vertical blank count to a counter at `0x001CF198`. This is a
-starting point for running above 60 fps at normal speed.
+The game registers a swap callback, `Gfx_OnSwap` (`0x000E3BD0`). It records two
+timing fields and adds the missed vertical blank count to a counter at
+`0x001CF198`. The library calls it from `0x0019B569`.
+
+On 2026-12-07 the game installed the callback, but it was not called in a
+90-second menu run or in a played race. Likely the recomp never reaches that
+library path (not confirmed). Both runs used the same 9 of these 26 functions;
+the other 17 are tested only against the original code.

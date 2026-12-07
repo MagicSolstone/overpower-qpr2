@@ -83,8 +83,10 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-ntsc-fact
 2. Add `DECOMP(address, name, category)` to `src\decomp\functions.def`.
 3. Add the adapter `decomp_<address>` to `src\decomp\recomp_glue.c`. It reads
    the arguments from the emulated registers and stack.
-4. Add a comparison case to `tools\decomp_oracle.c` (and any new `.c` file to
-   `tools\test_decomp.ps1`).
+4. Add a comparison case and any new `.c` file to `tools\test_decomp.ps1`:
+   `tools\decomp_oracle.c` for functions that only touch their arguments,
+   `tools\gfx_oracle.c` for ones that use globals or call the graphics library
+   (declare library functions in `src\decomp\d3d.h`).
 5. Run the test. It runs the original machine code beside the C on random
    inputs, then refreshes [PROGRESS.md](PROGRESS.md) and `progress.html`.
 

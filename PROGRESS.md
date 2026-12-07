@@ -6,14 +6,14 @@ Updated 2026-12-07 by `tools\progress.py`. Do not edit by hand.
 
 | Category | Progress | Bytes done | Functions | Bytes |
 |---|---|---|---|---|
-| **All game code** | `█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.05% | 7 / 5,964 | 588 / 1,169,199 |
-| Graphics | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 188 | 0 / 82,577 |
+| **All game code** | `█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.34% | 33 / 5,964 | 4,033 / 1,169,199 |
+| Graphics | `█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 4.16% | 26 / 194 | 3,445 / 82,814 |
 | Audio | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 21 | 0 / 3,147 |
 | Input | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 4 | 0 / 1,321 |
 | Video | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 3 | 0 / 543 |
 | Math | total not yet known | | 5 done | 508 done |
 | Strings | total not yet known | | 2 done | 80 done |
-| Not sorted yet | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 5,741 | 0 / 1,081,023 |
+| Not sorted yet | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 5,735 | 0 / 1,080,786 |
 
 Categories are a first sort by which Microsoft library a function calls. Riders,
 ATVs, physics, maps, AI and menus are inside "Not sorted yet" until identified.
@@ -47,3 +47,29 @@ they do not count above.
 | `0x000CE480` | `Vec3_InverseRotate` | Math |
 | `0x000E12E0` | `Str_Compare` | Strings |
 | `0x000E1310` | `Str_Copy` | Strings |
+| `0x000E3BD0` | `Gfx_OnSwap` | Graphics |
+| `0x000E3C00` | `Gfx_GetSwapTimeLeft` | Graphics |
+| `0x000E3C20` | `Gfx_SetState526C` | Graphics |
+| `0x000E3C50` | `Gfx_SetTextureColorOp` | Graphics |
+| `0x000E3C80` | `Gfx_SetStencilEnable` | Graphics |
+| `0x000E3CA0` | `Gfx_SetStencilFunc` | Graphics |
+| `0x000E3CD0` | `Gfx_SetStencilRef` | Graphics |
+| `0x000E3D00` | `Gfx_SetStencilOps` | Graphics |
+| `0x000E3F20` | `Gfx_Clear` | Graphics |
+| `0x000E3F60` | `Gfx_SetViewportInset` | Graphics |
+| `0x000E48A0` | `Gfx_SetPalette` | Graphics |
+| `0x000E4C60` | `Gfx_EnableState5268` | Graphics |
+| `0x000E4CA0` | `Gfx_DisableState5268` | Graphics |
+| `0x000E4D80` | `Gfx_InstallSwapCallback` | Graphics |
+| `0x000E6A00` | `Gfx_SetTexture` | Graphics |
+| `0x000E73E0` | `Gfx_Blend_One_One` | Graphics |
+| `0x000E74D0` | `Gfx_Blend_Zero_SrcAlpha` | Graphics |
+| `0x000E75D0` | `Gfx_Blend_One_One_RevSubtract` | Graphics |
+| `0x000E76C0` | `Gfx_Blend_SrcAlpha_One_RevSubtract` | Graphics |
+| `0x000E77B0` | `Gfx_Blend_One_SrcAlpha` | Graphics |
+| `0x000E78A0` | `Gfx_Blend_Zero_One` | Graphics |
+| `0x000E7990` | `Gfx_Blend_Constant_InvConstant` | Graphics |
+| `0x000E7A90` | `Gfx_Blend_Constant_One` | Graphics |
+| `0x000E7B80` | `Gfx_Blend_DstAlpha_One` | Graphics |
+| `0x000E7C70` | `Gfx_Blend_InvDstAlpha_One` | Graphics |
+| `0x000E7D60` | `Gfx_Blend_SrcAlpha_One_AddSigned` | Graphics |

@@ -63,11 +63,18 @@ D3D library with PC graphics calls (see
 
 ## Graphics interface
 
-The 64 library functions the game calls are named. See
-[docs/graphics-interface.md](docs/graphics-interface.md). Next: rewrite the
-game's own graphics layer (largely `0x000E3000` to `0x000E9FFF`) in C.
+The 64 library functions the game calls are named, and the first 26 functions of
+the game's own graphics layer are in C. See
+[docs/graphics-interface.md](docs/graphics-interface.md). Next: the drawing and
+shader-constant functions in the same area (`0x000E3000` to `0x000E9FFF`).
 
 ## Known constraints
+
+- Dots flickering on distant terrain (reported 2026-12-07). Likely cause: the
+  recomp's renderer draws every texture from its full-size level, without
+  mipmaps, although the game asks for linear mip filtering (set in `0x000E9A10`).
+  The runtime says so itself (`nv2a_pb_exec.c`: "level 0 only, no mip
+  selection"). Not yet confirmed by fixing it.
 
 - Above 60 fps some race timing runs fast (launcher help for the frame limit).
   Lifting the cap means finding and rewriting that timing code. This is the

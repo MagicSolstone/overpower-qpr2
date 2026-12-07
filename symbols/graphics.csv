@@ -35,7 +35,7 @@ address,name,stack_args,registers,gpu_methods,confidence,evidence
 00196230,D3DDevice_BeginVisibilityTest,0,,17C8,high,Clears and enables the pixel counter
 001962E0,D3DDevice_EndVisibilityTest,1,,17CC,high,Stops the pixel counter and requests a report
 00196350,D3DDevice_GetVisibilityTestResult,3,,,high,Returns pixel count or test-incomplete error
-001963F0,D3DDevice_SetSwapCallback,1,,,medium,Stores a callback that reads swap data fields
+001963F0,D3DDevice_SetSwapCallback,1,,,high,Library calls the stored pointer with swap data at 0019B569
 00196840,D3DDevice_CreateVertexBuffer2,1,,,high,Resource header of vertex buffer type
 00196890,D3DVertexBuffer_Lock2,2,,1710,high,Invalidates vertex cache and returns the data pointer
 00196920,D3DDevice_CreateIndexBuffer2,1,,,high,Resource header of index buffer type

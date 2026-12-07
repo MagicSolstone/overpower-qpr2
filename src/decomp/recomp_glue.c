@@ -7,6 +7,7 @@
 #define RECOMP_GENERATED_CODE
 #include "recomp/gen/recomp_types.h"
 #include "game.h"
+#include "gfx.h"
 
 #define GUEST(type, address) ((type *)XBOX_PTR(address))
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))     /* n-th stack argument */
@@ -74,3 +75,60 @@ void decomp_000E1310(void)
     g_eax = dst;
     RETURN(0);
 }
+
+/* Graphics layer. All are cdecl: the caller removes the arguments. */
+#define ADAPTER(address, name, expression) \
+    void decomp_##address(void) { FIRST_CALL(#name); expression; RETURN(0); }
+
+ADAPTER(000E3BD0, Gfx_OnSwap,
+        Gfx_OnSwap(GUEST(const SwapData, ARG(0))))
+ADAPTER(000E3C00, Gfx_GetSwapTimeLeft,
+        g_eax = Gfx_GetSwapTimeLeft())
+ADAPTER(000E3C20, Gfx_SetState526C,
+        Gfx_SetState526C(ARG(0)))
+ADAPTER(000E3C50, Gfx_SetTextureColorOp,
+        Gfx_SetTextureColorOp(ARG(0), ARG(1)))
+ADAPTER(000E3C80, Gfx_SetStencilEnable,
+        Gfx_SetStencilEnable(ARG(0)))
+ADAPTER(000E3CA0, Gfx_SetStencilFunc,
+        Gfx_SetStencilFunc(ARG(0)))
+ADAPTER(000E3CD0, Gfx_SetStencilRef,
+        Gfx_SetStencilRef(ARG(0)))
+ADAPTER(000E3D00, Gfx_SetStencilOps,
+        Gfx_SetStencilOps(ARG(0), ARG(1), ARG(2)))
+ADAPTER(000E3F20, Gfx_Clear,
+        Gfx_Clear(ARG(0)))
+ADAPTER(000E3F60, Gfx_SetViewportInset,
+        Gfx_SetViewportInset(ARG(0)))
+ADAPTER(000E48A0, Gfx_SetPalette,
+        Gfx_SetPalette(ARG(0), ARG(1)))
+ADAPTER(000E4C60, Gfx_EnableState5268,
+        Gfx_EnableState5268(ARG(0)))
+ADAPTER(000E4CA0, Gfx_DisableState5268,
+        Gfx_DisableState5268(ARG(0)))
+ADAPTER(000E4D80, Gfx_InstallSwapCallback,
+        Gfx_InstallSwapCallback())
+ADAPTER(000E6A00, Gfx_SetTexture,
+        Gfx_SetTexture(ARG(0), ARG(1)))
+ADAPTER(000E73E0, Gfx_Blend_One_One,
+        Gfx_Blend_One_One())
+ADAPTER(000E74D0, Gfx_Blend_Zero_SrcAlpha,
+        Gfx_Blend_Zero_SrcAlpha())
+ADAPTER(000E75D0, Gfx_Blend_One_One_RevSubtract,
+        Gfx_Blend_One_One_RevSubtract())
+ADAPTER(000E76C0, Gfx_Blend_SrcAlpha_One_RevSubtract,
+        Gfx_Blend_SrcAlpha_One_RevSubtract())
+ADAPTER(000E77B0, Gfx_Blend_One_SrcAlpha,
+        Gfx_Blend_One_SrcAlpha())
+ADAPTER(000E78A0, Gfx_Blend_Zero_One,
+        Gfx_Blend_Zero_One())
+ADAPTER(000E7990, Gfx_Blend_Constant_InvConstant,
+        Gfx_Blend_Constant_InvConstant())
+ADAPTER(000E7A90, Gfx_Blend_Constant_One,
+        Gfx_Blend_Constant_One())
+ADAPTER(000E7B80, Gfx_Blend_DstAlpha_One,
+        Gfx_Blend_DstAlpha_One())
+ADAPTER(000E7C70, Gfx_Blend_InvDstAlpha_One,
+        Gfx_Blend_InvDstAlpha_One())
+ADAPTER(000E7D60, Gfx_Blend_SrcAlpha_One_AddSigned,
+        Gfx_Blend_SrcAlpha_One_AddSigned())
