@@ -1,5 +1,42 @@
 # PC renderer
 
+> **Paused 2026-12-07: most of the stages below already exist.** The recomp's
+> renderer (`third_party\xboxrecomp\src\kernel\nv2a_gpu_*`) already does these,
+> by default:
+>
+> - Builds a PC pixel shader for each of the game's materials ("state
+>   programs"). In a logged run, 24,481 draws used one and 0 used the general
+>   shader.
+> - Runs eligible vertex programs on the graphics card.
+> - Uses the card's own rasterizer, depth test and blending.
+> - Renders above the original resolution, with optional ray-traced shadows.
+>
+> So stages 2 to 5 would largely rebuild it, and `vsh_hlsl.c` duplicates work it
+> already has. What a renderer built on the library calls would still avoid is
+> the chip emulation around the drawing: reading the command stream, keeping the
+> console's memory up to date with copy-backs, and fence waits. How much of a
+> slow frame that is has not been measured well enough to justify the work.
+> **Measure that before resuming.**
+
+## Measured 2026-12-07
+
+A played pack race (3x resolution, 120 target) with `tools\measure_race.ps1`:
+frames of 1,000 to 1,299 draws averaged 17.2 ms. The renderer thread worked
+about 14 ms of that, the graphics card was about 30% busy and the game's own
+thread worked about 6 ms.
+
+Sampling that thread on the busy starting view (`tools\profile_game.ps1`, 47 to
+66 fps) found no single hot spot. Rough shares of its working time:
+
+| Work | Share |
+|---|---|
+| Issuing draws, including the graphics driver | about 60% |
+| of which checking and re-uploading models | about 15% |
+| Keeping the console's memory in step (clears, copy-backs) | about 20% |
+
+The shares overlap and sampling slows the game, so they do not give a reliable
+figure for what a rewrite would save.
+
 Started 2026-12-07. Goal: draw the game with PC graphics calls instead of
 emulating the Xbox graphics chip, as the route to 4K at 120+ fps and better
 lighting. The current renderer stays available behind a switch.

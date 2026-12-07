@@ -14,6 +14,7 @@
 #define RECOMP_GENERATED_CODE
 #include "recomp/gen/recomp_types.h"
 #include "d3d_trace.h"
+#include "textures.h"
 
 #define FUNCTIONS   64
 #define SLOTS       11          /* ecx, edx, then up to 9 stack arguments */
@@ -144,6 +145,8 @@ void D3DTrace_Call(int index)
         if (s_shaders && !*s_shaders)
             s_shaders = NULL;
     }
+    if (index < FUNCTIONS && !strcmp(d3d_functions[index].name, "D3DXCreateTextureFromFileInMemoryEx"))
+        Textures_Load();
     if (s_shaders && index < FUNCTIONS)
         save_shader(d3d_functions[index].name);
     if (!s_path || index >= FUNCTIONS)

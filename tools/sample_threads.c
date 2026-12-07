@@ -3,9 +3,10 @@
  *   sample_threads.exe <exe name> <seconds> [threads]
  *
  * Picks the busiest threads, then records each one's call stack every few
- * milliseconds. Samples are by wall clock, so time spent blocked is counted too
- * and shows up under the function that waited. The target runs unmodified,
- * but is paused at every sample, which slows it: treat shares as approximate. */
+ * milliseconds. Samples are by wall clock. A sample caught inside a Windows
+ * wait or yield call is counted as waiting; the function tables cover the other,
+ * working, samples. The target runs unmodified, but is paused at every sample,
+ * which slows it: treat shares as approximate. */
 #include <windows.h>
 #include <tlhelp32.h>
 #include <dbghelp.h>
@@ -89,11 +90,26 @@ static void report(HANDLE process, const Thread *t, const char *exe)
     Row *self = calloc(MAX_ROWS, sizeof *self), *owner = calloc(MAX_ROWS, sizeof *owner);
     Row *inclusive = calloc(MAX_ROWS, sizeof *inclusive), *lines = calloc(MAX_ROWS, sizeof *lines);
     Row modules[64];
-    int ns = 0, no = 0, ni = 0, nl = 0, nm = 0, s, d;
+    Row *waits = calloc(MAX_ROWS, sizeof *waits);
+    int ns = 0, no = 0, ni = 0, nl = 0, nm = 0, nw = 0, working = 0, waiting = 0, s, d;
     for (s = 0; s < t->count; s++) {
         const Sample *sample = &t->samples[s];
         char name[300], seen[MAX_DEPTH][300];
         int owned = 0, nseen = 0, i;
+        if (sample->depth) {
+            describe(process, sample->pc[0], exe, name, sizeof name);
+            if (strstr(name, "ntdll!") && (strstr(name, "Wait") || strstr(name, "DelayExecution") ||
+                                           strstr(name, "YieldExecution"))) {
+                waiting++;
+                for (d = 1; d < sample->depth; d++)
+                    if (describe(process, sample->pc[d] - 1, exe, name, sizeof name)) {
+                        add(waits, &nw, MAX_ROWS, name);
+                        break;
+                    }
+                continue;
+            }
+        }
+        working++;
         for (d = 0; d < sample->depth; d++) {
             /* Return addresses point after the call. */
             DWORD64 pc = sample->pc[d] - (d ? 1 : 0);
@@ -127,12 +143,18 @@ static void report(HANDLE process, const Thread *t, const char *exe)
             }
         }
     }
-    print("where the instruction pointer was, by module", modules, nm, t->count, 8);
-    print("function running (self)", self, ns, t->count, 25);
-    print("nearest function in the game exe (includes its library and driver calls)", owner, no, t->count, 30);
-    print("function anywhere on the stack (inclusive)", inclusive, ni, t->count, 140);
-    print("hottest source lines in the game exe", lines, nl, t->count, 40);
-    free(self); free(owner); free(inclusive); free(lines);
+    printf("\n  working %.1f%% of samples, waiting %.1f%%\n",
+           100.0 * working / t->count, 100.0 * waiting / t->count);
+    print("waiting, by nearest function in the game exe (share of all samples)", waits, nw, t->count, 12);
+    if (!working)
+        working = 1;
+    printf("\n  The tables below are shares of the working samples only.\n");
+    print("where the instruction pointer was, by module", modules, nm, working, 8);
+    print("function running (self)", self, ns, working, 25);
+    print("nearest function in the game exe (includes its library and driver calls)", owner, no, working, 30);
+    print("function anywhere on the stack (inclusive)", inclusive, ni, working, 140);
+    print("hottest source lines in the game exe", lines, nl, working, 40);
+    free(self); free(owner); free(inclusive); free(lines); free(waits);
 }
 
 int main(int argc, char **argv)

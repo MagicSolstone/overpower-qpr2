@@ -16,4 +16,6 @@
 *.gpr
 *.rep/
 logs/
+# Replacement textures (may contain game art)
+/mods/
 __pycache__/

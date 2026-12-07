@@ -121,6 +121,14 @@ their own check in game.
 
 ## Profiling
 
+To see where the time goes in a real race, run this, drive in the pack, then
+close the game window. It uses your launcher settings, aims for 120 fps and
+saves a report to `logs\`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\measure_race.ps1
+```
+
 With a race running, this records where the graphics-emulation thread spends its
 time and writes a report to `logs\`. It slows the game while it runs.
 
@@ -134,6 +142,12 @@ With a race running, this shows the race speed against real time (see
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\game_speed.ps1
 ```
+
+## Textures
+
+Any image the game loads can be replaced with your own, by putting it in
+`mods\textures\`. See [docs/textures.md](docs/textures.md), including how to
+get PlayStation button pictures.
 
 ## PC renderer
 

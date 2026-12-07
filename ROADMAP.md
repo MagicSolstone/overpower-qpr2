@@ -116,10 +116,18 @@ path: either optimise the emulation, or replace the game's calls into the Xbox
 D3D library with PC graphics calls (see
 [docs/feasibility.md](docs/feasibility.md)).
 
+## Textures
+
+Replacement works (2026-12-07): PlayStation button pictures show in the menus.
+Next candidates are the three fonts, the logos and the menu art. A launcher
+choice for the button style is still to do. See
+[docs/textures.md](docs/textures.md).
+
 ## PC renderer
 
-Started 2026-12-07, ahead of the map work. Stage 1 of 6 is done, and the vertex
-shader half of stage 2: see [docs/renderer.md](docs/renderer.md).
+Started and paused 2026-12-07: the recomp's renderer already does most of what
+the new one was going to. Measure what a rewrite would save before resuming. See
+[docs/renderer.md](docs/renderer.md).
 
 ## Graphics interface
 
