@@ -135,6 +135,16 @@ With a race running, this shows the race speed against real time (see
 powershell -ExecutionPolicy Bypass -File tools\game_speed.ps1
 ```
 
+## PC renderer
+
+Plan and findings are in [docs/renderer.md](docs/renderer.md). The hooks in
+`src\render\d3d_hooks.c` are written from `symbols\graphics.csv`; after changing
+that file, run:
+
+```powershell
+py -3 tools\gen_d3d_hooks.py
+```
+
 ## Roadmap
 
 Project goals and milestones are in [ROADMAP.md](ROADMAP.md); effort estimates

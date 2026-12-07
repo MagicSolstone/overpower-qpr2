@@ -116,6 +116,11 @@ path: either optimise the emulation, or replace the game's calls into the Xbox
 D3D library with PC graphics calls (see
 [docs/feasibility.md](docs/feasibility.md)).
 
+## PC renderer
+
+Started 2026-12-07, ahead of the map work. Stage 1 of 6 is done: see
+[docs/renderer.md](docs/renderer.md).
+
 ## Graphics interface
 
 The 64 library functions the game calls are named, and the first 26 functions of
