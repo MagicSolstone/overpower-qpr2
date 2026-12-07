@@ -1,0 +1,227 @@
+diff --git a/src/kernel/nv2a_gpu_hardware.inc b/src/kernel/nv2a_gpu_hardware.inc
+index 9056d40..8d4d664 100644
+--- a/src/kernel/nv2a_gpu_hardware.inc
++++ b/src/kernel/nv2a_gpu_hardware.inc
+@@ -392,14 +392,65 @@ static unsigned gpu_hw_variant(const GpuRovFlags *f,int simple,unsigned literal,
+  * stays for the general shader, direct texel loads and GPU-produced
+  * (bridge) textures. */
+ static int s_hw_textures=-1;
+-static struct {uint32_t key;ID3D11SamplerState *state;} s_hw_samplers[16];
+-static uint64_t s_hw_texture_created,s_hw_texture_stages;
++/* Mipmaps (RECOMP_GPU_MIPMAPS, default on). Minified textures sampled from
++ * level 0 only sparkle in the distance. The graphics card averages the smaller
++ * levels from level 0; the title's own levels are not read. */
++static int s_hw_mipmaps=-1;
++static int gpu_hw_mipmaps_enabled(void)
++{
++    if(s_hw_mipmaps<0){const char *e=getenv("RECOMP_GPU_MIPMAPS");s_hw_mipmaps=!e || !*e || atoi(e)>0;}
++    return s_hw_mipmaps;
++}
++static int gpu_hw_wants_mipmaps(const NvGpuTexture *t)
++{
++    uint32_t minf=(t->filter>>16)&255u;
++    return gpu_hw_mipmaps_enabled() && minf>=3u && minf<=6u;
++}
++static struct {uint32_t key;ID3D11SamplerState *state;} s_hw_samplers[32];
++static uint64_t s_hw_texture_created,s_hw_texture_filled,s_hw_texture_stages;
++static double s_hw_texture_ms;
++/* The title rewrites several textures every frame. Creating one each time cost
++ * milliseconds a frame in the driver, so retired ones are kept and refilled. */
++#define GPU_HW_SPARES 64
++static struct {ID3D11Texture2D *texture;ID3D11ShaderResourceView *view;} s_hw_spare[GPU_HW_SPARES];
++static unsigned s_hw_spare_next;
+ static void gpu_texture_hw_release(GpuTexture *t)
+ {
+-    if(t->hw_srv)ID3D11ShaderResourceView_Release((ID3D11ShaderResourceView*)t->hw_srv);
+-    if(t->hw)ID3D11Texture2D_Release((ID3D11Texture2D*)t->hw);
++    if(t->hw && t->hw_srv) {
++        unsigned i=s_hw_spare_next++%GPU_HW_SPARES;
++        if(s_hw_spare[i].texture) {
++            ID3D11ShaderResourceView_Release(s_hw_spare[i].view);
++            ID3D11Texture2D_Release(s_hw_spare[i].texture);
++        }
++        s_hw_spare[i].texture=(ID3D11Texture2D*)t->hw;s_hw_spare[i].view=(ID3D11ShaderResourceView*)t->hw_srv;
++    }
+     t->hw=t->hw_srv=NULL;t->hw_version=0;
+ }
++/* A retired or new texture of this shape, with its view. */
++static int gpu_hw_texture_take(unsigned w,unsigned h,unsigned faces,unsigned levels,
++                               ID3D11Texture2D **texture,ID3D11ShaderResourceView **view)
++{
++    D3D11_TEXTURE2D_DESC desc;
++    for(unsigned i=0;i<GPU_HW_SPARES;i++) {
++        if(!s_hw_spare[i].texture)continue;
++        ID3D11Texture2D_GetDesc(s_hw_spare[i].texture,&desc);
++        if(desc.Width!=w || desc.Height!=h || desc.ArraySize!=faces || desc.MipLevels!=levels)continue;
++        *texture=s_hw_spare[i].texture;*view=s_hw_spare[i].view;
++        s_hw_spare[i].texture=NULL;s_hw_spare[i].view=NULL;
++        return 1;
++    }
++    memset(&desc,0,sizeof desc);
++    desc.Width=w;desc.Height=h;desc.MipLevels=levels;desc.ArraySize=faces;desc.SampleDesc.Count=1;
++    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.Usage=D3D11_USAGE_DEFAULT;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
++    if(levels>1){desc.BindFlags|=D3D11_BIND_RENDER_TARGET;desc.MiscFlags=D3D11_RESOURCE_MISC_GENERATE_MIPS;}
++    D3D11_SHADER_RESOURCE_VIEW_DESC sd;memset(&sd,0,sizeof sd);
++    sd.Format=desc.Format;sd.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
++    sd.Texture2DArray.MipLevels=levels;sd.Texture2DArray.ArraySize=faces;
++    if(FAILED(ID3D11Device_CreateTexture2D(g.device,&desc,NULL,texture)))return 0;
++    if(FAILED(ID3D11Device_CreateShaderResourceView(g.device,(ID3D11Resource*)*texture,&sd,view))){ID3D11Texture2D_Release(*texture);return 0;}
++    if(!g.selftest)++s_hw_texture_created;
++    return 1;
++}
+ static ID3D11ShaderResourceView *gpu_hw_texture_view(GpuTexture *t)
+ {
+     /* A GPU-produced texture: its scaled snapshot when it has one. */
+@@ -414,38 +465,41 @@ static ID3D11ShaderResourceView *gpu_hw_texture_view(GpuTexture *t)
+             ++g.scaled.texture_published;
+     }
+     if(t->hw_srv && t->hw_version==t->version)return (ID3D11ShaderResourceView*)t->hw_srv;
++    double begin=gpu_ms();
+     gpu_texture_hw_release(t);
+     unsigned faces=t->meta.cube?6u:1u,w=t->meta.width,h=t->meta.height;
+     if(!w || !h || w>16384u || h>16384u)return NULL;
+-    D3D11_TEXTURE2D_DESC desc;memset(&desc,0,sizeof desc);
+-    desc.Width=w;desc.Height=h;desc.MipLevels=1;desc.ArraySize=faces;desc.SampleDesc.Count=1;
+-    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.Usage=D3D11_USAGE_IMMUTABLE;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+-    D3D11_SUBRESOURCE_DATA data[6];
+-    for(unsigned f=0;f<faces;f++){data[f].pSysMem=t->decoded+(size_t)f*w*h;data[f].SysMemPitch=w*4u;data[f].SysMemSlicePitch=w*h*4u;}
++    unsigned levels=1;
++    if(gpu_hw_mipmaps_enabled())for(unsigned side=w>h?w:h;side>1;side/=2)levels++;
+     ID3D11Texture2D *texture=NULL;ID3D11ShaderResourceView *view=NULL;
+-    D3D11_SHADER_RESOURCE_VIEW_DESC sd;memset(&sd,0,sizeof sd);
+-    sd.Format=desc.Format;sd.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+-    sd.Texture2DArray.MipLevels=1;sd.Texture2DArray.ArraySize=faces;
+-    if(FAILED(ID3D11Device_CreateTexture2D(g.device,&desc,data,&texture)))return NULL;
+-    if(FAILED(ID3D11Device_CreateShaderResourceView(g.device,(ID3D11Resource*)texture,&sd,&view))){ID3D11Texture2D_Release(texture);return NULL;}
++    if(!gpu_hw_texture_take(w,h,faces,levels,&texture,&view))return NULL;
++    for(unsigned f=0;f<faces;f++)
++        ID3D11DeviceContext_UpdateSubresource(g.context,(ID3D11Resource*)texture,f*levels,NULL,
++                                              t->decoded+(size_t)f*w*h,w*4u,0);
++    if(levels>1)ID3D11DeviceContext_GenerateMips(g.context,view);
+     t->hw=texture;t->hw_srv=view;t->hw_version=t->version;
+-    if(!g.selftest)++s_hw_texture_created;
++    if(!g.selftest){++s_hw_texture_filled;s_hw_texture_ms+=gpu_ms()-begin;}
+     return view;
+ }
+ static ID3D11SamplerState *gpu_hw_sampler(const NvGpuTexture *t)
+ {
+     uint32_t mag=(t->filter>>24)&15u,minf=(t->filter>>16)&255u;
+     uint32_t linear=mag==2 || minf==2 || minf==4 || minf==6;
+-    uint32_t key=1u|(t->addr_u==1?2u:0u)|(t->addr_v==1?4u:0u)|(linear?8u:0u);
+-    for(unsigned i=0;i<16;i++) {
++    uint32_t mips=(uint32_t)gpu_hw_wants_mipmaps(t),between=mips && minf>=5;
++    /* LOD bias: signed 5.8 fixed point in the low 13 bits. */
++    int bias=mips?(int)(t->filter&0x1FFFu):0;if(bias>=0x1000)bias-=0x2000;
++    uint32_t key=1u|(t->addr_u==1?2u:0u)|(t->addr_v==1?4u:0u)|(linear?8u:0u)|(mips?16u:0u)|(between?32u:0u)|((uint32_t)(bias&0x1FFF)<<8);
++    for(unsigned i=0;i<32;i++) {
+         if(s_hw_samplers[i].key==key)return s_hw_samplers[i].state;
+         if(!s_hw_samplers[i].key) {
+             D3D11_SAMPLER_DESC d;memset(&d,0,sizeof d);
+-            d.Filter=linear?D3D11_FILTER_MIN_MAG_MIP_LINEAR:D3D11_FILTER_MIN_MAG_MIP_POINT;
++            d.Filter=linear?(between?D3D11_FILTER_MIN_MAG_MIP_LINEAR:D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT)
++                           :(between?D3D11_FILTER_MIN_MAG_POINT_MIP_LINEAR:D3D11_FILTER_MIN_MAG_MIP_POINT);
++            d.MipLODBias=(float)bias/256.0f;
+             d.AddressU=t->addr_u==1?D3D11_TEXTURE_ADDRESS_WRAP:D3D11_TEXTURE_ADDRESS_CLAMP;
+             d.AddressV=t->addr_v==1?D3D11_TEXTURE_ADDRESS_WRAP:D3D11_TEXTURE_ADDRESS_CLAMP;
+             d.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;d.MaxAnisotropy=1;d.ComparisonFunc=D3D11_COMPARISON_NEVER;
+-            d.MinLOD=0;d.MaxLOD=0;
++            d.MinLOD=0;d.MaxLOD=mips?D3D11_FLOAT32_MAX:0;
+             if(FAILED(ID3D11Device_CreateSamplerState(g.device,&d,&s_hw_samplers[i].state)))return NULL;
+             s_hw_samplers[i].key=key;return s_hw_samplers[i].state;
+         }
+@@ -848,9 +902,9 @@ static void gpu_hw_report(void)
+ {
+     if(!s_hw.ready && !s_hw.fallbacks)return;
+     if(s_hw_texture_created || s_hw_texture_stages)
+-        fprintf(stderr,"[GPU-HW-TEXTURES] enabled=%d textures_created=%llu stage_runs=%llu\n",s_hw_textures>0,
+-            (unsigned long long)s_hw_texture_created,(unsigned long long)s_hw_texture_stages);
+-    s_hw_texture_created=s_hw_texture_stages=0;
++        fprintf(stderr,"[GPU-HW-TEXTURES] enabled=%d textures_created=%llu filled=%llu stage_runs=%llu fill_ms=%.3f\n",s_hw_textures>0,
++            (unsigned long long)s_hw_texture_created,(unsigned long long)s_hw_texture_filled,(unsigned long long)s_hw_texture_stages,s_hw_texture_ms);
++    s_hw_texture_created=s_hw_texture_filled=s_hw_texture_stages=0;s_hw_texture_ms=0;
+     fprintf(stderr,"[GPU-HARDWARE] enabled=%d batches=%llu draws=%llu triangles=%llu loads=%llu stores=%llu clears=%llu clear_inits=%llu tested_visibility_runs=%llu fallbacks=%llu",
+         s_hw.enabled,(unsigned long long)s_hw.batches,(unsigned long long)s_hw.draws,(unsigned long long)s_hw.triangles,
+         (unsigned long long)s_hw.loads,(unsigned long long)s_hw.stores,(unsigned long long)s_hw.clears,(unsigned long long)s_hw.clear_inits,
+diff --git a/src/kernel/nv2a_gpu_rov.hlsl b/src/kernel/nv2a_gpu_rov.hlsl
+index 30a6f78..4939a33 100644
+--- a/src/kernel/nv2a_gpu_rov.hlsl
++++ b/src/kernel/nv2a_gpu_rov.hlsl
+@@ -81,7 +81,9 @@ uint gpu_load_texel(NvGpuTexture t,int st,int face,int x,int y)
+ /* Hardware texture units for a state program (nv2a_gpu_hardware.inc binds
+  * each stage's texture at t9+stage and its sampler at s0+stage). Texels are
+  * B8G8R8A8, the atlas word's byte order; the sampler wraps or clamps as
+- * gpu_wrap does and filters point or bilinear as gpu_sample does. */
++ * gpu_wrap does and filters point or bilinear as gpu_sample does. Sample (not
++ * SampleLevel) lets the unit pick a mip level; a sampler without mipmaps
++ * clamps to level 0. */
+ Texture2DArray<float4> hw_tex0 : register(t9);
+ Texture2DArray<float4> hw_tex1 : register(t10);
+ Texture2DArray<float4> hw_tex2 : register(t11);
+@@ -95,10 +97,10 @@ void gpu_hw_texture_sample(NvGpuState state,int st,int face,float u,float v,out
+     NvGpuTexture t=state.tex[st];
+     float3 at=float3(t.normalized?u:u/(float)t.width,t.normalized?v:v/(float)t.height,(float)face);
+     float4 c;
+-    if(st==0)c=hw_tex0.SampleLevel(hw_samp0,at,0);
+-    else if(st==1)c=hw_tex1.SampleLevel(hw_samp1,at,0);
+-    else if(st==2)c=hw_tex2.SampleLevel(hw_samp2,at,0);
+-    else c=hw_tex3.SampleLevel(hw_samp3,at,0);
++    if(st==0)c=hw_tex0.Sample(hw_samp0,at);
++    else if(st==1)c=hw_tex1.Sample(hw_samp1,at);
++    else if(st==2)c=hw_tex2.Sample(hw_samp2,at);
++    else c=hw_tex3.Sample(hw_samp3,at);
+     result[0]=c.r;result[1]=c.g;result[2]=c.b;result[3]=c.a;
+ }
+ #endif
+@@ -252,6 +254,21 @@ float4 pixel_main(RasterInput input) : SV_Target0
+ #if NV_GPU_HW_ZPASS == 2
+ Texture2D<float> hw_depth_before : register(t8);
+ #endif
++/* Here the rasterizer owns coverage: it gives a pixel on a shared edge to
++ * exactly one of the two triangles. Testing the edges again with unsnapped
++ * positions rejected some of those pixels, leaving one-pixel holes. Only the
++ * guest bounds still clip. The weights come from the triangle's plane, also for
++ * the outside neighbours that mip selection runs. */
++NvGpuBary hw_plane_bary(NvGpuTri tri,int x,int y,float px,float py)
++{
++    NvGpuBary bary;bary.depth=0;
++    bary.covered=x>=tri.minx && x<tri.maxx && y>=tri.miny && y<tri.maxy;
++    float w0=(tri.v[1].pos[0]-tri.v[0].pos[0])*(py-tri.v[0].pos[1])-(tri.v[1].pos[1]-tri.v[0].pos[1])*(px-tri.v[0].pos[0]);
++    float w1=(tri.v[2].pos[0]-tri.v[1].pos[0])*(py-tri.v[1].pos[1])-(tri.v[2].pos[1]-tri.v[1].pos[1])*(px-tri.v[1].pos[0]);
++    float w2=(tri.v[0].pos[0]-tri.v[2].pos[0])*(py-tri.v[2].pos[1])-(tri.v[0].pos[1]-tri.v[2].pos[1])*(px-tri.v[2].pos[0]);
++    bary.l0=w1*tri.inv_area;bary.l1=w2*tri.inv_area;bary.l2=w0*tri.inv_area;
++    return bary;
++}
+ float4 hw_pixel_main(RasterInput input) : SV_Target0
+ {
+     int x=(int)input.position.x,y=(int)input.position.y;
+@@ -268,10 +285,12 @@ float4 hw_pixel_main(RasterInput input) : SV_Target0
+     float px=(float)x+0.5f,py=(float)y+0.5f;
+     bool guest_sample=true;
+ #endif
+-    NvGpuBary bary=gpu_bary_sample(state,tri,(int)guest_x,(int)guest_y,px,py);
++    NvGpuBary bary=hw_plane_bary(tri,(int)guest_x,(int)guest_y,px,py);
++#ifndef NV_GPU_HW_TEXTURES
+     if(!bary.covered)discard;
++#endif
+     NvGpuSource source=gpu_source_color(state,tri,bary.l0,bary.l1,bary.l2);
+-    if(!source.keep)discard;
++    if(!bary.covered || !source.keep)discard;
+ #if NV_GPU_HW_ZPASS == 2
+     /* The output merger clamps depth to the viewport range before testing. */
+     if(state.zpass_enable && guest_sample &&
+diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
+index f9c5891..0c54ca1 100644
+--- a/src/kernel/nv2a_pb_exec.c
++++ b/src/kernel/nv2a_pb_exec.c
+@@ -3049,6 +3049,11 @@ static int gpu_capture_draw(const XfTri *first,NvGpuState *state,NvGpuTextureSou
+         meta->width=t->width;meta->height=t->height;meta->format=t->color;
+         meta->normalized=tex_size_from_format(t->color)!=0;meta->addr_u=t->addr_u;meta->addr_v=t->addr_v;
+         meta->filter=t->filter;meta->valid=t->valid && sampled;meta->cube=t->cube;
++        if(t->levels<=1 && ((t->filter>>16)&255u)>=3u) {
++            /* No smaller levels: min modes 4/6 become linear, 3/5 nearest. */
++            uint32_t minf=(t->filter>>16)&255u;
++            meta->filter=(t->filter&~0x00FF0000u)|((minf==4u || minf==6u)?2u<<16:1u<<16);
++        }
+         if(!meta->valid)continue;
+         size_t bytes=(size_t)tex_face_stride(t)*(t->cube?6u:1u);
+         if(!gpu_texture_source_range(t->offset,bytes))return 0;

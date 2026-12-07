@@ -56,6 +56,18 @@ normal build may be somewhat faster (not measured).
 - The launcher warns that local shader programs are incomplete. This run shows
   no draws on that shader path, so it is unlikely to matter here (unconfirmed).
 
+Where the graphics time goes in race frames of that run:
+
+| Per frame (mean) | On time | Over 22 ms |
+|---|---|---|
+| Waiting for the graphics card (`completion_map_ms`) | 3.2 ms | 5.5 ms |
+| Other timed steps (upload, submit, target, readback) | 3.1 ms | 6.1 ms |
+| Remainder: reading and translating commands | 9.3 ms | 13.8 ms |
+| Waits per frame (`completion_markers`) | 12 | 19 |
+
+The remainder is by subtraction, not measured directly. Next: sample the
+graphics-emulation thread to see which functions that time is in.
+
 Conclusion: rewriting game logic will not fix the dips. The lever is the graphics
 path: either optimise the emulation, or replace the game's calls into the Xbox
 D3D library with PC graphics calls (see
@@ -70,12 +82,14 @@ shader-constant functions in the same area (`0x000E3000` to `0x000E9FFF`).
 
 ## Known constraints
 
-- Dots flickering on distant terrain (reported 2026-12-07). Likely cause: the
-  recomp's renderer draws every texture from its full-size level, without
-  mipmaps, although the game asks for linear mip filtering (set in `0x000E9A10`).
-  The runtime says so itself (`nv2a_pb_exec.c`: "level 0 only, no mip
-  selection"). Not yet confirmed by fixing it.
-
+- Flickering dots (reported 2026-12-07 on terrain, wheels and the rider). A
+  diagnostic build painted pixels that the graphics card covered but the pixel
+  shader rejected: up to 53 per race frame at 640x480, in those places. Fixed in
+  `patches\xboxrecomp-renderer.patch`; confirmed gone in play. Mipmaps, added
+  first, did not remove them.
+- Mipmaps first cost about 12 fps in a busy stretch (46 against 58) because
+  textures were recreated on every change. Refilling them removed the gap
+  (58 against 58 in the same scripted run).
 - Above 60 fps some race timing runs fast (launcher help for the frame limit).
   Lifting the cap means finding and rewriting that timing code. This is the
   first decompilation target. `recomp\src\qpr2_game_timing.c` only measures

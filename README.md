@@ -67,12 +67,26 @@ git -C recomp apply ..\patches\qpr2-recomp.patch
 git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-ntsc-factory-region.patch
 ```
 
+```powershell
+git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-renderer.patch
+```
+
 - `qpr2-recomp.patch`: accepts our XBE hash **and applies every build-specific
   fix to it** (the recomp keys splits, entry points, patches and overrides by
   hash; changing only the launcher's check silently skips them all). It also
   builds `src\decomp\` into the game in place of the recompiled functions.
 - `xboxrecomp-ntsc-factory-region.patch`: answers the factory video region query,
   without which the game picks PAL assets on a USA disc.
+- `xboxrecomp-renderer.patch`: two picture fixes.
+  - Closes one-pixel holes along triangle edges: the pixel shader re-tested
+    coverage the graphics card had already decided, and rejected some pixels.
+  - Draws distant textures from smaller copies (mipmaps) when the game asks.
+    The graphics card makes the copies from the full-size texture; the game's
+    own copies are not read. Set `RECOMP_GPU_MIPMAPS=0` to compare without.
+    Covers the hardware-texture path only. Textures the game rewrites are
+    refilled rather than recreated.
+- The first launch after any renderer shader change compiles shaders for a
+  while, and menus can drop to about 10 fps until it finishes.
 - Game speed: the recomp runs menus at 120 fps and relies on detecting races to
   hold them at 60. Detection did not trigger in a launcher run here, so set the
   launcher's **Menu frame rate limit** to 60 fps. This holds everything at 60.
