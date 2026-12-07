@@ -17,6 +17,21 @@ index 0a990b2..8920c07 100644
  if(WIN32)
      target_link_libraries(${PROJECT_NAME} PRIVATE
          d3d11
+diff --git a/launcher/settings-schema.json b/launcher/settings-schema.json
+index 7e75882..d9e7a42 100644
+--- a/launcher/settings-schema.json
++++ b/launcher/settings-schema.json
+@@ -86,8 +86,8 @@
+       "type": "toggle", "env": "RECOMP_GPU_COMPLETION_REUSE", "default": "0", "requires": "completion_token",
+       "label": "Reuse confirmed GPU completion", "help": "Benchmark candidate. Consecutive guest completions reuse the last confirmed marker when no GPU work has been submitted since it."},
+     {"id": "completion_async", "scope": "game", "page": "performance", "group": "Experiments",
+-      "type": "toggle", "env": "RECOMP_GPU_COMPLETION_ASYNC", "default": "0", "requires": "completion_token",
+-      "label": "Release fences without waiting for the GPU", "help": "Experimental and untested on hardware. Releases completion-only fences once their commands are submitted, so the GPU works while the next commands are decoded. Reports, target drains, pixel consumers and the presented frame still wait in order. Compare against off in Benchmark mode and check for hangs or wrong frames."},
++      "type": "toggle", "env": "RECOMP_GPU_COMPLETION_ASYNC", "default": "1", "requires": "completion_token",
++      "label": "Release fences without waiting for the GPU", "help": "On by default: faster in crowded races. Turn it off if the picture glitches or the game hangs. Releases completion-only fences once their commands are submitted, so the GPU works while the next commands are decoded. Reports, target drains, pixel consumers and the presented frame still wait in order. Compare against off in Benchmark mode and check for hangs or wrong frames."},
+     {"id": "readonly_depth", "scope": "game", "page": "performance", "group": "Experiments",
+       "type": "toggle", "env": "RECOMP_GPU_READONLY_DEPTH", "default": "0", "requires": "target_queue",
+       "badge": "Experimental", "label": "Skip waits for read-only depth",
 diff --git a/rebuild-and-run.ps1 b/rebuild-and-run.ps1
 index a58a412..51c47df 100644
 --- a/rebuild-and-run.ps1
@@ -147,7 +162,7 @@ index 597551e..9151a56 100644
                           f"void {name}(void) {{ {handler}(); }}"))
      (output_dir / "qpr2_manual_entries.c").write_text(
 diff --git a/tools/qpr2_runtime.psd1 b/tools/qpr2_runtime.psd1
-index 29e07fa..1e54d3e 100644
+index 29e07fa..ffa85a2 100644
 --- a/tools/qpr2_runtime.psd1
 +++ b/tools/qpr2_runtime.psd1
 @@ -1,5 +1,5 @@
@@ -157,3 +172,12 @@ index 29e07fa..1e54d3e 100644
      Runtime = @{
          RECOMP_AC97_READY = "1"
          RECOMP_APU_DSP_ACK = "off"
+@@ -14,7 +14,7 @@
+         RECOMP_GPU_BULK_TEXTURE = "1"
+         RECOMP_GPU_CLEAR = "1"
+         RECOMP_GPU_COMPACT_MATERIALS = "1"
+-        RECOMP_GPU_COMPLETION_ASYNC = "0"
++        RECOMP_GPU_COMPLETION_ASYNC = "1"
+         RECOMP_GPU_COMPLETION_TOKEN = "1"
+         RECOMP_GPU_COMPLETION_REUSE = "0"
+         RECOMP_GPU_COVERAGE = "1"

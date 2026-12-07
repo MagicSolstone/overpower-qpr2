@@ -75,6 +75,8 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-renderer.
   fix to it** (the recomp keys splits, entry points, patches and overrides by
   hash; changing only the launcher's check silently skips them all). It also
   builds `src\decomp\` into the game in place of the recompiled functions.
+  It turns on "Release fences without waiting for the GPU" by default (faster in
+  crowded races; switch it off in the launcher if the picture glitches).
 - `xboxrecomp-ntsc-factory-region.patch`: answers the factory video region query,
   without which the game picks PAL assets on a USA disc.
 - `xboxrecomp-renderer.patch`: two picture fixes.
@@ -113,6 +115,15 @@ powershell -ExecutionPolicy Bypass -File tools\test_decomp.ps1
 
 Functions that cannot be tested this way (they need game state or hardware) need
 their own check in game.
+
+## Profiling
+
+With a race running, this records where the graphics-emulation thread spends its
+time and writes a report to `logs\`. It slows the game while it runs.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\profile_game.ps1
+```
 
 ## Roadmap
 

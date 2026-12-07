@@ -62,11 +62,54 @@ Where the graphics time goes in race frames of that run:
 |---|---|---|
 | Waiting for the graphics card (`completion_map_ms`) | 3.2 ms | 5.5 ms |
 | Other timed steps (upload, submit, target, readback) | 3.1 ms | 6.1 ms |
-| Remainder: reading and translating commands | 9.3 ms | 13.8 ms |
+| Not covered by those timers | 9.3 ms | 13.8 ms |
 | Waits per frame (`completion_markers`) | 12 | 19 |
 
-The remainder is by subtraction, not measured directly. Next: sample the
-graphics-emulation thread to see which functions that time is in.
+Sampling (`tools\profile_game.ps1`, 2026-12-07, one scripted race) shows the
+uncovered time is **not** mainly command translation: the command decoder itself
+was about 1% of samples. The thread was blocked waiting for the graphics card in
+about half of them, mostly in `nv_gpu_sync_completion` (game progress markers)
+and `gpu_pending_drain_n` (copying drawn images back). No other function stood
+out. The sampler slowed the game from 60 to about 40 fps, so treat the shares as
+rough; the unsampled logs put marker waits near 20% of that thread's time.
+
+The recomp's experimental `RECOMP_GPU_COMPLETION_ASYNC=1` (off by default;
+launcher: "Release fences without waiting for the GPU") cut marker waits from
+about 1,000 to 80 ms per 5 s, but copy-back waits rose from about 280 to 750 ms.
+Net saving about 1.5 ms a frame in that scripted race, which was at the 60 fps
+cap either way.
+
+Two played races in a pack (2026-12-07, Benchmark mode), switch off then on,
+grouped by draw requests per frame:
+
+| Draw requests | Off | On | Off, within 17.5 ms | On, within 17.5 ms |
+|---|---|---|---|---|
+| 1000–1300 | 56 fps | 59 fps | 50% | 90% |
+| 1300–1600 | 48 fps | 55 fps | 9% | 36% |
+| 1600 and up | 41 fps (18 frames) | 51 fps | 0% | 4% |
+
+Copy-back waits did not grow in these races (1.0 ms a frame in both). Visual
+glitches with the switch on have not been confirmed either way. With it on,
+frames of 1,300 draws or more averaged 18.6 ms; the timed steps cover under 5 ms
+of that, and the rest is spread per-draw work to be sampled next.
+
+### Higher resolution (2026-12-07)
+
+The no-wait switch is now on by default. Tried 16:9 fullscreen on a 2560x1440
+screen (RTX 5070) with the launcher's internal resolution setting. 5x captures
+of the starting grid looked clean; the user found the race sharp and smooth and
+the menus blurry (original 2D art, stretched). Same scripted run, Benchmark
+mode, frames of 1,300–1,700 draw requests:
+
+| Internal resolution | Average frame | Within 17.5 ms | Copy-back wait |
+|---|---|---|---|
+| 1x (640x480) | 17.0 ms | 80% | 1.0 ms |
+| 3x (1920x1440) | 17.3 ms | 76% | 1.4 ms |
+| 5x (3200x2400) | 19.2 ms | 15% | 3.0 ms |
+
+One run each, mostly the grid and track preview, not a pack race, and runs may
+have been closed early. A 4K screen was not available. The first launch at a new
+resolution compiles shaders and stutters.
 
 Conclusion: rewriting game logic will not fix the dips. The lever is the graphics
 path: either optimise the emulation, or replace the game's calls into the Xbox
