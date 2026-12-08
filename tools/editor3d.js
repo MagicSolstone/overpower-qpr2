@@ -1,6 +1,7 @@
 // The track editor's 3D view: the track's scenery, placed objects and boxes,
-// moving things with the mouse, and sculpting and painting ground of your own.
-// Uses the editor page's state (track, picked, library, tool, brush).
+// moving, turning and scaling things with handles or the G, R and S keys, and
+// sculpting and painting ground of your own.
+// Uses the editor page's state (track, picked, library, tool, brush, snapping).
 "use strict";
 
 const View3D = (() => {
@@ -9,6 +10,9 @@ const View3D = (() => {
   let cv, over, gl, ctx, program, loc, unit, world = [], ground = [], meshes = new Map(), textures = new Map();
   let held = null, mouse = [0, 0], keys = new Set(), dirtyFrame = true, groundStale = true, generation = 0;
   let plain = false;            // drawing a picture: only the track itself
+  let op = null;                // the move, turn or scale in progress
+  let gizmo = "move";           // which handles the selection wears
+  let extras = [], owner = null;      // selected besides `picked`
 
   // ---- GL ---------------------------------------------------------------
   const VS = `#version 300 es
@@ -233,6 +237,7 @@ const View3D = (() => {
       fetch("/api/mesh/" + encodeURIComponent(name)).then(r => r.ok ? r.json() : null).then(j => {
         if (!j || mine !== generation) return;
         m.low = j.low; m.high = j.high;
+        m.corners = Object.values(j.groups).flatMap(d => d.filter((_, i) => i % 5 < 3));   // for clicking
         for (const [texName, data] of Object.entries(j.groups))
           if (data.length) m.parts.push({...buffer(data), image: texName ? texture(textureUrl(texName)) : null});
         if (!m.parts.length) m.parts.push({...buffer(boxData(j.low, j.high)), image: null});
@@ -274,10 +279,11 @@ const View3D = (() => {
     // new ground replaces the original scenery, also before it is saved
     if (!track.terrain) for (const part of world) paint(part, identity, white);
     for (const part of ground) paint(part, identity, white);
+    const chosen = new Set(selection());
     for (const b of track.boxes) {
       if (b.kind !== "object" || !shown.has("object")) continue;
       const m = mesh(b.name.slice(0, -4));
-      const tint = b === picked && !plain ? [1.5, 1.35, 0.7, 1] : white;
+      const tint = chosen.has(b) && !plain ? [1.5, 1.35, 0.7, 1] : white;
       for (const part of m.parts) paint(part, modelMatrix(b.position, b.rotation, b.size), part.image ? tint : [0.7, 0.6, 0.45, 1]);
     }
     if (plain) return;
@@ -287,8 +293,8 @@ const View3D = (() => {
     }
     // boxes as outlines
     for (const b of track.boxes) {
-      if (b.kind === "object" || b.kind === "arch" || !shown.has(b.kind)) continue;
-      const colour = b === picked ? [1, 1, 1] : rgb(COLOURS[b.kind]);
+      if (b.kind === "object" || b.kind === "arch" || b.kind === "AI line" || !shown.has(b.kind)) continue;
+      const colour = chosen.has(b) ? [1, 1, 1] : rgb(COLOURS[b.kind]);
       paint(unit, modelMatrix(b.position, b.rotation, b.size.map(v => Math.max(0.2, v))), [...colour, 1], true);
       const front = [0, 1, 2].map(i => b.position[i] + b.rotation[6 + i] * (b.size[2] / 2 + 2.5));
       paint(line(b.position, front), identity, [...colour, 1], true);
@@ -319,6 +325,8 @@ const View3D = (() => {
   function labels() {
     ctx.clearRect(0, 0, over.width, over.height);
     ctx.font = "12px system-ui"; ctx.textAlign = "left";
+    if (shown.has("AI line")) drawAiLine();
+    if (shown.has("checkpoint")) drawRoute();
     for (const b of track.boxes) {
       if (!shown.has(b.kind) || b.kind === "arch") continue;
       if (b !== picked && !["checkpoint", "start line", "grid"].includes(b.kind)) continue;
@@ -329,8 +337,237 @@ const View3D = (() => {
       ctx.fillStyle = b === picked ? "#fff" : COLOURS[b.kind]; ctx.fillText(short, s[0] + 5, s[1] - 4);
       ctx.fillRect(s[0] - 3, s[1] - 3, 6, 6);
     }
+    if (tool === "select" || tool === "line") drawGizmo();
+    if (held && held.band) {
+      const [a, b] = held.band;
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.setLineDash([5, 4]);
+      ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); ctx.setLineDash([]);
+    }
+    if (op) readout();
   }
   function redraw() { dirtyFrame = true }
+
+  // where the computer riders drive: the points, and which way they lead
+  function drawAiLine() {
+    const mine = linePoints(), seen = new Map(mine.map(b => [b.id, project(b.position)]));
+    const chosen = new Set(selection()), far = tool === "line" ? 2500 : 600;
+    ctx.strokeStyle = ctx.fillStyle = COLOURS["AI line"]; ctx.lineWidth = 2;
+    for (const p of mine) for (const n of p.next) {
+      const a = seen.get(p.id), b = seen.get(n);
+      if (!a || !b || Math.min(a[2], b[2]) >= far) continue;
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      if (Math.min(a[2], b[2]) > 200 || Math.hypot(b[0] - a[0], b[1] - a[1]) < 24) continue;
+      ctx.save(); ctx.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); ctx.rotate(Math.atan2(b[1] - a[1], b[0] - a[0]));
+      ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(-4, 4); ctx.lineTo(-4, -4); ctx.fill(); ctx.restore();
+    }
+    for (const p of mine) {
+      const s = seen.get(p.id), big = chosen.has(p) ? 5 : tool === "line" ? 3 : 2;
+      if (!s || s[2] >= (tool === "line" ? 2500 : 250)) continue;
+      ctx.fillStyle = chosen.has(p) ? "#fff" : COLOURS["AI line"];
+      ctx.fillRect(s[0] - big, s[1] - big, big * 2, big * 2);
+    }
+  }
+
+  // the race route: a line through the checkpoints in the order they are driven
+  function drawRoute() {
+    const at = new Map();
+    for (const b of track.boxes) {
+      const n = b.kind === "checkpoint" && /^checkpoint (\d+)/i.exec(b.name);
+      if (n && !at.has(+n[1])) at.set(+n[1], b.position);
+    }
+    const stops = order().map(n => at.get(n)).filter(Boolean);
+    ctx.strokeStyle = ctx.fillStyle = "#ffcf40"; ctx.lineWidth = 2;
+    for (let i = 0; i < stops.length && stops.length > 1; i++) {
+      const a = project(stops[i]), b = project(stops[(i + 1) % stops.length]);
+      if (!a || !b) continue;
+      ctx.setLineDash([8, 6]); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      ctx.setLineDash([]);
+      const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
+      ctx.save(); ctx.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); ctx.rotate(angle);
+      ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-5, 6); ctx.lineTo(-5, -6); ctx.fill(); ctx.restore();
+    }
+  }
+
+  // ---- the selection ---------------------------------------------------------
+  // `picked` is the one the side panel shows; setting it elsewhere starts over
+  function selection() {
+    if (owner !== picked) { extras = []; owner = picked }
+    return picked ? [picked, ...extras.filter(b => b !== picked && track.boxes.includes(b))] : [];
+  }
+  function choose(list) {
+    picked = list[0] || null; extras = list.slice(1); owner = picked;
+  }
+
+  // ---- moving, turning and scaling -------------------------------------------
+  const AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], AXIS_COLOURS = ["#ff5a5a", "#5ae06a", "#5a96ff"];
+  const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+  const spin = (v, axis, angle) => {            // v turned about a unit axis
+    const c = Math.cos(angle), s = Math.sin(angle), k = cross(axis, v), d = dot(axis, v) * (1 - c);
+    return [0, 1, 2].map(i => v[i] * c + k[i] * s + axis[i] * d);
+  };
+  function middle(list) {
+    return [0, 1, 2].map(i => list.reduce((sum, b) => sum + b.position[i], 0) / list.length);
+  }
+  // scaling goes along the thing's own sides; moving and turning along the world's
+  function direction(axis, kind) {
+    if (kind !== "scale" || !picked) return AXES[axis];
+    const r = picked.rotation, v = [r[axis * 3], r[axis * 3 + 1], r[axis * 3 + 2]], n = Math.hypot(...v) || 1;
+    return v.map(x => x / n);
+  }
+  // the handles on screen: for each axis the line or ring to draw and to grab
+  function handles() {
+    const chosen = selection().filter(b => shown.has(b.kind));
+    if (!chosen.length) return [];
+    const pivot = middle(chosen), centre = project(pivot);
+    if (!centre) return [];
+    const size = Math.hypot(...sub(pivot, axes().eye)) * 0.11, out = [];
+    for (let axis = 0; axis < 3; axis++) {
+      if (picked.kind === "arch" && (gizmo === "scale" || (gizmo === "rotate" && axis !== 1))) continue;
+      const u = direction(axis, gizmo);
+      let points;
+      if (gizmo === "rotate") {
+        const side = AXES[(axis + 1) % 3], other = cross(u, side);
+        points = [];
+        for (let i = 0; i <= 48; i++) {
+          const a = i / 48 * 2 * Math.PI;
+          points.push(project([0, 1, 2].map(k => pivot[k] + (side[k] * Math.cos(a) + other[k] * Math.sin(a)) * size)));
+        }
+      } else points = [centre, project([0, 1, 2].map(k => pivot[k] + u[k] * size))];
+      if (points.every(Boolean)) out.push({axis, points});
+    }
+    return out;
+  }
+  function drawGizmo() {
+    for (const {axis, points} of handles()) {
+      const colour = op && op.axis === axis ? "#ffe040" : AXIS_COLOURS[axis];
+      ctx.strokeStyle = ctx.fillStyle = colour; ctx.lineWidth = 3;
+      ctx.beginPath(); points.forEach((p, i) => ctx[i ? "lineTo" : "moveTo"](p[0], p[1])); ctx.stroke();
+      if (gizmo === "rotate") continue;
+      const [a, b] = points, angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
+      ctx.save(); ctx.translate(b[0], b[1]); ctx.rotate(angle); ctx.beginPath();
+      if (gizmo === "scale") ctx.rect(-5, -5, 10, 10);
+      else { ctx.moveTo(10, 0); ctx.lineTo(-3, 7); ctx.lineTo(-3, -7) }
+      ctx.fill(); ctx.restore();
+    }
+  }
+  function handleAt(x, y) {
+    let best = null, dist = 9;
+    for (const {axis, points} of handles()) {
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i], dx = b[0] - a[0], dy = b[1] - a[1];
+        // the middle of a straight handle is left free, to drag the thing itself
+        const from = points.length === 2 ? 0.3 : 0;
+        const t = Math.max(from, Math.min(1.15, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+        const d = Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y);
+        if (d < dist) { dist = d; best = axis }
+      }
+    }
+    return best;
+  }
+
+  function begin(kind, axis, from, modal) {
+    const chosen = selection();
+    if (!chosen.length) return false;
+    op = {kind, axis, from: [...from], at: [...from], modal, typed: "", changed: false, wasDirty: dirty,
+      snap: snapping, pivot: middle(chosen),
+      items: chosen.map(b => ({b, position: [...b.position], rotation: [...b.rotation], size: [...b.size]}))};
+    redraw();
+    return true;
+  }
+  function back() {
+    for (const {b, position, rotation, size} of op.items) {
+      b.position.splice(0, 3, ...position); b.rotation.splice(0, 9, ...rotation); b.size.splice(0, 3, ...size);
+    }
+  }
+  function end(keep) {
+    if (!op) return;
+    if (!keep && op.changed) { back(); past.pop(); dirty = op.wasDirty }
+    op = null; showBox(); redraw();
+  }
+  // how far along an axis through the pivot the pointer is
+  function along(u, at) {
+    const r = ray(...at), w = sub(r.o, op.pivot), b = dot(u, r.d);
+    return 1 - b * b < 0.02 ? 0 : (dot(u, w) - b * dot(r.d, w)) / (1 - b * b);
+  }
+  // the whole change is worked out from where things started, every time
+  function apply() {
+    if (!op.changed) { remember(); op.changed = true }
+    back();
+    const typed = parseFloat(op.typed), has = !Number.isNaN(typed);
+    const step = (v, size) => op.snap && !has ? Math.round(v / size) * size : v;
+    if (op.kind === "move") {
+      if (op.axis === null && !has) {                   // along the ground
+        const a = groundHit(...op.from), c = groundHit(...op.at);
+        if (a && c) for (const {b} of op.items) {
+          const p = b.position, was = heightAt(p[0], p[2], p[1]);
+          p[0] += step(c[0] - a[0], 0.5); p[2] += step(c[2] - a[2], 0.5);
+          const now = was === null ? null : heightAt(p[0], p[2], was);
+          if (now !== null) p[1] += now - was;
+        }
+      } else {
+        const u = AXES[op.axis ?? 0];
+        const d = has ? typed : step(along(u, op.at) - along(u, op.from), 0.5);
+        for (const {b} of op.items) for (let i = 0; i < 3; i++) b.position[i] += u[i] * d;
+      }
+    } else if (op.kind === "rotate") {
+      const axis = op.items.some(i => i.b.kind === "arch") ? 1 : op.axis ?? 1, u = AXES[axis];
+      let angle;
+      if (has) angle = typed * Math.PI / 180;
+      else {
+        const c = project(op.pivot), seen = a => Math.atan2(a[1] - c[1], a[0] - c[0]);
+        const edgeOn = Math.abs(dot(u, ray(c[0], c[1]).d)) < 0.2;
+        if (edgeOn) angle = (op.at[0] - op.from[0]) * 0.01;
+        else {                          // which way on screen this axis turns
+          const side = AXES[(axis + 1) % 3], reach = Math.hypot(...sub(op.pivot, axes().eye)) * 0.1;
+          const p = v => project([0, 1, 2].map(i => op.pivot[i] + v[i] * reach));
+          const a = p(side), b = p(spin(side, u, 0.1));
+          const way = a && b && wrap(seen(b) - seen(a)) < 0 ? -1 : 1;
+          angle = way * wrap(seen(op.at) - seen(op.from));
+        }
+        angle = step(angle, Math.PI / 12);
+      }
+      for (const {b} of op.items) {
+        for (let row = 0; row < 9; row += 3) b.rotation.splice(row, 3, ...spin(b.rotation.slice(row, row + 3), u, angle));
+        const turned = spin(sub(b.position, op.pivot), u, angle);
+        for (let i = 0; i < 3; i++) b.position[i] = op.pivot[i] + turned[i];
+      }
+    } else {
+      const c = project(op.pivot);
+      let f = typed;
+      if (!has) f = c ? step(Math.hypot(op.at[0] - c[0], op.at[1] - c[1]) /
+        Math.max(8, Math.hypot(op.from[0] - c[0], op.from[1] - c[1])), 0.1) : 1;
+      f = Math.max(0.05, f);
+      for (const {b} of op.items) {
+        if (b.kind === "arch") continue;
+        for (let i = 0; i < 3; i++) {
+          if (op.axis !== null && op.axis !== i) continue;
+          b.size[i] = Math.max(b.kind === "object" ? 0.002 : 0.2, b.size[i] * f);
+        }
+        if (op.axis === null) for (let i = 0; i < 3; i++) b.position[i] = op.pivot[i] + (b.position[i] - op.pivot[i]) * f;
+      }
+    }
+    dirty = true; showBox(); redraw();
+  }
+  function readout() {
+    const names = {move: "Move", rotate: "Turn", scale: "Scale"};
+    const text = names[op.kind] + (op.axis === null ? "" : " along " + "XYZ"[op.axis]) +
+      (op.typed ? ": " + op.typed : "") + (op.modal ? "   click or Enter keeps, Esc cancels" : "");
+    ctx.font = "13px system-ui"; ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.fillStyle = "#ffe040";
+    ctx.strokeText(text, 10, over.height - 44); ctx.fillText(text, 10, over.height - 44);
+  }
+  // keys while a G, R or S change follows the pointer
+  function opKey(e) {
+    const key = e.key.toLowerCase();
+    if (key === "escape") return end(false);
+    if (key === "enter") return end(true);
+    if ("xyz".includes(key) && key.length === 1) {
+      const axis = "xyz".indexOf(key);
+      op.axis = op.axis === axis ? null : axis;
+    } else if (/^[0-9.\-]$/.test(key)) op.typed += key;
+    else if (key === "backspace") op.typed = op.typed.slice(0, -1);
+    else return;
+    apply();
+  }
 
   // ---- picking and editing -------------------------------------------------
   function pickAt(x, y) {
@@ -342,20 +579,47 @@ const View3D = (() => {
     }
     if (best || !shown.has("object")) return best;
     const r = ray(x, y);
-    let nearest = Infinity;
+    let nearest = Infinity, close = null, smallest = Infinity;
     for (const b of track.boxes) {
       if (b.kind !== "object") continue;
       const m = mesh(b.name.slice(0, -4)), from = sub(r.o, b.position);
       let enter = 0, leave = Infinity;
+      const start = [0, 0, 0], way = [0, 0, 0];       // the ray as the model sees it
       for (let axis = 0; axis < 3; axis++) {
         const row = [b.rotation[axis * 3], b.rotation[axis * 3 + 1], b.rotation[axis * 3 + 2]];
         const o = dot(from, row) / b.size[axis], d = dot(r.d, row) / b.size[axis];
+        start[axis] = o; way[axis] = d;
         const pad = Math.max(0, 0.6 - (m.high[axis] - m.low[axis])) / 2;
         let t0 = (m.low[axis] - pad - o) / d, t1 = (m.high[axis] + pad - o) / d;
         if (t0 > t1) [t0, t1] = [t1, t0];
         enter = Math.max(enter, t0); leave = Math.min(leave, t1);
       }
-      if (enter <= leave && enter < nearest) { nearest = enter; best = b }
+      if (enter > leave) continue;
+      // a near miss counts if no shape is hit: the smallest box wins
+      const bulk = [0, 1, 2].reduce((v, i) => v * Math.max(0.3, (m.high[i] - m.low[i]) * b.size[i]), 1);
+      if (bulk < smallest) { smallest = bulk; close = b }
+      if (enter >= nearest) continue;
+      // inside its box: now the shape itself, so gaps can be clicked through
+      const hit = m.corners && m.corners.length ? shapeHit(m.corners, start, way) : enter;
+      if (hit < nearest) { nearest = hit; best = b }
+    }
+    return best || close;
+  }
+
+  // how far along the ray the first triangle is
+  function shapeHit(v, o, d) {
+    let best = Infinity;
+    for (let n = 0; n + 8 < v.length; n += 9) {
+      const e1 = [v[n + 3] - v[n], v[n + 4] - v[n + 1], v[n + 5] - v[n + 2]];
+      const e2 = [v[n + 6] - v[n], v[n + 7] - v[n + 1], v[n + 8] - v[n + 2]];
+      const p = cross(d, e2), det = dot(e1, p);
+      if (Math.abs(det) < 1e-12) continue;
+      const s = [o[0] - v[n], o[1] - v[n + 1], o[2] - v[n + 2]], u = dot(s, p) / det;
+      if (u < 0 || u > 1) continue;
+      const q = cross(s, e1), w = dot(d, q) / det;
+      if (w < 0 || u + w > 1) continue;
+      const t = dot(e2, q) / det;
+      if (t > 0 && t < best) best = t;
     }
     return best;
   }
@@ -393,7 +657,9 @@ const View3D = (() => {
 
   function pointerDown(e) {
     mouse = [e.offsetX, e.offsetY];
+    if (op && op.modal) { end(e.button === 0); held = null; return }
     over.setPointerCapture(e.pointerId);
+    if (document.activeElement) document.activeElement.blur();
     if (e.button === 2) { held = {orbit: true, x: e.clientX, y: e.clientY}; return }
     if (e.button === 1) { held = {pan: true, x: e.clientX, y: e.clientY}; e.preventDefault(); return }
     if ((tool === "sculpt" || tool === "paint") && track.terrain) {
@@ -407,18 +673,40 @@ const View3D = (() => {
       if (at) placeObject(placing, at, e.shiftKey);
       redraw(); return;
     }
+    if (tool === "route") {
+      const at = groundHit(...mouse);
+      if (at) addCheckpoint(at);
+      return;
+    }
+    // drawing the driving line: a press on its own points or handles edits them,
+    // a press anywhere else adds a point there
+    if (tool === "line" && handleAt(...mouse) === null) {
+      const on = pickAt(...mouse);
+      if (!on || on.kind !== "AI line") {
+        const at = groundHit(...mouse);
+        if (at) addLinePoint(at);
+        return;
+      }
+    }
+    const axis = handleAt(...mouse);
+    if (axis !== null && begin(gizmo, axis, mouse, false)) { held = {op: true}; return }
     const b = pickAt(...mouse);
-    if (b) {
-      picked = b; showBox();
-      const at = groundHit(...mouse), under = heightAt(b.position[0], b.position[2], b.position[1]);
-      held = {box: b, x: e.clientX, y: e.clientY, moved: false,
-        offset: at ? [b.position[0] - at[0], b.position[2] - at[2]] : [0, 0],
-        above: under === null ? null : b.position[1] - under, height: b.position[1]};
+    // with Shift, a click and a dragged box are told apart on release
+    if (e.shiftKey) held = {band: [[...mouse], [...mouse]], on: b};
+    else if (b) {
+      const chosen = selection();
+      choose(chosen.includes(b) ? [b, ...chosen.filter(c => c !== b)] : [b]);
+      held = {box: b, from: [...mouse]};
+      showBox();
     } else held = {pan: true, x: e.clientX, y: e.clientY, deselect: true};
     redraw();
   }
   function pointerMove(e) {
     mouse = [e.offsetX, e.offsetY];
+    if (op) {
+      if (held && held.box) held = {op: true};
+      op.at = [...mouse]; op.snap = snapping || e.ctrlKey; apply(); return;
+    }
     if (!held) { if (tool !== "select") redraw(); return }
     const dx = e.clientX - (held.x || 0), dy = e.clientY - (held.y || 0);
     if (held.orbit) {
@@ -429,30 +717,29 @@ const View3D = (() => {
       const k = cam.dist * 0.0017, a = axes(), flat = [Math.sin(cam.yaw), 0, Math.cos(cam.yaw)];
       cam.x += -a.r[0] * dx * k + flat[0] * dy * k; cam.z += -a.r[2] * dx * k + flat[2] * dy * k;
       held.x = e.clientX; held.y = e.clientY;
-    } else if (held.box) {
-      if (!held.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
-      if (!held.moved) remember();
-      held.moved = true; dirty = true;
-      const p = held.box.position;
-      if (e.shiftKey) {                         // up and down
-        p[1] = held.height - dy * cam.dist * 0.0015;
-        const under = heightAt(p[0], p[2], p[1]);
-        held.above = under === null ? null : p[1] - under;
-      } else {
-        const at = groundHit(...mouse);
-        if (at) {
-          p[0] = at[0] + held.offset[0]; p[2] = at[2] + held.offset[1];
-          const under = heightAt(p[0], p[2], at[1]);
-          if (under !== null && held.above !== null) p[1] = under + held.above;
-          held.height = p[1]; held.y = e.clientY;
-        }
-      }
-      showBox();
+    } else if (held.band) held.band[1] = [...mouse];
+    else if (held.box) {                        // dragging a thing over the ground
+      if (Math.hypot(mouse[0] - held.from[0], mouse[1] - held.from[1]) < 4) return;
+      begin("move", null, held.from, false); held = {op: true};
+      op.at = [...mouse]; op.snap = snapping || e.ctrlKey; apply();
     }
     redraw();
   }
   function pointerUp() {
-    if (held && held.deselect) { picked = null; showBox() }
+    if (op && !op.modal) end(true);
+    if (held && held.band && Math.hypot(held.band[1][0] - held.band[0][0], held.band[1][1] - held.band[0][1]) < 4) {
+      const b = held.on, chosen = selection();         // add it, or take it away
+      if (b) { choose(chosen.includes(b) ? chosen.filter(c => c !== b) : [b, ...chosen]); showBox() }
+    } else if (held && held.band) {
+      const [a, b] = held.band, inside = (v, i) => v >= Math.min(a[i], b[i]) && v <= Math.max(a[i], b[i]);
+      const found = track.boxes.filter(box => {
+        if (!shown.has(box.kind) || box.kind === "arch") return false;
+        const s = project(box.position);
+        return s && inside(s[0], 0) && inside(s[1], 1);
+      });
+      choose([...new Set([...selection(), ...found])]); showBox();
+    }
+    if (held && held.deselect) { choose([]); showBox() }
     held = null; redraw();
   }
 
@@ -460,10 +747,14 @@ const View3D = (() => {
     if (visible()) {
       const speed = cam.dist * 0.012, flat = [Math.sin(cam.yaw), Math.cos(cam.yaw)];
       const move = (x, z) => { cam.x += x * speed; cam.z += z * speed; redraw() };
-      if (keys.has("w")) move(flat[0], flat[1]);
-      if (keys.has("s")) move(-flat[0], -flat[1]);
-      if (keys.has("d")) move(flat[1], -flat[0]);
-      if (keys.has("a")) move(-flat[1], flat[0]);
+      // letters fly the view only with the right button held, as they also edit
+      const fly = held && held.orbit;
+      if (keys.has("arrowup") || (fly && keys.has("w"))) move(flat[0], flat[1]);
+      if (keys.has("arrowdown") || (fly && keys.has("s"))) move(-flat[0], -flat[1]);
+      if (keys.has("arrowright") || (fly && keys.has("d"))) move(flat[1], -flat[0]);
+      if (keys.has("arrowleft") || (fly && keys.has("a"))) move(-flat[1], flat[0]);
+      if (fly && keys.has("e")) { cam.y += speed; redraw() }
+      if (fly && keys.has("q")) { cam.y -= speed; redraw() }
       if (held && held.stroke) { stroke(Math.min(0.1, (now - held.time) / 1000)); held.time = now }
       if (dirtyFrame && track) { dirtyFrame = false; render() }
     }
@@ -474,6 +765,22 @@ const View3D = (() => {
   return {
     redraw,
     visible,
+    selection,
+    choose,
+    opKey,
+    modal: () => !!(op && op.modal),
+    flying: () => !!(held && held.orbit),
+    // G, R and S: the change follows the pointer until a click
+    start(kind) { gizmo = kind; return begin(kind, null, mouse, true) },
+    setGizmo(kind) { gizmo = kind; redraw() },
+    // look at the selection
+    frame() {
+      const chosen = selection();
+      if (!chosen.length) return;
+      const centre = middle(chosen);
+      const reach = Math.max(...chosen.map(b => Math.hypot(...sub(b.position, centre))));
+      this.focus(centre, Math.max(18, reach * 2.5));
+    },
     // the middle square of the view without the editing marks, for track art
     capture() {
       const hidden = cv.style.display;

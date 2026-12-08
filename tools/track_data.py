@@ -390,6 +390,53 @@ def kind(name):
     return "other"
 
 
+def driving_line(aid):
+    """The computer riders' waypoints from a .aid file, as
+    (position, [numbers of the points that follow], widths); see
+    docs/track-format.md."""
+    if aid[:8] != b"AID 1.02":
+        raise ValueError("not a driving line file")
+    count, size = struct.unpack_from("<2I", aid, 12)
+    if size != 152 or 20 + count * size != len(aid):
+        raise ValueError("driving line file of an unknown layout")
+    found = []
+    for at in range(20, len(aid), size):
+        following = [n for n in struct.unpack_from("<4i", aid, at + 96) if 0 <= n < count]
+        found.append((struct.unpack_from("<3f", aid, at + 32), following,
+                      struct.unpack_from("<3f", aid, at + 68)))
+    return found
+
+
+def make_driving_line(points):
+    """A .aid file from points as driving_line() returns them."""
+    count = len(points)
+    if count < 3:
+        raise ValueError("a driving line needs at least three points")
+    before = [[] for _ in points]
+    for number, (_, following, _) in enumerate(points):
+        if not following or len(following) > 4:
+            raise ValueError(f"driving line point {number} must lead to one to four others")
+        for other in following:
+            if not 0 <= other < count or other == number:
+                raise ValueError(f"driving line point {number} leads nowhere usable")
+            before[other].append(number)
+    out = bytearray(b"AID 1.02" + struct.pack("<3I", 0, count, 152))
+    for number, (position, following, widths) in enumerate(points):
+        if not before[number] or len(before[number]) > 4:
+            raise ValueError(f"one to four points must lead to driving line point {number}")
+        towards = [b - a for a, b in zip(position, points[following[0]][0])]
+        length = math.sqrt(sum(v * v for v in towards)) or 1.0
+        record = bytearray(152)
+        struct.pack_into("<3f3f", record, 32, *position, *(v / length for v in towards))
+        struct.pack_into("<f", record, 60, 1.0)
+        struct.pack_into("<3f", record, 68, *widths)
+        for at, links in ((80, before[number]), (96, following)):
+            struct.pack_into("<4i", record, at, *(links + [-1] * (4 - len(links))))
+        struct.pack_into("<i", record, 116, 1)
+        out += record
+    return bytes(out)
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)

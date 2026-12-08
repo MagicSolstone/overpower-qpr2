@@ -32,12 +32,18 @@
   .swatches button{padding:2px;width:58px;height:58px;position:relative}
   .swatches img,.swatches i{width:100%;height:100%;display:block;object-fit:cover}
   .row{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0}
+  #things{max-height:180px;overflow:auto;border:1px solid #333;border-radius:3px}
+  #things div{padding:2px 6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #things div:hover{background:#2c3038}
+  #things div.on{background:#f08020;color:#111}
 </style>
 <main>
   <canvas id="view"></canvas><canvas id="over"></canvas><canvas id="map" style="display:none"></canvas>
   <div id="bar">
     <button id="to3d" class="on">3D</button><button id="to2d">Map</button><span style="width:8px"></span>
-    <button data-tool="select" class="on">Move</button><button data-tool="sculpt">Sculpt</button><button data-tool="paint">Paint</button>
+    <button data-tool="select" class="on">Edit</button><button data-tool="route">Route</button><button data-tool="line" title="Where computer riders drive">AI line</button><button data-tool="sculpt">Sculpt</button><button data-tool="paint">Paint</button><span style="width:8px"></span>
+    <button data-gizmo="move" class="on" title="G">Move</button><button data-gizmo="rotate" title="R">Turn</button><button data-gizmo="scale" title="S">Scale</button>
+    <button id="snap" title="Half metres, 15 degrees, tenths. Holding Ctrl does the same">Snap</button>
   </div>
   <div id="help"></div>
 </main>
@@ -54,7 +60,15 @@
   <section id="build" class="on">
     <h2>Selected</h2><div id="box">Click something in the view.</div>
     <p><button id="copy">Copy</button> <button id="remove">Delete</button> <button id="drop">Put on ground</button>
+    <button id="lower" title="Page Down">Lower</button> <button id="raise" title="Page Up">Raise</button>
     <button id="addcp">Add checkpoint after</button></p>
+    <h2>Computer riders</h2>
+    <p>They follow the turquoise line. Pick <b>AI line</b> above to change it.</p>
+    <div class="row"><button id="linefromcp">Make it from the checkpoints</button>
+    <button id="lineclear">Draw a new one</button></div>
+    <h2>In this track</h2>
+    <div class="row"><input id="findthing" placeholder="search" size="20"></div>
+    <div id="things"></div>
     <h2>Show</h2><div id="kinds"></div>
     <h2>Add an object</h2>
     <div class="row"><select id="group"></select><input id="find" placeholder="search" size="12"></div>
@@ -131,12 +145,13 @@
 </aside>
 <script>
 const COLOURS={checkpoint:"#ff4040","start line":"#ffffff",grid:"#40ff60",respawn:"#40d0ff",
-  "trick box":"#ff60ff",arch:"#e05050",object:"#ff9020",other:"#ffd040"};
+  "trick box":"#ff60ff",arch:"#e05050",object:"#ff9020",other:"#ffd040","AI line":"#40f0e0"};
 const $=s=>document.querySelector(s), cv=$("#map"), ctx=cv.getContext("2d");
 let track=null, paintedGround=null, view={x:0,z:0,scale:1}, picked=null, mapHeld=null, dirty=false;
 let list=null, past=[], future=[], library=new Map(), textureNames=[], tool="select", placing=null;
+let snapping=false, listed="";
 const brush={mode:"raise",radius:18,strength:8,texture:0};
-const shown=new Set(["checkpoint","start line","grid","respawn","trick box","arch","object"]);
+const shown=new Set(["checkpoint","start line","grid","respawn","trick box","arch","object","AI line"]);
 const IDENTITY=[1,0,0,0,1,0,0,0,1];
 
 function say(text){$("#status").textContent=text}
@@ -228,8 +243,16 @@ function drawMap(){
   cv.width=cv.clientWidth; cv.height=cv.clientHeight;
   const [ix,iy]=toScreen(paintedGround.left,paintedGround.top), k=view.scale/paintedGround.scale;
   ctx.drawImage(paintedGround.image,ix,iy,paintedGround.image.width*k,paintedGround.image.height*k);
+  if(shown.has("AI line")){
+    const at=new Map(linePoints().map(b=>[b.id,toScreen(b.position[0],b.position[2])]));
+    ctx.strokeStyle=ctx.fillStyle=COLOURS["AI line"]; ctx.lineWidth=2; ctx.beginPath();
+    for(const b of linePoints()) for(const n of b.next) if(at.has(n)){ctx.moveTo(...at.get(b.id)); ctx.lineTo(...at.get(n))}
+    ctx.stroke();
+    for(const b of linePoints()){const [sx,sy]=at.get(b.id), r=b===picked?5:2;
+      ctx.fillStyle=b===picked?"#fff":COLOURS["AI line"]; ctx.fillRect(sx-r,sy-r,r*2,r*2)}
+  }
   for(const b of track.boxes){
-    if(!shown.has(b.kind)) continue;
+    if(!shown.has(b.kind)||b.kind==="AI line") continue;
     ctx.strokeStyle=ctx.fillStyle=COLOURS[b.kind]; ctx.lineWidth=b===picked?4:1.5;
     const [sx,sy]=toScreen(b.position[0],b.position[2]);
     if(b.kind==="arch"){      // its shape from above, where it now stands
@@ -253,7 +276,7 @@ function drawMap(){
     ctx.beginPath(); ctx.arc(sx,sy,b===picked?5:3,0,7); ctx.fill();
     if(b===picked||(b.kind==="checkpoint"&&view.scale>0.6)) label(b.name,sx+7,sy-5);
   }
-  if(picked&&shown.has(picked.kind)){
+  if(picked&&shown.has(picked.kind)&&picked.kind!=="AI line"){
     const [sx,sy]=toScreen(picked.position[0],picked.position[2]), [hx,hy]=handle(picked);
     ctx.strokeStyle="#fff"; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(hx,hy); ctx.stroke();
     ctx.fillStyle="#fff"; ctx.strokeStyle="#000"; ctx.beginPath(); ctx.arc(hx,hy,7,0,7); ctx.fill(); ctx.stroke();
@@ -273,7 +296,7 @@ cv.onpointerdown=e=>{
     if(h!==null) placeObject(placing,[wx,h,wz],e.shiftKey);
     return;
   }
-  if(picked&&shown.has(picked.kind)){
+  if(picked&&shown.has(picked.kind)&&picked.kind!=="AI line"){
     const [hx,hy]=handle(picked);
     if(Math.hypot(hx-x,hy-y)<11){remember(); mapHeld={x,y,turning:picked}; return}
   }
@@ -285,6 +308,11 @@ cv.onpointerdown=e=>{
         const [vx,vy]=toScreen(p[0]+t[i]*c+t[i+1]*s, p[2]+t[i+1]*c-t[i]*s);
         d=Math.min(d,Math.max(8,Math.hypot(vx-x,vy-y)))}}
     if(d<dist){best=b;dist=d}}
+  if(tool==="line"&&best?.kind!=="AI line"){
+    const [wx,wz]=toWorld(x,y), h=heightAt(wx,wz,picked?picked.position[1]:0);
+    if(h!==null) addLinePoint([wx,h,wz]);
+    return;
+  }
   if(best){picked=best;showBox()}
   mapHeld={x,y,box:best,start:best&&[...best.position],moved:false}; drawMap();
 };
@@ -333,15 +361,47 @@ function turn(b,degrees){
   const d=(degrees-heading(b))*Math.PI/180, c=Math.cos(d), s=Math.sin(d), r=b.rotation;
   for(let i=0;i<9;i+=3){const x=r[i], z=r[i+2]; r[i]=x*c+z*s; r[i+2]=-x*s+z*c}
 }
+// everything on the track by name, to find and select things that are hard to see
+function showThings(){
+  const wanted=$("#findthing").value.trim().toLowerCase(), chosen=new Set(View3D.selection());
+  const state=[track.name,track.boxes.length,wanted,...[...chosen].map(b=>track.boxes.indexOf(b)),picked&&picked.name].join();
+  if(state===listed) return;
+  listed=state;
+  const el=$("#things"); el.textContent="";
+  const sorted=track.boxes.filter(b=>b.kind!=="AI line").sort((a,b)=>a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name,undefined,{numeric:true}));
+  for(const b of sorted){
+    const text=b.name.replace(/\.clm$/i,"");
+    if(wanted&&!(text+" "+b.kind).toLowerCase().includes(wanted)) continue;
+    const row=document.createElement("div"); row.textContent=text; row.title=b.kind;
+    row.style.borderLeft="3px solid "+COLOURS[b.kind]; if(chosen.has(b)) row.className="on";
+    row.onclick=e=>{
+      const now=View3D.selection();
+      View3D.choose(e.shiftKey?(now.includes(b)?now.filter(c=>c!==b):[b,...now]):[b]);
+      shown.add(b.kind); showBox(); if(!e.shiftKey) View3D.frame(); redraw();
+    };
+    el.append(row);
+  }
+}
 function showBox(){
   const el=$("#box"); el.textContent="";
+  showThings();
   if(!picked){el.textContent="Click something in the view.";return}
+  const many=View3D.selection().length;
+  if(many>1){const p=document.createElement("p"); p.textContent=`${many} selected. The boxes below show one of them.`; el.append(p)}
   const b=picked, n=v=>Math.round(v*100)/100;
+  if(b.kind==="AI line"){
+    ["X","Height","Z"].forEach((t,i)=>field(el,t,n(b.position[i]),v=>b.position[i]=+v,"number"));
+    field(el,"Room one side (m)",n(-b.widths[0]),v=>b.widths[0]=-Math.max(0,+v),"number");
+    field(el,"Room other side (m)",n(b.widths[1]),v=>b.widths[1]=Math.max(0,+v),"number");
+    const note=document.createElement("p");
+    note.textContent="A point of the computer riders' line. Copy adds one after it; Delete joins its neighbours.";
+    el.append(note); return;
+  }
   const object=b.kind==="object", arch=b.kind==="arch";
   const named=field(el,"Name",b.name,v=>b.name=v); named.maxLength=63; named.disabled=object||arch;
   ["X","Height","Z"].forEach((t,i)=>field(el,t,n(b.position[i]),v=>b.position[i]=+v,"number"));
   if(!arch) (object?["Stretch wide","Stretch tall","Stretch deep"]:["Width","Tall","Depth"]).forEach((t,i)=>
-    field(el,t,n(b.size[i]),v=>b.size[i]=Math.max(object?0.05:0,+v),"number"));
+    field(el,t,object?Math.round(b.size[i]*1000)/1000:n(b.size[i]),v=>b.size[i]=Math.max(object?0.002:0,+v),"number"));
   field(el,arch?"Turned by (degrees)":"Heading (degrees)",n(heading(b)),v=>turn(b,+v),"number");
 }
 
@@ -366,46 +426,178 @@ function copyOf(b){
   c.position[0]+=4; c.position[2]+=4;
   track.boxes.push(c); return c;
 }
+const FIXED=["arch","grid","start line"];          // the game counts these
+
+// ---- the computer riders' line ----------------------------------------------
+// each point leads to the ones numbered in `next` (more than one where it forks)
+const linePoints=()=>track.boxes.filter(b=>b.kind==="AI line");
+const lineId=()=>1+Math.max(0,...linePoints().map(b=>b.id));
+const linePoint=(id,position,next,widths)=>({kind:"AI line",id,next,widths,name:`Line point ${id}`,
+  position:[...position],size:[2,2,2],rotation:[...IDENTITY]});
+// how high the line runs above the ground
+function lineHeight(){
+  const above=linePoints().filter((_,i)=>i%7===0).map(b=>{
+    const y=heightAt(b.position[0],b.position[2],b.position[1]); return y===null?null:b.position[1]-y})
+    .filter(v=>v!==null&&Math.abs(v)<5).sort((a,b)=>a-b);
+  return above.length?above[above.length>>1]:0;       // the game's own lie on it
+}
+// puts a new point after `from`, between it and where it led
+function lineAfter(from,position){
+  const added=linePoint(lineId(),position,from.next.length?[from.next[0]]:[from.id],[...from.widths]);
+  from.next=[added.id,...from.next.slice(1)];
+  track.boxes.push(added); return added;
+}
+// the point whose onward stretch passes closest to a spot
+function nearestStretch(at){
+  const byId=new Map(linePoints().map(b=>[b.id,b]));
+  let best=null, dist=Infinity;
+  for(const p of byId.values()){
+    const q=byId.get(p.next[0])||p, dx=q.position[0]-p.position[0], dz=q.position[2]-p.position[2];
+    const t=Math.max(0,Math.min(1,((at[0]-p.position[0])*dx+(at[2]-p.position[2])*dz)/(dx*dx+dz*dz||1)));
+    const d=Math.hypot(p.position[0]+dx*t-at[0],p.position[2]+dz*t-at[2]);
+    if(d<dist){best=p; dist=d}
+  }
+  return best;
+}
+// after the selected point if there is one, else into the nearest stretch
+function addLinePoint(at){
+  const above=lineHeight();
+  remember();
+  const position=[at[0],at[1]+above,at[2]];
+  const from=picked&&picked.kind==="AI line"?picked:nearestStretch(at);
+  let added;
+  if(from) added=lineAfter(from,position);
+  else{added=linePoint(lineId(),position,[],[-6,6,0]); track.boxes.push(added)}
+  picked=added; dirty=true; shown.add("AI line"); showBox(); redraw();
+  const count=linePoints().length;
+  say(count<3?`${count} of at least 3 points. Keep clicking along the track.`:`${count} points. The line closes into a loop by itself.`);
+}
+function removeLinePoint(p){
+  for(const q of linePoints()){
+    if(q===p||!q.next.includes(p.id)) continue;
+    q.next=[...new Set([...q.next.filter(n=>n!==p.id),...p.next.filter(n=>n!==q.id&&n!==p.id)])].slice(0,4);
+  }
+  track.boxes.splice(track.boxes.indexOf(p),1);
+}
+function clearLine(){
+  if(linePoints().length&&!confirm("Remove the line and draw your own? Undo brings it back.")) return;
+  remember(); track.boxes=track.boxes.filter(b=>b.kind!=="AI line");
+  View3D.choose([]); dirty=true; showBox(); setTool("line");
+  say("Click along the track, in the direction of the race.");
+}
+// through the checkpoints in race order, a point every 16 m or so
+function lineFromCheckpoints(){
+  const at=new Map();
+  for(const b of track.boxes){
+    const n=b.kind==="checkpoint"&&/^checkpoint (\d+)/i.exec(b.name);
+    if(n&&!at.has(+n[1])) at.set(+n[1],b.position);
+  }
+  // (some lists end with the first checkpoint again)
+  const stops=order().map(n=>at.get(n)).filter(Boolean).filter((p,i,all)=>all.length<2||p!==all[(i+1)%all.length]);
+  if(stops.length<3) return say("This needs at least three checkpoints.");
+  if(linePoints().length&&!confirm("Replace the line with one made from the checkpoints? Undo brings it back.")) return;
+  const above=lineHeight(), spots=[], count=stops.length;
+  remember();
+  // a smooth curve through them (Catmull-Rom), then set down on the ground
+  for(let i=0;i<count;i++){
+    const [a,b,c,d]=[-1,0,1,2].map(k=>stops[(i+k+count)%count]);
+    const steps=Math.max(1,Math.round(Math.hypot(c[0]-b[0],c[2]-b[2])/16));
+    for(let s=0;s<steps;s++){
+      const t=s/steps, p=[0,1,2].map(j=>0.5*(2*b[j]+(c[j]-a[j])*t+(2*a[j]-5*b[j]+4*c[j]-d[j])*t*t+(3*b[j]-a[j]-3*c[j]+d[j])*t*t*t));
+      const y=heightAt(p[0],p[2],p[1]); if(y!==null) p[1]=y+above;
+      spots.push(p);
+    }
+  }
+  track.boxes=track.boxes.filter(b=>b.kind!=="AI line");
+  spots.forEach((p,i)=>track.boxes.push(linePoint(i+1,p,[(i+1)%spots.length+1],[-6,6,0])));
+  View3D.choose([]); dirty=true; shown.add("AI line"); showBox(); redraw();
+  say(`${spots.length} points through the checkpoints. It cuts straight across: move points onto the road, then Save.`);
+}
+// as the file wants it: numbered in driving order from the start
+function lineForSaving(){
+  const mine=linePoints(), byId=new Map(mine.map(b=>[b.id,b]));
+  const start=track.boxes.find(b=>b.kind==="grid");
+  const near=b=>start?Math.hypot(b.position[0]-start.position[0],b.position[2]-start.position[2]):0;
+  const inOrder=[], seen=new Set();
+  const walk=first=>{for(let p=first;p&&!seen.has(p.id);p=byId.get(p.next[0])){seen.add(p.id); inOrder.push(p)}};
+  walk([...mine].sort((a,b)=>near(a)-near(b))[0]);
+  for(const p of mine) walk(p);                 // the other sides of forks
+  const number=new Map(inOrder.map((p,i)=>[p.id,i]));
+  return inOrder.map(p=>[...p.position,p.next.filter(n=>number.has(n)).map(n=>number.get(n)),p.widths]);
+}
+const lineState=()=>JSON.stringify(linePoints().map(b=>[b.id,b.position,b.next,b.widths]));
+
 function copyPicked(){
-  if(!picked) return say("Select something first.");
-  if(["arch","grid","start line"].includes(picked.kind)) return say("The game expects exactly the ones it has of these.");
-  remember(); picked=copyOf(picked); dirty=true; showBox(); redraw();
+  if(picked&&picked.kind==="AI line"){
+    const at=new Map(linePoints().map(b=>[b.id,b])), next=at.get(picked.next[0])||picked;
+    const between=[0,1,2].map(i=>(picked.position[i]+next.position[i])/2);
+    remember(); View3D.choose([lineAfter(picked,between)]); dirty=true; showBox(); redraw(); return;
+  }
+  const chosen=View3D.selection().filter(b=>!FIXED.includes(b.kind)&&b.kind!=="AI line");
+  if(!chosen.length) return say(picked?"The game expects exactly the ones it has of these.":"Select something first.");
+  remember(); View3D.choose(chosen.map(copyOf)); dirty=true; showBox(); redraw();
 }
 function forget(b){
   if(b.at!==undefined) track.removed.push(b.at);
   track.boxes.splice(track.boxes.indexOf(b),1);
 }
 function removePicked(){
-  if(!picked) return say("Select something first.");
-  if(["arch","grid","start line"].includes(picked.kind)) return say("The game needs this one: move it instead.");
-  remember(); forget(picked);
-  const number=/^checkpoint (\d+)/i.exec(picked.name);
-  if(number&&track.settings.Checkpoints!==undefined)
-    track.settings.Checkpoints=order().filter(n=>n!==+number[1]).join(",");
-  picked=null; dirty=true; showBox(); showSettings(); redraw();
+  const chosen=View3D.selection().filter(b=>!FIXED.includes(b.kind));
+  if(!chosen.length) return say(picked?"The game needs this one: move it instead.":"Select something first.");
+  remember();
+  for(const b of chosen){
+    if(b.kind==="AI line"){removeLinePoint(b); continue}
+    forget(b);
+    const number=/^checkpoint (\d+)/i.exec(b.name);
+    if(number&&track.settings.Checkpoints!==undefined&&!track.boxes.some(o=>new RegExp(`^checkpoint ${number[1]}\\b`,"i").test(o.name)))
+      track.settings.Checkpoints=order().filter(n=>n!==+number[1]).join(",");
+  }
+  View3D.choose([]); dirty=true; showBox(); showSettings(); redraw();
 }
 const order=()=>(track.settings.Checkpoints||"").split(",").map(s=>parseInt(s,10)).filter(n=>!isNaN(n));
-function addCheckpoint(){
-  const number=picked&&/^checkpoint (\d+)/i.exec(picked.name);
-  if(!number) return say("Select the checkpoint the new one should follow.");
+// after the selected checkpoint (or the last one); `at` puts it where you clicked
+function addCheckpoint(at){
+  const checkpoints=track.boxes.filter(b=>/^checkpoint (\d+)/i.test(b.name));
+  const numbered=n=>checkpoints.find(b=>+/\d+/.exec(b.name)[0]===n);
+  let from=picked&&/^checkpoint \d+/i.test(picked.name)?picked:null;
+  if(!from&&at) from=numbered(order().at(-1))||checkpoints.at(-1);
+  if(!from) return say(checkpoints.length?"Select the checkpoint the new one should follow.":"This track has no checkpoint to copy.");
   remember();
-  const used=track.boxes.map(b=>/^checkpoint (\d+)/i.exec(b.name)).filter(Boolean).map(m=>+m[1]);
-  const next=Math.max(...used)+1, after=+number[1], now=order(), at=now.indexOf(after);
-  const added=copyOf(picked);
-  added.name=picked.name.replace(/\d+/,next);
-  added.position[0]+=picked.rotation[6]*30-4; added.position[2]+=picked.rotation[8]*30-4;
-  now.splice(at<0?now.length:at+1,0,next);
+  const next=Math.max(...checkpoints.map(b=>+/\d+/.exec(b.name)[0]))+1;
+  const after=+/\d+/.exec(from.name)[0], now=order(), where=now.indexOf(after);
+  const added=copyOf(from);
+  added.name=from.name.replace(/\d+/,next);
+  if(at){
+    const above=heightAt(from.position[0],from.position[2],from.position[1]);
+    added.position=[at[0],at[1]+(above===null?2:from.position[1]-above),at[2]];
+    turn(added,Math.atan2(at[0]-from.position[0],at[2]-from.position[2])*180/Math.PI);
+  }else{
+    added.position[0]+=from.rotation[6]*30-4; added.position[2]+=from.rotation[8]*30-4;
+  }
+  now.splice(where<0?now.length:where+1,0,next);
   track.settings.Checkpoints=now.join(",");
-  picked=added; dirty=true; showBox(); showSettings(); redraw();
-  say(`Added checkpoint ${next} after ${after}. Drag it into place.`);
+  picked=added; dirty=true; shown.add("checkpoint"); showBox(); showSettings(); redraw();
+  say(`Added checkpoint ${next} after ${after}.`);
 }
 function dropPicked(){
-  if(!picked) return say("Select something first.");
-  const p=picked.position, y=heightAt(p[0],p[2],p[1]);
-  if(y===null) return say("No ground under it.");
+  const chosen=View3D.selection();
+  if(!chosen.length) return say("Select something first.");
+  const under=chosen.map(b=>heightAt(b.position[0],b.position[2],b.position[1]));
+  if(under.every(y=>y===null)) return say("No ground under it.");
+  remember();
   // boxes and arches are measured from their middle, objects from their foot
-  remember(); p[1]=y+(picked.kind==="object"?0:picked.kind==="arch"?picked.size[1]/2:Math.min(picked.size[1]/2,1.5));
+  chosen.forEach((b,i)=>{ if(under[i]!==null)
+    b.position[1]=under[i]+(b.kind==="AI line"?lineHeight():b.kind==="object"?0:b.kind==="arch"?b.size[1]/2:Math.min(b.size[1]/2,1.5))});
   dirty=true; showBox(); redraw();
+}
+function nudge(metres){
+  const chosen=View3D.selection();
+  if(!chosen.length) return say("Select something first.");
+  remember(); for(const b of chosen) b.position[1]+=metres; dirty=true; showBox(); redraw();
+}
+function setGizmo(kind){
+  for(const b of document.querySelectorAll("[data-gizmo]")) b.classList.toggle("on",b.dataset.gizmo===kind);
+  View3D.setGizmo(kind);
 }
 function placeObject(name,position,more){
   remember();
@@ -472,7 +664,9 @@ async function loadLibrary(){
 
 // ---- tools -------------------------------------------------------------------
 const HELP={
-  select:"Drag a thing to move it (Shift: up and down). Right drag turns the view, wheel zooms, WASD or drag the ground to move. Q/E turn, R/F raise and lower, Z/X shrink and grow.",
+  select:"G move, R turn, S scale (then X, Y or Z, or type a number). Drag the coloured handles. Shift+click or Shift+drag selects more. F looks at it. Right drag turns the view (+WASD flies), wheel zooms.",
+  line:"Where computer riders drive. Click the ground to add a point after the selected one. Click a point to select it, drag it to move it, Delete removes it. Esc stops.",
+  route:"Click the ground to add the next checkpoint there. Select a checkpoint first to add after that one. Esc stops.",
   place:"Click the ground to place it. Shift keeps placing. Esc stops.",
   sculpt:"Hold the left button on the ground. Right drag turns the view.",
   paint:"Hold the left button to paint. Pick the texture on the Ground tab."};
@@ -480,6 +674,7 @@ function setTool(name){
   tool=name; if(name!=="place"&&placing){placing=null; showPalette()}
   for(const b of document.querySelectorAll("[data-tool]")) b.classList.toggle("on",b.dataset.tool===name);
   $("#help").textContent=HELP[name];
+  if(name==="line"){shown.add("AI line"); const box=$("#kinds input[data-kind='AI line']"); if(box) box.checked=true}
   if((name==="sculpt"||name==="paint")&&track){
     setTab("ground");
     if(!track.terrain) say("Make new ground first (Ground tab).");
@@ -609,9 +804,12 @@ function showSettings(){
     field(el,name,hex(c),v=>["R","G","B"].forEach((k,i)=>c[k]=(parseInt(v.slice(1+2*i,3+2*i),16)/255).toFixed(3)),"color");
 }
 async function openTrack(name,keepView){
-  say("Loading..."); picked=null; dirty=false; past=[]; future=[];
+  say("Loading..."); picked=null; dirty=false; past=[]; future=[]; listed="";
   track=await api("/api/track/"+name);
   track.name=name; track.removed=[]; track.terrainChanged=false;
+  track.boxes.push(...(track.line||[]).map((p,i)=>linePoint(i+1,p.slice(0,3),p[3].map(n=>n+1),p[4])));
+  delete track.line;
+  track.lineWas=lineState();
   track.original=JSON.stringify(track.boxes);
   const was=view; paintGround(); if(keepView) view=was;
   showBox(); showSettings(); showGround(); showCard();
@@ -640,9 +838,10 @@ function showSources(){
 async function save(){
   const original=new Map(JSON.parse(track.original).map(b=>[b.kind+":"+b.at,JSON.stringify(b)]));
   const boxes=track.boxes.filter(b=>b.at!==undefined&&JSON.stringify(b)!==original.get(b.kind+":"+b.at));
-  const added=track.boxes.filter(b=>b.at===undefined);
+  const added=track.boxes.filter(b=>b.at===undefined&&b.kind!=="AI line");
   const changes={boxes,added,removed:track.removed,settings:track.settings,colours:track.colours};
   if(track.terrainChanged) changes.terrain=track.terrain;
+  if(lineState()!==track.lineWas) changes.line=lineForSaving();
   try{
     say("Saving...");
     const r=await api("/api/track/"+track.name,changes);
@@ -658,21 +857,26 @@ async function save(){
 // ---- buttons and keys --------------------------------------------------------
 onkeydown=e=>{
   const key=e.key.toLowerCase();
+  if(View3D.modal()){e.preventDefault(); return View3D.opKey(e)}
   if(key==="escape"){setTool("select"); return}
   if(/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if(e.ctrlKey&&key==="z"){e.preventDefault(); return undo()}
   if(e.ctrlKey&&key==="y"){e.preventDefault(); return redo()}
   if(e.ctrlKey&&key==="d"){e.preventDefault(); return copyPicked()}
   if(e.ctrlKey&&key==="s"){e.preventDefault(); return save()}
-  if(key==="delete") return removePicked();
-  if(!picked||e.ctrlKey) return;
-  const change={q:()=>turn(picked,heading(picked)-5),e:()=>turn(picked,heading(picked)+5),
-    r:()=>picked.position[1]+=0.25,f:()=>picked.position[1]-=0.25,
-    z:()=>picked.size=picked.size.map(v=>Math.max(0.05,v/1.1)),x:()=>picked.size=picked.size.map(v=>v*1.1),
-    g:null}[key];
-  if(key==="g") return dropPicked();
-  if(!change||(picked.kind==="arch"&&!"qe".includes(key))) return;
-  remember(); change(); dirty=true; showBox(); redraw();
+  if(View3D.flying()) return;                       // the letters are steering
+  if(key==="delete"||(key==="x"&&!e.ctrlKey)) return removePicked();
+  if(e.shiftKey&&key==="d"){e.preventDefault(); copyPicked(); View3D.start("move"); return}
+  if(e.ctrlKey) return;
+  const kind={g:"move",r:"rotate",s:"scale"}[key];
+  if(kind){
+    if(!picked) return say("Select something first.");
+    if(!View3D.visible()) return say("Use these in the 3D view.");
+    setTool("select"); setGizmo(kind); View3D.start(kind); return;
+  }
+  if(key==="f") return View3D.frame();
+  if(key==="end"){e.preventDefault(); return dropPicked()}
+  if(key==="pageup"||key==="pagedown"){e.preventDefault(); return nudge(key==="pageup"?0.25:-0.25)}
 };
 onbeforeunload=e=>{if(dirty)e.preventDefault()};
 
@@ -685,7 +889,12 @@ $("#bstrength").oninput=e=>brush.strength=+e.target.value;
 $("#to3d").onclick=()=>setView(false); $("#to2d").onclick=()=>setView(true);
 $("#undo").onclick=undo; $("#redo").onclick=redo; $("#save").onclick=save;
 $("#copy").onclick=copyPicked; $("#remove").onclick=removePicked;
-$("#drop").onclick=dropPicked; $("#addcp").onclick=addCheckpoint;
+$("#drop").onclick=dropPicked; $("#addcp").onclick=()=>addCheckpoint();
+$("#lower").onclick=()=>nudge(-0.25); $("#raise").onclick=()=>nudge(0.25);
+$("#findthing").oninput=showThings;
+$("#linefromcp").onclick=lineFromCheckpoints; $("#lineclear").onclick=clearLine;
+$("#snap").onclick=e=>{snapping=!snapping; e.target.classList.toggle("on",snapping)};
+for(const b of document.querySelectorAll("[data-gizmo]")) b.onclick=()=>{setTool("select"); setGizmo(b.dataset.gizmo)};
 $("#group").onchange=showPalette; $("#find").oninput=showPalette;
 $("#clearobjects").onclick=()=>{
   if(!confirm("Delete every placed object on this track? Undo brings them back.")) return;
@@ -751,7 +960,7 @@ $("#create").onclick=async()=>{
   $("#track").onchange=e=>{if(!dirty||confirm("Discard unsaved changes?")) openTrack(e.target.value); else e.target.value=track.name};
   for(const kind of Object.keys(COLOURS)){
     const l=document.createElement("label"), i=document.createElement("input");
-    i.type="checkbox"; i.checked=shown.has(kind); l.style.color=COLOURS[kind]; l.append(i,kind);
+    i.type="checkbox"; i.checked=shown.has(kind); i.dataset.kind=kind; l.style.color=COLOURS[kind]; l.append(i,kind);
     i.onchange=()=>{i.checked?shown.add(kind):shown.delete(kind);redraw()}; $("#kinds").append(l);
   }
   setTool("select");

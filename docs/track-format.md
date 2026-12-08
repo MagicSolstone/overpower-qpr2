@@ -13,11 +13,15 @@ updating the project.
 
 | To do this | Use |
 |---|---|
-| Look around | Right drag turns, wheel zooms, WASD or dragging the ground moves. **Map** gives the flat view |
-| Move a thing | Drag it (Shift: up and down). Q/E turn, R/F height, Z/X size |
-| Copy, delete, undo | Ctrl+D, Delete, Ctrl+Z / Ctrl+Y |
+| Look around | Right drag turns, wheel zooms, dragging the ground moves. **Map** gives the flat view |
+| Move, turn, scale | **G**, **R**, **S**, then **X**, **Y** or **Z** and a number if wanted; click or Enter keeps, Esc cancels. Or drag the coloured handles, or the thing itself. **Snap** (or Ctrl) steps by 0.5 m, 15 degrees, 0.1 |
+| Lower or raise | Page Down / Page Up, End puts it on the ground |
+| Select several | Shift+click, or Shift+drag a box. The **In this track** list finds things by name |
+| Look at the selection | **F**. Arrow keys move the view; WASD, Q and E fly while the right button is held |
+| Copy, delete, undo | Shift+D (copy and move) or Ctrl+D, Delete or X, Ctrl+Z / Ctrl+Y |
 | Add an object | **Objects** tab: pick from the list, click the ground. Any object from any level |
-| Add a checkpoint | Select one, **Add checkpoint after** |
+| Draw the race route | **Route**: each click adds the next checkpoint. The dashed yellow line shows the order |
+| Change where computer riders drive | **AI line**: click the ground to add a point after the selected one; drag or delete points. **Make it from the checkpoints** gives a rough start, **Draw a new one** starts empty |
 | Make your own ramp or shape | **My shapes**: ready-made shapes or an `.obj` file, textured with a colour, picture or game texture; solid or not |
 | New ground (your own tracks only) | **Ground**: hills, flat, volcano or canyon, 256 to 1024 m. Then Raise, Lower, Smooth, Flatten, Cliff, and Paint. Blocky style and distant mountains are options |
 | Track card picture | **Track** tab: from the 3D view or a picture file |
@@ -29,7 +33,7 @@ updating the project.
 | Maps over 1024 m |
 | Water, weather or lighting zones on new ground |
 | Add or remove grid slots, the start line or the arch; edit cameras |
-| Edit the computer riders' driving line (`.aid`) |
+| Draw forks in the driving line (existing ones are kept) |
 
 ## Custom tracks
 
@@ -52,8 +56,9 @@ Limits and things to know:
 - A new track appears after the game is restarted.
 - Lap records are filed under the highlighted track.
 - Freestyle has no card screen, so only the banner shows your map's name there.
-- Computer riders drive the original driving line, so they run into things you
-  put in their way, and on new ground they do not follow your checkpoints.
+- Computer riders drive the driving line, not the checkpoints: after moving the
+  route or making new ground, change the **AI line** to match, or they keep to
+  the old one. A line made from the checkpoints goes straight across bends.
 - Free roam on a race track has no walls where the race never went.
 - New ground has invisible walls around its edge. The original water and weather
   zones are sunk out of reach: left in place they put the start under water.
@@ -115,7 +120,7 @@ shown.
 | `Kdt\<Track>.kdt` | | Collision surface and a search tree | Yes |
 | `World\<Track>.row` | `ROW 2.25` | Visible world, placed boxes and objects, names its textures | Partly |
 | `World\<Track>.xml` | XML | Placed objects: cameras, camera boxes and so on | Readable text |
-| `World\<Track>.aid` | `AID 1.02` | Computer riders' data | No |
+| `World\<Track>.aid` | `AID 1.02` | Computer riders' driving line | Yes, and written (below) |
 | `World\<Track>.nin`, `.viz` | | Hiding what cannot be seen | No |
 | `World\<Track>.cam` | `CAM v1.00` | Camera | No |
 | `Setup\Tracks.xml` | XML | Per track: sky, fog, light colours, draw distance, checkpoints, lap records, lap times for computer riders, `mMaxPlayers="8"` | Readable text |
@@ -169,6 +174,32 @@ control points 0, 12, 15 and 3.
 Chunks are found by the shape of the header; what else lies between them is not
 decoded. The arch is the chunks using `GEN_redinflate`, plus the collision
 triangles lying on their vertices.
+
+## Computer riders' driving line (`.aid`)
+
+Worked out 2026-12-08 from the files and the game's reader. A 20-byte header
+(`AID 1.02`, a word, then the number of points and the record size, 152) and one
+record per point. The size matches exactly on all 19 tracks.
+
+| Offset | Content | Read by the game |
+|---|---|---|
+| 0 | Name, 32 bytes (usually empty, with leftovers after the end) | Yes |
+| 32 | Position x, y, z. The game's own points lie on the ground | Yes |
+| 44 | Direction to the next point | No: it works this out itself |
+| 60 | 1.0 | No |
+| 68, 72, 76 | Likely the room to each side (negative, positive); +76 unknown | Yes |
+| 80 | Up to 4 points before, -1 where none | Yes |
+| 96 | Up to 4 points after. Two means a fork (16 forks in all) | Yes |
+| 112, 116, 120 | Mostly 0, 1, 0 | No |
+
+Points are about 16 m apart. The reader is the function at `0x00114950`.
+
+**Tried in a race:** a Dunes Lagoon line rewritten to weave 14 m to each side,
+run in the game's demo mode. The computer riders weaved with it (positions
+typically 1.8 m from the new line, against 8.8 m from the original); with the
+original line they drove the usual way. `track_data.driving_line` reads the file
+and `make_driving_line` writes it. Not tried: a line drawn in the editor on a
+custom track, raced.
 
 ## Models (`.rom`, `.ink`) and textures
 
@@ -303,7 +334,7 @@ the menu and the save format.
 | 2 | Copy and delete boxes and objects (done) | Any number of checkpoints, respawns and props |
 | 3 | Build collision for new ground (done) | Ground of your own shape |
 | 4 | Read the visible world and models (done, as far as editing needs) | Scenery in the editor; custom shapes |
-| 5 | Computer riders' data (`.aid`) and visibility data (`.nin`, `.viz`) | Opponents follow new tracks; larger maps draw quickly |
+| 5 | Computer riders' data (`.aid`, done) and visibility data (`.nin`, `.viz`) | Opponents follow new tracks; larger maps draw quickly |
 | 6 | 3D editor with sculpting, painting and shapes (first version done) | Build a track from nothing |
 | 7 | Own names and pictures on the track card (done) | Custom tracks look like the originals in the menus |
 | 8 | Decompile the track list; lift the size limits | Separate menu entries and records; city-sized free roam |

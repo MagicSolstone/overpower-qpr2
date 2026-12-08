@@ -70,6 +70,10 @@ def kdt_path(track):
     return Path("Levels") / track / "Kdt" / f"{track}.kdt"
 
 
+def aid_path(track):
+    return Path("Levels") / track / "World" / f"{track}.aid"
+
+
 class Target:
     """What is being edited: an original track, or a custom one ("@folder")."""
 
@@ -102,7 +106,7 @@ class Target:
         (self.folder / relative).write_bytes(data)
 
     def edited(self):
-        return (self.folder / row_path(self.base)).exists()
+        return any((self.folder / path(self.base)).exists() for path in (row_path, aid_path))
 
 
 def environment(track):
@@ -439,6 +443,16 @@ def flat_area(corners):
     return abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])) / 2
 
 
+def ai_line(target):
+    """Where the computer riders will drive:
+    [x, y, z, [next points], [room to each side]]."""
+    path = target.find(aid_path(target.base))
+    if not path.is_file():
+        return []
+    return [[*(round(v, 2) for v in position), following, [round(v, 2) for v in widths]]
+            for position, following, widths in track_data.driving_line(path.read_bytes())]
+
+
 def load(key):
     target = Target(key)
     data = target.find(row_path(target.base)).read_bytes()
@@ -461,7 +475,7 @@ def load(key):
     boxes += arches
     return {"boxes": boxes, "settings": settings, "colours": colours,
             "custom": target.custom, "base": target.base, "modded": target.edited(),
-            "env": environment(target.base), "terrain": ground,
+            "env": environment(target.base), "terrain": ground, "line": ai_line(target),
             "triangles": [[round(v, 1) for p in corners for v in p] for corners, _, _ in mesh],
             "shades": ["#" + track_view.shade(normal, kind).hex() for _, normal, kind in mesh]}
 
@@ -474,9 +488,15 @@ def use_loose_files():
 
 
 def save(key, changes):
-    """changes: boxes (edited), added (copies), removed (offsets), settings, colours."""
+    """changes: boxes (edited), added (copies), removed (offsets), settings, colours,
+    terrain, line (the whole driving line, as ai_line() gives it)."""
     target = Target(key)
     base, done = target.base, []
+    driving = None
+    if "line" in changes:
+        driving = track_data.make_driving_line(
+            [([float(v) for v in p[:3]], [int(n) for n in p[3]], [float(v) for v in p[4]])
+             for p in changes["line"]])
     data = bytearray(target.find(row_path(base)).read_bytes())
     before = bytes(data)
     moved = []
@@ -517,6 +537,9 @@ def save(key, changes):
     if "terrain" in changes:
         apply_terrain(target, changes["terrain"])
         done.append("terrain")
+    if driving:
+        target.write(aid_path(base), driving)
+        done.append(str(aid_path(base)))
     if done:
         use_loose_files()
     return done
@@ -555,6 +578,8 @@ def new_track(name, mode, source):
     target.write(row_path(origin.base), row)
     target.write(kdt_path(origin.base), kdt)
     target.write(SETTINGS, text.encode("latin-1"))
+    if origin.find(aid_path(origin.base)).is_file():
+        target.write(aid_path(origin.base), origin.find(aid_path(origin.base)).read_bytes())
     if origin.custom and terrain_file(origin).exists():
         shutil.copy2(terrain_file(origin), terrain_file(target))
         shutil.copytree(origin.folder / "Levels" / environment(origin.base),
@@ -614,6 +639,7 @@ def revert(key):
         raise ValueError("delete a custom track instead")
     (MODS / row_path(key)).unlink(missing_ok=True)
     (MODS / kdt_path(key)).unlink(missing_ok=True)
+    (MODS / aid_path(key)).unlink(missing_ok=True)
     modded = MODS / SETTINGS
     if modded.exists():
         original = (DISC / SETTINGS).read_bytes().decode("latin-1")
