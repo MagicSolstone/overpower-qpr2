@@ -1,1 +1,7 @@
 *.patch -text
+# not part of a release download
+/.claude export-ignore
+/.github export-ignore
+# Windows scripts need Windows line endings, also in a zip made on Linux
+*.cmd text eol=crlf
+*.cmd -export-subst

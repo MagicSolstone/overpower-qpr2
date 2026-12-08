@@ -12,7 +12,7 @@ $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.e
 $vs = & $vswhere -latest -products * -property installationPath
 $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
 $cl = "cl /nologo /O2 /W3 /D_CRT_SECURE_NO_WARNINGS /I `"$root\src\render`" /Fo`"$build\\`" " +
-      "/Fe`"$build\replay.exe`" `"$PSScriptRoot\replay.c`" `"$root\src\render\vsh_hlsl.c`" `"$root\src\render\texture_format.c`" `"$root\src\render\psh_hlsl.c`" `"$root\src\render\renderer.c`" `"$root\src\render\replacements.c`" d3d11.lib d3dcompiler.lib"
+      "/Fe`"$build\replay.exe`" `"$PSScriptRoot\replay.c`" `"$root\src\render\vsh_hlsl.c`" `"$root\src\render\texture_format.c`" `"$root\src\render\psh_hlsl.c`" `"$root\src\render\renderer.c`" `"$root\src\render\draw_common.c`" `"$root\src\render\replacements.c`" d3d11.lib d3dcompiler.lib"
 cmd /c "`"$vcvars`" >nul 2>&1 && $cl"
 if ($LASTEXITCODE -ne 0) { throw 'compile failed' }
 

@@ -1,4 +1,5 @@
-"""QPR2 launcher: settings, setup from your own disc image, play. Double-click.
+"""QPR2 launcher: settings, setup from your own disc image, play and the map
+editor. Double-click.
 
 Setting up is tools\\setup_from_iso.py; playing is the recomp's own
 rebuild-and-run.ps1 with every choice here passed in the environment, which
@@ -9,14 +10,17 @@ import ctypes
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 RECOMP = os.path.join(ROOT, "recomp")
 LOG = os.path.join(ROOT, "logs", "launcher.log")
+EDITOR_LOG = os.path.join(ROOT, "logs", "editor.log")
 SAVED = os.path.join(ROOT, "launcher.json")
 GAME = "qpr2_recomp.exe"
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -180,6 +184,33 @@ def installed():
                (("build-clean-v1", "Release", GAME), ("game", "default.xbe")))
 
 
+def unpacked():
+    """The map editor works from the game's unpacked files."""
+    return os.path.isdir(os.path.join(RECOMP, "game", "ATV"))
+
+
+def python():
+    return os.path.join(os.path.dirname(sys.executable), "python.exe")
+
+
+def free_port():
+    """8137 if it is free, so a bookmark keeps working; otherwise any free one."""
+    for wanted in (8137, 0):
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", wanted))
+            except OSError:
+                continue
+            return probe.getsockname()[1]
+    return 8137
+
+
+def answers(port):
+    with socket.socket() as probe:
+        probe.settimeout(0.2)
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
 def game_running():
     listed = subprocess.run(["tasklist", "/fi", "imagename eq " + GAME, "/nh"],
                             capture_output=True, text=True, creationflags=HIDDEN)
@@ -190,6 +221,7 @@ class Launcher:
     def __init__(self, window):
         self.window = window
         self.task = None                # (process, what it is) while one runs
+        self.editor = None              # (process, port) once it was opened
         self.read_to = 0
         self.choices = load_choices()
         self.scale = window.winfo_fpixels("1i") / 96.0
@@ -240,10 +272,16 @@ class Launcher:
         strip.pack_propagate(False)        # keeps its place while the bar is hidden
         self.bar = ttk.Progressbar(strip, mode="indeterminate",
                                    style="Q.Horizontal.TProgressbar")
-        self.play_button = self.flat(window, "PLAY", self.play, bg=ACCENT, fg="#160a00",
+        buttons = tk.Frame(window, bg=BACK)
+        buttons.pack(fill="x", padx=px(20), pady=(px(2), px(16)))
+        self.editor_button = self.flat(buttons, "MAP EDITOR", self.open_editor, bg=FIELD,
+                                       fg=TEXT, hover="#2e3443",
+                                       font=("Segoe UI Semibold", 10), padx=px(16))
+        self.editor_button.pack(side="right", fill="y", padx=(px(8), 0))
+        self.play_button = self.flat(buttons, "PLAY", self.play, bg=ACCENT, fg="#160a00",
                                      hover=ACCENT_HI, font=("Segoe UI", 16, "bold italic"),
                                      pady=px(5))
-        self.play_button.pack(fill="x", padx=px(20), pady=(px(2), px(16)))
+        self.play_button.pack(side="left", fill="x", expand=True)
 
         self.show(PAGES[0][0] if installed() else "Game files")
         self.refresh()
@@ -447,7 +485,8 @@ class Launcher:
         self.status["text"] = message
         for button, on in ((self.setup_button, not busy),
                            (self.choose_button, not busy),
-                           (self.play_button, ready and not busy)):
+                           (self.play_button, ready and not busy),
+                           (self.editor_button, unpacked())):
             button["state"] = "normal" if on else "disabled"
         self.play_button["bg"] = ACCENT if ready and not busy else FIELD
 
@@ -482,8 +521,7 @@ class Launcher:
             messagebox.showinfo("QPR2", "Choose your disc image first.")
             return
         self.save()
-        python = os.path.join(os.path.dirname(sys.executable), "python.exe")
-        self.start("setup", [python, "-u", os.path.join(ROOT, "tools", "setup_from_iso.py"), iso],
+        self.start("setup", [python(), "-u", os.path.join(ROOT, "tools", "setup_from_iso.py"), iso],
                    "Setting up. The first time takes several minutes.")
 
     def play(self):
@@ -496,6 +534,33 @@ class Launcher:
                             os.path.join(RECOMP, "rebuild-and-run.ps1"), "-Mode", "Play"],
                    "Starting the game. The first start on a PC is slow for a few minutes.",
                    game_environment(self.choices))
+
+    def open_editor(self):
+        """Starts the map editor's own small web server and opens its page."""
+        if self.editor and self.editor[0].poll() is None:
+            webbrowser.open("http://127.0.0.1:%d" % self.editor[1])
+            return
+        port = free_port()
+        os.makedirs(os.path.dirname(EDITOR_LOG), exist_ok=True)
+        with open(EDITOR_LOG, "wb") as out:
+            process = subprocess.Popen(
+                [python(), "-u", os.path.join(ROOT, "tools", "track_editor.py")],
+                stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                cwd=ROOT, env=dict(os.environ, PORT=str(port)), creationflags=HIDDEN)
+        self.editor = (process, port)
+        self.status["text"] = "Opening the map editor in your web browser..."
+        self.await_editor(50)
+
+    def await_editor(self, tries):
+        process, port = self.editor
+        if answers(port):
+            webbrowser.open("http://127.0.0.1:%d" % port)
+            self.status["text"] = ("Map editor open at http://127.0.0.1:%d. Keep this "
+                                   "window open while you use it." % port)
+        elif process.poll() is None and tries:
+            self.window.after(200, self.await_editor, tries - 1)
+        else:
+            self.status["text"] = "The map editor did not start. See logs\\editor.log."
 
     def watch(self):
         process, what = self.task
@@ -530,11 +595,18 @@ class Launcher:
                          "The game closed with code %d. Details are under Game files." % finished)
 
     def close(self):
+        editing = self.editor and self.editor[0].poll() is None
+        if editing and not messagebox.askokcancel(
+                "QPR2", "This also closes the map editor. Unsaved changes there are "
+                        "lost.\n\nClose?"):
+            return
         if self.task and self.task[1] == "setup":
             if not messagebox.askyesno("QPR2", "Stop setting up?"):
                 return
             subprocess.run(["taskkill", "/f", "/t", "/pid", str(self.task[0].pid)],
                            capture_output=True, creationflags=HIDDEN)
+        if editing:
+            self.editor[0].terminate()
         self.save()
         self.window.destroy()
 

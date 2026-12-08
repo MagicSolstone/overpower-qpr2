@@ -1,7 +1,5 @@
-/* Our renderer: draws what the game asked for with Direct3D 11. The game's
- * vertex shaders are translated by vsh_hlsl.c and read vertex data as the game
- * stores it; pixels are coloured by its pixel shader setups, translated by
- * psh_hlsl.c. */
+/* Our renderer: draws what the game asked for with Direct3D 11. The shaders'
+ * source and the values they are given come from draw_common.c. */
 #define COBJMACROS
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,11 +7,11 @@
 #include <windows.h>
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
+#include "draw_common.h"
 #include "psh_hlsl.h"
 #include "renderer.h"
 #include "replacements.h"
 #include "texture_format.h"
-#include "vsh_hlsl.h"
 
 #pragma comment(lib, "dxguid.lib")      /* IID_ID3D11DeviceContext1 */
 
@@ -47,69 +45,7 @@ static Pixel pixels_of[MAX_SHADERS];
 static int pixel_count;
 static ID3D11PixelShader *plain_pixel_shader;
 
-/* ---- vertex shaders --------------------------------------------------- */
-
-/* What the vertex shader hands to the pixel shader. */
-#define STAGE_STRUCT \
-    "struct Out { float4 pos : SV_Position; float4 d0 : COLOR0; float4 d1 : COLOR1;" \
-    " float4 t[4] : TEXCOORD0; float fog : FOG; };\n"
-
-/* Per-draw values, read by both shaders. */
-#define DRAW_BUFFER \
-    "cbuffer Draw : register(b1) { uint4 stream_at[2]; uint4 stream_stride[2];" \
-    " float4 screen; float4 alpha; float4 uv[4]; float4 fog_setup; float4 fog_color; };\n"
-
-static const char *const fetch_code =
-    "ByteAddressBuffer vertex_data : register(t0);\n"
-    DRAW_BUFFER
-    "uint load32(uint a) { uint s = (a & 3) * 8; uint w = vertex_data.Load(a & ~3u);\n"
-    "    return s ? (w >> s) | (vertex_data.Load((a & ~3u) + 4) << (32 - s)) : w; }\n"
-    "uint load16(uint a) { return load32(a) & 0xFFFF; }\n"
-    "float unpack_signed(uint u, uint bits) { int s = (int)(u << (32 - bits)) >> (32 - bits);\n"
-    "    return max((float)s / (float)((1u << (bits - 1)) - 1), -1.0); }\n"
-    "float sint16(uint u) { return (float)((int)(u << 16) >> 16); }\n";
-
-/* Code reading one attribute, `type` being the Xbox format byte. */
-static int attribute(char *out, int room, int reg, unsigned type, int stream, unsigned offset)
-{
-    unsigned kind = type & 15, count = type >> 4, c;
-    int n;
-
-    n = snprintf(out, room, "    { uint a = stream_at[%d][%d] + id * stream_stride[%d][%d] + %u;\n",
-                 stream / 4, stream % 4, stream / 4, stream % 4, offset);
-    if (type == 0x40) {
-        n += snprintf(out + n, room - n, "      uint u = load32(a); v[%d] = float4((u >> 16) & 255, "
-                      "(u >> 8) & 255, u & 255, u >> 24) / 255.0; }\n", reg);
-        return n;
-    }
-    if (kind == 6) {
-        n += snprintf(out + n, room - n, "      uint u = load32(a); v[%d] = float4(unpack_signed(u, 11), "
-                      "unpack_signed(u >> 11, 11), unpack_signed(u >> 22, 10), 1); }\n", reg);
-        return n;
-    }
-    for (c = 0; c < count && c < 4; c++) {
-        const char *part = c == 0 ? "x" : c == 1 ? "y" : c == 2 ? "z" : "w";
-        if (kind == 2)
-            n += snprintf(out + n, room - n, "      v[%d].%s = asfloat(load32(a + %u));\n", reg, part, 4 * c);
-        else if (kind == 1)
-            n += snprintf(out + n, room - n, "      v[%d].%s = unpack_signed(load16(a + %u), 16);\n", reg, part, 2 * c);
-        else if (kind == 5)
-            n += snprintf(out + n, room - n, "      v[%d].%s = sint16(load16(a + %u));\n", reg, part, 2 * c);
-        else
-            n += snprintf(out + n, room - n, "      v[%d].%s = (load32(a + %u) & 255) / 255.0;\n", reg, part, c);
-    }
-    n += snprintf(out + n, room - n, "    }\n");
-    return n;
-}
-
-static unsigned attribute_bytes(unsigned type)
-{
-    unsigned kind = type & 15, count = type >> 4;
-    if (type == 0x40 || kind == 6) return 4;
-    if (kind == 2) return 4 * count;
-    if (kind == 1 || kind == 5) return 2 * count;
-    return count;
-}
+/* ---- shaders ----------------------------------------------------------- */
 
 /* Building a shader takes long enough to be seen as a pause, so each one is
  * kept in a folder beside the program and read back the next time. The files
@@ -204,40 +140,9 @@ static ID3DBlob *compile(const char *code, const char *entry, const char *target
 static void build_vertex_shader(Shader *s)
 {
     static char code[256 * 1024];
-    unsigned offset[CAPTURE_STREAMS] = { 0 }, i;
-    int n, stream = 0;
     ID3DBlob *binary;
 
-    n = (int)strlen(strcpy(code, fetch_code));
-    n += Vsh_ToHlsl((const uint32_t (*)[4])s->program, (int)s->words / 4, code + n, sizeof code - n - 16384);
-    n += snprintf(code + n, sizeof code - n,
-                  STAGE_STRUCT
-                  "Out main(uint id : SV_VertexID)\n{\n    float4 v[16];\n"
-                  "    [unroll] for (int i = 0; i < 16; i++) v[i] = float4(0, 0, 0, 1);\n");
-    for (i = 0; s->declaration[i] != 0xFFFFFFFFu; i++) {
-        uint32_t token = s->declaration[i];
-        if (token >> 29 == 1) {
-            stream = token & 15;
-        } else if (token >> 29 == 2) {
-            if (token & 0x10000000u) {                  /* skip dwords */
-                offset[stream] += 4 * ((token >> 16) & 15);
-            } else {
-                unsigned type = (token >> 16) & 255, reg = token & 31;
-                if (type != 0x02 && reg < 16 && stream < CAPTURE_STREAMS) {
-                    n += attribute(code + n, (int)(sizeof code - n), (int)reg, type, stream, offset[stream]);
-                    offset[stream] += attribute_bytes(type);
-                }
-            }
-        }
-    }
-    snprintf(code + n, sizeof code - n,
-             "    VshOutput r = vsh(v);\n    Out o;\n    float4 p = r.pos;\n"
-             "    o.pos = float4(((p.x - screen.x) / screen.z * 2 - 1) * p.w,\n"
-             "                   (1 - (p.y - screen.y) / screen.w * 2) * p.w,\n"
-             "                   p.z / 16777215.0 * p.w, p.w);\n"
-             "    o.d0 = saturate(r.d0);\n    o.d1 = saturate(r.d1);\n"
-             "    o.t[0] = r.t0; o.t[1] = r.t1; o.t[2] = r.t2; o.t[3] = r.t3;\n"
-             "    o.fog = r.fog.x;\n    return o;\n}\n");
+    Draw_VertexShaderSource(code, sizeof code, s->program, s->words, s->declaration);
     binary = compile(code, "main", "vs_5_0");
     if (!binary) {
         s->broken = 1;
@@ -393,7 +298,7 @@ static ID3D11BlendState *blend_state(const CaptureDraw *d)
 static ID3D11PixelShader *pixel_shader(uint32_t handle)
 {
     static char code[64 * 1024];
-    int i, n, stage;
+    int i;
     ID3D11PixelShader **out = &plain_pixel_shader;
     const uint32_t *def = NULL;
     ID3DBlob *binary;
@@ -406,39 +311,7 @@ static ID3D11PixelShader *pixel_shader(uint32_t handle)
         }
     if (*out)
         return *out;
-    n = snprintf(code, sizeof code, "%s%s", DRAW_BUFFER STAGE_STRUCT,
-                 "Texture2D image[4] : register(t0);\nSamplerState sampling[4] : register(s0);\n");
-    if (def)
-        n += Psh_ToHlsl(def, code + n, sizeof code - n);
-    else                                    /* no setup recorded */
-        n += snprintf(code + n, sizeof code - n,
-                      "float4 psh(float4 v0, float4 v1, float4 fog, float4 t[4]) { return v0 * t[0]; }\n");
-    n += snprintf(code + n, sizeof code - n, "float4 main(Out i) : SV_Target {\n    float4 t[4];\n");
-    for (stage = 0; stage < 4; stage++) {
-        int mode = def ? Psh_TextureMode(def, stage) : stage == 0;
-        if (mode)
-            n += snprintf(code + n, sizeof code - n,
-                          "    { float2 at = i.t[%d].xy / (i.t[%d].w != 0 ? i.t[%d].w : 1) * uv[%d].xy;\n"
-                          "      t[%d] = uv[%d].z == 0 ? float4(1, 1, 1, 1) : image[%d].Sample(sampling[%d], at); }\n",
-                          stage, stage, stage, stage, stage, stage, stage, stage);
-        else
-            n += snprintf(code + n, sizeof code - n, "    t[%d] = float4(0, 0, 0, 1);\n", stage);
-    }
-    snprintf(code + n, sizeof code - n,
-             "    float4 fog = float4(fog_color.rgb, 1);\n"
-             "    if (fog_setup.x > 0) {\n"
-             "        float d = i.fog, mode = fog_setup.x - 1;\n"
-             "        fog.a = saturate(mode == 1 ? exp(-d * fog_setup.w)\n"
-             "              : mode == 2 ? exp(-d * d * fog_setup.w * fog_setup.w)\n"
-             "              : mode == 3 ? (fog_setup.z - d) / (fog_setup.z - fog_setup.y) : d);\n"
-             "    }\n"
-             "    float4 c = psh(i.d0, i.d1, fog, t);\n"
-             "    if (alpha.x > 0) {\n"
-             "        int test = (int)alpha.x - 1;\n"
-             "        float a = floor(c.a * 255 + 0.5);\n"
-             "        bool keep = (a < alpha.y && (test & 1)) || (a == alpha.y && (test & 2))\n"
-             "            || (a > alpha.y && (test & 4));\n"
-             "        if (!keep) discard;\n    }\n    return c;\n}\n");
+    Draw_PixelShaderSource(code, sizeof code, def);
     binary = compile(code, "main", "ps_5_0");
     if (!binary)
         return NULL;
@@ -486,12 +359,6 @@ typedef struct {
     ID3D11ShaderResourceView *view;
 } Texture;
 static Texture textures[TEXTURE_IDS];
-
-typedef struct {
-    uint32_t stream_at[8], stream_stride[8];
-    float screen[4], alpha[4], uv[4][4];
-    float fog_setup[4], fog_color[4];   /* setup: 0 off, else 1 + mode */
-} DrawConstants;
 
 static ID3D11Buffer *vertex_buffer, *index_buffer, *vertex_constants, *draw_constants;
 static ID3D11ShaderResourceView *vertex_view;
@@ -780,17 +647,6 @@ static Ref *use_target(const CaptureTarget *t)
     return target;
 }
 
-/* The part of the target the game is drawing to: its viewport, kept inside the
- * target (the library asks for a huge one meaning "all of it"). Split screen
- * gives each player a quarter. */
-static void area_of(const CaptureTarget *t, const uint32_t viewport[4], uint32_t area[4])
-{
-    area[0] = viewport[0] < t->width ? viewport[0] : 0;
-    area[1] = viewport[1] < t->height ? viewport[1] : 0;
-    area[2] = viewport[2] && viewport[2] < t->width - area[0] ? viewport[2] : t->width - area[0];
-    area[3] = viewport[3] && viewport[3] < t->height - area[1] ? viewport[3] : t->height - area[1];
-}
-
 /* A clear reaches only the viewport, so one player's clear leaves the others'
  * pictures. Depth is cleared whole: the other parts are finished by then. */
 static void clear(const CaptureClear *c, int has_viewport)
@@ -801,12 +657,9 @@ static void clear(const CaptureClear *c, int has_viewport)
 
     if (!target)
         return;
-    colour[0] = ((c->colour >> 16) & 255) / 255.0f;
-    colour[1] = ((c->colour >> 8) & 255) / 255.0f;
-    colour[2] = (c->colour & 255) / 255.0f;
-    colour[3] = (c->colour >> 24) / 255.0f;
+    Draw_Colour(c->colour, colour);
     if (has_viewport)
-        area_of(&c->target, c->viewport, area);
+        Draw_Area(&c->target, c->viewport, area);
     if (c->flags & 0xF0) {
         ID3D11DeviceContext1 *newer = NULL;
         if (has_viewport && (area[2] < c->target.width || area[3] < c->target.height))
@@ -835,13 +688,12 @@ static void draw(const CaptureDraw *d)
     const Blob *indices = d->index_blob ? blob_of(d->index_blob) : NULL;
     Shader *vs = NULL;
     D3D11_MAPPED_SUBRESOURCE map;
-    DrawConstants *dc;
     ID3D11DepthStencilState *ds;
     ID3D11RasterizerState *rs;
     ID3D11BlendState *bs;
     ID3D11PixelShader *ps;
     float uv[4][4];
-    uint32_t area[4];
+    uint32_t area[4], stream_at[CAPTURE_STREAMS];
     int wanted, k;
 
     for (k = 0; k < shader_count; k++)
@@ -896,24 +748,16 @@ static void draw(const CaptureDraw *d)
     }
     if (d->constants_blob != bound.constants
         || memcmp(bound.viewport, d->viewport, sizeof bound.viewport)) {
-        float *k4;
         bound.constants = d->constants_blob;
         memcpy(bound.viewport, d->viewport, sizeof bound.viewport);
         CHECK(ID3D11DeviceContext_Map(context, (ID3D11Resource *)vertex_constants, 0,
                                       D3D11_MAP_WRITE_DISCARD, 0, &map));
-        memcpy(map.pData, constants->data, CAPTURE_CONSTANTS);
-        /* The library sets the screen conversion itself, in 58 and 59. */
-        k4 = (float *)map.pData + 58 * 4;
-        k4[0] = d->viewport[2] * 0.5f;  k4[1] = d->viewport[3] * -0.5f;
-        k4[2] = 16777215.0f;            k4[3] = 0;
-        k4[4] = d->viewport[0] + d->viewport[2] * 0.5f;
-        k4[5] = d->viewport[1] + d->viewport[3] * 0.5f;
-        k4[6] = 0;                      k4[7] = 0;
+        Draw_VertexConstants(map.pData, constants->data, d->viewport);
         ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)vertex_constants, 0);
         s_stats.constant_updates++;
     }
     /* nothing may spill outside the viewport */
-    area_of(&d->target, d->viewport, area);
+    Draw_Area(&d->target, d->viewport, area);
     if (memcmp(bound.area, area, sizeof area)) {
         float x = (float)target->width / d->target.width, y = (float)target->height / d->target.height;
         D3D11_VIEWPORT vp = { area[0] * x, area[1] * y, area[2] * x, area[3] * y, 0, 1 };
@@ -922,24 +766,9 @@ static void draw(const CaptureDraw *d)
     }
     CHECK(ID3D11DeviceContext_Map(context, (ID3D11Resource *)draw_constants, 0,
                                   D3D11_MAP_WRITE_DISCARD, 0, &map));
-    dc = map.pData;
-    for (k = 0; k < CAPTURE_STREAMS; k++) {
-        dc->stream_at[k] = d->stream_blob[k] ? blob_of(d->stream_blob[k])->at : 0;
-        dc->stream_stride[k] = d->stream_stride[k];
-    }
-    for (k = 0; k < 4; k++)
-        dc->screen[k] = (float)area[k];
-    memcpy(dc->uv, uv, sizeof uv);
-    dc->fog_setup[0] = d->fog_enable ? (float)(1 + d->fog_mode) : 0;
-    memcpy(&dc->fog_setup[1], &d->fog_start, 4);
-    memcpy(&dc->fog_setup[2], &d->fog_end, 4);
-    memcpy(&dc->fog_setup[3], &d->fog_density, 4);
-    dc->fog_color[0] = ((d->fog_color >> 16) & 255) / 255.0f;
-    dc->fog_color[1] = ((d->fog_color >> 8) & 255) / 255.0f;
-    dc->fog_color[2] = (d->fog_color & 255) / 255.0f;
-    dc->fog_color[3] = 1;
-    dc->alpha[0] = d->alpha_test ? (float)(1 + (d->alpha_func & 7)) : 0;
-    dc->alpha[1] = (float)(d->alpha_ref & 255);
+    for (k = 0; k < CAPTURE_STREAMS; k++)
+        stream_at[k] = d->stream_blob[k] ? blob_of(d->stream_blob[k])->at : 0;
+    Draw_Constants(map.pData, d, stream_at, area, (const float (*)[4])uv);
     ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)draw_constants, 0);
 
     wanted = d->primitive == 6 || d->primitive == 9 ? D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP

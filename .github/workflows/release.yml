@@ -1,0 +1,16 @@
+# Pushing a version tag (v0.1.0) makes a GitHub release with the Windows zip.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/make_release.py "$GITHUB_REF_NAME"
+      - run: gh release create "$GITHUB_REF_NAME" dist/*.zip --title "$GITHUB_REF_NAME" --notes-file START-HERE.txt --prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}

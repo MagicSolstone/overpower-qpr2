@@ -19,5 +19,7 @@ logs/
 # Replacement textures (may contain game art)
 /mods/
 __pycache__/
+# Release downloads made by tools\make_release.py
+/dist/
 # The launcher's saved choices (holds the path to your disc image)
 /launcher.json

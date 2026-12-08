@@ -1,0 +1,21 @@
+ATV Quad Power Racing 2 on PC - early release
+
+This download holds no game. You need your own disc image (ISO) of the North
+American Xbox release. The game is built on your PC from it. What gets built is
+made from your disc, so do not pass it on.
+
+You need: Windows 10 or 11, about 5 GB of free space (more if the build tools
+are not installed yet) and an internet connection for setup.
+
+1. Unpack this zip somewhere with a short path, for example C:\Games\qpr2
+2. Double-click install-tools.cmd (once; installs the free build tools)
+3. Double-click start.cmd
+4. Under GAME FILES, choose your disc image and press Set up (several minutes)
+5. Press PLAY. The first start is slow for a few minutes.
+
+MAP EDITOR in the launcher opens the track editor in your web browser. It runs
+only on your PC. Save in the editor, then start the game.
+
+Split screen: plug in every controller before pressing PLAY.
+
+This is early. Expect rough edges. More in README.md and docs\.

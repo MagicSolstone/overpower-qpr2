@@ -1,7 +1,23 @@
 # Releases: Windows, Linux, Android
 
 Stated as a goal on 2026-12-08: downloadable releases, alongside the work on
-speed and graphics. No release is built yet.
+speed and graphics. Nothing is published yet.
+
+## First Windows package (2026-12-08)
+
+`py -3 tools\make_release.py v0.1.0` makes `dist\qpr2-v0.1.0-windows.zip` from
+what is committed: launcher, map editor, setup and `install-tools.cmd`. No game
+files. Pushing a `v*` tag runs the same on GitHub and makes a prerelease
+(`.github\workflows\release.yml`, not yet run).
+
+Tried from the zip in an empty folder on the development PC, over Remote Desktop:
+setup with the GitHub download took under 6 minutes, the game ran (slow on the
+first start, see [vulkan.md](vulkan.md); then 120 fps), and the map editor opened
+and saved. Not tried: `install-tools.cmd` on a PC without the tools, clicking
+the launcher's buttons by hand (a script pressed them), and Linux.
+
+Linux: setup needs Windows. To try Proton, build on Windows and copy the whole
+folder over.
 
 ## Done so far: disc image to playable (2026-12-08)
 
@@ -67,12 +83,12 @@ Open points:
 |---|---|---|---|
 | 1 | **Windows package** | Finish our renderer; one folder with a launcher that needs no developer tools; try it on a PC that has never built the game; publish with GitHub Releases | Weeks |
 | 2 | **Linux and Steam Deck through Proton** | Run the Windows package under Proton, which turns Direct3D into Vulkan. **Not tried** | Days, if it works |
-| 3 | **Native Linux** | The recomp already builds for Linux x86-64, but draws in software at 1 to 2 fps (its `docs/LINUX.md`). Needs our renderer in Vulkan; window, sound and controllers already go through SDL there. Our patches and live code are Windows-only today | Months |
+| 3 | **Native Linux** ([vulkan.md](vulkan.md)) | The recomp already builds for Linux x86-64, but draws in software at 1 to 2 fps (its `docs/LINUX.md`). Needs our renderer in Vulkan; window, sound and controllers already go through SDL there. Our patches and live code are Windows-only today | Months |
 | 4 | **Android (APK)** | Native Linux's work, plus an ARM64 build (the recomp's build refuses it), phone graphics, touch or controller input, and a way to import disc files | Months more |
 
 ## What this changes now
 
-- The renderer stays behind `src\render\renderer.h`, so a Vulkan version can
-  replace it without touching how the game is recorded.
+- Vulkan is to be the only renderer ([vulkan.md](vulkan.md)). It is built behind
+  `src\render\renderer.h`, without touching how the game is recorded.
 - New Windows-only code stays out of the recorder (`capture.c`) where it can. It
   uses some Windows calls already.

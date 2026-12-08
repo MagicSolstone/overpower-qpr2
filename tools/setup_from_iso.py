@@ -67,7 +67,8 @@ def check_tools():
     except ImportError:
         missing.append("Capstone (run: py -3 -m pip install capstone)")
     if missing:
-        stop("please install first:\n  " + "\n  ".join(missing))
+        stop("please install first:\n  " + "\n  ".join(missing)
+             + "\n\ninstall-tools.cmd installs all of these. Then start the launcher again.")
 
 
 def check_disc(path):
@@ -146,7 +147,7 @@ def build(play):
     command = ["powershell", "-ExecutionPolicy", "Bypass", "-File",
                os.path.join(RECOMP, "rebuild-and-run.ps1"), "-Mode", "Play"]
     run(command + ["-BuildOnly"])
-    say("Done. To play, double-click play.cmd in " + ROOT)
+    say("Done. To play, press Play in the launcher, or double-click play.cmd in " + ROOT)
     if play:
         run(["cmd", "/c", os.path.join(ROOT, "play.cmd")])
 

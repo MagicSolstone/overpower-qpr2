@@ -105,7 +105,7 @@ static const char *const ilu_text[8] = {
 };
 
 static const char *const preamble =
-    "cbuffer VshConstants { float4 k[192]; };\n"
+    "cbuffer VshConstants : register(b0) { float4 k[192]; };\n"
     "struct VshOutput { float4 pos, d0, d1, fog, t0, t1, t2, t3; };\n"
     "float4 relative(int i) { return k[(i < 0 || i >= 192) ? 0 : i]; }\n"
     "float4 reciprocal(float x) { return (x == 0 ? asfloat(0x7F800000u) : 1.0 / x).xxxx; }\n"
