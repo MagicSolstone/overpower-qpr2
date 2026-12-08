@@ -261,6 +261,26 @@ the largest costs left are waiting for the graphics card and copying render
 targets back into console memory. Draw counts from before this change cannot be
 compared with later ones.
 
+### Two things that did not help (2026-12-08)
+
+Both were timed on the frozen crowded scene with temporary switches, three
+alternating runs each, and neither was kept.
+
+**Buffer lock waits.** The game thread spends about 8.4 ms of a 9.9 ms frame
+waiting for the graphics emulation, most of it inside `D3DPalette_Lock2` and
+`D3DVertexBuffer_Lock2`, which wait until the buffer is no longer in use. With
+those waits skipped, the game thread waited just as long near the end of the
+frame instead and frames were no faster. The renderer sets the pace, so removing
+waits from the game's side gains nothing until the renderer is quicker.
+
+**The recomp's switched-off wait skips** (skip overwritten depth writes, skip
+read-only depth and full-clear waits, reuse GPU completion). All four on: medians
+of 9.55 and 9.64 ms against 9.60 to 9.85 ms off, which is within run-to-run
+variation. Pictures were not checked, and they stay off.
+
+The first run after a rebuild was about 1 ms slower in both tests (10.9 to
+11.0 ms), so it is left out above.
+
 ### Stage 1: done
 
 `src\render\world_layer.c` draws test trees into a running race. In screenshots
