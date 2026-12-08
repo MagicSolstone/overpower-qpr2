@@ -155,9 +155,12 @@ bigger (city-sized) maps, vehicles. Steps are in
 
 ## PC renderer
 
-Started and paused 2026-12-07: the recomp's renderer already does most of what
-the new one was going to. Measure what a rewrite would save before resuming. See
-[docs/renderer.md](docs/renderer.md).
+Measured and re-planned 2026-12-07: see
+[docs/render-plan.md](docs/render-plan.md). The plan is our own renderer for the
+world beside the current one, so large maps are possible; replacing the rest of
+the graphics comes later. This reorders phases 2 and 4 above. Its first stage is
+done: test trees of our own stand in a running race. The earlier replacement
+attempt is in [docs/renderer.md](docs/renderer.md).
 
 ## Graphics interface
 

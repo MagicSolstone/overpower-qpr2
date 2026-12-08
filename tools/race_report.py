@@ -84,6 +84,72 @@ for low, high in BANDS:
         print(f"{band_name(low, high):>10} {len(group):>10} " + " ".join(
             f"{mean(w[2].get(t, 0.0) / w[1] for w in group):>14.1f}" for t in THREADS))
 
+# The renderer's own timers for each draw. It times about 1 draw in 64 and prints
+# the totals just before the FRAME-PACING line of the same five seconds.
+PHASES = ["mesh", "bounds", "resident", "reserve", "bookkeeping"]
+parts, first, seen_now = [], 0, {}
+for line in (run / "run.stderr.log").read_text(errors="replace").splitlines():
+    match = re.match(r"\[GPU-GEOMETRY-CPU\] .*?phase=(\S+) outcome=(\S+) calls=(\d+) "
+                     r"samples=(\d+) sample_ms=([\d.]+)", line)
+    if match:
+        phase, outcome, calls, samples, ms = match.groups()
+        if int(samples):
+            seen_now[phase] = seen_now.get(phase, 0.0) + int(calls) * float(ms) / int(samples)
+        seen_now[phase, outcome] = seen_now.get((phase, outcome), 0) + int(calls)
+        continue
+    match = re.match(r"\[FRAME-PACING\] intervals=(\d+)", line)
+    if match:
+        count = int(match[1])
+        draws = mean(number(r["draw_requests"]) for r in rows[first:first + count])
+        parts.append((draws, count, seen_now))
+        first, seen_now = first + count, {}
+
+if any(w[2] for w in parts):
+    print("\nPer-draw work on the renderer thread, milliseconds per frame (estimated from samples)")
+    print(f"{'draws':>10} {'all of it':>10} " + " ".join(f"{p:>11}" for p in PHASES) +
+          f" {'mesh rebuilt':>13} {'re-uploaded':>12}")
+    for low, high in BANDS:
+        group = [w for w in parts if low <= w[0] < high and w[1] >= 100 and w[2]]
+        if not group:
+            continue
+        frames_in = sum(w[1] for w in group)
+
+        def total(key):
+            return sum(w[2].get(key, 0) for w in group)
+
+        def share(phase, part, whole):
+            return 100 * total((phase, part)) / max(1, sum(total((phase, o)) for o in whole))
+
+        print(f"{band_name(low, high):>10} {total('total') / frames_in:>10.1f} " +
+              " ".join(f"{total(p) / frames_in:>11.1f}" for p in PHASES) +
+              f" {share('mesh', 'built', ['hit', 'built']):>12.0f}%"
+              f" {share('resident', 'uploaded', ['reused', 'uploaded']):>11.0f}%")
+
+# "reserve" above, split further. These are totals already scaled up from samples.
+STEPS = ["preflight", "target", "dependencies", "texture", "state", "queue"]
+splits, first, seen_now = [], 0, {}
+for line in (run / "run.stderr.log").read_text(errors="replace").splitlines():
+    if line.startswith("[GPU-RESERVE-CPU]"):
+        for name, value in re.findall(r"(\w+)_est_ms=([\d.]+)", line):
+            seen_now[name] = seen_now.get(name, 0.0) + float(value)
+        continue
+    match = re.match(r"\[FRAME-PACING\] intervals=(\d+)", line)
+    if match:
+        count = int(match[1])
+        draws = mean(number(r["draw_requests"]) for r in rows[first:first + count])
+        splits.append((draws, count, seen_now))
+        first, seen_now = first + count, {}
+
+if any(w[2] for w in splits):
+    print("\nThe 'reserve' column split up, milliseconds per frame")
+    print(f"{'draws':>10} " + " ".join(f"{s:>13}" for s in STEPS))
+    for low, high in BANDS:
+        group = [w for w in splits if low <= w[0] < high and w[1] >= 100 and w[2]]
+        if group:
+            frames_in = sum(w[1] for w in group)
+            print(f"{band_name(low, high):>10} " + " ".join(
+                f"{sum(w[2].get(s, 0.0) for w in group) / frames_in:>13.1f}" for s in STEPS))
+
 # Graphics card load, matched to frames by time.
 gpu_file = Path(sys.argv[2]) if len(sys.argv) > 2 else None
 if gpu_file and gpu_file.exists():

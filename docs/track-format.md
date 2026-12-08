@@ -227,6 +227,45 @@ exact union of what is below it. After moving triangles, recompute the boxes
 (`track_data.refit`). Triangles moved far stay in their old leaf, which works
 but would make searching slower if much of a track moved.
 
+### How the game searches it
+
+Found 2026-12-07 by reading the code, and confirmed the same day by riding on
+added ground.
+
+| Address | Does |
+|---|---|
+| `0x000D2710` | Opens the track's collision file (called once per track load, from `0x000309D0`) |
+| `0x000D37D0` | Line test: how far along a line the first triangle is, optionally ignoring some surface types. 14 call sites |
+| `0x000D3790` | Box search: lists the tree leaves touching a box (at most 128). 4 callers, which then read each leaf's triangles |
+
+A caller finds a leaf's triangles as "first number" records into the triangle
+list. A leaf can therefore point at triangles elsewhere in memory, as long as
+they sit a whole number of records from the list. So other ground can be added
+to the answers without touching the file.
+
+`src\render\own_ground.c` makes such triangles from a grid of heights in PC
+memory. The three functions are listed in `functions.def`, with adapters in
+`src\decomp\recomp_glue.c` that run the original search and then add our ground
+to the answer. Without a `.ground` file the answer is the original one. These
+are hooks, not full decompilations, although `tools\progress.py` counts them,
+and they have not been compared with the original on random inputs.
+
+To try a test hill past the start of Dunes Lagoon:
+
+```powershell
+py -3 tools\make_ground.py Dunes1 --out mods\hill
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\bench_race.ps1 -Scenery mods\hill -Seconds 95
+```
+
+In the first test the player's quad and the computer riders rode up the hill.
+Not checked: respawning on it, the chase camera against it, riders' shadows
+(none were visible on it), and ground that replaces the original rather than
+sitting above it. Line tests visit every grid cell under the line, which is fine
+for a hill and too slow for a large map.
+
 ## Viewer
 
 ```powershell

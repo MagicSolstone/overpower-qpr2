@@ -86,7 +86,8 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-file-over
 - `xboxrecomp-file-overlay.patch`: files in `mods\files\` are read in place of
   the disc's, a custom track's folder can be put in front while the game runs,
   and the game can watch the controller for the custom track switch.
-- `xboxrecomp-renderer.patch`: texture replacement, and two picture fixes.
+- `xboxrecomp-renderer.patch`: texture replacement, a hook for drawing our own
+  objects into the scene (below), and two picture fixes.
   - Closes one-pixel holes along triangle edges: the pixel shader re-tested
     coverage the graphics card had already decided, and rejected some pixels.
   - Draws distant textures from smaller copies (mipmaps) when the game asks.
@@ -102,6 +103,26 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-file-over
 - Game speed: the recomp runs menus at 120 fps and relies on detecting races to
   hold them at 60. Detection did not trigger in a launcher run here, so set the
   launcher's **Menu frame rate limit** to 60 fps. This holds everything at 60.
+
+## Our own objects in a race (experiment)
+
+`src\render\world_layer.c` draws objects from PC memory into the game's 3D
+scene. So far they are test trees, and only a picture: quads drive through them.
+Make 10,000 for Dunes Lagoon, then watch the demo race with them:
+
+```powershell
+py -3 tools\make_scenery.py Dunes1
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\bench_race.ps1 -Demo -Scenery mods\scenery
+```
+
+Ground of our own can be ridden on: see the test hill under "How the game
+searches it" in [docs/track-format.md](docs/track-format.md).
+
+Both are off unless the `QPR2_SCENERY` environment variable names the folder, as
+the `-Scenery` switch does. Details and limits are in [docs/render-plan.md](docs/render-plan.md).
 
 ## Decompiling a function
 
@@ -150,6 +171,13 @@ With a race running, this shows the race speed against real time (see
 powershell -ExecutionPolicy Bypass -File tools\game_speed.ps1
 ```
 
+For a race with nobody at the controller, to compare builds or settings (it
+opens the game window for a few minutes):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File toolsench_race.ps1 -Demo
+```
+
 ## Textures
 
 Any image the game loads can be replaced with your own, by putting it in
@@ -172,7 +200,9 @@ formats are in [docs/track-format.md](docs/track-format.md).
 
 ## PC renderer
 
-Plan and findings are in [docs/renderer.md](docs/renderer.md). The hooks in
+Measurements and the current plan are in
+[docs/render-plan.md](docs/render-plan.md); the earlier attempt is in
+[docs/renderer.md](docs/renderer.md). The hooks in
 `src\render\d3d_hooks.c` are written from `symbols\graphics.csv`; after changing
 that file, run:
 

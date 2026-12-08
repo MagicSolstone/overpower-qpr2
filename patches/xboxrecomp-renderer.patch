@@ -1,5 +1,5 @@
 diff --git a/src/kernel/nv2a_gpu_hardware.inc b/src/kernel/nv2a_gpu_hardware.inc
-index 9056d40..36bab04 100644
+index 9056d40..400ce2f 100644
 --- a/src/kernel/nv2a_gpu_hardware.inc
 +++ b/src/kernel/nv2a_gpu_hardware.inc
 @@ -392,13 +392,77 @@ static unsigned gpu_hw_variant(const GpuRovFlags *f,int simple,unsigned literal,
@@ -163,7 +163,42 @@ index 9056d40..36bab04 100644
          if(!v || !smp)continue;
          view[st]=v;sampler[st]=smp;mask|=1u<<st;
      }
-@@ -848,9 +927,9 @@ static void gpu_hw_report(void)
+@@ -625,6 +704,34 @@ static int gpu_hw_flush(ID3D11ShaderResourceView *const *srv,ID3D11ShaderResourc
+     return 1;
+ }
+ 
++static const NvGpuLayer *s_layer;
++void nv_gpu_set_layer(const NvGpuLayer *layer){s_layer=layer;}
++const NvGpuLayer *nv_gpu_get_layer(void){return s_layer;}
++int nv_gpu_layer_apply(void)
++{
++    if(!s_layer || !s_hw.ready || !s_hw.enabled || !s_hw.last_zlog || !g.active || g.selftest || s_capture ||
++       !g.surface.srv || g.target.width!=640 || g.target.height!=480 || g.target.bpp!=4)return 0;
++    if(!gpu_flush())return 0;
++    unsigned scale=g.scaled.active?g.scaled.active:1;
++    unsigned width=g.target.width*scale,height=g.target.height*scale;
++    GpuHwSet *set=gpu_hw_set(width,height);
++    if(!set)return 0;
++    int zlog=s_hw.last_zlog;
++    if(!set->valid || set->buffer!=g.surface.buffer || set->gen!=s_surface_gen || set->zlog!=zlog) {
++        if(s_hw.newer)gpu_hw_current();
++        gpu_hw_load(set,zlog);
++    }
++    gpu_completion_invalidate();
++    NvGpuLayerTarget target={g.device,g.context,set->rtv,set->dsv,width,height,
++                             scale%2==0?0.5f:0.0f,gpu_hw_exp2(-zlog)};
++    s_layer->draw(&target);
++    set->zlog=zlog;set->buffer=g.surface.buffer;set->gen=s_surface_gen;set->valid=1;
++    s_hw.newer=set;
++    g.target_written=1;g.seed.depth_dirty=1;g.readonly_depth.written=1;
++    g.dirty_left=g.dirty_top=0;g.dirty_right=g.target.width;g.dirty_bottom=g.target.height;
++    return 1;
++}
++
+ static unsigned gpu_hw_variant(const GpuRovFlags *f,int simple,unsigned literal,unsigned compact,unsigned scale,int zpass)
+ {
+     return gpu_native_variant_with(f,f->array?1u:0u)|(scale<<20)|(literal<<12)|(compact?32768u:0u)|
+@@ -848,9 +955,9 @@ static void gpu_hw_report(void)
  {
      if(!s_hw.ready && !s_hw.fallbacks)return;
      if(s_hw_texture_created || s_hw_texture_stages)
@@ -176,6 +211,15 @@ index 9056d40..36bab04 100644
      fprintf(stderr,"[GPU-HARDWARE] enabled=%d batches=%llu draws=%llu triangles=%llu loads=%llu stores=%llu clears=%llu clear_inits=%llu tested_visibility_runs=%llu fallbacks=%llu",
          s_hw.enabled,(unsigned long long)s_hw.batches,(unsigned long long)s_hw.draws,(unsigned long long)s_hw.triangles,
          (unsigned long long)s_hw.loads,(unsigned long long)s_hw.stores,(unsigned long long)s_hw.clears,(unsigned long long)s_hw.clear_inits,
+@@ -884,5 +991,8 @@ static int gpu_hw_clear(unsigned left,unsigned top,unsigned right,unsigned botto
+ static int gpu_hw_flush(ID3D11ShaderResourceView *const *srv,ID3D11ShaderResourceView *material_srv)
+ {(void)srv;(void)material_srv;return 0;}
+ static void gpu_hw_initialize(void){}
++void nv_gpu_set_layer(const NvGpuLayer *layer){(void)layer;}
++const NvGpuLayer *nv_gpu_get_layer(void){return NULL;}
++int nv_gpu_layer_apply(void){return 0;}
+ static void gpu_hw_report(void){}
+ #endif
 diff --git a/src/kernel/nv2a_gpu_raster.c b/src/kernel/nv2a_gpu_raster.c
 index cb10b34..318062e 100644
 --- a/src/kernel/nv2a_gpu_raster.c
@@ -189,10 +233,10 @@ index cb10b34..318062e 100644
  typedef NvGpuScaledSample GpuSurface;
  #include "nv2a_gpu_surface_copy.h"
 diff --git a/src/kernel/nv2a_gpu_raster.h b/src/kernel/nv2a_gpu_raster.h
-index 7d22fb2..ac6da88 100644
+index 7d22fb2..58349ec 100644
 --- a/src/kernel/nv2a_gpu_raster.h
 +++ b/src/kernel/nv2a_gpu_raster.h
-@@ -3,6 +3,13 @@
+@@ -3,6 +3,35 @@
  #include <stddef.h>
  #include "nv2a_gpu_types.h"
  #include "nv2a_gpu_raw_types.h"
@@ -203,6 +247,28 @@ index 7d22fb2..ac6da88 100644
 +typedef struct {unsigned width,height;const uint32_t *pixels;} NvGpuReplacement;
 +typedef int (*NvGpuFindReplacement)(const uint8_t *level0,size_t bytes,NvGpuReplacement *out);
 +void nv_gpu_set_texture_replacer(NvGpuFindReplacement find);
++/* A layer of the title's own drawn into the 3D scene, sharing its colour and
++ * depth buffers (hardware pipeline only). */
++typedef struct {
++    void *device,*context;      /* ID3D11Device, ID3D11DeviceContext */
++    void *color,*depth;         /* ID3D11RenderTargetView, ID3D11DepthStencilView */
++    unsigned width,height;      /* of those, the render scale applied */
++    float origin;               /* viewport origin the scene uses */
++    float depth_scale;          /* guest screen z to buffer depth */
++} NvGpuLayerTarget;
++typedef struct {
++    /* Each on-screen draw that tests depth, with its vertex constants. */
++    void (*scene_draw)(const float (*constants)[4],int position_kind,int writes_depth,int blended);
++    int (*ready)(void);                              /* has something to draw */
++    /* Once per view, at the first see-through draw after ready() turns true, so
++     * that effects go over the layer; at the latest before the HUD. */
++    void (*draw)(const NvGpuLayerTarget *target);
++    void (*view_end)(void);                          /* screen cleared or shown */
++} NvGpuLayer;
++void nv_gpu_set_layer(const NvGpuLayer *layer);
++const NvGpuLayer *nv_gpu_get_layer(void);
++/* Calls draw with the scene's buffers: 1 drawn, 0 no scene to draw into. */
++int nv_gpu_layer_apply(void);
  #define NV_GPU_TILE_SIZE 16
  #define NV_GPU_MAX_TRIANGLES 8192
  #define NV_GPU_MAX_STATES 1024
@@ -274,7 +340,7 @@ index 30a6f78..4939a33 100644
      /* The output merger clamps depth to the viewport range before testing. */
      if(state.zpass_enable && guest_sample &&
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index f9c5891..0c54ca1 100644
+index f9c5891..f0d7687 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -3049,6 +3049,11 @@ static int gpu_capture_draw(const XfTri *first,NvGpuState *state,NvGpuTextureSou
@@ -289,3 +355,67 @@ index f9c5891..0c54ca1 100644
          if(!meta->valid)continue;
          size_t bytes=(size_t)tex_face_stride(t)*(t->cube?6u:1u);
          if(!gpu_texture_source_range(t->offset,bytes))return 0;
+@@ -3582,6 +3587,22 @@ static int rt_scanout_state(void)
+     return s_gpu.pitch==640u*4u && s_gpu.clip_x==0 && s_gpu.clip_y==0 && s_gpu.clip_w==640 && s_gpu.clip_h==480 &&
+            ((s_gpu.format>>8)&15)!=2 && surface_bpp()==4;
+ }
++/* The title's layer (nv_gpu_set_layer): once per view. A frame can hold several,
++ * each starting with a clear of the screen. */
++static int s_layer_applied;
++static int layer_pending(void)
++{
++    const NvGpuLayer *layer=nv_gpu_get_layer();
++    return layer && !s_layer_applied && layer->ready();
++}
++static void layer_apply(void){if(nv_gpu_layer_apply())s_layer_applied=1;}
++static void layer_view_end(void)
++{
++    const NvGpuLayer *layer=nv_gpu_get_layer();
++    if(!layer)return;
++    if(layer_pending())layer_apply();
++    layer->view_end();s_layer_applied=0;
++}
+ static void rt_apply_frame(void)
+ {
+     if(s_rt.applied || !s_rt.captured)return;
+@@ -3819,6 +3840,9 @@ static int gpu_try_raw_geometry_impl(uint32_t n,int sampled,double started,doubl
+     in.zmin=s_gpu.clip_z_min;in.zmax=s_gpu.clip_z_max;in.zclip=s_gpu.clip_z_seen==3 && zrange_clips() && isfinite(in.zmin) && isfinite(in.zmax) && in.zmin<=in.zmax;
+     if(sampled)*setup_ms=render_wall_ms()-started;
+     sun_probe(&snapshot,&state,n,s_gpu.prim);
++    if(nv_gpu_get_layer() && !s_layer_applied && rt_scanout_state() && s_gpu.depth_test)
++        nv_gpu_get_layer()->scene_draw((const float (*)[4])snapshot.constants,snapshot.position_kind,
++                                       s_gpu.depth_mask!=0,s_gpu.blend_enable!=0);
+     in.rt_capture=nv_gpu_rt_mode() && !s_rt.applied && state.width==640 && state.height==480 && s_gpu.depth_test && s_gpu.depth_mask;
+     if(nv_gpu_rt_mode() && s_rt.applied && state.width==640 && state.height==480 && s_gpu.depth_test && s_gpu.depth_mask && snapshot.position_kind==1)++s_rt.late_world;
+     if(in.rt_capture)in.rt_capture=rt_capture_draw(&snapshot,&in);
+@@ -4378,6 +4402,11 @@ static void draw_primitive(void)
+ static void raster_batch(void)
+ {
+ #if defined(NV2A_ENABLE_GPU_RASTER) && defined(_WIN32)
++    /* The title's layer goes before the first on-screen draw that is see-through
++     * (tests depth, blends, does not write it) or ignores depth (the HUD). */
++    if(s_gpu.idx_count>=3 && rt_scanout_state() &&
++       (!s_gpu.depth_test || (!s_gpu.depth_mask && s_gpu.blend_enable)) && layer_pending())
++        layer_apply();
+     /* The frame's first undepth-tested draw on the scanout: shadows first. */
+     if(s_rt.captured && !s_rt.applied && !s_gpu.depth_test && s_gpu.idx_count>=3 && rt_scanout_state()){++s_rt.by_untested;rt_apply_frame();}
+     /* The HUD: QPR2 draws its panels pre-transformed with depth testing on,
+@@ -4944,6 +4973,10 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+             ++s_rt.by_clear;
+             rt_apply_frame();
+         }
++#endif
++#if defined(NV2A_ENABLE_GPU_RASTER) && defined(_WIN32)
++        if ((param & 0xF1) && rt_scanout_state())   /* depth or colour */
++            layer_view_end();
+ #endif
+         clear_surface(param);
+         if (param & 0x01)                         /* Z */
+@@ -5080,6 +5113,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+                 nv2a_frame_profile_flip(frame_id,draws,render_wall_ms());
+             draws_at_flip = s_gpu.draws;
+ #if defined(NV2A_ENABLE_GPU_RASTER) && defined(_WIN32)
++            layer_view_end();
+             rt_flip();
+ #endif
+             ++s_flip_epoch;

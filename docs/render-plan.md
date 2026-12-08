@@ -1,0 +1,221 @@
+# Rendering rework: measurements and plan
+
+Written 2026-12-07. Ryzen 7 5800XT, RTX 5070. Target: a 10 km free-roam map
+(taken here as 10 x 10 km), thousands of objects, up to 4 riders in split
+screen, high frame rate and detail, Android later if possible.
+
+Frame rate requirement (stated 2026-12-07): locked 120 fps or better with no
+noticeable dips, also with more riders on a big map. That is 8.3 ms a frame,
+about half of what a crowded race takes now.
+
+## Summary
+
+- Crowded races are limited by the processor, not the graphics card (about 20 to 30%
+  busy). Each extra draw costs about 7 to 12 microseconds.
+- Today's ordinary pack race is about 1,000 draws. The target is several times
+  that, which no amount of tuning the current renderer is likely to reach.
+- **Recommendation:** do not rewrite the whole renderer yet. Add our own PC
+  renderer for the *world* (ground, scenery, objects) beside the current one.
+  Replace the rest of the graphics later, which is also what Android needs.
+- A renderer only shows the big world. Driving on it needs the game's collision
+  code replaced.
+
+## Measurements
+
+All runs use the game's demo mode (computer riders) or earlier played races, in
+the instrumented Benchmark build. To repeat:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\bench_race.ps1 -Demo
+```
+
+### Crowded race on Dunes Lagoon, 3x resolution
+
+Frames of 1,000 to 1,299 draws, means per frame:
+
+| | Demo run | Played pack race |
+|---|---|---|
+| Frame time | 16.5 ms | 17.2 ms |
+| Renderer thread (time taken) | 15.0 ms | 16.7 ms |
+| Game thread (processor time) | 5.6 ms | 6.2 ms |
+| Helper threads (processor time) | 9.3 ms | 10.3 ms |
+| Graphics card busy | 27% | 31% |
+
+The demo is a good stand-in for this scene. It is not the same as playing: the
+camera is the demo's, and there is no input or HUD.
+
+### How the cost grows
+
+| Scene | Draws | Frame | Rate |
+|---|---|---|---|
+| Dunes demo, race average (3x) | 855 | 14.0 ms | 71 fps |
+| Played pack race, average (3x) | 1,056 | 16.0 ms | 62 fps |
+| Swamp demo (3x) | 3,110 | 34.4 ms | 29 fps |
+| Forest demo (1x) | 3,864 | 43.0 ms | 23 fps |
+
+The swamp and forest runs show what several thousand draws does today.
+Resolution changes little (Dunes at 1x: 14.7 ms against 16.5 ms at 3x for
+1,000 to 1,299 draws). Without the instrumentation the Dunes demo averaged about
+81 fps against 74 with it (one run each).
+
+### The per-draw work
+
+The renderer times about 1 draw in 64. Dunes demo, 1,000 to 1,299 draws:
+
+| Step | ms per frame | Would a renderer fed by the game's calls need it? |
+|---|---|---|
+| Find the model and check it has not changed | 2.2 | Mostly no: it can watch for buffer locks instead |
+| Check it is on screen | 0.6 | No |
+| Upload changed models | 1.0 | Yes |
+| Change render target, keep console memory in step | 2.6 | Mostly no |
+| Look up textures | 0.8 | Partly |
+| Check for pending copy-backs | 0.7 | No |
+| State and queueing | 0.8 | Yes |
+| **Timed per-draw work, as measured in total** | **8.1** | |
+
+The rows come from separate samples, so they add to a little more than that.
+
+About 34% of draws find no matching model and build one, and 22% upload one.
+
+The other half of the renderer thread's time is command decoding, clears,
+copy-backs, waiting on the graphics card and the graphics driver. Those timers
+overlap, so they are not added up here. Sampling that thread: waiting 27% of the
+time; of its working samples, about 20% were in the graphics driver.
+
+The game thread spends most of its time waiting for the renderer. Its top
+function by samples (`0x00196CF0`, 22%) is in the graphics library and appears
+to be that wait, spinning.
+
+## The three options
+
+| | A. Tune the current renderer | B. Replace the game's graphics calls | C. Our own world renderer beside it |
+|---|---|---|---|
+| What changes | The recomp's D3D11 renderer | The 64 library functions (and direct state writes) drive PC graphics | We draw ground and objects from PC memory with the game's camera |
+| Expected gain | Perhaps 10 to 25% on Dunes | Perhaps 2 to 3 times cheaper draws | Thousands of objects for a few draws; no change to the original tracks |
+| Size | 3 to 8 sessions | 40 to 100+ to match the original | 5 to 10 to a large visible world |
+| First visible result | Soon | At the very end | In 2 to 4 sessions |
+| Helps Android | No | Yes, if written on a portable layer | Yes for the world part |
+| Confidence in the gain | Low | Low (not measured) | Medium to high |
+
+- **A** cannot reach the target. The renderer is already heavily tuned, and what
+  is left is spread out.
+- **B** is the real way to end the emulation, but it still draws one object at a
+  time because the game asks that way, so it does not alone give thousands of
+  objects.
+- **C** sidesteps the per-draw cost for the part that grows with the map. Riders,
+  quads, effects, menus and HUD stay as they are.
+
+C is possible because the recomp's renderer now draws into an ordinary colour
+and depth buffer (`nv2a_gpu_hardware.inc`), so our draws can share them. Stage 1
+(below) shows that this works.
+
+### Android
+
+The recompiled code is C, and the toolkit says its runtime builds for Linux on
+Arm (not tried with this game). The fast renderer is Windows D3D11 only; the
+Linux build draws in software at 1 to 2 fps. So Android needs a new renderer
+(Vulkan or similar) for everything: that is B. C keeps this open if its drawing
+sits behind a small interface of our own. A does not help. Speed on a phone is
+unknown.
+
+## What a renderer can and cannot do
+
+It can draw a 10 km world with level of detail, culling, long views and any
+amount of texture, all from PC memory. It cannot make the quad touch any of it.
+
+| Also needed for the target | What is known |
+|---|---|
+| **Collision** | The biggest item. The game's format is 92 bytes per triangle: at the editor's present 8 m spacing, 10 x 10 km is about 290 MB, far over the console's 64 MB. We must replace the code that asks "what is under this point" with our own height map and object shapes. Those functions are not found yet |
+| **World loading and streaming** | Track load is around `0x00094A10`, the visible world is read by `0x001047F0`. The original world can stay nearly empty while ours streams |
+| **Culling** | The game draws 450 to 700 m ahead (`mDrawDistance`) and has its own hiding data (`.nin`, `.viz`; `0x00031740`). Our world does its own |
+| **Memory** | The most graphics memory logged was about 34 MB of 64 MB. Keeping new content in PC memory avoids the limit. The runtime has a 128 MB mode, untried |
+| **Cameras** | The game uses camera boxes placed around each track. What it does far outside them is untested |
+| **Float precision** | 32-bit positions are 0.5 mm apart at 5 km from the centre and 1 mm at 10 km. With the map centred on zero this should be fine (untested). Far-off flicker from depth precision is the likelier problem |
+| **Fixed limits seen** | 64 checkpoints per route (`0x000ABD20`); fixed-size lists for lights, impostors, texture animations and simple shadows; 8 riders per track. Others are likely |
+| **Computer riders** | Need their driving data (`.aid`), not decoded |
+| **4 riders** | Whether the game's split screen goes to 4 is unknown. Each view repeats the riders and effects, and on original tracks the whole scene: four times 1,000 draws is about 22 fps at today's cost |
+
+So the target splits in two. **Big custom maps** come mainly from C plus
+collision. **4-player at high frame rate on the original tracks** needs B.
+
+## Stages
+
+Each ends in something to look at or play, behind a switch. Sizes are sessions
+with AI help.
+
+| # | You get | Main work | Size | Confidence |
+|---|---|---|---|---|
+| 0 | A repeatable race measurement (done) | `bench_race.ps1`, fuller report | Done | |
+| 1 | Thousands of test objects standing in a real race, hidden correctly behind hills (done) | Take the camera from the renderer; instanced drawing into its buffers | Done | |
+| 2 | A 10 km landscape to the horizon around a custom track (look only) | Terrain with level of detail, fog and depth matching | 3 to 5 | Medium |
+| 3 | **Drive anywhere on it** | Find and replace the collision queries; check camera, respawn, boundaries | 8 to 20 | Low to medium |
+| 4 | A filled free-roam map you build in the editor | Streaming, object collision, editor for large maps | 8 to 15 | Low to medium |
+| 5 | Split screen with more riders on screen | Find the split-screen code and limits | 5 to 30 | Low |
+| 6 | Everything drawn by our renderer, original tracks at high frame rate, Android possible | Option B | 40 to 100+ | Low |
+
+Suggested order after stage 1, given the frame rate requirement (not yet
+agreed):
+
+1. Prove the quad can ride on ground of our own (the core of stage 3). **Done
+   2026-12-07:** quads rode up a test hill that exists only in PC memory. The
+   rest of stage 3 remains; see "How the game searches it" in
+   [track-format.md](track-format.md).
+2. Draw quads and riders with our renderer, an early part of stage 6. One traced
+   frame suggests a nearby quad and rider cost roughly 200 draws, shadow
+   included, or about 2 ms.
+3. Then terrain, the original tracks and effects.
+
+Smaller speed-ups to the current renderer (option A) can be slotted in anywhere,
+best aimed at the render target copy-backs and the model checks, the two largest
+rows above.
+
+### Stage 1: done
+
+`src\render\world_layer.c` draws test trees into a running race. In screenshots
+of the Dunes Lagoon demo they stay put as the camera moves, hills, riders and
+fences hide them correctly, dust and sun glare draw over them, and menus have
+none. To see it, see "Our own objects in a race" in the [README](../README.md).
+
+How it works:
+
+- The game draws a frame in this order: shadows (off screen), quads and riders,
+  sky, ground and scenery, see-through effects, HUD.
+- The camera is the transform of the first solid draw after the sky. In 34
+  traced frames it matched the transform of the see-through effects every time.
+  "The transform with the most triangles", tried first, often picked a quad.
+- We draw once per view, just before the first see-through draw, into the
+  renderer's own colour and depth buffers. The renderer hook is in
+  `patches\xboxrecomp-renderer.patch`.
+- Some demo runs (roughly one in four here) render several views in every frame,
+  with different cameras, into the same picture, clearing the screen before each.
+  Only the last is seen. Our objects are drawn into each.
+
+Cost, Dunes demo at 3x, instrumented build:
+
+| Trees | Mean frame time (menus included) | Frames of 700 to 999 draws |
+|---|---|---|
+| None (two runs) | 12.9 and 12.4 ms | 14.2 and 15.0 ms |
+| 10,000 | 12.9 ms | 14.3 ms |
+| 100,000 | 12.3 ms | 13.8 ms |
+
+The difference is smaller than the variation between runs. The graphics card was
+under 30% busy in all of them. Each tree is 28 triangles with flat colours, so
+this says little about detailed, textured models.
+
+The runs with several views per frame are left out of the table. They had about
+three times the draws and took up to 35 ms a frame. Why the game does this, and
+whether it happens in play, is unknown. If the hidden views serve no purpose,
+skipping them would remove the worst slowdowns seen in the demo. The swamp,
+forest and Dunes measurements above were not checked for it.
+
+Not done yet:
+
+- No culling or level of detail: every tree is sent to the graphics card each
+  frame.
+- No fog or shadows, and the lighting does not match the game's.
+- Same view distance as the game.
+- The trees have nothing to collide with. Added ground does (see above).
+- A view without a sky draw shows no objects. Other tracks, custom tracks and
+  split screen are not tried.
+- The test trees keep clear of straight lines between checkpoints, not of the
+  actual course, so riders pass through some.

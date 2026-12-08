@@ -4,6 +4,8 @@
  * registers. Each adapter reads them, calls the plain C function, sets the
  * return value and pops the stack exactly as the original `ret` did. */
 #include <stdio.h>
+#include <string.h>
+#include <windows.h>
 #define RECOMP_GENERATED_CODE
 #include "recomp/gen/recomp_types.h"
 #include "game.h"
@@ -12,8 +14,10 @@
 #include "rates.h"
 #include "timing.h"
 #include "custom_tracks.h"
+#include "own_ground.h"
 
 int xbox_overlay_has(const char *relative);     /* runtime: kernel_path.c */
+uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);
 
 #define GUEST(type, address) ((type *)XBOX_PTR(address))
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))     /* n-th stack argument */
@@ -200,4 +204,182 @@ void decomp_000188B0(void)
     g_fp_top = (g_fp_top + 7) & 7;      /* returned in x87 ST0 */
     g_fp_stack[g_fp_top] = seconds;
     RETURN(0);
+}
+
+/* ---- track collision ------------------------------------------------------
+ * The collision surface is a triangle list and a four-way tree over it
+ * (docs\track-format.md). The game asks it two things: which leaves touch a box
+ * (the quads' bodies), and what a line hits first (wheels, camera and more).
+ * Both answer from the game's data first, then add ground of our own
+ * (own_ground.h). Object: +0x20 triangles, +0x28 root node, +0x34 last hit. */
+
+#define BLOCKS 64                   /* answers kept before one is reused */
+#define BLOCK_TRIANGLES 64
+#define NODE_BYTES 48
+#define MOST_LEAVES 128
+
+static uint32_t s_track_tree;       /* the object holding the track itself */
+static uint32_t s_scratch;          /* console memory for our triangles */
+static struct { unsigned rays, rays_ours, boxes, boxes_ours; } s_asked;
+
+/* Our answer's triangles. The game finds a leaf's triangles by number from its
+ * own list, so ours must sit a whole number of records away from that list. */
+static uint32_t block_of(uint32_t tree, unsigned block)
+{
+    uint32_t at = s_scratch + block * (BLOCK_TRIANGLES + 1) * OWN_TRIANGLE_BYTES;
+    int64_t apart = ((int64_t)at - (int64_t)MEM32(tree + 0x20)) % OWN_TRIANGLE_BYTES;
+    return at + (uint32_t)((OWN_TRIANGLE_BYTES - apart) % OWN_TRIANGLE_BYTES);
+}
+
+static int own_ground_in(uint32_t tree)
+{
+    if (tree != s_track_tree || !OwnGround_Get()->columns)
+        return 0;
+    if (!s_scratch)
+        s_scratch = xbox_HeapAlloc(BLOCKS * ((BLOCK_TRIANGLES + 1) * OWN_TRIANGLE_BYTES + NODE_BYTES), 16);
+    return s_scratch != 0;
+}
+
+static void report(void)
+{
+    static DWORD last;
+    DWORD now = GetTickCount();
+    if (now - last < 5000 || !OwnGround_Get()->columns)
+        return;
+    last = now;
+    fprintf(stderr, "[GROUND] asked: %u lines (%u hit ours), %u boxes (%u touched ours)\n",
+            s_asked.rays, s_asked.rays_ours, s_asked.boxes, s_asked.boxes_ours);
+}
+
+/* Collision_Open(triangles, count, nodes, node count): the track's own file. */
+void decomp_000D2710(void)
+{
+    uint32_t tree = g_ecx, nodes = ARG(2);
+    FIRST_CALL("Collision_Open");
+
+    MEM32(tree + 0x20) = ARG(0);
+    MEM32(tree + 0x24) = ARG(1);
+    MEM32(tree + 0x28) = nodes;
+    for (unsigned i = 0; i < 6; i++)
+        MEM32(tree + 8 + 4 * i) = MEM32(nodes + 0x18 + 4 * i);
+    MEM32(tree + 0x2C) = ARG(3);
+    MEM32(tree + 0x30) = 0;
+    s_track_tree = tree;
+    g_eax = 1;
+    RETURN(16);
+}
+
+/* Collision_FindLeaves(box, &list) -> number of leaves touching the box. */
+void decomp_000D3790(void)
+{
+    uint32_t tree = g_ecx, box = ARG(0), list_out = ARG(1);
+    uint32_t count = 0;
+    FIRST_CALL("Collision_FindLeaves");
+
+    for (unsigned i = 0; i < 6; i++)
+        MEM32(0x001DB110 + 4 * i) = MEM32(box + 4 * i);
+    MEM32(list_out) = 0x001DAF08;
+    MEM32(0x001DAF00) = 0;
+    if (MEM32(tree + 0x28)) {
+        g_ecx = MEM32(tree + 0x28);
+        g_edx = tree;
+        g_esp -= 4;
+        MEM32(g_esp) = 0;
+        sub_000D2C80();
+        count = MEM32(0x001DAF00);
+    }
+    s_asked.boxes++;
+    if (own_ground_in(tree) && count < MOST_LEAVES) {
+        static unsigned next;
+        unsigned block = next % BLOCKS;
+        uint32_t triangles = block_of(tree, block);
+        float query[6], bounds[6];
+        int made;
+
+        memcpy(query, GUEST(const float, box), sizeof query);
+        made = OwnGround_Triangles(query, GUEST(uint8_t, triangles), BLOCK_TRIANGLES, bounds);
+        if (made > 0) {
+            uint32_t leaf = s_scratch + BLOCKS * (BLOCK_TRIANGLES + 1) * OWN_TRIANGLE_BYTES + block * NODE_BYTES;
+            memset(GUEST(void, leaf), 0, NODE_BYTES);
+            MEM32(leaf + 0x10) = (uint32_t)made;
+            MEM32(leaf + 0x14) = (uint32_t)(((int64_t)triangles - (int64_t)MEM32(tree + 0x20)) / OWN_TRIANGLE_BYTES);
+            memcpy(GUEST(void, leaf + 0x18), bounds, sizeof bounds);
+            MEM32(0x001DAF08 + 4 * count) = leaf;
+            MEM32(0x001DAF00) = ++count;
+            next++;
+            s_asked.boxes_ours++;
+        }
+    }
+    report();
+    g_eax = count;
+    RETURN(8);
+}
+
+/* Collision_RayCast(start, delta, types to ignore, how many) -> how far along
+ * delta the first triangle is, or a huge number; the triangle goes to +0x34. */
+void decomp_000D37D0(void)
+{
+    uint32_t tree = g_ecx, start = ARG(0), delta = ARG(1), ignore = ARG(2), ignored = ARG(3);
+    uint32_t box, best, root;
+    float result;
+    FIRST_CALL("Collision_RayCast");
+
+    g_esp -= 28;                    /* locals: the line's box, the best hit */
+    box = g_esp;
+    best = g_esp + 24;
+    for (unsigned i = 0; i < 3; i++) {
+        float a = MEMF(start + 4 * i), b = a + MEMF(delta + 4 * i);
+        MEMF(box + 4 * i) = b < a ? b : a;
+        MEMF(box + 12 + 4 * i) = b > a ? b : a;
+    }
+    MEM32(tree + 0x34) = 0;
+    MEM32(best) = MEM32(0x001C2008);
+    root = MEM32(tree + 0x28);
+    if (root) {
+        uint32_t args[7], n = 0;
+        args[n++] = root;
+        args[n++] = start;
+        args[n++] = delta;
+        args[n++] = box;
+        if (ignored) {
+            args[n++] = ignore;
+            args[n++] = ignored;
+        }
+        args[n++] = best;
+        g_esp -= 4 * n + 4;         /* arguments, placeholder return address */
+        MEM32(g_esp) = 0;
+        for (unsigned i = 0; i < n; i++)
+            MEM32(g_esp + 4 + 4 * i) = args[i];
+        g_ecx = tree;
+        if (ignored)
+            sub_000D3480();
+        else
+            sub_000D32D0();
+    }
+    result = MEMF(best);
+    g_esp += 28;
+
+    s_asked.rays++;
+    if (own_ground_in(tree)) {
+        static unsigned next;
+        uint32_t i = 0;
+        while (i < ignored && MEM32(ignore + 4 * i) != (OwnGround_Get()->surface & 0xFF))
+            i++;
+        if (i == ignored) {
+            /* the last record of a block is the line test's */
+            uint32_t record = block_of(tree, next % BLOCKS) + BLOCK_TRIANGLES * OWN_TRIANGLE_BYTES;
+            float from[3], along[3];
+            memcpy(from, GUEST(const float, start), sizeof from);
+            memcpy(along, GUEST(const float, delta), sizeof along);
+            if (OwnGround_Ray(from, along, &result, GUEST(uint8_t, record))) {
+                MEM32(tree + 0x34) = record;
+                next++;
+                s_asked.rays_ours++;
+            }
+        }
+    }
+    report();
+    g_fp_top = (g_fp_top + 7) & 7;      /* returned in x87 ST0 */
+    g_fp_stack[g_fp_top] = result;
+    RETURN(16);
 }
