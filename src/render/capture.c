@@ -1,13 +1,23 @@
-/* Records one frame as the game asks for it: every draw with its shader
- * constants, vertex data and the little state a first replay needs.
+/* Notes down what the game asks the graphics library to draw, as the records of
+ * capture_format.h: every draw with its shader constants, model data, textures
+ * and the state it needs. It runs on the game's thread, so what the renderer
+ * already has is not read again.
  *
+ *   QPR2_LIVE=1         every frame goes to our renderer's window (live.h)
  *   QPR2_CAPTURE=file   record the first frame after the race has been busy for
- *                       a while (game data: keep the file under logs\)
+ *                       a while into a file (game data: keep it under logs\)
+ *   QPR2_CAPTURE_AT=20,60,90   instead record one frame at each of these times,
+ *                       in seconds, into file-020.qpr2 and so on. With
+ *                       QPR2_LIVE the live renderer saves its picture of that
+ *                       moment instead, as file-020.bmp
+ *
+ * With RECOMP_FB_DUMP_FLIPS naming a file that does not exist yet, that file is
+ * created for a few frames around each recording, so the runtime saves pictures
+ * of exactly the recorded moment to compare with (it also needs RECOMP_FB_DUMP).
  *
  * Library addresses used here, read at the moment of each draw:
  *   001A5398  copy of the 192 vertex shader constants the library keeps
  *   001A60B8  per stream: stride, unused, vertex buffer (12 bytes each)
- *   001A5F98  address of the current indices
  *   001A50E8  device object; +0x1C is the base vertex
  *   001A2EA0  texture stage settings, 32 words a stage
  *   001A51E0  render settings the game writes without calling anything
@@ -19,16 +29,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#include <nmmintrin.h>
 #define RECOMP_GENERATED_CODE
 #include "recomp/gen/recomp_types.h"
 #include "capture.h"
 #include "capture_format.h"
+#include "d3d_trace.h"
+#include "live.h"
 #include "texture_format.h"
 
 #define GAME_END       0x00171B00u      /* library code starts above this */
 #define LIB_CONSTANTS  0x001A5398u
 #define LIB_STREAMS    0x001A60B8u
-#define LIB_INDEX_DATA 0x001A5F98u
 #define LIB_DEVICE     0x001A50E8u
 #define LIB_STAGES     0x001A2EA0u
 #define LIB_ALPHAFUNC       0x001A51E0u
@@ -40,21 +52,44 @@
 #define LIB_ZWRITE          0x001A51F8u
 #define LIB_COLORWRITE      0x001A5204u
 #define LIB_BLENDOP         0x001A5220u
+#define LIB_FOGENABLE       0x001A5268u
+#define LIB_FOGMODE         0x001A526Cu
+#define LIB_FOGSTART        0x001A5270u
+#define LIB_FOGEND          0x001A5274u
+#define LIB_FOGDENSITY      0x001A5278u
+#define STAGE_BYTES         (4 * 32 * 4)
 
 #define CARD_MEMORY(a) (0x80000000u | ((a) & 0x0FFFFFFFu))
 
 #define BUSY_DRAWS     500              /* a frame with this many is a race */
 #define BUSY_FRAMES    600              /* record after this many in a row */
+#define DUMP_FRAMES    8                /* pictures kept around a recording */
+#define MAX_SHADERS    256
+#define TABLE          (1u << 17)       /* places in each lookup table */
+#define SAMPLES        4096
 
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))
 
-static const char *s_path;
-static int s_state;                     /* 0 waiting, 1 recording, 2 done */
+/* What each hooked function means to us, worked out once from its name. */
+enum { OP_NOT_GRAPHICS = 1, OP_OTHER, OP_CREATE_VS, OP_CREATE_PS, OP_SET_VS, OP_SET_PS,
+       OP_SET_TEXTURE, OP_SET_PALETTE, OP_SET_TARGET, OP_SET_VIEWPORT, OP_Z_ENABLE,
+       OP_FOG_COLOR, OP_CULL_MODE, OP_SIMPLE, OP_LOCK, OP_BEGIN, OP_DRAW_INDEXED,
+       OP_DRAW, OP_CLEAR, OP_SWAP };
+
+static const char *s_path;              /* of the recording file */
+static const char *s_times;             /* the rest of QPR2_CAPTURE_AT */
+static unsigned s_time;                 /* of the recording in progress */
+static int s_live;
+static int s_done;                      /* nothing left to record */
+static unsigned s_dump_left, s_missed_immediate, s_missed_library;
 static unsigned s_draws, s_busy, s_recorded;
-static double s_record_ms;
+
+static CaptureFrame *s_frame;           /* being filled, or NULL */
+static CaptureFrame s_file_frame;
 
 /* What the game has set, as far as a draw needs it. */
 static CaptureDraw s_current;
+static uint32_t s_texture[4], s_palette[4];     /* resources the game bound */
 
 /* The game frees or reuses a shader's memory once the library has it, so both
  * parts are copied when it is created. The handle appears when that call
@@ -62,110 +97,445 @@ static CaptureDraw s_current;
 static struct {
     uint32_t handle, words, length;     /* length counts the end marker */
     uint32_t program[544], declaration[64];
-    int saved;
-} s_shaders[64];
+    int sent;
+} s_shaders[MAX_SHADERS];
 static int s_shader_count;
 static uint32_t s_pending_handle_at;
 
-static uint32_t s_locked[1024];         /* vertex buffers the game rewrites */
-static int s_locked_count;
-
-/* Pixel shader definitions, kept the same way as the vertex shaders. */
-static CapturePixelShader s_pixel_shaders[64];
-static int s_pixel_shader_count, s_pixel_saved[64];
+static CapturePixelShader s_pixel_shaders[MAX_SHADERS];
+static int s_pixel_shader_count, s_pixel_sent[MAX_SHADERS];
 static uint32_t s_pending_pixel_at;
 
-static uint32_t s_texture[4], s_palette[4];     /* resources the game bound */
-static CaptureTexture s_textures[1024];
-static uint32_t s_texture_count, s_palette_of[1024];
+/* Resources the game has locked, to write into them, and how often. */
+static struct { uint32_t resource, count; } s_locks[TABLE];
+static uint32_t s_lock_total;
 
-static uint8_t *s_out;                  /* the file, built in memory */
-static size_t s_used, s_room;
+/* What the renderer already holds, so it is sent once. `check` is a checksum of
+ * a sample of the bytes, to notice memory reused for something else. Reading
+ * the sample is the dearest part of a draw, so each block is looked at again
+ * only every so many frames, a few blocks at a time. */
+typedef struct {
+    uint64_t key;
+    uint32_t id, check, frame, passing;
+} Held;
+static Held s_held[TABLE];
+static uint32_t s_held_count;
 
-static struct { uint64_t hash; uint32_t bytes, id; } s_blobs[16384];
-static uint32_t s_blob_count;
+static struct {
+    uint64_t key;
+    uint32_t id, check, frame, locks, version;
+    uint64_t whole;                     /* checksum of a locked one */
+} s_textures[TABLE / 8];
+static uint32_t s_texture_count;
+
+static uint32_t s_number;               /* of the frame being recorded */
+static uint32_t s_kept_ids, s_passing_ids, s_vertex_kept, s_vertex_passing,
+                s_index_kept, s_index_passing;
+static int s_full;                      /* start over at the next frame */
+static size_t s_constants_at, s_stages_at;      /* last sent in this frame */
+static uint32_t s_constants_id, s_stages_id;
+
+static double s_spent, s_samples[SAMPLES];
+static unsigned s_sample_count, s_frames_seen, s_frames_sent, s_resets;
 
 static double now_ms(void)
 {
-    LARGE_INTEGER t, f;
+    static double per_tick;
+    LARGE_INTEGER t;
+    if (!per_tick) {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        per_tick = 1000.0 / (double)f.QuadPart;
+    }
     QueryPerformanceCounter(&t);
-    QueryPerformanceFrequency(&f);
-    return 1000.0 * (double)t.QuadPart / (double)f.QuadPart;
+    return (double)t.QuadPart * per_tick;
 }
 
-static void put(const void *data, size_t bytes)
+/* ---- records ---------------------------------------------------------- */
+
+static uint8_t *reserve(size_t bytes)
 {
-    if (s_used + bytes > s_room) {
-        s_room = (s_used + bytes) * 2 + (16u << 20);
-        s_out = realloc(s_out, s_room);
-        if (!s_out)
+    CaptureFrame *f = s_frame;
+
+    /* The spare bytes let the last block be read in whole words. */
+    if (f->used + bytes + 16 > f->room) {
+        f->room = (f->used + bytes) * 2 + (4u << 20);
+        f->data = realloc(f->data, f->room);
+        if (!f->data)
             exit(1);
     }
-    memcpy(s_out + s_used, data, bytes);
-    s_used += bytes;
+    f->used += bytes;
+    return f->data + f->used - bytes;
 }
 
 static void record(uint32_t type, const void *head, size_t head_bytes,
                    const void *data, size_t data_bytes)
 {
     CaptureRecord r = { type, (uint32_t)(head_bytes + data_bytes) };
-    put(&r, sizeof r);
-    put(head, head_bytes);
+    uint8_t *out = reserve(sizeof r + head_bytes + data_bytes);
+
+    memcpy(out, &r, sizeof r);
+    memcpy(out + sizeof r, head, head_bytes);
     if (data_bytes)
-        put(data, data_bytes);
+        memcpy(out + sizeof r + head_bytes, data, data_bytes);
 }
 
-/* Store a block once, however many draws use it. */
-static uint32_t blob(const void *data, uint32_t bytes, int dynamic)
+/* Sends a block and returns where its data now sits in the frame. */
+static size_t send(uint32_t id, uint32_t kind, const void *data, uint32_t bytes)
 {
-    const uint8_t *p = data;
-    uint64_t hash = 14695981039346656037ull;
-    CaptureBlob head;
+    CaptureBlob head = { id, kind };
+    record(CAPTURE_BLOB, &head, sizeof head, data, bytes);
+    return s_frame->used - bytes;
+}
+
+/* A new id for a block that lasts one frame (passing) or until a reset, with
+ * room for it in the renderer. 0 when there is none. */
+static uint32_t new_id(uint32_t kind, uint32_t bytes, int passing)
+{
+    uint32_t round = (bytes + 15) & ~15u;
+    uint32_t *used = NULL, room = 0;
+
+    if (kind == BLOB_VERTICES) {
+        used = passing ? &s_vertex_passing : &s_vertex_kept;
+        room = passing ? VERTEX_PASSING : VERTEX_KEPT;
+    } else if (kind == BLOB_INDICES) {
+        used = passing ? &s_index_passing : &s_index_kept;
+        room = passing ? INDEX_PASSING : INDEX_KEPT;
+    }
+    if ((used && *used + round > room) || (passing ? s_passing_ids : s_kept_ids) >= BLOB_IDS - 1) {
+        if (!passing)
+            s_full = 1;
+        return 0;
+    }
+    if (used)
+        *used += round;
+    return passing ? BLOB_PASSING | ++s_passing_ids : ++s_kept_ids;
+}
+
+static uint32_t send_passing(uint32_t kind, const void *data, uint32_t bytes)
+{
+    uint32_t id = new_id(kind, bytes, 1);
+    if (id)
+        send(id, kind, data, bytes);
+    return id;
+}
+
+/* ---- what has been sent ----------------------------------------------- */
+
+static uint32_t mix(uint64_t key)
+{
+    return (uint32_t)((key * 0x9E3779B97F4A7C15ull) >> 40);
+}
+
+/* A checksum with the processor's own instruction, three at a time. */
+static uint64_t hash_all(const uint8_t *p, uint32_t bytes)
+{
+    uint64_t a = 0xFFFFFFFFu, b = 0x9E3779B9u, c = 0x85EBCA6Bu, w[3];
     uint32_t i;
 
-    if (!bytes)
-        return 0;
-    for (i = 0; i < bytes; i++)
-        hash = (hash ^ p[i]) * 1099511628211ull;
-    for (i = 0; i < s_blob_count; i++)
-        if (s_blobs[i].hash == hash && s_blobs[i].bytes == bytes)
-            return s_blobs[i].id;
-    if (s_blob_count == 16384)
-        return 0;
-    s_blobs[s_blob_count].hash = hash;
-    s_blobs[s_blob_count].bytes = bytes;
-    s_blobs[s_blob_count].id = head.id = s_blob_count + 1;
-    s_blob_count++;
-    head.dynamic = (uint32_t)dynamic;
-    record(CAPTURE_BLOB, &head, sizeof head, data, bytes);
-    return head.id;
+    for (i = 0; i + 24 <= bytes; i += 24) {
+        memcpy(w, p + i, 24);
+        a = _mm_crc32_u64(a, w[0]);
+        b = _mm_crc32_u64(b, w[1]);
+        c = _mm_crc32_u64(c, w[2]);
+    }
+    for (; i < bytes; i++)
+        a = _mm_crc32_u8((uint32_t)a, p[i]);
+    return (a << 32 | b) ^ (c + bytes) * 0x9E3779B97F4A7C15ull;
 }
 
-static int rewritten(uint32_t buffer)
+/* Up to 33 words spread over a block: cheap enough to look at every frame. */
+static uint32_t sample(const uint8_t *p, uint32_t bytes)
+{
+    uint32_t h = 2166136261u, step = (bytes / 32) & ~3u, i, w;
+
+    if (step < 4)
+        step = 4;
+    for (i = 0; i + 4 <= bytes; i += step) {
+        memcpy(&w, p + i, 4);
+        h = (h ^ w) * 16777619u;
+    }
+    if (bytes >= 4) {
+        memcpy(&w, p + bytes - 4, 4);
+        h = (h ^ w) * 16777619u;
+    }
+    return h;
+}
+
+/* The place for `key`, which must not be 0; NULL when the table is too full. */
+static Held *held(uint64_t key)
+{
+    uint32_t at = mix(key) & (TABLE - 1);
+
+    while (s_held[at].key && s_held[at].key != key)
+        at = (at + 1) & (TABLE - 1);
+    if (!s_held[at].key) {
+        if (s_held_count >= TABLE / 2) {
+            s_full = 1;
+            return NULL;
+        }
+        s_held_count++;
+        s_held[at].key = key;
+    }
+    return &s_held[at];
+}
+
+static uint32_t locks_of(uint32_t resource, int add)
+{
+    uint32_t at = mix(resource) & (TABLE - 1), tries;
+
+    for (tries = 0; tries < 64; tries++, at = (at + 1) & (TABLE - 1)) {
+        if (s_locks[at].resource == resource)
+            break;
+        if (!s_locks[at].resource) {
+            if (!add)
+                return 0;
+            s_locks[at].resource = resource;
+            break;
+        }
+    }
+    if (tries == 64)
+        return 0;
+    if (add)
+        s_locks[at].count = ++s_lock_total;
+    return s_locks[at].count;
+}
+
+/* Model data. Buffers the game has ever locked are sent every frame, the rest
+ * once, and again if a sample of them changes. */
+static uint32_t vertices_id(uint32_t address, uint32_t bytes, uint32_t buffer)
+{
+    const uint8_t *data = (const uint8_t *)XBOX_PTR(address);
+    Held *h = held((uint64_t)bytes << 32 | address);
+    uint32_t check;
+
+    if (!h)
+        return 0;
+    if (locks_of(buffer, 0)) {
+        if (h->frame != s_number) {
+            h->passing = send_passing(BLOB_VERTICES, data, bytes);
+            h->frame = s_number;
+        }
+        return h->passing;
+    }
+    if (h->id && (h->frame == s_number || ((s_number + h->id) & 15)))
+        return h->id;
+    h->frame = s_number;
+    check = sample(data, bytes);
+    if (!h->id || h->check != check) {
+        h->id = new_id(BLOB_VERTICES, bytes, 0);
+        h->check = check;
+        if (h->id)
+            send(h->id, BLOB_VERTICES, data, bytes);
+    }
+    return h->id;
+}
+
+static uint32_t indices_id(const uint16_t *indices, uint32_t count)
+{
+    uint64_t key = hash_all((const uint8_t *)indices, count * 2) | 1ull << 63;
+    Held *h = held(key);
+
+    if (!h)
+        return 0;
+    if (!h->id || h->check != count) {
+        h->id = new_id(BLOB_INDICES, count * 2, 0);
+        h->check = count;
+        if (h->id)
+            send(h->id, BLOB_INDICES, indices, count * 2);
+    }
+    return h->id;
+}
+
+/* The id of a bound texture, sending its pixels when they are new or changed.
+ * Video frames change without a word, so they are sent every frame. The game
+ * locks some textures every frame and leaves them as they were, so a lock only
+ * means that all of the texture is compared. */
+static uint32_t find_texture(uint32_t resource, uint32_t palette)
+{
+    CaptureTexture t = { 0 };
+    TextureInfo info;
+    const uint8_t *pixels, *colours = NULL;
+    uint32_t bytes, at, locks, check;
+    uint64_t key, whole;
+    int video, locked;
+
+    if (!resource || !MEM32(resource + 4))
+        return 0;
+    t.data = MEM32(resource + 4);
+    t.format_word = MEM32(resource + 12);
+    t.size_word = MEM32(resource + 16);
+    info = Texture_Describe(t.format_word, t.size_word);
+    if (info.format == 0x0B && palette && MEM32(palette + 4))
+        colours = (const uint8_t *)XBOX_PTR(CARD_MEMORY(MEM32(palette + 4)));
+    key = ((uint64_t)t.data << 32 | t.format_word) * 0x100000001B3ull ^ t.size_word
+        ^ (uint64_t)(uintptr_t)colours << 16;
+    key |= 1;
+    for (at = mix(key) & (TABLE / 8 - 1); s_textures[at].key; at = (at + 1) & (TABLE / 8 - 1))
+        if (s_textures[at].key == key)
+            break;
+    if (s_textures[at].key && s_textures[at].frame == s_number)
+        return s_textures[at].id;
+    bytes = Texture_Bytes(&info);
+    if (!bytes || bytes > (16u << 20))
+        return 0;
+    if (!s_textures[at].key) {
+        if (s_texture_count >= TEXTURE_IDS - 1) {
+            s_full = 1;
+            return 0;
+        }
+        s_textures[at].key = key;
+        s_textures[at].id = ++s_texture_count;
+        s_textures[at].version = 0;
+        s_textures[at].locks = 0;
+        s_textures[at].whole = 0;
+    }
+    pixels = (const uint8_t *)XBOX_PTR(CARD_MEMORY(t.data));
+    video = info.format == 0x24 || info.format == 0x25;
+    locks = locks_of(resource, 0) + (palette ? locks_of(palette, 0) : 0);
+    locked = s_textures[at].locks != locks;
+    s_textures[at].locks = locks;
+    s_textures[at].frame = s_number;
+    if (s_textures[at].version && !video && !locked && ((s_number + s_textures[at].id) & 7))
+        return s_textures[at].id;
+    check = sample(pixels, bytes) ^ (colours ? (uint32_t)hash_all(colours, 1024) : 0);
+    whole = locked ? hash_all(pixels, bytes) : s_textures[at].whole;
+    if (s_textures[at].version && !video && s_textures[at].check == check
+        && s_textures[at].whole == whole)
+        return s_textures[at].id;
+    s_textures[at].check = check;
+    s_textures[at].whole = whole;
+    s_textures[at].version++;
+
+    t.id = s_textures[at].id;
+    t.version = s_textures[at].version;
+    t.pixel_blob = send_passing(BLOB_DATA, pixels, bytes);
+    if (colours)
+        t.palette_blob = send_passing(BLOB_DATA, colours, 1024);
+    record(CAPTURE_TEXTURE, &t, sizeof t, NULL, 0);
+    return t.id;
+}
+
+/* Draws in a row mostly keep their textures: remember the last of each stage. */
+static uint32_t texture_id(int stage)
+{
+    static struct { uint32_t resource, palette, data, frame, id; } last[4];
+    uint32_t resource = s_texture[stage], palette = s_palette[stage];
+    uint32_t data = resource ? MEM32(resource + 4) : 0;
+
+    if (!data)
+        return 0;
+    if (last[stage].frame != s_number || last[stage].resource != resource
+        || last[stage].palette != palette || last[stage].data != data) {
+        last[stage].resource = resource;
+        last[stage].palette = palette;
+        last[stage].data = data;
+        last[stage].frame = s_number;
+        last[stage].id = find_texture(resource, palette);
+    }
+    return last[stage].id;
+}
+
+/* ---- shaders ---------------------------------------------------------- */
+
+static void create_shader(uint32_t declaration, uint32_t program, uint32_t handle_at)
+{
+    uint32_t words, i;
+
+    if (!program || s_shader_count == MAX_SHADERS)
+        return;
+    words = 4 * (MEM32(program) >> 16);         /* header: type, instructions */
+    if (!words || words > 544)
+        return;
+    for (i = 0; i < words; i++)
+        s_shaders[s_shader_count].program[i] = MEM32(program + 4 + 4 * i);
+    for (i = 0; i < 63 && MEM32(declaration + 4 * i) != 0xFFFFFFFFu; i++)
+        s_shaders[s_shader_count].declaration[i] = MEM32(declaration + 4 * i);
+    s_shaders[s_shader_count].declaration[i] = 0xFFFFFFFFu;
+    s_shaders[s_shader_count].words = words;
+    s_shaders[s_shader_count].length = i + 1;
+    s_shaders[s_shader_count].sent = 0;
+    s_pending_handle_at = handle_at;
+}
+
+/* A handle may be reused: the old entry goes. */
+static void resolve_shader(void)
+{
+    uint32_t handle = MEM32(s_pending_handle_at);
+    int i;
+
+    s_pending_handle_at = 0;
+    for (i = 0; i < s_shader_count; i++)
+        if (s_shaders[i].handle == handle) {
+            s_shaders[i] = s_shaders[s_shader_count];
+            s_shaders[i].handle = handle;
+            return;
+        }
+    s_shaders[s_shader_count++].handle = handle;
+}
+
+static void create_pixel_shader(uint32_t definition, uint32_t handle_at)
+{
+    uint32_t i;
+
+    if (!definition || s_pixel_shader_count == MAX_SHADERS)
+        return;
+    for (i = 0; i < 60; i++)
+        s_pixel_shaders[s_pixel_shader_count].definition[i] = MEM32(definition + 4 * i);
+    s_pending_pixel_at = handle_at;
+}
+
+static void resolve_pixel_shader(void)
+{
+    uint32_t handle = MEM32(s_pending_pixel_at);
+    int i;
+
+    s_pending_pixel_at = 0;
+    for (i = 0; i < s_pixel_shader_count; i++)
+        if (s_pixel_shaders[i].handle == handle) {
+            memcpy(s_pixel_shaders[i].definition, s_pixel_shaders[s_pixel_shader_count].definition,
+                   sizeof s_pixel_shaders[i].definition);
+            s_pixel_sent[i] = 0;
+            return;
+        }
+    s_pixel_sent[s_pixel_shader_count] = 0;
+    s_pixel_shaders[s_pixel_shader_count++].handle = handle;
+}
+
+static int shader_of(uint32_t handle)
 {
     int i;
-    for (i = 0; i < s_locked_count; i++)
-        if (s_locked[i] == buffer)
-            return 1;
-    return 0;
+    for (i = 0; i < s_shader_count; i++)
+        if (s_shaders[i].handle == handle)
+            return i;
+    return -1;
 }
 
-static void surface_size(uint32_t surface, uint32_t *width, uint32_t *height)
+static void send_shaders(int vertex, uint32_t pixel)
 {
-    uint32_t format, size;
+    int i;
 
-    if (!surface)
-        return;
-    format = MEM32(surface + 12);
-    size = MEM32(surface + 16);
-    if (size) {                                 /* linear */
-        *width = (size & 0xFFF) + 1;
-        *height = ((size >> 12) & 0xFFF) + 1;
-    } else {                                    /* swizzled: powers of two */
-        *width = 1u << ((format >> 20) & 15);
-        *height = 1u << ((format >> 24) & 15);
+    if (!s_shaders[vertex].sent) {
+        uint32_t data[544 + 64];
+        CaptureShader head;
+        uint32_t words = s_shaders[vertex].words, length = s_shaders[vertex].length;
+
+        s_shaders[vertex].sent = 1;
+        memcpy(data, s_shaders[vertex].program, 4 * words);
+        memcpy(data + words, s_shaders[vertex].declaration, 4 * length);
+        head.handle = s_shaders[vertex].handle;
+        head.program_words = words;
+        head.declaration_words = length;
+        record(CAPTURE_SHADER, &head, sizeof head, data, 4 * (words + length));
     }
+    for (i = 0; i < s_pixel_shader_count; i++)
+        if (s_pixel_shaders[i].handle == pixel && !s_pixel_sent[i]) {
+            s_pixel_sent[i] = 1;
+            record(CAPTURE_PIXEL_SHADER, &s_pixel_shaders[i], sizeof s_pixel_shaders[i], NULL, 0);
+        }
 }
+
+/* ---- draws ------------------------------------------------------------ */
 
 /* Which streams a vertex declaration reads, as a bit mask. */
 static uint32_t streams_of(const uint32_t *declaration)
@@ -182,131 +552,33 @@ static uint32_t streams_of(const uint32_t *declaration)
     return mask;
 }
 
-static void create_shader(uint32_t declaration, uint32_t program, uint32_t handle_at)
+/* Direct3D 11 has no fans or quad lists: they become lists of triangles.
+ * `in` is NULL for a draw without indices. Returns how many were written. */
+static uint32_t as_triangles(uint16_t *out, const uint16_t *in, uint32_t primitive, uint32_t count)
 {
-    uint32_t words, i;
+    static const uint32_t corner[6] = { 0, 1, 2, 0, 2, 3 };
+    uint32_t n = primitive == 8 ? count / 4 * 6 : count > 2 ? (count - 2) * 3 : 0, k;
 
-    if (!program || s_shader_count == 64)
-        return;
-    words = 4 * (MEM32(program) >> 16);         /* header: type, instructions */
-    if (!words || words > 544)
-        return;
-    for (i = 0; i < words; i++)
-        s_shaders[s_shader_count].program[i] = MEM32(program + 4 + 4 * i);
-    for (i = 0; i < 63 && MEM32(declaration + 4 * i) != 0xFFFFFFFFu; i++)
-        s_shaders[s_shader_count].declaration[i] = MEM32(declaration + 4 * i);
-    s_shaders[s_shader_count].declaration[i] = 0xFFFFFFFFu;
-    s_shaders[s_shader_count].words = words;
-    s_shaders[s_shader_count].length = i + 1;
-    s_pending_handle_at = handle_at;
-}
-
-static void resolve_shader(void)
-{
-    uint32_t handle = MEM32(s_pending_handle_at);
-    int i;
-
-    s_pending_handle_at = 0;
-    for (i = 0; i < s_shader_count; i++)        /* a handle may be reused */
-        if (s_shaders[i].handle == handle)
-            s_shaders[i].handle = 0;
-    s_shaders[s_shader_count++].handle = handle;
-}
-
-static int shader_of(uint32_t handle)
-{
-    int i;
-    for (i = 0; i < s_shader_count; i++)
-        if (s_shaders[i].handle == handle)
-            return i;
-    return -1;
-}
-
-static void save_shader_once(int index)
-{
-    uint32_t data[544 + 64];
-    CaptureShader head;
-    uint32_t words = s_shaders[index].words, length = s_shaders[index].length;
-
-    if (s_shaders[index].saved)
-        return;
-    s_shaders[index].saved = 1;
-    memcpy(data, s_shaders[index].program, 4 * words);
-    memcpy(data + words, s_shaders[index].declaration, 4 * length);
-    head.handle = s_shaders[index].handle;
-    head.program_words = words;
-    head.declaration_words = length;
-    record(CAPTURE_SHADER, &head, sizeof head, data, 4 * (words + length));
-}
-
-/* The id of a bound texture, storing its pixels the first time it is seen.
- * Textures are looked up before they are read: a frame binds the same ones
- * hundreds of times. */
-static uint32_t texture_id(uint32_t resource, uint32_t palette)
-{
-    CaptureTexture t = { 0 };
-    TextureInfo info;
-    uint32_t bytes, colours = 0, i;
-
-    if (!resource || !MEM32(resource + 4))
+    if (n > 65536 * 3)
         return 0;
-    t.data = MEM32(resource + 4);
-    t.format_word = MEM32(resource + 12);
-    t.size_word = MEM32(resource + 16);
-    info = Texture_Describe(t.format_word, t.size_word);
-    if (info.format == 0x0B && palette)         /* palette texture */
-        colours = MEM32(palette + 4);
-    for (i = 0; i < s_texture_count; i++)
-        if (s_textures[i].data == t.data && s_textures[i].format_word == t.format_word
-            && s_textures[i].size_word == t.size_word && s_palette_of[i] == colours)
-            return s_textures[i].id;
-    bytes = Texture_Bytes(&info);
-    if (!bytes || bytes > (16u << 20) || s_texture_count == 1024)
-        return 0;
-    t.pixel_blob = blob((const void *)XBOX_PTR(CARD_MEMORY(t.data)), bytes, 0);
-    if (colours)
-        t.palette_blob = blob((const void *)XBOX_PTR(CARD_MEMORY(colours)), 1024, 0);
-    t.id = s_texture_count + 1;
-    s_palette_of[s_texture_count] = colours;
-    s_textures[s_texture_count++] = t;
-    record(CAPTURE_TEXTURE, &t, sizeof t, NULL, 0);
-    return t.id;
-}
-
-static void create_pixel_shader(uint32_t definition, uint32_t handle_at)
-{
-    uint32_t i;
-
-    if (!definition || s_pixel_shader_count == 64)
-        return;
-    for (i = 0; i < 60; i++)
-        s_pixel_shaders[s_pixel_shader_count].definition[i] = MEM32(definition + 4 * i);
-    s_pending_pixel_at = handle_at;
-}
-
-static void save_pixel_shader_once(uint32_t handle)
-{
-    int i;
-    for (i = 0; i < s_pixel_shader_count; i++)
-        if (s_pixel_shaders[i].handle == handle && !s_pixel_saved[i]) {
-            s_pixel_saved[i] = 1;
-            record(CAPTURE_PIXEL_SHADER, &s_pixel_shaders[i], sizeof s_pixel_shaders[i], NULL, 0);
-        }
+    for (k = 0; k < n; k++) {
+        uint32_t at = primitive == 8 ? k / 6 * 4 + corner[k % 6]
+                    : k % 3 == 0 ? 0 : k / 3 + k % 3;
+        out[k] = (uint16_t)(in ? in[at] : at);
+    }
+    return n;
 }
 
 static void draw(int indexed)
 {
-    static uint16_t rebased[65536];
+    static uint16_t rebased[65536], listed[65536 * 3];
     CaptureDraw d = s_current;
     uint32_t primitive = ARG(0), low = 0, high = 0, count, base = 0, mask, i;
+    const uint16_t *indices = NULL;
     int shader = shader_of(d.vertex_shader);
-    double start = now_ms();
 
-    if (shader < 0)
+    if (shader < 0 || primitive < 5)
         return;
-    save_shader_once(shader);
-    save_pixel_shader_once(d.pixel_shader);
-    d.primitive = primitive;
     if (indexed) {
         const uint16_t *in = (const uint16_t *)XBOX_PTR(ARG(2));
         count = ARG(1);
@@ -320,30 +592,30 @@ static void draw(int indexed)
         for (i = 0; i < count; i++)
             rebased[i] = (uint16_t)(in[i] - low);
         base = MEM32(MEM32(LIB_DEVICE) + 0x1C);
-        d.index_blob = blob(rebased, count * 2, 0);
+        indices = rebased;
     } else {
         low = ARG(1);
         count = ARG(2);
         if (!count || count > 65536)
             return;
         high = low + count - 1;
-        d.index_blob = 0;
     }
-    for (i = 0; i < 4; i++)
-        d.texture[i] = texture_id(s_texture[i], s_palette[i]);
-    d.stage_state_blob = blob((const void *)XBOX_PTR(LIB_STAGES), 4 * 32 * 4, 0);
-    d.alpha_func = MEM32(LIB_ALPHAFUNC);
-    d.blend = MEM32(LIB_ALPHABLEND);
-    d.alpha_test = MEM32(LIB_ALPHATEST);
-    d.alpha_ref = MEM32(LIB_ALPHAREF);
-    d.blend_source = MEM32(LIB_SRCBLEND);
-    d.blend_dest = MEM32(LIB_DESTBLEND);
-    d.depth_write = MEM32(LIB_ZWRITE);
-    d.color_write = MEM32(LIB_COLORWRITE);
-    d.blend_op = MEM32(LIB_BLENDOP);
-    d.count = count;
     d.vertices = high - low + 1;
-    d.constants_blob = blob((const void *)XBOX_PTR(LIB_CONSTANTS), CAPTURE_CONSTANTS, 0);
+    if (primitive == 7 || primitive == 8 || primitive == 10) {
+        count = as_triangles(listed, indices, primitive, count);
+        indices = listed;
+        primitive = 5;
+        if (!count)
+            return;
+    }
+    d.primitive = primitive;
+    d.count = count;
+    d.index_blob = 0;
+    send_shaders(shader, d.pixel_shader);
+    if (indices && !(d.index_blob = indices_id(indices, count)))
+        return;
+    for (i = 0; i < 4; i++)
+        d.texture[i] = texture_id((int)i);
 
     mask = streams_of(s_shaders[shader].declaration);
     for (i = 0; i < CAPTURE_STREAMS; i++) {
@@ -353,132 +625,395 @@ static void draw(int indexed)
         if (!(mask & (1u << i)) || !buffer || !stride)
             continue;
         d.stream_stride[i] = stride;
-        d.stream_blob[i] = blob((const void *)XBOX_PTR(CARD_MEMORY(MEM32(buffer + 4)) + (base + low) * stride),
-                                d.vertices * stride, rewritten(buffer));
+        d.stream_blob[i] = vertices_id(CARD_MEMORY(MEM32(buffer + 4)) + (base + low) * stride,
+                                       d.vertices * stride, buffer);
+        if (!d.stream_blob[i])
+            return;
     }
+
+    /* Most draws in a row share these, so they are sent when they differ. */
+    if (!s_constants_id || memcmp(s_frame->data + s_constants_at,
+                                  (const void *)XBOX_PTR(LIB_CONSTANTS), CAPTURE_CONSTANTS)) {
+        s_constants_id = new_id(BLOB_DATA, CAPTURE_CONSTANTS, 1);
+        if (!s_constants_id)
+            return;
+        s_constants_at = send(s_constants_id, BLOB_DATA, (const void *)XBOX_PTR(LIB_CONSTANTS),
+                              CAPTURE_CONSTANTS);
+    }
+    if (!s_stages_id || memcmp(s_frame->data + s_stages_at,
+                               (const void *)XBOX_PTR(LIB_STAGES), STAGE_BYTES)) {
+        s_stages_id = new_id(BLOB_DATA, STAGE_BYTES, 1);
+        if (!s_stages_id)
+            return;
+        s_stages_at = send(s_stages_id, BLOB_DATA, (const void *)XBOX_PTR(LIB_STAGES), STAGE_BYTES);
+    }
+    d.constants_blob = s_constants_id;
+    d.stage_state_blob = s_stages_id;
+    d.alpha_func = MEM32(LIB_ALPHAFUNC);
+    d.blend = MEM32(LIB_ALPHABLEND);
+    d.alpha_test = MEM32(LIB_ALPHATEST);
+    d.alpha_ref = MEM32(LIB_ALPHAREF);
+    d.blend_source = MEM32(LIB_SRCBLEND);
+    d.blend_dest = MEM32(LIB_DESTBLEND);
+    d.depth_write = MEM32(LIB_ZWRITE);
+    d.color_write = MEM32(LIB_COLORWRITE);
+    d.blend_op = MEM32(LIB_BLENDOP);
+    d.fog_enable = MEM32(LIB_FOGENABLE);
+    d.fog_mode = MEM32(LIB_FOGMODE);
+    d.fog_start = MEM32(LIB_FOGSTART);
+    d.fog_end = MEM32(LIB_FOGEND);
+    d.fog_density = MEM32(LIB_FOGDENSITY);
     record(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
     s_recorded++;
-    s_record_ms += now_ms() - start;
 }
 
-static void finish(void)
+/* ---- frames ----------------------------------------------------------- */
+
+static void forget_everything(void)
+{
+    int i;
+
+    memset(s_held, 0, sizeof s_held);
+    memset(s_textures, 0, sizeof s_textures);
+    s_held_count = s_texture_count = 0;
+    s_kept_ids = s_vertex_kept = s_index_kept = 0;
+    for (i = 0; i < MAX_SHADERS; i++)
+        s_shaders[i].sent = s_pixel_sent[i] = 0;
+    s_full = 0;
+}
+
+static void begin_frame(CaptureFrame *frame)
+{
+    s_frame = frame;
+    if (!frame)
+        return;
+    s_number++;
+    s_passing_ids = s_vertex_passing = s_index_passing = 0;
+    s_constants_id = s_stages_id = 0;
+}
+
+/* The next time in QPR2_CAPTURE_AT, or 0 when there are none left. */
+static unsigned next_time(void)
+{
+    char *end;
+    unsigned long seconds;
+
+    if (!s_times)
+        return 0;
+    seconds = strtoul(s_times, &end, 10);
+    s_times = *end == ',' ? end + 1 : NULL;
+    return (unsigned)seconds;
+}
+
+static void picture_flag(int on)
+{
+    const char *flag = getenv("RECOMP_FB_DUMP_FLIPS");
+
+    if (!flag || !strcmp(flag, "1"))
+        return;
+    if (on) {
+        FILE *f = fopen(flag, "wb");
+        if (f)
+            fclose(f);
+        s_dump_left = DUMP_FRAMES;
+    } else {
+        remove(flag);
+    }
+}
+
+/* name.qpr2 -> name-020.<extension> */
+static void file_name(char *path, size_t room, const char *extension)
+{
+    const char *dot = strrchr(s_path, '.');
+    int stem = dot ? (int)(dot - s_path) : (int)strlen(s_path);
+
+    if (s_time)
+        snprintf(path, room, "%.*s-%03u.%s", stem, s_path, s_time, extension);
+    else
+        snprintf(path, room, "%.*s.%s", stem, s_path, extension);
+}
+
+static void write_file(void)
 {
     uint32_t magic = CAPTURE_MAGIC;
-    FILE *f = fopen(s_path, "wb");
+    char path[512];
+    FILE *f;
 
+    file_name(path, sizeof path, "qpr2");
+    f = fopen(path, "wb");
     if (f) {
         fwrite(&magic, sizeof magic, 1, f);
-        fwrite(s_out, 1, s_used, f);
+        fwrite(s_file_frame.data, 1, s_file_frame.used, f);
         fclose(f);
     }
-    fprintf(stderr, "[CAPTURE] %s: %u draws, %u blocks, %.1f MB, %.1f ms to record (with hashing)\n",
-            f ? "saved" : "could not write", s_recorded, s_blob_count,
-            s_used / 1048576.0, s_record_ms);
-    free(s_out);
-    s_out = NULL;
+    fprintf(stderr, "[CAPTURE] %s at %u s: %u draws, %.1f MB; not recorded: %u immediate, "
+            "%u by the library\n", f ? "saved" : "could not write", s_time, s_recorded,
+            s_file_frame.used / 1048576.0, s_missed_immediate, s_missed_library);
+    free(s_file_frame.data);
+    memset(&s_file_frame, 0, sizeof s_file_frame);
+}
+
+static int compare(const void *a, const void *b)
+{
+    double d = *(const double *)a - *(const double *)b;
+    return d < 0 ? -1 : d > 0;
+}
+
+/* What handing frames over costs the game's thread. */
+static void report(void)
+{
+    static double since;
+    double now = now_ms();
+
+    if (!since)
+        since = now;
+    if (now - since < 5000 || !s_sample_count)
+        return;
+    qsort(s_samples, s_sample_count, sizeof *s_samples, compare);
+    fprintf(stderr, "[LIVE] recorded %u of %u frames; on the game's thread median %.2f ms, "
+            "95th %.2f ms, worst %.2f ms; %u starts over, %u immediate not drawn\n",
+            s_frames_sent, s_frames_seen, s_samples[s_sample_count / 2],
+            s_samples[s_sample_count * 95 / 100], s_samples[s_sample_count - 1],
+            s_resets, s_missed_immediate);
+    s_sample_count = s_frames_sent = s_frames_seen = s_resets = s_missed_immediate = 0;
+    since = now;
+}
+
+/* The game has finished a frame. */
+static void swap(void)
+{
+    static DWORD began;
+    int due;
+
+    if (!began)
+        began = GetTickCount();
+    if (s_dump_left && !--s_dump_left)
+        picture_flag(0);
+    due = !s_done && s_path && (s_time ? GetTickCount() - began >= 1000u * s_time : 0);
+
+    if (s_live) {
+        s_frames_seen++;
+        if (s_frame) {
+            if (due) {
+                char path[512];
+                file_name(path, sizeof path, "bmp");
+                record(CAPTURE_SHOT, path, strlen(path) + 1, NULL, 0);
+                picture_flag(1);
+                s_time = next_time();
+                s_done = !s_time;
+            }
+            Live_Submit(s_frame);
+            s_frames_sent++;
+            if (s_sample_count < SAMPLES)
+                s_samples[s_sample_count++] = s_spent;
+        }
+        s_spent = 0;
+        report();
+        begin_frame(Live_Acquire());
+        if (s_frame && s_full) {
+            forget_everything();
+            record(CAPTURE_RESET, "", 0, NULL, 0);
+            s_resets++;
+        }
+    } else if (s_frame) {                       /* the file's frame is done */
+        write_file();
+        s_frame = NULL;
+        s_time = next_time();
+        s_done = !s_time;
+    } else if (!s_done) {
+        s_busy = s_draws >= BUSY_DRAWS ? s_busy + 1 : 0;
+        if (s_time ? due : s_busy >= BUSY_FRAMES) {
+            forget_everything();
+            s_recorded = s_missed_immediate = s_missed_library = 0;
+            begin_frame(&s_file_frame);
+            picture_flag(1);
+        }
+    }
+    s_draws = 0;
 }
 
 static void set_target(void)
 {
-    uint32_t color = ARG(0), depth = ARG(1);
+    uint32_t color = ARG(0), depth = ARG(1), surface = color ? color : depth;
 
     s_current.target.color = color ? MEM32(color + 4) : 0;
     s_current.target.depth = depth ? MEM32(depth + 4) : 0;
-    surface_size(color ? color : depth, &s_current.target.width, &s_current.target.height);
+    if (surface) {
+        uint32_t format = MEM32(surface + 12), size = MEM32(surface + 16);
+        if (size) {                                 /* linear */
+            s_current.target.width = (size & 0xFFF) + 1;
+            s_current.target.height = ((size >> 12) & 0xFFF) + 1;
+        } else {                                    /* swizzled: powers of two */
+            s_current.target.width = 1u << ((format >> 20) & 15);
+            s_current.target.height = 1u << ((format >> 24) & 15);
+        }
+    }
     s_current.viewport[0] = s_current.viewport[1] = 0;
     s_current.viewport[2] = s_current.target.width;
     s_current.viewport[3] = s_current.target.height;
 }
 
-void Capture_Call(const char *function)
+static int operation(const char *function)
 {
+    static const struct { const char *name; int op; } known[] = {
+        { "D3DDevice_CreateVertexShader", OP_CREATE_VS },
+        { "D3DDevice_CreatePixelShader", OP_CREATE_PS },
+        { "D3DDevice_SetVertexShader", OP_SET_VS },
+        { "D3DDevice_SetPixelShader", OP_SET_PS },
+        { "D3DDevice_SetTexture", OP_SET_TEXTURE },
+        { "D3DDevice_SetPalette", OP_SET_PALETTE },
+        { "D3DDevice_SetRenderTarget", OP_SET_TARGET },
+        { "D3DDevice_SetViewport", OP_SET_VIEWPORT },
+        { "D3DDevice_SetRenderState_ZEnable", OP_Z_ENABLE },
+        { "D3DDevice_SetRenderState_FogColor", OP_FOG_COLOR },
+        { "D3DDevice_SetRenderState_CullMode", OP_CULL_MODE },
+        { "D3DDevice_SetRenderState_Simple", OP_SIMPLE },
+        { "D3DVertexBuffer_Lock2", OP_LOCK },
+        { "D3DTexture_LockRect", OP_LOCK },
+        { "D3DPalette_Lock2", OP_LOCK },
+        { "D3DDevice_Begin", OP_BEGIN },
+        { "D3DDevice_DrawIndexedVertices", OP_DRAW_INDEXED },
+        { "D3DDevice_DrawVertices", OP_DRAW },
+        { "D3DDevice_Clear", OP_CLEAR },
+        { "D3DDevice_Swap", OP_SWAP },
+    };
+    int i;
+
+    for (i = 0; i < (int)(sizeof known / sizeof *known); i++)
+        if (!strcmp(function, known[i].name))
+            return known[i].op;
+    return strncmp(function, "D3D", 3) ? OP_NOT_GRAPHICS : OP_OTHER;
+}
+
+static void start(void)
+{
+    s_live = Live_Wanted();
+    s_path = getenv("QPR2_CAPTURE");
+    if (s_path && !*s_path)
+        s_path = NULL;
+    s_times = getenv("QPR2_CAPTURE_AT");
+    if (s_times && !*s_times)
+        s_times = NULL;
+    s_time = next_time();
+    s_done = !s_path || (s_live && !s_time);
+    s_current.target.width = 640;
+    s_current.target.height = 480;
+    s_current.viewport[2] = 640;
+    s_current.viewport[3] = 480;
+    s_current.depth_test = 1;
+    s_current.depth_func = 0x203;
+}
+
+void Capture_Call(int index)
+{
+    static unsigned char ops[256];
     static int started;
-    int from_game;
-    const char *name;
+    int op, from_game;
+    double begun = 0;
 
     if (!started) {
         started = 1;
-        s_path = getenv("QPR2_CAPTURE");
-        if (s_path && !*s_path)
-            s_path = NULL;
-        s_current.target.width = 640;
-        s_current.target.height = 480;
-        s_current.viewport[2] = 640;
-        s_current.viewport[3] = 480;
-        s_current.depth_test = 1;
-        s_current.depth_func = 0x203;
+        start();
     }
-    if (!s_path || s_state == 2 || strncmp(function, "D3D", 3))
+    if ((!s_live && (!s_path || (s_done && !s_dump_left))) || index >= 256)
         return;
-    from_game = MEM32(g_esp) < GAME_END;
-    name = strchr(function, '_');
-    if (!name)
+    if (!ops[index])
+        ops[index] = (unsigned char)operation(d3d_functions[index].name);
+    op = ops[index];
+    if (op == OP_NOT_GRAPHICS)
         return;
-    name++;
 
     if (s_pending_handle_at)
         resolve_shader();
-    if (s_pending_pixel_at) {
-        s_pixel_shaders[s_pixel_shader_count++].handle = MEM32(s_pending_pixel_at);
-        s_pending_pixel_at = 0;
-    }
+    if (s_pending_pixel_at)
+        resolve_pixel_shader();
+    if (op == OP_OTHER)
+        return;
+    from_game = MEM32(g_esp) < GAME_END;
+    if (s_live && s_frame)
+        begun = now_ms();
 
-    if (!strcmp(name, "CreateVertexShader")) {
+    switch (op) {
+    case OP_CREATE_VS:
         create_shader(ARG(0), ARG(1), ARG(2));
-    } else if (!strcmp(name, "CreatePixelShader")) {
+        break;
+    case OP_CREATE_PS:
         create_pixel_shader(ARG(0), ARG(1));
-    } else if (!strcmp(name, "SetVertexShader")) {
+        break;
+    case OP_SET_VS:
         s_current.vertex_shader = ARG(0);
-    } else if (!strcmp(name, "SetPixelShader")) {
+        break;
+    case OP_SET_PS:
         s_current.pixel_shader = ARG(0);
-    } else if (!strcmp(name, "SetTexture")) {
+        break;
+    case OP_SET_TEXTURE:
         if (ARG(0) < 4)
             s_texture[ARG(0)] = ARG(1);
-    } else if (!strcmp(name, "SetPalette")) {
+        break;
+    case OP_SET_PALETTE:
         if (ARG(0) < 4)
             s_palette[ARG(0)] = ARG(1);
-    } else if (!strcmp(name, "SetRenderTarget")) {
+        break;
+    case OP_SET_TARGET:
         set_target();
-    } else if (!strcmp(name, "SetViewport")) {
-        uint32_t viewport = ARG(0), i;
-        if (viewport)
+        break;
+    case OP_SET_VIEWPORT:
+        if (ARG(0)) {
+            uint32_t viewport = ARG(0), i;
             for (i = 0; i < 4; i++)
                 s_current.viewport[i] = MEM32(viewport + 4 * i);
-    } else if (!strcmp(name, "SetRenderState_ZEnable")) {
-        s_current.depth_test = ARG(0);
-    } else if (!strcmp(name, "SetRenderState_CullMode")) {
-        s_current.cull = ARG(0);
-    } else if (!strcmp(name, "SetRenderState_Simple")) {
-        uint32_t method = g_ecx & 0x1FFF, value = g_edx;
-        if (method == 0x0354)
-            s_current.depth_func = value;
-    } else if (!strcmp(name, "Lock2") && !strncmp(function, "D3DVertexBuffer", 15)) {
-        uint32_t buffer = ARG(0);
-        if (!rewritten(buffer) && s_locked_count < 1024)
-            s_locked[s_locked_count++] = buffer;
-    } else if (!strcmp(name, "DrawIndexedVertices") && from_game) {
-        s_draws++;
-        if (s_state == 1)
-            draw(1);
-    } else if (!strcmp(name, "DrawVertices") && from_game) {
-        s_draws++;
-        if (s_state == 1)
-            draw(0);
-    } else if (!strcmp(name, "Clear") && s_state == 1) {
-        CaptureClear c;
-        c.target = s_current.target;
-        c.flags = ARG(2);
-        c.colour = ARG(3);
-        record(CAPTURE_CLEAR, &c, sizeof c, NULL, 0);
-    } else if (!strcmp(name, "Swap") && from_game) {
-        if (s_state == 1) {
-            finish();
-            s_state = 2;
-        } else {
-            s_busy = s_draws >= BUSY_DRAWS ? s_busy + 1 : 0;
-            if (s_busy >= BUSY_FRAMES)
-                s_state = 1;
         }
-        s_draws = 0;
+        break;
+    case OP_Z_ENABLE:
+        s_current.depth_test = ARG(0);
+        break;
+    case OP_FOG_COLOR:
+        s_current.fog_color = ARG(0);
+        break;
+    case OP_CULL_MODE:
+        s_current.cull = ARG(0);
+        break;
+    case OP_SIMPLE:
+        if ((g_ecx & 0x1FFF) == 0x0354)
+            s_current.depth_func = g_edx;
+        break;
+    case OP_LOCK:
+        if (ARG(0))
+            locks_of(ARG(0), 1);
+        break;
+    case OP_BEGIN:
+        if (s_frame)
+            s_missed_immediate++;
+        break;
+    case OP_DRAW_INDEXED:
+    case OP_DRAW:
+        if (!from_game) {
+            if (s_frame)
+                s_missed_library++;
+            break;
+        }
+        s_draws++;
+        if (s_frame)
+            draw(op == OP_DRAW_INDEXED);
+        break;
+    case OP_CLEAR:
+        if (s_frame) {
+            CaptureClear c;
+            c.target = s_current.target;
+            c.flags = ARG(2);
+            c.colour = ARG(3);
+            record(CAPTURE_CLEAR, &c, sizeof c, NULL, 0);
+        }
+        break;
+    case OP_SWAP:
+        if (from_game) {
+            if (begun)
+                s_spent += now_ms() - begun;
+            swap();
+            return;
+        }
+        break;
     }
+    if (begun)
+        s_spent += now_ms() - begun;
 }

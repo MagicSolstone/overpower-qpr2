@@ -1,8 +1,9 @@
 # Our own PC renderer: plan
 
 Written 2026-12-08, after tuning the recomp's renderer stopped paying off
-(measurements in [render-plan.md](render-plan.md)). Stage 1 passed and stage 2
-works for one frame; the game itself still draws with the recomp's renderer.
+(measurements in [render-plan.md](render-plan.md)). Stage 1 passed, recorded
+frames match (stages 2 and 3), and our renderer now draws the game live in a
+second window (stage 4); the game itself still draws with the recomp's renderer.
 
 **Goal:** draw the game from what it asks the graphics library to do, with PC
 graphics calls, with no emulated graphics chip and no copying pictures back into
@@ -106,15 +107,83 @@ py -3 tools\compare_frames.py <game screenshot>.bmp logs\capture\replay.bmp logs
 With textures and shaders the replay takes 0.7 to 0.8 ms of processor time
 (median, 1.7 ms at the 95th percentile) and 0.2 ms on the graphics card.
 
-Not done yet for this stage:
+Fog, the smaller texture sizes, your replacement textures and quad lists were
+added in stage 3 below.
 
-- Fog (the frozen scene shows none that was missed).
-- Smaller texture sizes and the game's filter settings.
-- Stencil, and cube or volume textures.
-- Anything drawn by other library calls than the two draw functions recorded.
+## Stage 3 so far (2026-12-08): other places match
 
-Only one scene has been checked. Other places will use state that this one does
-not, which is stage 3.
+`tools\record_frames.ps1` records frames at chosen times of an automated run,
+with the game's own pictures of the same moment, then replays and compares each:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\record_frames.ps1 -Name demo -Demo -At "12,40,65,90,115"
+```
+
+| Recorded | Average difference per colour (of 255) |
+|---|---|
+| Intro videos | 0.2 to 8.8 |
+| Menus, vehicle and track selection, loading | 5.7 to 10.1 |
+| Single race, different camera positions | 2.6 to 5.9 |
+| Demo races: day, night, rain, water, three tracks or more | 3.2 to 6.3 |
+
+Processor time to submit those frames: 0.4 to 1.2 ms median, 2.4 ms at the
+worst 95th percentile. Side by side, no large object is missing or wrong.
+
+Known gaps:
+
+- One night scene shows a dark angular patch on a far hill that the game does
+  not have. Cause not yet found.
+- Drawing done with `Begin` and `End` (up to 11 times in a frame) is not
+  recorded. It may be why a few small flying bits differ at night; not checked.
+- Stencil, cube and volume textures, and the game's filter settings.
+- Moving scenes are compared with the nearest saved picture, which may be a
+  frame apart.
+- Not yet seen: split screen, replays, pause and results screens, other modes
+  and the remaining tracks.
+
+## Stage 4 (2026-12-08): the game drawn live
+
+Start the game with `QPR2_LIVE=1` and a second window shows our renderer's
+picture of it, while the game's own window carries on as before:
+
+```powershell
+$env:QPR2_LIVE = "1"; powershell -ExecutionPolicy Bypass -File recomp\rebuild-and-run.ps1 -Mode Play
+```
+
+`QPR2_LIVE_SCALE` sets the drawing size (default 2, that is 1280x960). Closing
+the second window stops it; the game goes on.
+
+- `src\render\capture.c` notes down each frame on the game's thread and never
+  waits. Model data and textures are sent once, then again only when they change.
+- `src\render\live.c` draws them on a thread of its own. If it is still busy, a
+  frame is left out.
+- `src\render\renderer.c` does the drawing, for the window and for
+  `tools\replay.c` alike.
+
+| Measured | |
+|---|---|
+| Ten pictures from a demo run against the game's | 3.1 to 6.2 of 255 in nine; 11.1 in a rainy one |
+| Added to the game's thread | 0.9 ms in the frozen race; at most 1.1 ms median, 1.7 ms at the 95th percentile, 3.6 ms worst in a demo run |
+| Drawing a frame, our thread | 0.4 to 1.8 ms median |
+| Frozen race frame, window off and on | 9.7 to 9.9 ms, 10.2 to 10.5 ms |
+
+The game gets slower with the window open, as it draws everything twice.
+
+To compare the two pictures during an automated run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\record_frames.ps1 -Name live -Demo -Live -At "40,90,140"
+```
+
+Two things that cost time until measured: the game locks some 26 textures every
+frame without changing them, and looking over model data at every draw was the
+dearest part of recording (now every sixteenth frame). So model data or a texture
+rewritten without a lock can be up to that many frames late in our window.
+
+Not done: `Begin` and `End` drawing (up to about 11 times a frame), and one rainy
+shot showed small dark patches on the ground that the game does not have (11 of
+255), probably the same fault as the patch below. Only automated demo and frozen
+races have been run, not a person playing.
 
 ## Facts the recorder depends on
 
@@ -125,6 +194,9 @@ not, which is stage 3.
   bytes at that address plus `0x80000000`.
 - The game frees a shader's source after creating it, so it has to be copied
   during the create call.
+- Fog on and type are at `001A5268` and `001A526C`, then start, end and density.
+  The game leaves the type at none, so the vertex shader's fog output is the
+  strength itself.
 - Texture stage settings (edge repeat among them) are at `001A2EA0`, 32 words a
   stage. Alpha test, blending and colour write are at `001A51E0` onward, and the
   blend operation at `001A5220`. The game writes some of these directly, so they

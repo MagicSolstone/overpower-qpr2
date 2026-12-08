@@ -149,7 +149,7 @@ void D3DTrace_Call(int index)
     if (index < FUNCTIONS && !strcmp(d3d_functions[index].name, "D3DXCreateTextureFromFileInMemoryEx"))
         Textures_Load();
     if (index < FUNCTIONS)
-        Capture_Call(d3d_functions[index].name);
+        Capture_Call(index);
     if (s_shaders && index < FUNCTIONS)
         save_shader(d3d_functions[index].name);
     if (!s_path || index >= FUNCTIONS)

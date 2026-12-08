@@ -2,9 +2,12 @@
 
     py -3 tools/compare_frames.py game.bmp replay.bmp difference.bmp
 
-The replay is averaged down to the screenshot's size. Prints how far apart the
-two are and writes a picture in which brighter means more different.
+The replay is averaged down to the screenshot's size. A folder may be given
+instead of one screenshot: the closest picture in it is used. Prints how far
+apart the two are and writes a picture in which brighter means more different.
 """
+import glob
+import os
 import struct
 import sys
 
@@ -23,9 +26,28 @@ def read_bmp(path):
     return width, abs(height), step, rows
 
 
+def closest(folder, ours, rs, rw):
+    """The picture in the folder most like ours, judged on a grid of pixels."""
+    best = None
+    for path in sorted(glob.glob(os.path.join(folder, '*.bmp'))):
+        gw, gh, gs, game = read_bmp(path)
+        k = rw // gw
+        score = sum(abs(ours[y * k][x * k * rs + c] - game[y][x * gs + c])
+                    for y in range(0, gh, 8) for x in range(0, gw, 8) for c in range(3))
+        if best is None or score < best[0]:
+            best = score, path
+    if best is None:
+        sys.exit('no pictures in ' + folder)
+    return best[1]
+
+
 def main():
-    gw, gh, gs, game = read_bmp(sys.argv[1])
     rw, rh, rs, ours = read_bmp(sys.argv[2])
+    path = sys.argv[1]
+    if os.path.isdir(path):
+        path = closest(path, ours, rs, rw)
+        print('closest picture:', os.path.basename(path))
+    gw, gh, gs, game = read_bmp(path)
     scale = rw // gw
     total, far, signed = 0, 0, [0, 0, 0]
     out = []

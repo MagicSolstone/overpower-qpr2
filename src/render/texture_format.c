@@ -8,7 +8,8 @@ enum {
     FMT_P8 = 0x0B, FMT_DXT1 = 0x0C, FMT_DXT3 = 0x0E, FMT_DXT5 = 0x0F,
     FMT_LIN_A1R5G5B5 = 0x10, FMT_LIN_R5G6B5 = 0x11, FMT_LIN_A8R8G8B8 = 0x12,
     FMT_LIN_L8 = 0x13, FMT_A8 = 0x19, FMT_A8L8 = 0x1A, FMT_LIN_X1R5G5B5 = 0x1C,
-    FMT_LIN_A4R4G4B4 = 0x1D, FMT_LIN_X8R8G8B8 = 0x1E
+    FMT_LIN_A4R4G4B4 = 0x1D, FMT_LIN_X8R8G8B8 = 0x1E,
+    FMT_YUY2 = 0x24, FMT_UYVY = 0x25            /* video frames */
 };
 
 TextureInfo Texture_Describe(uint32_t format_word, uint32_t size_word)
@@ -50,7 +51,7 @@ static uint32_t pixel_bytes(uint32_t format)
     case FMT_L8: case FMT_AL8: case FMT_P8: case FMT_A8:
         return 1;
     case FMT_A1R5G5B5: case FMT_X1R5G5B5: case FMT_A4R4G4B4: case FMT_R5G6B5:
-    case FMT_A8L8:
+    case FMT_A8L8: case FMT_YUY2: case FMT_UYVY:
         return 2;
     case FMT_A8R8G8B8: case FMT_X8R8G8B8:
         return 4;
@@ -163,6 +164,29 @@ static uint32_t decode_pixel(uint32_t format, uint32_t v, const uint32_t *palett
     }
 }
 
+static uint32_t clamped(int v)
+{
+    return v < 0 ? 0 : v > 255 ? 255 : (uint32_t)v;
+}
+
+/* Video frames store brightness for each pixel and colour for each pair, in
+ * the usual television scaling. */
+static void decode_video(const TextureInfo *info, const uint8_t *data, uint32_t *out)
+{
+    int first = info->format == FMT_YUY2 ? 0 : 1;      /* where brightness sits */
+    uint32_t x, y;
+
+    for (y = 0; y < info->height; y++)
+        for (x = 0; x < info->width; x++) {
+            const uint8_t *pair = data + y * info->pitch + (x & ~1u) * 2;
+            int luma = 298 * (pair[first + 2 * (x & 1)] - 16);
+            int u = pair[1 - first] - 128, v = pair[3 - first] - 128;
+            out[y * info->width + x] = rgba(clamped((luma + 409 * v + 128) >> 8),
+                                            clamped((luma - 100 * u - 208 * v + 128) >> 8),
+                                            clamped((luma + 516 * u + 128) >> 8), 255);
+        }
+}
+
 /* Position of column x, row y in a swizzled texture. Bits alternate x, y until
  * the shorter side runs out; the rest of the longer side follows. */
 static uint32_t swizzled(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
@@ -201,6 +225,12 @@ int Texture_Decode(const TextureInfo *info, const uint8_t *data,
     }
     if (!size || (format == FMT_P8 && !palette))
         return 0;
+    if (format == FMT_YUY2 || format == FMT_UYVY) {
+        if (!info->linear)
+            return 0;
+        decode_video(info, data, out);
+        return 1;
+    }
     for (y = 0; y < info->height; y++)
         for (x = 0; x < info->width; x++) {
             const uint8_t *p = data + (info->linear
