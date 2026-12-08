@@ -109,15 +109,92 @@ static unsigned attribute_bytes(unsigned type)
     return count;
 }
 
+/* Building a shader takes long enough to be seen as a pause, so each one is
+ * kept in a folder beside the program and read back the next time. The files
+ * come from the game's own shaders: they are not ours to pass on. */
+static void cache_name(char *path, size_t room, const char *code, const char *entry,
+                       const char *target)
+{
+    const char *part[3];
+    uint64_t hash = 14695981039346656037ull;    /* FNV-1a */
+    char *slash;
+    int i;
+
+    part[0] = code;
+    part[1] = entry;
+    part[2] = target;
+    for (i = 0; i < 3; i++) {
+        const char *c = part[i];
+        do
+            hash = (hash ^ (uint8_t)*c) * 1099511628211ull;
+        while (*c++);
+    }
+    GetModuleFileNameA(NULL, path, (DWORD)room);
+    slash = strrchr(path, '\\');
+    snprintf(slash ? slash + 1 : path, room - (slash ? slash + 1 - path : 0),
+             "qpr2-shaders");
+    CreateDirectoryA(path, NULL);
+    snprintf(path + strlen(path), room - strlen(path), "\\%016llx.cso",
+             (unsigned long long)hash);
+}
+
+/* A saved shader, or NULL. A compiled shader states its own length, which a
+ * half-written file does not match. */
+static ID3DBlob *cache_read(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    uint8_t head[28];
+    ID3DBlob *out = NULL;
+    uint32_t bytes;
+    long length;
+
+    if (!f)
+        return NULL;
+    fseek(f, 0, SEEK_END);
+    length = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (fread(head, 1, sizeof head, f) == sizeof head && !memcmp(head, "DXBC", 4)) {
+        memcpy(&bytes, head + 24, 4);
+        if (bytes == (uint32_t)length && SUCCEEDED(D3DCreateBlob(bytes, &out))) {
+            fseek(f, 0, SEEK_SET);
+            if (fread(ID3D10Blob_GetBufferPointer(out), 1, bytes, f) != bytes) {
+                ID3D10Blob_Release(out);
+                out = NULL;
+            }
+        }
+    }
+    fclose(f);
+    return out;
+}
+
 static ID3DBlob *compile(const char *code, const char *entry, const char *target)
 {
-    ID3DBlob *out = NULL, *errors = NULL;
-    HRESULT hr = D3DCompile(code, strlen(code), NULL, NULL, NULL, entry, target,
-                            D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &out, &errors);
+    ID3DBlob *out, *errors = NULL;
+    char path[MAX_PATH];
+    LARGE_INTEGER before, after, rate;
+    HRESULT hr;
+    FILE *f;
+
+    cache_name(path, sizeof path, code, entry, target);
+    out = cache_read(path);
+    if (out)
+        return out;
+    QueryPerformanceCounter(&before);
+    hr = D3DCompile(code, strlen(code), NULL, NULL, NULL, entry, target,
+                    D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &out, &errors);
     if (FAILED(hr)) {
         fprintf(stderr, "[RENDER] shader error:\n%s\n",
                 errors ? (const char *)ID3D10Blob_GetBufferPointer(errors) : "?");
         return NULL;
+    }
+    QueryPerformanceCounter(&after);
+    QueryPerformanceFrequency(&rate);
+    fprintf(stderr, "[RENDER] built a %s shader in %.0f ms\n", target,
+            1000.0 * (double)(after.QuadPart - before.QuadPart) / (double)rate.QuadPart);
+    f = fopen(path, "wb");
+    if (f) {
+        fwrite(ID3D10Blob_GetBufferPointer(out), 1, ID3D10Blob_GetBufferSize(out), f);
+        fclose(f);
     }
     return out;
 }

@@ -30,6 +30,8 @@ still recompiled uses the console's memory layout.
    challenge maps.
 3. A launcher for settings, and support for different controllers with Xbox,
    PlayStation or Nintendo button pictures and layouts.
+4. Downloadable releases: Windows, Linux and later Android (stated 2026-12-08;
+   see [docs/releases.md](docs/releases.md)).
 
 ## Decision: settings live in the launcher
 

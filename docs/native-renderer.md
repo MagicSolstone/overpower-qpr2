@@ -237,7 +237,11 @@ Still to do in stage 5:
 - One freeze, unexplained: in one ours-only run the recomp's graphics thread
   stuck in its parallel fill during loading and the game waited on it for good.
   It did not recur in the 20 starts that followed.
-- The picture pauses briefly the first time a shader is built (up to 0.26 s).
+- First time only: a new shader pauses the picture while it is built (21 in a
+  demo run, the slowest frame 0.27 s). Each is now saved in `qpr2-shaders`
+  beside the program and read back after that; in the next run the slowest frame
+  was 43 ms, around where a race loads. Those files come from the game's shaders,
+  so they are not passed on.
 - The recomp's own screenshot dumps show nothing useful in this mode.
 - Not yet tried: a person playing, fullscreen, and videos the console shows
   through its overlay hardware, if the game has any.
