@@ -19,3 +19,5 @@ logs/
 # Replacement textures (may contain game art)
 /mods/
 __pycache__/
+# The launcher's saved choices (holds the path to your disc image)
+/launcher.json

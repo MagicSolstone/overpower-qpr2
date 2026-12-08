@@ -1,0 +1,21 @@
+diff --git a/src/apu/apu_xaudio2.c b/src/apu/apu_xaudio2.c
+index e725646..d154a38 100644
+--- a/src/apu/apu_xaudio2.c
++++ b/src/apu/apu_xaudio2.c
+@@ -122,6 +122,16 @@ int xa2_init(void)
+         goto fail;
+     }
+ 
++    /* RECOMP_AUDIO_VOLUME: how loud the whole game plays, 0-100 percent. */
++    {
++        int volume = xa2_env_int("RECOMP_AUDIO_VOLUME", 100, 0, 100);
++        if (volume != 100) {
++            IXAudio2MasteringVoice_SetVolume(g_xa2_master, volume / 100.0f,
++                                             XAUDIO2_COMMIT_NOW);
++            fprintf(stderr, "[XA2] volume %d%%\n", volume);
++        }
++    }
++
+     g_xa2_next_buf = 0;
+     g_xa2_fill = 0;
+     g_xa2_dry = 0;

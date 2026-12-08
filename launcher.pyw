@@ -1,0 +1,553 @@
+"""QPR2 launcher: settings, setup from your own disc image, play. Double-click.
+
+Setting up is tools\\setup_from_iso.py; playing is the recomp's own
+rebuild-and-run.ps1 with every choice here passed in the environment, which
+wins over settings saved anywhere else. The window draws all its own art: no
+game files are used or shipped.
+"""
+import ctypes
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+RECOMP = os.path.join(ROOT, "recomp")
+LOG = os.path.join(ROOT, "logs", "launcher.log")
+SAVED = os.path.join(ROOT, "launcher.json")
+GAME = "qpr2_recomp.exe"
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+BACK, PANEL, FIELD = "#101218", "#171a22", "#232834"
+TEXT, DIM, FAINT = "#eef0f5", "#9aa3b6", "#5b6374"
+ACCENT, ACCENT_HI = "#ff7a1a", "#ff9a4d"
+
+
+def choice(key, label, default, hint, *options):
+    """options: (text on the button, saved value, environment it stands for)."""
+    return {"kind": "choice", "key": key, "label": label, "default": default,
+            "hint": hint, "options": options}
+
+
+def switch(key, label, default, hint, name):
+    return {"kind": "switch", "key": key, "label": label, "default": default,
+            "hint": hint, "env": name}
+
+
+def simple(name, *pairs):
+    """Options that each set one environment variable to their own value."""
+    return [(text, value, {name: value}) for text, value in pairs]
+
+
+def rate(value):
+    # The race steps once per frame, so both move together to keep its speed.
+    return (value + " fps", value, {"QPR2_FRAME_RATE": value, "QPR2_PHYSICS_RATE": value})
+
+
+def sound(text, value, dsp, crosstalk):
+    return (text, value, {"RECOMP_APU_GP": dsp, "RECOMP_APU_EP": dsp,
+                          "RECOMP_APU_XTLK": crosstalk})
+
+
+def buffers(text, value, count, samples):
+    return (text, value, {"RECOMP_AUDIO_BUF_COUNT": count,
+                          "RECOMP_AUDIO_BUF_SAMPLES": samples})
+
+
+PAGES = (
+    ("Graphics", (
+        choice("renderer", "Renderer", "ours",
+               "Ours is this project's own, faster renderer. Original is the one it "
+               "replaces, for comparing.",
+               ("Ours", "ours", {"QPR2_LIVE_ONLY": "1"}), ("Original", "original", {})),
+        choice("size", "Detail", "3", "How many lines the game is drawn with. "
+               "More is sharper and works the graphics card harder.",
+               *simple("RECOMP_RENDER_SCALE", ("480p", "1"), ("960p", "2"),
+                       ("1440p", "3"), ("1920p", "4"), ("2400p", "5"))),
+        choice("rate", "Frame rate", "120", "Frames per second. The original "
+               "console ran races at 60.", rate("60"), rate("120"), rate("144")),
+        choice("aspect", "Screen shape", "4:3", "4:3 is the original. 16:9 turns on "
+               "the game's own widescreen mode.",
+               *simple("RECOMP_VIDEO_ASPECT", ("4:3", "4:3"), ("16:9 wide", "16:9"))),
+        choice("window", "Window size", "2", "The size the window opens at. It "
+               "shrinks to fit your screen.",
+               *simple("RECOMP_WINDOW_SCALE", ("Small", "1"), ("Medium", "2"),
+                       ("Large", "3"))),
+        choice("filter", "Scaling", "linear", "How the picture is stretched to the "
+               "window: smoothed, or with hard pixel edges.",
+               *simple("RECOMP_PRESENT_FILTER", ("Smooth", "linear"), ("Sharp", "point"))),
+        switch("fullscreen", "Fullscreen", False, "Start in fullscreen. F11 or "
+               "Alt+Enter switches while playing.", "RECOMP_FULLSCREEN"),
+        switch("vsync", "V-Sync", True, "Waits for the screen before showing a frame, "
+               "which stops tearing.", "RECOMP_PRESENT_VSYNC"),
+    )),
+    ("Sound", (
+        {"kind": "slider", "key": "volume", "label": "Volume", "default": 100,
+         "hint": "How loud the whole game is. Takes effect the next time you press "
+                 "Play.", "env": "RECOMP_AUDIO_VOLUME"},
+        choice("mix", "Listening on", "console",
+               "Headphones leaves out a filter made for TV speakers. Classic is a "
+               "simpler mix without the console's sound programs.",
+               sound("Speakers", "console", "1", "1"),
+               sound("Headphones", "headphones", "1", "0"),
+               sound("Classic", "classic", "0", "0")),
+        choice("buffers", "Buffering", "balanced", "If sound crackles, choose Safe. "
+               "Low gives the least delay.",
+               buffers("Low", "low", "4", "512"),
+               buffers("Balanced", "balanced", "6", "1024"),
+               buffers("Safe", "safe", "8", "2048")),
+    )),
+    ("Controls", (
+        switch("keyboard", "Keyboard", True, "Lets the keyboard play as well as a "
+               "controller.", "RECOMP_KEYBOARD"),
+        switch("rumble", "Vibration", True, "Passes the game's rumble to your "
+               "controller.", "RECOMP_RUMBLE"),
+        choice("deadzone", "Stick deadzone", "0", "Ignores small movements of the "
+               "left stick. Raise it if the quad steers by itself.",
+               *simple("QPR2_PAD_DZ_L", ("Off", "0"), ("5%", "5"), ("10%", "10"),
+                       ("15%", "15"), ("20%", "20"))),
+        choice("curve", "Steering feel", "1", "Smooth is gentler near the middle of "
+               "the stick. Sharp reacts sooner.",
+               *simple("QPR2_PAD_CURVE_L", ("Sharp", "0.75"), ("Linear", "1"),
+                       ("Smooth", "1.5"), ("Softer", "2"))),
+        choice("trigger", "Trigger start", "0", "How far a trigger is pulled before "
+               "it counts.",
+               *simple("QPR2_PAD_TRIGGER", ("Off", "0"), ("5%", "5"), ("10%", "10"),
+                       ("20%", "20"))),
+        switch("swap", "Swap sticks", False, "The left stick does what the right one "
+               "did, and the other way round.", "QPR2_PAD_SWAP_STICKS"),
+        switch("invert", "Invert right stick", False, "Flips up and down on the right "
+               "stick.", "QPR2_PAD_INVERT_RY"),
+    )),
+)
+SETTINGS = [setting for _, page in PAGES for setting in page]
+
+
+def load_choices():
+    """Saved choices over the defaults, ignoring anything no longer offered."""
+    choices = {s["key"]: s["default"] for s in SETTINGS}
+    choices["iso"] = ""
+    try:
+        with open(SAVED, encoding="utf-8") as f:
+            saved = json.load(f)
+        for s in SETTINGS:
+            value = saved.get(s["key"])
+            if s["kind"] == "choice" and value in [o[1] for o in s["options"]]:
+                choices[s["key"]] = value
+            elif s["kind"] == "switch" and isinstance(value, bool):
+                choices[s["key"]] = value
+            elif s["kind"] == "slider" and isinstance(value, int):
+                choices[s["key"]] = max(0, min(100, value))
+        choices["iso"] = str(saved.get("iso", ""))
+    except (OSError, ValueError, AttributeError):
+        pass
+    return choices
+
+
+def game_environment(choices):
+    env = dict(os.environ)
+    env.pop("QPR2_LIVE", None)
+    env.pop("QPR2_LIVE_ONLY", None)
+    for s in SETTINGS:
+        value = choices[s["key"]]
+        if s["kind"] == "choice":
+            env.update(next(o[2] for o in s["options"] if o[1] == value))
+        elif s["kind"] == "switch":
+            env[s["env"]] = "1" if value else "0"
+        else:
+            env[s["env"]] = str(value)
+    return env
+
+
+def installed():
+    return all(os.path.exists(os.path.join(RECOMP, *part)) for part in
+               (("build-clean-v1", "Release", GAME), ("game", "default.xbe")))
+
+
+def game_running():
+    listed = subprocess.run(["tasklist", "/fi", "imagename eq " + GAME, "/nh"],
+                            capture_output=True, text=True, creationflags=HIDDEN)
+    return GAME in listed.stdout
+
+
+class Launcher:
+    def __init__(self, window):
+        self.window = window
+        self.task = None                # (process, what it is) while one runs
+        self.read_to = 0
+        self.choices = load_choices()
+        self.scale = window.winfo_fpixels("1i") / 96.0
+        px = self.px
+
+        window.title("QPR2")
+        window.configure(bg=BACK)
+        window.resizable(False, False)
+        window.protocol("WM_DELETE_WINDOW", self.close)
+        style = ttk.Style(window)
+        style.theme_use("clam")
+        style.configure("Q.Horizontal.TProgressbar", troughcolor=BACK, background=ACCENT,
+                        bordercolor=BACK, lightcolor=ACCENT, darkcolor=ACCENT,
+                        thickness=px(4))
+
+        self.banner(window).pack()
+        tabs = tk.Frame(window, bg=BACK)
+        tabs.pack(fill="x", padx=px(20))
+        body = tk.Frame(window, bg=PANEL, height=px(356), width=px(520))
+        body.pack(padx=px(20))
+        body.pack_propagate(False)
+        self.hint = tk.Label(window, bg=BACK, fg=DIM, font=("Segoe UI", 9), height=2,
+                             wraplength=px(516), justify="left", anchor="nw")
+        self.hint.pack(fill="x", padx=px(20), pady=(px(6), 0))
+
+        self.pages, self.tabs = {}, {}
+        for name in [name for name, _ in PAGES] + ["Game files"]:
+            tab = tk.Frame(tabs, bg=BACK)
+            tab.pack(side="left", padx=(0, px(4)))
+            button = self.flat(tab, name.upper(), lambda n=name: self.show(n),
+                               font=("Segoe UI Semibold", 10), padx=px(14), pady=px(6))
+            button.pack()
+            line = tk.Frame(tab, height=px(3), bg=BACK)
+            line.pack(fill="x")
+            self.tabs[name] = (button, line)
+            self.pages[name] = tk.Frame(body, bg=PANEL)
+        self.files_page(self.pages["Game files"])
+        for name, settings in PAGES:
+            self.pages[name].columnconfigure(1, weight=1)
+            for row, setting in enumerate(settings):
+                self.add_row(self.pages[name], row, setting)
+
+        self.status = tk.Label(window, bg=BACK, fg=TEXT, font=("Segoe UI", 10),
+                               wraplength=px(516), anchor="w", justify="left")
+        self.status.pack(fill="x", padx=px(20))
+        strip = tk.Frame(window, bg=BACK, height=px(6), width=px(520))
+        strip.pack(padx=px(20), pady=px(4))
+        strip.pack_propagate(False)        # keeps its place while the bar is hidden
+        self.bar = ttk.Progressbar(strip, mode="indeterminate",
+                                   style="Q.Horizontal.TProgressbar")
+        self.play_button = self.flat(window, "PLAY", self.play, bg=ACCENT, fg="#160a00",
+                                     hover=ACCENT_HI, font=("Segoe UI", 16, "bold italic"),
+                                     pady=px(5))
+        self.play_button.pack(fill="x", padx=px(20), pady=(px(2), px(16)))
+
+        self.show(PAGES[0][0] if installed() else "Game files")
+        self.refresh()
+
+    def px(self, n):
+        return int(round(n * self.scale))
+
+    def flat(self, parent, text, command, bg=BACK, fg=DIM, hover=None, **options):
+        return tk.Button(parent, text=text, command=command, bg=bg, fg=fg, bd=0,
+                         relief="flat", activebackground=hover or bg,
+                         activeforeground=TEXT if bg == BACK else fg,
+                         disabledforeground=FAINT, cursor="hand2",
+                         highlightthickness=1, highlightbackground=parent["bg"],
+                         highlightcolor=ACCENT_HI, **options)
+
+    def banner(self, window):
+        """The title strip, drawn here: a dusk sky, dunes and speed stripes."""
+        px, width, height = self.px, self.px(560), self.px(108)
+        art = tk.Canvas(window, width=width, height=height, bg=BACK, highlightthickness=0)
+        for y in range(height):
+            t = y / height
+            art.create_line(0, y, width, y, fill="#%02x%02x%02x" % (
+                int(22 + 80 * t * t), int(20 + 22 * t * t), int(34 - 6 * t)))
+        art.create_oval(px(392), px(58), px(462), px(128), fill="#ff8a2a", outline="")
+        art.create_polygon(0, height, 0, px(92), px(130), px(78), px(300), px(102),
+                           px(430), px(80), width, px(96), width, height,
+                           fill="#1d1216", outline="")
+        art.create_polygon(px(180), height, px(330), px(90), px(470), height,
+                           fill="#140e13", outline="")
+        for i, colour in enumerate((ACCENT, "#ffb067", ACCENT)):
+            x = px(494 + i * 22)
+            art.create_polygon(x + px(34), 0, x + px(46), 0, x - px(10), height,
+                               x - px(22), height, fill=colour, outline="")
+        art.create_polygon(0, height, width, height, width, height - px(5), 0,
+                           height - px(2), fill=BACK, outline="")
+        art.create_text(px(22), px(16), text="A T V", anchor="nw", fill=ACCENT_HI,
+                        font=("Segoe UI", 10, "bold"))
+        for dx, colour in ((px(3), "#000000"), (0, TEXT)):
+            art.create_text(px(20) + dx, px(32) + dx, text="QUAD POWER RACING 2",
+                            anchor="nw", fill=colour,
+                            font=("Segoe UI Black", 20, "italic"))
+        return art
+
+    def explain(self, widget, text):
+        for event in ("<Enter>", "<FocusIn>"):
+            widget.bind(event, lambda _: self.hint.configure(text=text), add="+")
+
+    def add_row(self, page, row, setting):
+        px = self.px
+        name = tk.Label(page, text=setting["label"], bg=PANEL, fg=TEXT,
+                        font=("Segoe UI", 10), anchor="w")
+        name.grid(row=row, column=0, sticky="w", padx=(px(16), px(10)), pady=px(8))
+        self.explain(name, setting["hint"])
+        holder = tk.Frame(page, bg=PANEL)
+        holder.grid(row=row, column=1, sticky="e", padx=(0, px(14)))
+        {"choice": self.add_choice, "switch": self.add_switch,
+         "slider": self.add_slider}[setting["kind"]](holder, setting)
+
+    def add_choice(self, holder, setting):
+        key, buttons = setting["key"], {}
+
+        def paint():
+            for value, button in buttons.items():
+                on = value == self.choices[key]
+                button.configure(bg=ACCENT if on else FIELD, fg="#160a00" if on else DIM,
+                                 activebackground=ACCENT_HI if on else "#2e3443",
+                                 activeforeground="#160a00" if on else TEXT)
+
+        def pick(value):
+            self.choices[key] = value
+            paint()
+            self.save()
+
+        for text, value, _ in setting["options"]:
+            button = self.flat(holder, text, lambda v=value: pick(v), bg=FIELD,
+                               font=("Segoe UI Semibold", 9), padx=self.px(7),
+                               pady=self.px(1))
+            button.pack(side="left", padx=(self.px(2), 0))
+            self.explain(button, setting["hint"])
+            buttons[value] = button
+        paint()
+
+    def add_switch(self, holder, setting):
+        px, key = self.px, setting["key"]
+        pill = tk.Canvas(holder, width=px(48), height=px(24), bg=PANEL, cursor="hand2",
+                         highlightthickness=1, highlightbackground=PANEL,
+                         highlightcolor=ACCENT_HI, takefocus=1)
+        pill.pack()
+
+        def paint():
+            on = self.choices[key]
+            pill.delete("all")
+            pill.create_line(px(13), px(13), px(37), px(13), width=px(20),
+                             capstyle="round", fill=ACCENT if on else FIELD)
+            x = px(37) if on else px(13)
+            pill.create_oval(x - px(7), px(6), x + px(7), px(20),
+                             fill=TEXT if on else DIM, outline="")
+
+        def flip(_):
+            self.choices[key] = not self.choices[key]
+            pill.focus_set()
+            paint()
+            self.save()
+
+        for event in ("<Button-1>", "<space>", "<Return>"):
+            pill.bind(event, flip)
+        self.explain(pill, setting["hint"])
+        paint()
+
+    def add_slider(self, holder, setting):
+        px, key = self.px, setting["key"]
+        left, right = px(10), px(230)
+        track = tk.Canvas(holder, width=right + left, height=px(24), bg=PANEL,
+                          cursor="hand2", highlightthickness=1, highlightbackground=PANEL,
+                          highlightcolor=ACCENT_HI, takefocus=1)
+        track.pack(side="left")
+        number = tk.Label(holder, bg=PANEL, fg=TEXT, width=5, anchor="e",
+                          font=("Segoe UI Semibold", 10))
+        number.pack(side="left")
+
+        def paint():
+            value = self.choices[key]
+            x = left + (right - left) * value / 100.0
+            track.delete("all")
+            track.create_line(left, px(13), right, px(13), width=px(6),
+                              capstyle="round", fill=FIELD)
+            if value:
+                track.create_line(left, px(13), x, px(13), width=px(6),
+                                  capstyle="round", fill=ACCENT)
+            track.create_oval(x - px(8), px(5), x + px(8), px(21), fill=TEXT, outline="")
+            number["text"] = "%d%%" % value
+
+        def put(value):
+            self.choices[key] = max(0, min(100, int(round(value))))
+            paint()
+
+        def drag(event):
+            track.focus_set()
+            put((event.x - left) * 100.0 / (right - left))
+
+        def nudge(step):
+            put(self.choices[key] + step)
+            self.save()
+
+        track.bind("<Button-1>", drag)
+        track.bind("<B1-Motion>", drag)
+        track.bind("<ButtonRelease-1>", lambda _: self.save())
+        track.bind("<Left>", lambda _: nudge(-5))
+        track.bind("<Right>", lambda _: nudge(5))
+        self.explain(track, setting["hint"])
+        paint()
+
+    def files_page(self, page):
+        px = self.px
+        tk.Label(page, bg=PANEL, fg=TEXT, font=("Segoe UI", 10), justify="left",
+                 anchor="w", wraplength=px(484),
+                 text="The game's own files come from your disc image of the North "
+                      "American release. Set up unpacks it and builds the game on "
+                      "this PC.").pack(fill="x", padx=px(16), pady=(px(14), px(8)))
+        row = tk.Frame(page, bg=PANEL)
+        row.pack(fill="x", padx=px(16))
+        self.iso = tk.StringVar(value=self.choices["iso"])
+        self.choose_button = self.flat(row, "Choose...", self.choose, bg=FIELD, fg=TEXT,
+                                       hover="#2e3443", font=("Segoe UI", 9), padx=px(10))
+        self.choose_button.pack(side="right")
+        tk.Entry(row, textvariable=self.iso, bg=FIELD, fg=TEXT, insertbackground=TEXT,
+                 bd=0, font=("Segoe UI", 9), highlightthickness=1,
+                 highlightbackground=FIELD, highlightcolor=ACCENT_HI).pack(
+            side="left", fill="x", expand=True, ipady=px(4), padx=(0, px(8)))
+        self.setup_button = self.flat(page, "Set up", self.set_up, bg=FIELD, fg=TEXT,
+                                      hover="#2e3443", font=("Segoe UI Semibold", 10),
+                                      padx=px(22), pady=px(3))
+        self.setup_button.pack(anchor="w", padx=px(16), pady=px(10))
+        self.log = tk.Text(page, bg=BACK, fg=DIM, bd=0, font=("Consolas", 8),
+                           wrap="char", state="disabled", width=10, height=5,
+                           padx=px(8), pady=px(6))
+        self.log.pack(fill="both", expand=True, padx=px(16), pady=(0, px(16)))
+
+    def show(self, name):
+        for other, page in self.pages.items():
+            page.pack_forget()
+            button, line = self.tabs[other]
+            button.configure(fg=TEXT if other == name else DIM)
+            line.configure(bg=ACCENT if other == name else BACK)
+        self.pages[name].pack(fill="both", expand=True)
+        self.hint.configure(text="")
+
+    def save(self):
+        self.choices["iso"] = self.iso.get().strip()
+        try:
+            with open(SAVED, "w", encoding="utf-8") as f:
+                json.dump(self.choices, f, indent=1)
+        except OSError as e:
+            self.status["text"] = "Could not save your settings: %s" % e
+
+    def refresh(self, message=None):
+        ready, busy = installed(), self.task is not None
+        if message is None:
+            message = ("Ready to play." if ready else
+                       "Not set up yet. Choose your disc image, then press Set up.")
+        self.status["text"] = message
+        for button, on in ((self.setup_button, not busy),
+                           (self.choose_button, not busy),
+                           (self.play_button, ready and not busy)):
+            button["state"] = "normal" if on else "disabled"
+        self.play_button["bg"] = ACCENT if ready and not busy else FIELD
+
+    def choose(self):
+        path = filedialog.askopenfilename(
+            title="Your disc image", filetypes=[("Disc image", "*.iso *.xiso"),
+                                                ("All files", "*.*")])
+        if path:
+            self.iso.set(os.path.normpath(path))
+            self.save()
+
+    def start(self, what, command, message, env=None):
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        # To a file, not a pipe: closing the launcher must not break the game.
+        with open(LOG, "wb") as out:
+            process = subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT,
+                                       stdin=subprocess.DEVNULL, cwd=ROOT, env=env,
+                                       creationflags=HIDDEN)
+        self.task = (process, what)
+        self.read_to = 0
+        self.log["state"] = "normal"
+        self.log.delete("1.0", "end")
+        self.log["state"] = "disabled"
+        self.bar.pack(fill="x")
+        self.bar.start(12)
+        self.refresh(message)
+        self.watch()
+
+    def set_up(self):
+        iso = self.iso.get().strip()
+        if not os.path.isfile(iso):
+            messagebox.showinfo("QPR2", "Choose your disc image first.")
+            return
+        self.save()
+        python = os.path.join(os.path.dirname(sys.executable), "python.exe")
+        self.start("setup", [python, "-u", os.path.join(ROOT, "tools", "setup_from_iso.py"), iso],
+                   "Setting up. The first time takes several minutes.")
+
+    def play(self):
+        if game_running():
+            messagebox.showinfo("QPR2", "The game is already running.")
+            return
+        self.save()
+        self.start("play", [shutil.which("powershell") or "powershell", "-NoProfile",
+                            "-ExecutionPolicy", "Bypass", "-File",
+                            os.path.join(RECOMP, "rebuild-and-run.ps1"), "-Mode", "Play"],
+                   "Starting the game. The first start on a PC is slow for a few minutes.",
+                   game_environment(self.choices))
+
+    def watch(self):
+        process, what = self.task
+        finished = process.poll()
+        try:
+            with open(LOG, "rb") as f:
+                f.seek(self.read_to)
+                new = f.read()
+            self.read_to += len(new)
+        except OSError:
+            new = b""
+        if new:
+            text = new.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+            self.log["state"] = "normal"
+            self.log.insert("end", text)
+            self.log.see("end")
+            self.log["state"] = "disabled"
+            steps = [line[3:] for line in text.split("\n") if line.startswith("== ")]
+            if what == "setup" and steps:
+                self.status["text"] = steps[-1]
+        if finished is None:
+            self.window.after(300, self.watch)
+            return
+        self.task = None
+        self.bar.stop()
+        self.bar.pack_forget()
+        if what == "setup":
+            self.refresh("Set up. Press Play." if finished == 0 else
+                         "Setup did not finish. The reason is under Game files.")
+        else:
+            self.refresh(None if finished == 0 else
+                         "The game closed with code %d. Details are under Game files." % finished)
+
+    def close(self):
+        if self.task and self.task[1] == "setup":
+            if not messagebox.askyesno("QPR2", "Stop setting up?"):
+                return
+            subprocess.run(["taskkill", "/f", "/t", "/pid", str(self.task[0].pid)],
+                           capture_output=True, creationflags=HIDDEN)
+        self.save()
+        self.window.destroy()
+
+
+def make_window():
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)     # sharp text
+    except (AttributeError, OSError):
+        pass
+    window = tk.Tk()
+    try:                                                    # dark title bar
+        window.update_idletasks()
+        dark = ctypes.c_int(1)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            ctypes.windll.user32.GetParent(window.winfo_id()), 20,
+            ctypes.byref(dark), ctypes.sizeof(dark))
+    except (AttributeError, OSError):
+        pass
+    return window
+
+
+def main():
+    window = make_window()
+    Launcher(window)
+    window.mainloop()
+
+
+if __name__ == "__main__":
+    main()

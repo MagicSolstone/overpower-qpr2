@@ -16,8 +16,21 @@ Not covered by that test:
 - The download from GitHub: the test copied the recomp from a local folder.
 - The first-ever start of our renderer on a PC. With the recomp's renderer, a
   new copy ran at 3 to 10 fps for the first minutes while shaders were built.
-- The launcher window (choose disc image, set up, play), as other
-  recompilations have: not started.
+
+## Our launcher window (2026-12-08)
+
+`launcher.pyw`: its own window (no browser), pages for graphics, sound, controls
+and game files, and a Play button. It needs only the Python that setup already
+needs. The volume setting is ours (`patches\xboxrecomp-audio-volume.patch`).
+
+Tried through the window on the development PC, over Remote Desktop: set up,
+play at 120 fps, 16:9 (seen on the intro video only), and closing the game.
+Not yet tried:
+
+- Volume and the other sound settings: the remote session has no audio device.
+- The control settings with a controller.
+- Play speed was uneven over Remote Desktop (120 fps in one run, 3 to 17 fps in
+  others, also with `play.cmd`). The cause is not known.
 
 ## First: what a release may contain
 
@@ -44,10 +57,9 @@ Open points:
   Untried.
 - A compiler that setup can bring along (Microsoft's may not be passed on).
   Untried.
-- The recomp's launcher is Windows PowerShell shown in an Edge or Chrome window,
-  and expects developer tools. A release wants a small one of our own: pick the
-  ISO, set up, play. Never ship `recomp\launcher\.ui-profile`, which holds a
-  browser profile.
+- Our launcher still expects Python and the developer tools to be installed. A
+  release has to bring them or fetch them. Never ship
+  `recomp\launcher\.ui-profile`, which holds a browser profile.
 
 ## Platforms, in order
 

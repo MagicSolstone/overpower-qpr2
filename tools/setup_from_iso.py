@@ -30,6 +30,7 @@ PATCHES = (
     (RUNTIME, "xboxrecomp-ntsc-factory-region.patch"),
     (RUNTIME, "xboxrecomp-renderer.patch"),
     (RUNTIME, "xboxrecomp-file-overlay.patch"),
+    (RUNTIME, "xboxrecomp-audio-volume.patch"),
 )
 
 

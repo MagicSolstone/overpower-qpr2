@@ -33,15 +33,18 @@ The local clone therefore needs the patch described under "Local changes".
 
 ## Setup
 
-**One command, from your own disc image** (Windows, with the tools in step 1
-below and Capstone installed):
+**From your own disc image** (Windows, with the tools in step 1 below and
+Capstone installed): double-click `launcher.pyw`, choose your disc image under
+**Game files**, press **Set up**, then **Play**. The launcher also holds the
+graphics, sound and control settings; they are saved in `launcher.json` and
+override the recomp launcher's. The same setup as a command:
 
 ```powershell
 py -3 tools\setup_from_iso.py "C:\path\to\your-game.iso"
 ```
 
-It gets the recomp, applies our patches, unpacks the disc and builds. Then
-double-click `play.cmd`, which uses our renderer (`play.cmd old` uses the
+It gets the recomp, applies our patches, unpacks the disc and builds.
+`play.cmd` then starts the game with our renderer (`play.cmd old` uses the
 recomp's). Running setup again skips what is done.
 
 The same steps by hand follow. Check what is missing:
