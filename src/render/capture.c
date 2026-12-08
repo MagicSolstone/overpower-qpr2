@@ -1178,6 +1178,7 @@ void Capture_Call(int index)
             c.target = s_current.target;
             c.flags = ARG(2);
             c.colour = ARG(3);
+            memcpy(c.viewport, s_current.viewport, sizeof c.viewport);
             record(CAPTURE_CLEAR, &c, sizeof c, NULL, 0);
         }
         break;

@@ -138,7 +138,7 @@ Known gaps:
 - Stencil, cube and volume textures, and the game's filter settings.
 - Moving scenes are compared with the nearest saved picture, which may be a
   frame apart.
-- Not yet seen: split screen, replays, pause and results screens, other modes
+- Not yet seen: replays, pause and results screens, other modes
   and the remaining tracks.
 
 ## Stage 4 (2026-12-08): the game drawn live
@@ -245,6 +245,20 @@ Still to do in stage 5:
 - The recomp's own screenshot dumps show nothing useful in this mode.
 - Not yet tried: a person playing, fullscreen, and videos the console shows
   through its overlay hardware, if the game has any.
+
+## Split screen (2026-12-08)
+
+The game draws split screen itself: each player's view goes to a quarter of the
+screen, with a clear before it. Ours first let every view spill over the whole
+screen and cleared all of it each time, so only the last player was seen. Draws
+and clears are now held to the viewport. A four-player Dunes Lagoon race (four
+scripted controllers) shows four views, each with its own camera and display;
+recorded single-player frames replay unchanged, pixel for pixel. The game is
+told about as many controllers as are plugged in when it starts.
+
+Not tried: real second to fourth controllers, two or three players, other
+tracks, frame rate above 60 with four views. The recomp's own renderer
+(`play.cmd old`) still shows only one view.
 
 ## Facts the recorder depends on
 

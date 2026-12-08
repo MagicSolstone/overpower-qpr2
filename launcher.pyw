@@ -147,8 +147,21 @@ def load_choices():
     return choices
 
 
+def controllers():
+    """How many controllers to tell the game about: the ones plugged in now, at
+    least one (the keyboard plays as the first). Split screen needs one each."""
+    state = (ctypes.c_ubyte * 16)()         # XINPUT_STATE
+    try:
+        pads = ctypes.windll.xinput1_4
+        found = sum(pads.XInputGetState(i, state) == 0 for i in range(4))
+    except (AttributeError, OSError):
+        found = 0
+    return max(1, found)
+
+
 def game_environment(choices):
     env = dict(os.environ)
+    env.setdefault("RECOMP_USB_PADS", str(controllers()))
     env.pop("QPR2_LIVE", None)
     env.pop("QPR2_LIVE_ONLY", None)
     for s in SETTINGS:
@@ -550,4 +563,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if "--controllers" in sys.argv:         # for play.cmd
+        print(controllers())
+    else:
+        main()

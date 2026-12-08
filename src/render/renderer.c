@@ -7,13 +7,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include "psh_hlsl.h"
 #include "renderer.h"
 #include "replacements.h"
 #include "texture_format.h"
 #include "vsh_hlsl.h"
+
+#pragma comment(lib, "dxguid.lib")      /* IID_ID3D11DeviceContext1 */
 
 #define MAX_REFS    1024
 #define MAX_SHADERS 256
@@ -230,7 +232,8 @@ static void build_vertex_shader(Shader *s)
     }
     snprintf(code + n, sizeof code - n,
              "    VshOutput r = vsh(v);\n    Out o;\n    float4 p = r.pos;\n"
-             "    o.pos = float4((p.x / screen.x * 2 - 1) * p.w, (1 - p.y / screen.y * 2) * p.w,\n"
+             "    o.pos = float4(((p.x - screen.x) / screen.z * 2 - 1) * p.w,\n"
+             "                   (1 - (p.y - screen.y) / screen.w * 2) * p.w,\n"
              "                   p.z / 16777215.0 * p.w, p.w);\n"
              "    o.d0 = saturate(r.d0);\n    o.d1 = saturate(r.d1);\n"
              "    o.t[0] = r.t0; o.t[1] = r.t1; o.t[2] = r.t2; o.t[3] = r.t3;\n"
@@ -499,7 +502,7 @@ static struct {
     const void *target, *vs, *ps, *depth, *raster, *blend;
     ID3D11ShaderResourceView *textures[4];
     ID3D11SamplerState *samplers[4];
-    uint32_t constants, viewport[4];
+    uint32_t constants, viewport[4], area[4];
     int topology;
 } bound;
 
@@ -772,13 +775,28 @@ static Ref *use_target(const CaptureTarget *t)
                                                target->second);
         ID3D11DeviceContext_RSSetViewports(context, 1, &vp);
         bound.target = target;
+        memset(bound.area, 0, sizeof bound.area);   /* set again by the draw */
     }
     return target;
 }
 
-static void clear(const CaptureClear *c)
+/* The part of the target the game is drawing to: its viewport, kept inside the
+ * target (the library asks for a huge one meaning "all of it"). Split screen
+ * gives each player a quarter. */
+static void area_of(const CaptureTarget *t, const uint32_t viewport[4], uint32_t area[4])
+{
+    area[0] = viewport[0] < t->width ? viewport[0] : 0;
+    area[1] = viewport[1] < t->height ? viewport[1] : 0;
+    area[2] = viewport[2] && viewport[2] < t->width - area[0] ? viewport[2] : t->width - area[0];
+    area[3] = viewport[3] && viewport[3] < t->height - area[1] ? viewport[3] : t->height - area[1];
+}
+
+/* A clear reaches only the viewport, so one player's clear leaves the others'
+ * pictures. Depth is cleared whole: the other parts are finished by then. */
+static void clear(const CaptureClear *c, int has_viewport)
 {
     Ref *target = use_target(&c->target);
+    uint32_t area[4];
     float colour[4];
 
     if (!target)
@@ -787,8 +805,25 @@ static void clear(const CaptureClear *c)
     colour[1] = ((c->colour >> 8) & 255) / 255.0f;
     colour[2] = (c->colour & 255) / 255.0f;
     colour[3] = (c->colour >> 24) / 255.0f;
-    if (c->flags & 0xF0)
-        ID3D11DeviceContext_ClearRenderTargetView(context, target->object, colour);
+    if (has_viewport)
+        area_of(&c->target, c->viewport, area);
+    if (c->flags & 0xF0) {
+        ID3D11DeviceContext1 *newer = NULL;
+        if (has_viewport && (area[2] < c->target.width || area[3] < c->target.height))
+            ID3D11DeviceContext_QueryInterface(context, &IID_ID3D11DeviceContext1, (void **)&newer);
+        if (newer) {
+            float x = (float)target->width / c->target.width, y = (float)target->height / c->target.height;
+            D3D11_RECT part;
+            part.left = (LONG)(area[0] * x);
+            part.top = (LONG)(area[1] * y);
+            part.right = (LONG)((area[0] + area[2]) * x);
+            part.bottom = (LONG)((area[1] + area[3]) * y);
+            ID3D11DeviceContext1_ClearView(newer, (ID3D11View *)target->object, colour, &part, 1);
+            ID3D11DeviceContext1_Release(newer);
+        } else {
+            ID3D11DeviceContext_ClearRenderTargetView(context, target->object, colour);
+        }
+    }
     if (c->flags & 1)
         ID3D11DeviceContext_ClearDepthStencilView(context, target->second, D3D11_CLEAR_DEPTH, 1.0f, 0);
 }
@@ -806,6 +841,7 @@ static void draw(const CaptureDraw *d)
     ID3D11BlendState *bs;
     ID3D11PixelShader *ps;
     float uv[4][4];
+    uint32_t area[4];
     int wanted, k;
 
     for (k = 0; k < shader_count; k++)
@@ -876,6 +912,14 @@ static void draw(const CaptureDraw *d)
         ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)vertex_constants, 0);
         s_stats.constant_updates++;
     }
+    /* nothing may spill outside the viewport */
+    area_of(&d->target, d->viewport, area);
+    if (memcmp(bound.area, area, sizeof area)) {
+        float x = (float)target->width / d->target.width, y = (float)target->height / d->target.height;
+        D3D11_VIEWPORT vp = { area[0] * x, area[1] * y, area[2] * x, area[3] * y, 0, 1 };
+        ID3D11DeviceContext_RSSetViewports(context, 1, &vp);
+        memcpy(bound.area, area, sizeof area);
+    }
     CHECK(ID3D11DeviceContext_Map(context, (ID3D11Resource *)draw_constants, 0,
                                   D3D11_MAP_WRITE_DISCARD, 0, &map));
     dc = map.pData;
@@ -883,8 +927,8 @@ static void draw(const CaptureDraw *d)
         dc->stream_at[k] = d->stream_blob[k] ? blob_of(d->stream_blob[k])->at : 0;
         dc->stream_stride[k] = d->stream_stride[k];
     }
-    dc->screen[0] = (float)d->target.width;
-    dc->screen[1] = (float)d->target.height;
+    for (k = 0; k < 4; k++)
+        dc->screen[k] = (float)area[k];
     memcpy(dc->uv, uv, sizeof uv);
     dc->fog_setup[0] = d->fog_enable ? (float)(1 + d->fog_mode) : 0;
     memcpy(&dc->fog_setup[1], &d->fog_start, 4);
@@ -1042,7 +1086,7 @@ void Renderer_Record(uint32_t type, const void *body, uint32_t bytes)
         draw(body);
         break;
     case CAPTURE_CLEAR:
-        clear(body);
+        clear(body, bytes >= sizeof(CaptureClear));
         break;
     case CAPTURE_VISIBILITY:
         visibility(body);

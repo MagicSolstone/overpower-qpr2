@@ -99,6 +99,8 @@ typedef struct {
 typedef struct {
     CaptureTarget target;
     uint32_t flags, colour;
+    uint32_t viewport[4];                 /* a clear stays inside it; older
+                                             recordings end before this */
 } CaptureClear;
 
 #endif
