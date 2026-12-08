@@ -126,6 +126,9 @@ int main(int argc, char **argv)
            cpu[FRAMES / 2], cpu[FRAMES * 95 / 100]);
     if (measured)
         printf("graphics card time: median %.3f ms\n", gpu[measured / 2]);
+    for (i = 0; i < CAPTURE_TESTS; i++)
+        if (Renderer_Visibility((unsigned)i) >= 0)
+            printf("visibility test %d: %ld pixels\n", i, Renderer_Visibility((unsigned)i));
     if (!Renderer_Save(argv[2])) { printf("cannot write %s\n", argv[2]); return 1; }
     Renderer_Screen(&width, &height);
     printf("picture: %ux%u\n", width, height);
