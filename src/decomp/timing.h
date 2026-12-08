@@ -8,6 +8,8 @@
 #define SHORTEST_FRAME   0x001AEEBCu    /* float, 1/120 */
 #define LONGEST_FRAME    0x001AEB20u    /* float, 0.1 */
 #define RACE_STEP_RATE   0x001DA024u    /* race steps per second, 0 before a race */
+#define RACE_STEP_LEFTOVER 0x001DA028u  /* float, seconds not yet stepped */
+#define RACE_STEPS_RUN   0x001DA02Cu    /* steps counted so far */
 
 /* 0x000F5980, still recompiled: measures the time since its last call. */
 void Timer_Update(uint32_t timer);

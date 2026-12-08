@@ -1,21 +1,22 @@
 # Decompilation progress
 
-Updated 2026-12-07 by `tools\progress.py`. Do not edit by hand.
+Updated 2026-12-08 by `tools\progress.py`. Do not edit by hand.
 
 ## Game code
 
 | Category | Progress | Bytes done | Functions | Bytes |
 |---|---|---|---|---|
-| **All game code** | `█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.36% | 35 / 5,964 | 4,177 / 1,169,199 |
+| **All game code** | `█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.39% | 38 / 5,964 | 4,506 / 1,169,199 |
 | Graphics | `█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 4.16% | 26 / 194 | 3,445 / 82,814 |
 | Audio | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 21 | 0 / 3,147 |
 | Input | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 4 | 0 / 1,321 |
 | Video | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 3 | 0 / 543 |
 | Math | total not yet known | | 5 done | 508 done |
+| Collision | total not yet known | | 3 done | 329 done |
 | Timing | total not yet known | | 1 done | 91 done |
 | Strings | total not yet known | | 2 done | 80 done |
 | Files | total not yet known | | 1 done | 53 done |
-| Not sorted yet | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 5,733 | 0 / 1,080,642 |
+| Not sorted yet | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 5,730 | 0 / 1,080,313 |
 
 Categories are a first sort by which Microsoft library a function calls. Riders,
 ATVs, physics, maps, AI and menus are inside "Not sorted yet" until identified.
@@ -48,6 +49,9 @@ they do not count above.
 | `0x0003FAA0` | `Float_Wrap` | Math |
 | `0x000CE420` | `Vec3_Rotate` | Math |
 | `0x000CE480` | `Vec3_InverseRotate` | Math |
+| `0x000D2710` | `Collision_Open` | Collision |
+| `0x000D3790` | `Collision_FindLeaves` | Collision |
+| `0x000D37D0` | `Collision_RayCast` | Collision |
 | `0x000E12E0` | `Str_Compare` | Strings |
 | `0x000E1310` | `Str_Copy` | Strings |
 | `0x000E3BD0` | `Gfx_OnSwap` | Graphics |

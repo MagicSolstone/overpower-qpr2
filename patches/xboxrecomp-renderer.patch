@@ -1,3 +1,100 @@
+diff --git a/src/kernel/nv2a_gpu_geometry_impl.inc b/src/kernel/nv2a_gpu_geometry_impl.inc
+index 226ef3d..2a9ae7f 100644
+--- a/src/kernel/nv2a_gpu_geometry_impl.inc
++++ b/src/kernel/nv2a_gpu_geometry_impl.inc
+@@ -89,8 +89,36 @@ static void gpu_raw_cache_initialize(void)
+     if(raw.cache_initialized)return;gpu_raw_cache_configure();raw.cache_initialized=1;raw.free_slot_count=raw.cache_limit;
+     for(unsigned i=0;i<raw.cache_limit;i++)raw.free_slots[i]=raw.cache_limit-1-i;
+ }
++/* Atlas eviction needs the oldest *resident* mesh. Found by walking the whole
++ * recency list, it passed the same few thousand non-resident entries at the
++ * front on every eviction: with the atlas full (tens of thousands of evictions
++ * in 5 s) that was over half the renderer's time and 50-400 ms frames. The
++ * residents are therefore also linked among themselves, in the same order. */
++static void gpu_raw_res_remove(NvRawMesh *m)
++{
++    if(!m->res_linked)return;
++    unsigned q=m->cache_hot!=0;
++    if(m->res_prev)raw.mesh[m->res_prev-1].res_next=m->res_next;else raw.res_head[q]=m->res_next;
++    if(m->res_next)raw.mesh[m->res_next-1].res_prev=m->res_prev;else raw.res_tail[q]=m->res_prev;
++    m->res_prev=m->res_next=m->res_linked=0;
++}
++static void gpu_raw_res_add(NvRawMesh *m,int oldest)
++{
++    if(!m->resident || m->res_linked)return;
++    unsigned q=m->cache_hot!=0,link=(unsigned)(m-raw.mesh)+1;
++    unsigned other=oldest?raw.res_head[q]:raw.res_tail[q];
++    m->res_prev=oldest?0:other;m->res_next=oldest?other:0;m->res_linked=1;
++    if(oldest){
++        if(other)raw.mesh[other-1].res_prev=link;else raw.res_tail[q]=link;
++        raw.res_head[q]=link;
++    }else{
++        if(other)raw.mesh[other-1].res_next=link;else raw.res_head[q]=link;
++        raw.res_tail[q]=link;
++    }
++}
+ static void gpu_raw_lru_remove(NvRawMesh *m)
+ {
++    gpu_raw_res_remove(m);
+     unsigned *head=m->cache_hot?&raw.lru_hot_head:&raw.lru_head;
+     unsigned *tail=m->cache_hot?&raw.lru_hot_tail:&raw.lru_tail;
+     if(m->lru_prev)raw.mesh[m->lru_prev-1].lru_next=m->lru_next;else *head=m->lru_next;
+@@ -103,6 +131,7 @@ static void gpu_raw_lru_append(NvRawMesh *m)
+     unsigned *tail=m->cache_hot?&raw.lru_hot_tail:&raw.lru_tail;
+     unsigned link=(unsigned)(m-raw.mesh)+1;m->lru_prev=*tail;m->lru_next=0;
+     if(*tail)raw.mesh[*tail-1].lru_next=link;else *head=link;*tail=link;
++    gpu_raw_res_add(m,0);
+ }
+ static size_t gpu_raw_mesh_host_cost(const NvRawMesh *m)
+ {
+@@ -118,6 +147,7 @@ static void gpu_raw_cache_demote(NvRawMesh *m,int aged,int byte_budget)
+         unsigned link=(unsigned)(m-raw.mesh)+1;m->lru_prev=0;m->lru_next=raw.lru_head;
+         if(raw.lru_head)raw.mesh[raw.lru_head-1].lru_prev=link;else raw.lru_tail=link;
+         raw.lru_head=link;
++        gpu_raw_res_add(m,1);
+     }else gpu_raw_lru_append(m); /* Original V99 policy for comparison. */
+     if(!g.selftest){++raw.cache_demotions;if(aged)++raw.cache_age_demotions;if(byte_budget)++raw.cache_byte_demotions;}
+ }
+@@ -155,8 +185,9 @@ static void gpu_raw_cache_touch(NvRawMesh *m)
+ static NvRawMesh *gpu_raw_victim(int resident,const NvRawMesh *avoid)
+ {
+     for(unsigned queue=0;queue<2;queue++)
+-        for(unsigned link=queue?raw.lru_hot_head:raw.lru_head;link;link=raw.mesh[link-1].lru_next){
+-            NvRawMesh *m=&raw.mesh[link-1];if(!m->pinned && m!=avoid && (!resident || m->resident))return m;
++        for(unsigned link=resident?raw.res_head[queue]:queue?raw.lru_hot_head:raw.lru_head;link;
++            link=resident?raw.mesh[link-1].res_next:raw.mesh[link-1].lru_next){
++            NvRawMesh *m=&raw.mesh[link-1];if(!m->pinned && m!=avoid)return m;
+         }
+     return NULL;
+ }
+@@ -644,6 +675,7 @@ static int gpu_raw_resident(NvRawMesh *m)
+     }
+     ID3D11DeviceContext_UpdateSubresource(g.context,(ID3D11Resource*)raw.metadata.buffer,0,&attrs,meta,0,0);
+     m->resident=1;m->atlas_begin=first;m->atlas_bytes=bytes;raw.resident_bytes+=bytes;++raw.resident_entries;
++    gpu_raw_res_add(m,0);   /* being drawn now, so the newest */
+     if(!g.selftest){
+         ++raw.uploads;raw.uploaded_bytes+=bytes+sizeof meta;
+         size_t legacy=0;for(unsigned j=0;j<16;j++)legacy+=(m->lengths[j]+11u)&~(size_t)3u;
+diff --git a/src/kernel/nv2a_gpu_geometry_state.h b/src/kernel/nv2a_gpu_geometry_state.h
+index be294d7..05f6c98 100644
+--- a/src/kernel/nv2a_gpu_geometry_state.h
++++ b/src/kernel/nv2a_gpu_geometry_state.h
+@@ -25,6 +25,7 @@ typedef struct {
+     float (*points)[4];   /* attribute 0 per vertex, decoded at build */
+     uint64_t last_frame,first_frame;unsigned cache_hot;
+     unsigned resident,atlas_begin,atlas_bytes,hash_next,lru_prev,lru_next;uint64_t key;
++    unsigned res_prev,res_next,res_linked;  /* the same recency order, atlas residents only */
+ } NvRawMesh;
+ typedef struct {
+     uint32_t rng;
+@@ -46,6 +47,7 @@ static struct {
+     unsigned free_slots[NV_RAW_MESHES],free_slot_count,lru_head,lru_tail,cache_initialized,entries,resident_entries;
+     unsigned buckets[NV_RAW_HASH];int ref_atlas;
+     unsigned cache_limit,cache_segmented,cache_balance,lru_hot_head,lru_hot_tail,hot_entries;
++    unsigned res_head[2],res_tail[2];       /* [cache_hot] */
+     size_t hot_host_bytes,hot_atlas_bytes;
+     uint64_t cache_age_demotions,cache_byte_demotions;
+     uint64_t cache_frame,cache_promotions,cache_demotions,cache_cold_hits,cache_hot_hits,cache_hot_evictions;
 diff --git a/src/kernel/nv2a_gpu_hardware.inc b/src/kernel/nv2a_gpu_hardware.inc
 index 9056d40..400ce2f 100644
 --- a/src/kernel/nv2a_gpu_hardware.inc
@@ -221,10 +318,20 @@ index 9056d40..400ce2f 100644
  static void gpu_hw_report(void){}
  #endif
 diff --git a/src/kernel/nv2a_gpu_raster.c b/src/kernel/nv2a_gpu_raster.c
-index cb10b34..318062e 100644
+index cb10b34..9317b89 100644
 --- a/src/kernel/nv2a_gpu_raster.c
 +++ b/src/kernel/nv2a_gpu_raster.c
-@@ -70,6 +70,7 @@ typedef struct {
+@@ -10,6 +10,9 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#if defined(_M_X64) || defined(__SSE2__)
++#include <emmintrin.h>
++#endif
+ #if defined(_WIN32)
+ #define COBJMACROS
+ #include <windows.h>
+@@ -70,6 +73,7 @@ typedef struct {
       * (nv2a_gpu_hardware.inc), made on first use; hw_version is the version
       * it holds. Bridge (GPU-produced) textures stay in the atlas only. */
      void *hw,*hw_srv;uint64_t hw_version;
@@ -232,6 +339,41 @@ index cb10b34..318062e 100644
  } GpuTexture;
  typedef NvGpuScaledSample GpuSurface;
  #include "nv2a_gpu_surface_copy.h"
+@@ -2225,6 +2229,25 @@ static int gpu_target_buffers(unsigned bytes)
+  * uploading it moved 128 KB to 2.4 MB across the bus to say "this colour,
+  * this depth". The mirrors are what the bind compared and keep; only the
+  * transfer changes. RECOMP_GPU_UNIFORM_BIND=0 always uploads. */
++/* Whether every pixel is (c0, d0). A uniform image is read to its end, and
++ * this runs on each such bind (3% of the renderer one pixel at a time), so
++ * x86 tests sixteen pixels a step. */
++static int gpu_all_equal(const uint32_t *c,const uint32_t *d,unsigned pixels,uint32_t c0,uint32_t d0)
++{
++    unsigned i=0;
++#if defined(_M_X64) || defined(__SSE2__)
++    const __m128i cv=_mm_set1_epi32((int)c0),dv=_mm_set1_epi32((int)d0);
++    for(;i+16u<=pixels;i+=16u){
++        __m128i differ=_mm_setzero_si128();
++        for(unsigned k=0;k<16u;k+=4u)differ=_mm_or_si128(differ,_mm_or_si128(
++            _mm_xor_si128(_mm_loadu_si128((const __m128i*)(c+i+k)),cv),
++            _mm_xor_si128(_mm_loadu_si128((const __m128i*)(d+i+k)),dv)));
++        if(_mm_movemask_epi8(_mm_cmpeq_epi8(differ,_mm_setzero_si128()))!=0xFFFF)return 0;
++    }
++#endif
++    for(;i<pixels;i++)if(c[i]!=c0 || d[i]!=d0)return 0;
++    return 1;
++}
+ static int gpu_bind_uniform(unsigned pixels,uint32_t *color,float *depth)
+ {
+     static int enabled=-1;
+@@ -2232,7 +2255,7 @@ static int gpu_bind_uniform(unsigned pixels,uint32_t *color,float *depth)
+     if(!enabled || !pixels || !g.clear_shader || !g.clear_parameters.buffer || s_capture)return 0;
+     const uint32_t *c=g.color_upload,*d=(const uint32_t*)g.depth_upload;
+     uint32_t c0=c[0],d0=d[0];
+-    for(unsigned i=1;i<pixels;i++)if(c[i]!=c0 || d[i]!=d0)return 0;
++    if(!gpu_all_equal(c,d,pixels,c0,d0))return 0;
+     *color=c0;memcpy(depth,&d0,4);
+     return 1;
+ }
 diff --git a/src/kernel/nv2a_gpu_raster.h b/src/kernel/nv2a_gpu_raster.h
 index 7d22fb2..58349ec 100644
 --- a/src/kernel/nv2a_gpu_raster.h

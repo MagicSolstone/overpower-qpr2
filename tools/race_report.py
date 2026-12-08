@@ -46,6 +46,17 @@ frames = [r for r in rows if number(r["frame_ms"]) and not r["excluded"]
           and number(r["frame_ms"]) < 200]
 
 print(f"Run: {run.name}   frames: {len(frames)}")
+
+# A frozen race draws the same scene to the end (bench_race.ps1 -Frozen); only a
+# few effects keep animating.
+tail = frames[-2000:]
+counts = sorted(number(r["draw_requests"]) for r in tail)
+middle = counts[len(counts) // 2] if len(tail) == 2000 else 0
+if middle >= 400 and sum(abs(d - middle) <= 0.03 * middle for d in counts) >= 1900:
+    times = sorted(number(r["frame_ms"]) for r in tail)
+    print(f"\nSteady scene: last 2000 frames, about {middle:.0f} draws, "
+          f"median {times[1000]:.2f} ms, 95th percentile {times[1900]:.2f} ms")
+
 print("\nFrames grouped by draws requested (milliseconds are means per frame)")
 print(f"{'draws':>10} {'frames':>7} {'frame':>7} {'<=8.4':>6} {'<=16.7':>7} "
       f"{'renderer':>9} {'GPU waits':>10} {'submit etc':>11} {'game waiting':>13}")

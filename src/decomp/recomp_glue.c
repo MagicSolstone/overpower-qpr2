@@ -4,6 +4,7 @@
  * registers. Each adapter reads them, calls the plain C function, sets the
  * return value and pops the stack exactly as the original `ret` did. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <windows.h>
 #define RECOMP_GENERATED_CODE
@@ -187,6 +188,17 @@ void decomp_000188B0(void)
     float seconds;
     FIRST_CALL("Game_WaitFrame");
     CustomTracks_Frame();
+
+    /* Benchmark aid (tools\bench_race.ps1 -Frozen): after this many race steps,
+     * hold the simulation still, so every run measures the same scene. A
+     * leftover time well below zero leaves no whole step to run. */
+    {
+        static unsigned freeze = ~0u;
+        if (freeze == ~0u)
+            freeze = getenv("QPR2_BENCH_FREEZE") ? (unsigned)atoi(getenv("QPR2_BENCH_FREEZE")) : 0;
+        if (freeze && MEM32(RACE_STEP_RATE) && MEM32(RACE_STEPS_RUN) >= freeze)
+            MEMF(RACE_STEP_LEFTOVER) = -1.0f;
+    }
 
     /* PC settings (rates.c). Both are off unless chosen. */
     if (Rates_Physics() && MEM32(RACE_STEP_RATE))

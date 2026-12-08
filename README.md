@@ -87,7 +87,8 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-file-over
   the disc's, a custom track's folder can be put in front while the game runs,
   and the game can watch the controller for the custom track switch.
 - `xboxrecomp-renderer.patch`: texture replacement, a hook for drawing our own
-  objects into the scene (below), and two picture fixes.
+  objects into the scene (below), a fix for freezes when the model memory fills
+  (see [docs/render-plan.md](docs/render-plan.md)), and two picture fixes.
   - Closes one-pixel holes along triangle edges: the pixel shader re-tested
     coverage the graphics card had already decided, and rejected some pixels.
   - Draws distant textures from smaller copies (mipmaps) when the game asks.
@@ -175,7 +176,22 @@ For a race with nobody at the controller, to compare builds or settings (it
 opens the game window for a few minutes):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File toolsench_race.ps1 -Demo
+powershell -ExecutionPolicy Bypass -File tools\bench_race.ps1 -Demo
+```
+
+`-Frozen` instead of `-Demo` stops the race at the countdown, so every run draws
+the same scene: use its "Steady scene" line to compare two builds.
+
+### Faster build from a recorded race (optional)
+
+This rebuilds the renderer around what a race actually does (profile-guided
+optimisation), about 8% faster in a crowded scene here. It takes about 12
+minutes and the game runs demo races by itself. Run it again after the
+renderer's code changes; `-Off` goes back to the ordinary build. The record
+stays in `recomp\pgo\`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\train_pgo.ps1
 ```
 
 ## Textures

@@ -7,8 +7,13 @@
 #         little from run to run, so compare settings with two runs of each.
 # Without -Demo: a scripted single race with the player's usual view. The rider
 #         holds accelerate and does not steer, so the pack soon leaves them behind.
+# -Frozen the steadiest test: a scripted race whose simulation stops shortly after
+#         the start, so every run draws the same scene. Compare the report's
+#         "Steady scene" line. It does not include the cost of anything moving.
 param(
     [switch]$Demo,
+    [switch]$Frozen,
+    [int]$FreezeAt = 1500,
     [ValidateRange(1, 5)][int]$Scale = 3,
     [int]$FrameRate = 120,
     [int]$Seconds = 150,
@@ -19,7 +24,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $names = 'RECOMP_PAD_SCRIPT', 'RECOMP_FILE_OVERLAY', 'RECOMP_RENDER_SCALE', 'RECOMP_GPU_COMPLETION_ASYNC',
-    'QPR2_PHYSICS_RATE', 'RECOMP_FB_DUMP', 'QPR2_SCENERY'
+    'QPR2_PHYSICS_RATE', 'RECOMP_FB_DUMP', 'QPR2_SCENERY', 'QPR2_BENCH_FREEZE'
 if ($Scenery) { $env:QPR2_SCENERY = (Resolve-Path $Scenery).Path }
 if ($Demo) {
     # The disc's developer settings file, with a short wait before the demo, no
@@ -33,6 +38,10 @@ if ($Demo) {
         -replace 'mDemoTrackRotate="0"', 'mDemoTrackRotate="1"'
     [IO.File]::WriteAllText((Join-Path $files 'user.xml'), $settings)
     $env:RECOMP_FILE_OVERLAY = $files
+} elseif ($Frozen) {
+    $env:RECOMP_PAD_SCRIPT = '15000:start,19000:start,24000:a,28000:a,32000:a,36000:a,40000:a,45000:a'
+    $env:QPR2_BENCH_FREEZE = "$FreezeAt"
+    if (-not $PSBoundParameters.ContainsKey('Seconds')) { $Seconds = 100 }
 } else {
     $env:RECOMP_PAD_SCRIPT = '15000:start,19000:start,24000:a,28000:a,32000:a,36000:a,40000:a,45000:a,47000:a:90000'
 }

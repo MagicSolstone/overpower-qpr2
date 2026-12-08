@@ -169,6 +169,47 @@ Smaller speed-ups to the current renderer (option A) can be slotted in anywhere,
 best aimed at the render target copy-backs and the model checks, the two largest
 rows above.
 
+## Speed work on the current renderer (2026-12-07 to 08)
+
+**Fixed: freezes when the model memory filled.** The renderer keeps copies of
+models in graphics memory (120 MiB). In a 10 minute demo, once that filled on one
+track, picking which model to throw out took up to 58% of the renderer's time and
+single frames reached 400 ms. The fix is in `xboxrecomp-renderer.patch`.
+
+| | Before | After |
+|---|---|---|
+| Model memory shrunk to 64 MiB to force it: frames of 700 to 999 draws | 41.0 ms | 14.4 ms |
+| Same runs: worst frame | 1,062 ms | 51 ms |
+| Normal 10 minute demo: worst frame in a race | 411 ms | 62 ms |
+
+With memory not full it makes no difference (three runs each, 11.98 against
+11.93 ms). One run each for the first three rows.
+
+**Profile-guided build** (`tools\train_pgo.ps1`): about 1 ms (8%) faster in the
+frozen crowded scene (about 1,200 draws; three alternating runs each: 11.9 to
+12.5 ms against 10.9 to 11.2 ms).
+
+**Smaller:** the check for a one-colour render target now tests 16 pixels at a
+time, from 3.1% of the renderer's samples to about 1.3% (too small to see in
+frame times).
+
+**Left over:** after the fix a 10 minute demo had 18 hitches over 40 ms and 173
+over 25 ms. Most come as runs of consecutive frames when the view gets heavier.
+A later 15 minute demo, a 5 minute demo with the test trees and a 4 minute driven
+race ran without errors but still had a few single frames of 100 to 620 ms in
+which the renderer was not busy. Their cause is unknown (the whole program, or
+the PC, may have paused).
+
+Tried with no gain: the renderer's handoff compose, clear preparation, helper
+thread count, mesh cache size, skipping the model comparison (an upper bound),
+and keeping render target copies queued across report resets. About five target
+copies a frame still go back to console memory, costing roughly 1.2 ms of
+waiting and 0.6 ms of copying; they are forced by the shadow passes sharing the
+main depth buffer and by clears done on the processor.
+
+Still true: a crowded race takes 11 to 20 ms a frame here, so 120 fps is not
+reached.
+
 ### Stage 1: done
 
 `src\render\world_layer.c` draws test trees into a running race. In screenshots

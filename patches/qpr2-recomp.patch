@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0a990b2..5640ffd 100644
+index 0a990b2..be04ebc 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -111,6 +111,22 @@ add_executable(${PROJECT_NAME} WIN32
@@ -25,6 +25,33 @@ index 0a990b2..5640ffd 100644
  if(WIN32)
      target_link_libraries(${PROJECT_NAME} PRIVATE
          d3d11
+@@ -158,3 +174,26 @@ if(MSVC)
+         "$<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>")
+ endif()
+ 
++# Profile-guided optimisation of the runtime (renderer, kernel, audio), which is
++# where the frame time goes. GEN builds a program that records what a race uses;
++# USE rebuilds from that record. The lifted game code is left as it is.
++set(QPR2_PGO "OFF" CACHE STRING "OFF, GEN or USE")
++if(MSVC AND NOT QPR2_PGO STREQUAL "OFF")
++    foreach(lib xbox_kernel xbox_nv2a xbox_apu xbox_input host_time xbox_frame_trace)
++        if(TARGET ${lib})
++            target_compile_options(${lib} PRIVATE $<$<CONFIG:Release>:/GL>)
++            set_property(TARGET ${lib} APPEND PROPERTY STATIC_LIBRARY_OPTIONS /LTCG)
++        endif()
++    endforeach()
++    set(QPR2_PGD "${CMAKE_CURRENT_SOURCE_DIR}/pgo/qpr2.pgd")
++    file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/pgo")
++    if(QPR2_PGO STREQUAL "GEN")
++        target_link_options(${PROJECT_NAME} PRIVATE /LTCG "/GENPROFILE:PGD=${QPR2_PGD}")
++    elseif(NOT EXISTS "${QPR2_PGD}")
++        message(WARNING "QPR2_PGO=USE but ${QPR2_PGD} is missing; linking without a profile. Run tools\\train_pgo.ps1.")
++        target_link_options(${PROJECT_NAME} PRIVATE /LTCG)
++    else()
++        target_link_options(${PROJECT_NAME} PRIVATE /LTCG "/USEPROFILE:PGD=${QPR2_PGD}")
++    endif()
++endif()
++
 diff --git a/launcher/settings-schema.json b/launcher/settings-schema.json
 index 7e75882..37bece0 100644
 --- a/launcher/settings-schema.json
