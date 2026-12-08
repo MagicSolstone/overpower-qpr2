@@ -8,25 +8,36 @@ Found 2026-12-07 on the USA disc.
 py -3 tools\track_editor.py
 ```
 
-Open <http://127.0.0.1:8137>. Drag things on the map or type exact values, then
-**Save**. To turn the selected thing, drag its white grip (Shift snaps to 15
-degrees) or press Q and E. Ctrl+D copies it, Delete removes it, Ctrl+Z and
-Ctrl+Y undo and redo. **Add checkpoint after** puts a new checkpoint behind the
-selected one and into the lap order.
+Open <http://127.0.0.1:8137>, then **Save** when done. Restart the editor after
+updating the project.
 
-| Can edit | Cannot yet |
+| To do this | Use |
 |---|---|
-| Checkpoints, grid slots, start line, respawns, trick boxes: position, size, heading | Terrain, jumps, rocks and other built-in scenery |
-| Copy and delete checkpoints, respawns, trick boxes, objects | Add or remove grid slots, the start line or the arch |
-| Placed objects (huts, fences, tyres, trees, signs): position, stretch, heading | An object type the track does not already use |
-| The inflatable arch: position and heading, with its collision | Cameras |
-| Fog, light colours, sky, draw distance, checkpoint order, computer riders' lap times | Computer riders' driving line (`.aid`) |
+| Look around | Right drag turns, wheel zooms, WASD or dragging the ground moves. **Map** gives the flat view |
+| Move a thing | Drag it (Shift: up and down). Q/E turn, R/F height, Z/X size |
+| Copy, delete, undo | Ctrl+D, Delete, Ctrl+Z / Ctrl+Y |
+| Add an object | **Objects** tab: pick from the list, click the ground. Any object from any level |
+| Add a checkpoint | Select one, **Add checkpoint after** |
+| Make your own ramp or shape | **My shapes**: ready-made shapes or an `.obj` file, textured with a colour, picture or game texture; solid or not |
+| New ground (your own tracks only) | **Ground**: hills, flat, volcano or canyon, 256 to 1024 m. Then Raise, Lower, Smooth, Flatten, Cliff, and Paint. Blocky style and distant mountains are options |
+| Track card picture | **Track** tab: from the 3D view or a picture file |
+
+| Cannot yet |
+|---|
+| Reshape the original ground and scenery (replace it with new ground instead) |
+| Overhangs, tunnels or buildings as part of the ground (use shapes for these) |
+| Maps over 1024 m |
+| Water, weather or lighting zones on new ground |
+| Add or remove grid slots, the start line or the arch; edit cameras |
+| Edit the computer riders' driving line (`.aid`) |
 
 ## Custom tracks
 
 **Make a new track** in the editor copies a track into `mods\tracks\<name>\`.
 In the game, press **LB / RB** (L1 / R1; keyboard E / Q) to switch between the
-original and your own. The orange banner at the top shows the choice.
+original and your own. The game's track card (and loading screen) shows your
+track's name and picture; the orange banner at the top says which of yours it
+is. There is room for 64 custom tracks.
 
 | Mode | Where the switch is | Starts from |
 |---|---|---|
@@ -39,11 +50,13 @@ Career, arcade, training and the custom championship always play the originals.
 Limits and things to know:
 
 - A new track appears after the game is restarted.
-- The menu still shows the original track's name and picture; the banner shows
-  yours. Lap records are filed under the highlighted track.
+- Lap records are filed under the highlighted track.
+- Freestyle has no card screen, so only the banner shows your map's name there.
 - Computer riders drive the original driving line, so they run into things you
-  put in their way.
+  put in their way, and on new ground they do not follow your checkpoints.
 - Free roam on a race track has no walls where the race never went.
+- New ground has invisible walls around its edge. The original water and weather
+  zones are sunk out of reach: left in place they put the start under water.
 
 ### How it works
 
@@ -63,8 +76,14 @@ the game's 19 track records, leaving unlocks and lap records as they were
 | Challenge on a copy of Stadium2 | Loaded and started; a changed challenge not tried |
 | Moved hut, moved arch, turned grid slots | Seen in game, solid |
 
-Not tried in game: deleted objects, an added checkpoint, turned or stretched
-objects, time trial and multiplayer, and more than one custom track per mode.
+| Custom ramp and cone, stadium ramps, crane, cabin on a Dunes copy | Seen in game; the cone is solid |
+| New ground made with the editor's button, painted, with mountains | Raced on it at speed |
+| Name and picture on the track card, two custom tracks, back to original | Card changes at once |
+
+Not tried in game: jumping a custom ramp, blocky ground, freestyle on new
+ground, going back to the original ground, a challenge card, names near the
+32-letter limit, 1024 m ground, time trial and multiplayer.
+
 ## Changing game files
 
 The game normally reads everything from the archive `ATV.bad` (index
@@ -141,9 +160,41 @@ Texture names are 140-byte records from offset `0x38`; their count is at
 | Indices | Three 32-bit numbers per triangle |
 | Vertices, 52 bytes each | Position, normal, texture coordinates, unused zeros, colour in the last 4 bytes |
 
-The chunks are found by the shape of the header; what lies between them is not
+Much of the ground is curved patches instead: the same header with no triangles
+or vertices and one or two patch counts, then 604 bytes per patch (three words,
+x for 16 Bezier control points, then y, then z, three sets of 16 texture
+coordinate pairs, four colours). The first four pairs of the first set belong to
+control points 0, 12, 15 and 3.
+
+Chunks are found by the shape of the header; what else lies between them is not
 decoded. The arch is the chunks using `GEN_redinflate`, plus the collision
 triangles lying on their vertices.
+
+## Models (`.rom`, `.ink`) and textures
+
+| Part of `.rom` | Content |
+|---|---|
+| Header, 0x48 bytes | `ROM 1.26`, `0x77F50100`, counts (textures at `0x0C`, mesh parts at `0x20`), bounding box at `0x30` |
+| Texture records | 140 bytes each, name first |
+| Each mesh part | 48-byte header (triangle count at +20, vertex count at +32), 32-bit indices, 56 bytes per vertex (position, normal, coordinates, BGRA colour at +48) |
+
+133 of the disc's 154 models read exactly this way. `.ink` is the solid surface
+of a model: `0x00CEFDAB`, a triangle count, 9 floats per triangle. `.hsc` is
+the shape of knockable things (copied, not decoded). Some `.bog` files hold
+plain 32-bit pixels instead of a DDS file (the baked shadows).
+
+New ground is 64 models of 16 x 16 cells plus a new `.kdt`
+(`tools\terrain.py`). The game looks files up before opening them, in a way that
+cannot see files only a mod has; `File_Exists` (`0xF67C0`) is replaced for that.
+
+## Names and pictures on the track card
+
+Names are lines of `Strings\Strings_<language>.txt`, looked up by line number
+through a table at `[[0x1DB454]+4]`: the five places at 218, 236, 264, 310 and
+702, each followed by its three tracks. The card pictures are texture handles at
+`0x1D85C8` (15 race tracks) and `0x1D8598` (12 challenges). Choosing a custom
+track points all of these at its name and its picture
+(`files\FrontEnd\mod_pic_*.bog`) and switching back restores them.
 
 ## Collision surface (`.kdt`)
 
@@ -211,11 +262,12 @@ the menu and the save format.
 |---|---|---|
 | 1 | Edit boxes, objects, the arch and settings; custom tracks in the menus (done) | New layouts and races on existing ground |
 | 2 | Copy and delete boxes and objects (done) | Any number of checkpoints, respawns and props |
-| 3 | Collision tree (decoded); rebuild it for new triangles | Reshape the ground you drive on |
-| 4 | Decode the visible world (`.row`) and models (`.rom`) | What you see matches what you drive on; place scenery |
-| 5 | Computer riders' data (`.aid`) and visibility data (`.nin`, `.viz`) | Opponents and drawing work on new ground |
-| 6 | Terrain and jump tools; import from a 3D program | Build a track from nothing |
-| 7 | Decompile the track list and select screen | Menu entries with their own names and pictures |
+| 3 | Build collision for new ground (done) | Ground of your own shape |
+| 4 | Read the visible world and models (done, as far as editing needs) | Scenery in the editor; custom shapes |
+| 5 | Computer riders' data (`.aid`) and visibility data (`.nin`, `.viz`) | Opponents follow new tracks; larger maps draw quickly |
+| 6 | 3D editor with sculpting, painting and shapes (first version done) | Build a track from nothing |
+| 7 | Own names and pictures on the track card (done) | Custom tracks look like the originals in the menus |
+| 8 | Decompile the track list; lift the size limits | Separate menu entries and records; city-sized free roam |
 
-Until step 7 a custom track borrows the original slots. Steps 3 to 6 are the
-large part, and their sizes are unknown until each format is read.
+Custom tracks still borrow the original slots. Steps 5 and 8 are large, and
+their sizes are unknown until the code and formats are read.

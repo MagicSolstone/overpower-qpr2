@@ -11,15 +11,21 @@ of the disc files. A custom track is its own folder in mods\\tracks\\, chosen in
 the game with the switch on the menus. The disc files are never changed.
 Everything in mods\\ is made from game data: keep it out of the repo.
 """
+import base64
 import json
 import math
 import os
 import re
 import shutil
+import struct
 import sys
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 
+import models
+import terrain
 import track_data
 import track_view
 
@@ -28,7 +34,9 @@ GAME = ROOT / "recomp" / "game"
 DISC = GAME / "ATV"                 # loose copy of what the game's archive holds
 MODS = ROOT / "mods" / "files"
 TRACKS = ROOT / "mods" / "tracks"
+MODELS = ROOT / "mods" / "models"        # your own shapes
 PAGE = Path(__file__).with_name("track_editor.html")
+SCRIPT = Path(__file__).with_name("editor3d.js")
 PORT = int(os.environ.get("PORT") or 8137)
 SETTINGS = Path("Setup/Tracks.xml")
 
@@ -95,6 +103,269 @@ class Target:
 
     def edited(self):
         return (self.folder / row_path(self.base)).exists()
+
+
+def environment(track):
+    return track.rstrip("0123456789")
+
+
+def library():
+    """Every object that can be put on a map: the disc's, then your own."""
+    found = []
+    for key, entry in models.disc_models(DISC).items():
+        groups = sorted(entry["envs"])
+        source = entry["envs"][groups[0]]
+        low, high = models.bounds(source.read_bytes())
+        beside = {p.suffix.lower() for path in entry["envs"].values() for p in models.companions(path)}
+        found.append({"name": entry["name"], "label": entry["name"], "groups": groups,
+                      "low": low, "high": high, "solid": bool(beside & {".ink", ".hsc"})})
+    for entry in models.custom_models(MODELS).values():
+        low, high = models.bounds(entry["rom"].read_bytes())
+        found.append({"name": entry["name"], "label": entry["label"], "groups": ["My shapes"],
+                      "low": low, "high": high, "solid": entry["about"].get("solid", True),
+                      "about": entry["about"]})
+    return found
+
+
+def model_file(name):
+    own = models.custom_models(MODELS).get(name.lower())
+    if own:
+        return own["rom"]
+    entry = models.disc_models(DISC).get(name.lower())
+    if not entry:
+        raise ValueError(f"no model {name}")
+    return entry["envs"][sorted(entry["envs"])[0]]
+
+
+def decode_texture(data):
+    """The largest picture of a .bog: (width, height, RGBA). Most hold a DDS
+    (DXT1, 3 or 5); some are plain BGRA pixels straight after the header."""
+    dds = data[40:]
+    if dds[:4] != b"DDS ":
+        bits, width, height = struct.unpack_from("<3I", data, 12)
+        size = width * height * 4
+        if bits != 32 or not 0 < size <= len(dds) or width > 2048 or height > 2048:
+            raise ValueError("cannot show this texture")
+        pixels = bytearray(dds[:size])
+        pixels[0::4], pixels[2::4] = dds[2:size:4], dds[0:size:4]
+        return width, height, bytes(pixels)
+    height, width = struct.unpack_from("<II", dds, 12)
+    kind = dds[84:88]
+    if kind not in (b"DXT1", b"DXT3", b"DXT5") or width > 2048 or height > 2048:
+        raise ValueError("cannot show this texture")
+    size, skip = (8, 0) if kind == b"DXT1" else (16, 8)
+    out, at = bytearray(width * height * 4), 128
+    for y in range(0, height, 4):
+        for x in range(0, width, 4):
+            alpha = [255] * 16
+            if kind == b"DXT3":
+                bits = int.from_bytes(dds[at:at + 8], "little")
+                alpha = [(bits >> (4 * i) & 15) * 17 for i in range(16)]
+            elif kind == b"DXT5":
+                a, b = dds[at], dds[at + 1]
+                steps = [a, b] + ([((7 - i) * a + i * b) // 7 for i in range(1, 7)] if a > b else
+                                  [((5 - i) * a + i * b) // 5 for i in range(1, 5)] + [0, 255])
+                bits = int.from_bytes(dds[at + 2:at + 8], "little")
+                alpha = [steps[bits >> (3 * i) & 7] for i in range(16)]
+            first, second, bits = struct.unpack_from("<HHI", dds, at + skip)
+            at += size
+            a, b = ([(c >> 11) * 255 // 31, (c >> 5 & 63) * 255 // 63, (c & 31) * 255 // 31]
+                    for c in (first, second))
+            holes = False
+            if first > second or skip:
+                mixed = [[(2 * a[k] + b[k]) // 3 for k in range(3)], [(a[k] + 2 * b[k]) // 3 for k in range(3)]]
+            else:
+                mixed, holes = [[(a[k] + b[k]) // 2 for k in range(3)], [0, 0, 0]], True
+            colours = [a, b] + mixed
+            for j in range(min(4, height - y)):
+                for i in range(min(4, width - x)):
+                    to = ((y + j) * width + x + i) * 4
+                    index = bits >> (2 * (4 * j + i)) & 3
+                    out[to:to + 3] = bytes(colours[index])
+                    out[to + 3] = 0 if holes and index == 3 else alpha[4 * j + i]
+    return width, height, bytes(out)
+
+
+def png(width, height, rgba):
+    def piece(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+    rows = b"".join(b"\0" + rgba[y * width * 4:(y + 1) * width * 4] for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + piece(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + piece(b"IDAT", zlib.compress(rows, 3)) + piece(b"IEND", b""))
+
+
+def find_texture(env, name, key=None):
+    """A texture file by name, looked for where the game would, then anywhere."""
+    if not re.fullmatch(r"[A-Za-z0-9_ \-\.]{1,60}", name) or not re.fullmatch(r"[A-Za-z0-9_]{1,20}", env):
+        raise ValueError("no such texture")
+    places = [MODELS.glob(f"*/{name}.bog")]
+    if key:
+        places.append(iter([Target(key).folder / "Levels" / env / "Textures" / f"{name}.bog"]))
+    places.append(iter([DISC / "Levels" / e / "Textures" / f"{name}.bog" for e in (env, "Generic")]))
+    places.append(DISC.glob(f"Levels/*/Textures/{name}.bog"))
+    for found in places:
+        for path in found:
+            if path.is_file():
+                return path
+    raise ValueError(f"no texture {name}")
+
+
+def mesh_groups(parts, names):
+    """Model or world parts as {texture name: [x, y, z, u, v, ...]}."""
+    groups = {}
+    for number, tris, verts in parts:
+        name = names[number] if 0 <= number < len(names) else ""
+        if name.lower().endswith(("_shad", "_shadow")):
+            continue                # baked shadows, which only the game can lay on
+        out = groups.setdefault(name, [])
+        for t in tris:
+            if max(t) < len(verts):
+                for i in t:
+                    p, uv = verts[i]
+                    out.extend((round(p[0], 3), round(p[1], 3), round(p[2], 3), round(uv[0], 4), round(uv[1], 4)))
+    return groups
+
+
+def model_mesh(name):
+    data = model_file(name).read_bytes()
+    low, high = models.bounds(data)
+    return {"low": low, "high": high,
+            "groups": mesh_groups(models.read_parts(data), models.texture_names(data))}
+
+
+def world_mesh(key):
+    """The track's visible scenery (without the placed objects)."""
+    target = Target(key)
+    if load_terrain(target):
+        return {"groups": {}}
+    row = target.find(row_path(target.base)).read_bytes()
+    parts = []
+    for chunk in track_data.chunks(row):
+        verts = [(track_data.point(row, at), struct.unpack_from("<2f", row, at + 24)) for at in chunk["points"]]
+        indices = chunk["indices"]
+        parts.append((chunk["material"], [indices[i:i + 3] for i in range(0, len(indices), 3)], verts))
+    for patch in track_data.patches(row):
+        verts, tris = track_data.patch_mesh(row, patch["at"])
+        parts.append((patch["material"], tris, verts))
+    return {"groups": mesh_groups(parts, track_data.materials(row))}
+
+
+def game_textures():
+    return {f"{p.parent.parent.name}/{p.stem}": p for p in sorted(DISC.glob("Levels/*/Textures/*.bog"))}
+
+
+def texture_bytes(choice):
+    """choice: {"colour": "#rrggbb"}, {"game": "Env/name"} or
+    {"image": base64 RGB, "width": n, "height": n}."""
+    if "game" in choice:
+        return game_textures()[choice["game"]].read_bytes()
+    if "image" in choice:
+        return models.write_bog(base64.b64decode(choice["image"]), int(choice["width"]), int(choice["height"]))
+    colour = str(choice.get("colour", "#b08050")).lstrip("#")
+    return models.flat_texture([int(colour[i:i + 2], 16) for i in (0, 2, 4)])
+
+
+def new_model(wanted):
+    """A shape of your own: a ready-made one, or from an .obj file."""
+    label = " ".join(str(wanted["name"]).split())
+    tile = max(0.25, min(64.0, float(wanted.get("tile") or 2)))
+    if wanted.get("obj"):
+        verts = models.read_obj(wanted["obj"], float(wanted.get("scale") or 1))
+        about = {"shape": "obj"}
+    else:
+        kind = wanted.get("shape", "ramp")
+        sides = [float(wanted.get(k) or d) for k, d in (("width", 4), ("length", 6), ("height", 1.5))]
+        verts = models.mesh_from_faces(models.shape(kind, *sides), tile)
+        about = {"shape": kind, "width": sides[0], "length": sides[1], "height": sides[2]}
+    stem = models.make(DISC, MODELS, label, verts, texture_bytes(wanted.get("texture") or {}),
+                       wanted.get("solid", True), about)
+    for key in track_names() + [t["key"] for t in custom_tracks()]:
+        supply_track(Target(key), only=stem)      # refresh tracks already using it
+    return stem
+
+
+def delete_model(name):
+    own = models.custom_models(MODELS).get(name.lower())
+    if not own:
+        raise ValueError("only your own shapes can be deleted")
+    for key in track_names() + [t["key"] for t in custom_tracks()]:
+        target = Target(key)
+        path = target.folder / row_path(target.base)
+        if path.exists() and any(o["name"].lower() == name.lower() + ".clm"
+                                 for o in track_data.objects(path.read_bytes())):
+            where = target.custom["name"] if target.custom else key
+            raise ValueError(f"still placed on {where}: remove it there first")
+    shutil.rmtree(own["folder"])
+
+
+def supply_track(target, only=None):
+    """Make sure a changed track has the files of every object placed on it."""
+    path = target.folder / row_path(target.base)
+    if not path.exists():
+        return
+    names = {o["name"][:-4].lower() for o in track_data.objects(path.read_bytes())}
+    if only is not None:
+        names &= {only.lower()}
+    if names:
+        models.supply(DISC, MODELS, target.folder, environment(target.base), names)
+
+
+def terrain_file(target):
+    return TRACKS / target.custom["key"][1:] / "terrain.json"
+
+
+def load_terrain(target):
+    if not target.custom or not terrain_file(target).exists():
+        return None
+    return json.loads(terrain_file(target).read_text("utf-8"))
+
+
+def apply_terrain(target, wanted):
+    """wanted: a terrain description, or None to go back to the original ground."""
+    if not target.custom:
+        raise ValueError("make your own track first: originals keep their ground")
+    base = target.base
+    disc_row = (DISC / row_path(base)).read_bytes()
+    data = bytearray((target.folder / row_path(base)).read_bytes())
+    had = terrain_file(target).exists()
+    old = [o["at"] for o in track_data.objects(bytes(data)) if o["name"].startswith(terrain.PREFIX)]
+    folder = target.folder / "Levels" / environment(base)
+    for stale in list(folder.glob(f"Models/{terrain.PREFIX}*")) + list(folder.glob("Textures/mod_gr_*")):
+        stale.unlink()
+    if wanted is None:
+        if had:
+            track_data.restructure(data, [], old)
+            terrain.restore_world(data, disc_row)
+            terrain.sink_zones(data, False)
+            target.write(row_path(base), data)
+            target.write(kdt_path(base), (DISC / kdt_path(base)).read_bytes())
+            terrain_file(target).unlink()
+        return
+
+    spec = terrain.check(wanted)
+    textures = terrain.texture_files(spec, DISC)
+    template = models.material_template(DISC)
+    pieces = terrain.tiles(spec, template, textures)
+    far = terrain.mountains(spec, template)
+    if far:
+        pieces.append(far[:3])
+        textures = textures + [(far[3][0], far[3][1], terrain.GROUND_TYPE)]
+    (folder / "Models").mkdir(parents=True, exist_ok=True)
+    (folder / "Textures").mkdir(parents=True, exist_ok=True)
+    for name, _, rom in pieces:
+        (folder / "Models" / (name + ".rom")).write_bytes(rom)
+    for name, bog, _ in textures:
+        if not any((DISC / "Levels" / e / "Textures" / (name + ".bog")).is_file()
+                   for e in (environment(base), "Generic")):
+            (folder / "Textures" / (name + ".bog")).write_bytes(bog)
+    terrain.empty_world(data)
+    terrain.sink_zones(data, True)
+    added = [{"kind": "object", "model": True, "name": name + ".clm", "position": [x, 0.0, z],
+              "size": [1, 1, 1], "rotation": [1, 0, 0, 0, 1, 0, 0, 0, 1]} for name, (x, z), _ in pieces]
+    track_data.restructure(data, added, old)
+    target.write(row_path(base), data)
+    target.write(kdt_path(base), terrain.collision(spec, textures[:len(spec["textures"])]))
+    terrain_file(target).write_text(json.dumps(spec), "utf-8")
 
 
 def block(text, track):
@@ -172,20 +443,25 @@ def load(key):
     target = Target(key)
     data = target.find(row_path(target.base)).read_bytes()
     settings, colours = read_settings(target.find(SETTINGS).read_bytes().decode("latin-1"), target.slots[0])
-    arches, own = arch_boxes(target, data)
+    ground = load_terrain(target)
+    arches, own = ([], set()) if ground else arch_boxes(target, data)
     # the arches' own surfaces are drawn with the arches, so that they move
     # also left out: the vast flat catch floor under some tracks, which would
     # colour everything around them
-    mesh = [t for t in track_view.triangles(DISC / kdt_path(target.base))
+    drive = target.find(kdt_path(target.base)) if ground else DISC / kdt_path(target.base)
+    mesh = [t for t in track_view.triangles(drive)
             if t[0] not in own and not (t[1][1] > 0.99 and flat_area(t[0]) > 10000)]
     mesh.sort(key=lambda t: max(p[1] for p in t[0]))          # lowest first, for painting
-    boxes = track_data.boxes(data)
+    boxes = [box for box in track_data.boxes(data) if box["position"][1] > -4000]   # not sunk
     for box in boxes:
         box["kind"] = track_data.kind(box["name"])
-    boxes += [dict(item, kind="object") for item in track_data.objects(data)]
+    boxes += [dict(item, kind="object") for item in track_data.objects(data)
+              if not item["name"].startswith(terrain.PREFIX)
+              and item["position"][1] > -4000]          # the one kept out of sight
     boxes += arches
     return {"boxes": boxes, "settings": settings, "colours": colours,
             "custom": target.custom, "base": target.base, "modded": target.edited(),
+            "env": environment(target.base), "terrain": ground,
             "triangles": [[round(v, 1) for p in corners for v in p] for corners, _, _ in mesh],
             "shades": ["#" + track_view.shade(normal, kind).hex() for _, normal, kind in mesh]}
 
@@ -229,6 +505,7 @@ def save(key, changes):
     if bytes(data) != before:
         target.write(row_path(base), data)
         done.append(str(row_path(base)))
+        supply_track(target)
 
     text = target.find(SETTINGS).read_bytes().decode("latin-1")
     new = write_settings(text, target.slots[0], changes.get("settings", {}), changes.get("colours", {}))
@@ -237,6 +514,9 @@ def save(key, changes):
             new = put_block(new, slot, block(new, target.slots[0]).group(0))
         target.write(SETTINGS, new.encode("latin-1"))
         done.append(str(SETTINGS))
+    if "terrain" in changes:
+        apply_terrain(target, changes["terrain"])
+        done.append("terrain")
     if done:
         use_loose_files()
     return done
@@ -275,8 +555,44 @@ def new_track(name, mode, source):
     target.write(row_path(origin.base), row)
     target.write(kdt_path(origin.base), kdt)
     target.write(SETTINGS, text.encode("latin-1"))
+    if origin.custom and terrain_file(origin).exists():
+        shutil.copy2(terrain_file(origin), terrain_file(target))
+        shutil.copytree(origin.folder / "Levels" / environment(origin.base),
+                        target.folder / "Levels" / environment(origin.base), dirs_exist_ok=True)
+    supply_track(target)
     use_loose_files()
+    if origin.custom and origin.custom.get("picture"):
+        old = origin.folder / picture_path(origin.custom["picture"])
+        if old.is_file():
+            set_picture(key, old.read_bytes())
     return key
+
+
+def picture_path(name):
+    return Path("FrontEnd") / f"{name}.bog"
+
+
+def set_picture(key, bog):
+    """The picture on the game's track card. Each one gets its own name, as the
+    game keeps textures it has loaded by name."""
+    target = Target(key)
+    if not target.custom:
+        raise ValueError("only your own tracks have a picture")
+    record = TRACKS / key[1:] / "track.json"
+    info = json.loads(record.read_text("utf-8"))
+    if info.get("picture"):
+        (target.folder / picture_path(info["picture"])).unlink(missing_ok=True)
+    info["picture"] = f"mod_pic_{zlib.crc32(bog):08x}"
+    target.write(picture_path(info["picture"]), bog)
+    record.write_text(json.dumps(info, indent=1) + "\n", "utf-8")
+
+
+def picture_png(key):
+    target = Target(key)
+    name = target.custom.get("picture") if target.custom else None
+    if not name:
+        raise ValueError("no picture")
+    return png(*decode_texture((target.folder / picture_path(name)).read_bytes()))
 
 
 def tidy():
@@ -342,7 +658,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def key(self, prefix):
         """The track named in the address, if it is one that exists."""
-        name = self.path[len(prefix):]
+        name = self.path[len(prefix):].split("?")[0]      # a picture's address has a tag
         known = track_names() + [t["key"] for t in custom_tracks()]
         return name if self.path.startswith(prefix) and name in known else None
 
@@ -351,29 +667,59 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "refused"}, status=403)
         if self.path == "/":
             return self.reply(PAGE.read_bytes(), "text/html; charset=utf-8")
+        if self.path == "/editor3d.js":
+            return self.reply(SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/api/tracks":
             return self.reply({"original": track_names(), "custom": custom_tracks(),
                                "modes": {mode: rules["from"] for mode, rules in MODES.items()}})
         if self.key("/api/track/"):
             return self.reply(load(self.key("/api/track/")))
+        try:
+            if self.path == "/api/models":
+                return self.reply({"models": library(), "shapes": models.SHAPES,
+                                   "textures": list(game_textures())})
+            if self.path.startswith("/api/png/"):
+                words = unquote(self.path[len("/api/png/"):]).split("/")
+                path = find_texture(words[0], words[1], words[2] if len(words) > 2 else None)
+                return self.reply(png(*decode_texture(path.read_bytes())), "image/png")
+            if self.path.startswith("/api/mesh/"):
+                return self.reply(model_mesh(unquote(self.path[len("/api/mesh/"):])))
+            if self.path.startswith("/api/world/"):
+                name = unquote(self.path[len("/api/world/"):])
+                return self.reply(world_mesh(name))
+            if self.key("/api/picture/"):
+                return self.reply(picture_png(self.key("/api/picture/")), "image/png")
+        except (ValueError, KeyError, OSError, struct.error) as error:
+            return self.reply({"error": str(error)}, status=400)
         return self.reply({"error": "not found"}, status=404)
 
     def do_POST(self):
         if not self.local() or self.headers.get("Content-Type") != "application/json":
             return self.reply({"error": "refused"}, status=403)
         try:
-            changes = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            length = int(self.headers.get("Content-Length", 0))
+            if length > 32 << 20:
+                return self.reply({"error": "too large"}, status=400)
+            changes = json.loads(self.rfile.read(length) or b"{}")
+            if self.path == "/api/model":
+                return self.reply({"name": new_model(changes)})
+            if self.path == "/api/delete-model":
+                delete_model(str(changes["name"]))
+                return self.reply({"deleted": True})
             if self.path == "/api/new":
                 return self.reply({"key": new_track(changes["name"], changes["mode"], changes["from"])})
             if self.key("/api/track/"):
                 return self.reply({"saved": save(self.key("/api/track/"), changes)})
+            if self.key("/api/picture/"):
+                set_picture(self.key("/api/picture/"), texture_bytes(changes))
+                return self.reply({"set": True})
             if self.key("/api/revert/"):
                 revert(self.key("/api/revert/"))
                 return self.reply({"reverted": True})
             if self.key("/api/delete/"):
                 delete(self.key("/api/delete/"))
                 return self.reply({"deleted": True})
-        except (ValueError, KeyError, TypeError, OSError) as error:
+        except (ValueError, KeyError, TypeError, IndexError, OSError, struct.error) as error:
             return self.reply({"error": str(error)}, status=400)
         return self.reply({"error": "not found"}, status=404)
 

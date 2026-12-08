@@ -13,6 +13,8 @@
 #include "timing.h"
 #include "custom_tracks.h"
 
+int xbox_overlay_has(const char *relative);     /* runtime: kernel_path.c */
+
 #define GUEST(type, address) ((type *)XBOX_PTR(address))
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))     /* n-th stack argument */
 #define RETURN(arg_bytes) (g_esp += 4u + (arg_bytes))
@@ -143,6 +145,37 @@ void Timer_Update(uint32_t timer)
     g_esp -= 4;                 /* placeholder return address */
     MEM32(g_esp) = 0;
     sub_000F5980();
+}
+
+/* Does a file exist? The game looks in its archive, then lists the disc folder.
+ * A file only a mod has (a new model or texture) is in neither, so the mod
+ * folders are asked first. */
+void decomp_000F67C0(void)
+{
+    uint32_t path = ARG(0);
+    uint32_t found;
+    FIRST_CALL("File_Exists");
+
+    found = (uint32_t)xbox_overlay_has(GUEST(const char, path));
+    if (!found) {
+        g_esp -= 8;             /* argument, placeholder return address */
+        MEM32(g_esp + 4) = path;
+        MEM32(g_esp) = 0;
+        sub_000F5D60();         /* in the archive? */
+        g_esp += 4;
+        found = g_eax != 0;
+    }
+    if (!found && MEM32(0x001CF180) != 2) {
+        g_esp -= 12;            /* drive letter (0: D:), path, return address */
+        MEM32(g_esp + 8) = 0;
+        MEM32(g_esp + 4) = path;
+        MEM32(g_esp) = 0;
+        sub_00115BB0();         /* on the disc itself? */
+        g_esp += 8;
+        found = g_eax != 0;
+    }
+    g_eax = found;
+    RETURN(0);
 }
 
 void decomp_000188B0(void)

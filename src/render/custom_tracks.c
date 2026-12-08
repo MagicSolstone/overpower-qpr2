@@ -43,8 +43,23 @@ static struct {
     int mode;
     wchar_t files[MAX_PATH];
     uint32_t settings;          /* the game's own settings object for it */
+    char art[40];               /* its picture's file name, or empty */
+    uint32_t title, picture;    /* guest copy of the name, loaded texture */
 } tracks[MOST];
 static int track_count;
+
+/* The track card. Names are lines of the game's string table: each place
+ * (Dunes, Forest, ...) followed by its three tracks. Pictures are texture
+ * handles: one per race track, then one per challenge. */
+#define STRINGS 0x1DB454u           /* object whose +4 is the table */
+#define TEXTURES 0x1DE460u          /* the texture manager */
+#define RACE_PICTURES 0x1D85C8u
+#define RACE_PICTURE_COUNT 15
+#define CHALLENGE_PICTURES 0x1D8598u
+#define CHALLENGE_PICTURE_COUNT 12
+static const uint16_t PLACE_LINES[5] = { 218, 236, 264, 310, 702 };
+static uint32_t own_lines[5][4], own_race[RACE_PICTURE_COUNT], own_challenge[CHALLENGE_PICTURE_COUNT];
+static int card_changed;
 
 static uint8_t original[SLOTS * RECORD];
 static int have_original;
@@ -209,12 +224,28 @@ static void step(int direction)
         chosen[m] = list[(at + direction + count) % count];
 }
 
+/* The track cards are only redrawn when the selection moves, so after a switch
+ * the d-pad is tapped right and then left again. */
+#define PAD_DIGITAL 2
+#define DPAD_LEFT 0x04
+#define DPAD_RIGHT 0x08
+
 static void watch_pad(int pad, uint8_t *report)
 {
     static uint8_t before[4][3];
+    static DWORD switched[4];
     uint8_t lb, rb, a;
     if (pad < 0 || pad > 3)
         return;
+    if (switched[pad]) {
+        DWORD since = GetTickCount() - switched[pad];
+        if (since >= 120 && since < 240)
+            report[PAD_DIGITAL] |= DPAD_RIGHT;
+        else if (since >= 400 && since < 520)
+            report[PAD_DIGITAL] |= DPAD_LEFT;
+        else if (since >= 520)
+            switched[pad] = 0;
+    }
     lb = report[PAD_LB] > 64;
     rb = report[PAD_RB] > 64;
     a = report[PAD_A] > 64;
@@ -223,6 +254,9 @@ static void watch_pad(int pad, uint8_t *report)
             step(-1);
         if (rb && !before[pad][1])
             step(1);
+        if (final_page && mode != FREESTYLE &&
+            ((lb && !before[pad][0]) || (rb && !before[pad][1])))
+            switched[pad] = GetTickCount() | 1;
         report[PAD_LB] = report[PAD_RB] = 0;     /* ours while the banner is up */
         if (a && !before[pad][2] && final_page)
             showing = 0;
@@ -331,6 +365,90 @@ static void put_records(uint32_t live, const uint8_t *from)
     }
 }
 
+static uint32_t guest_text(const char *text)
+{
+    uint32_t size = (uint32_t)strlen(text) + 1;
+    uint32_t memory = call_game(sub_0012B267, 0, &size);
+    if (memory)
+        memcpy((void *)XBOX_PTR(memory), text, size);
+    return memory;
+}
+
+/* Load a texture by name, as the front end loads its own pictures. */
+static uint32_t load_picture(const char *art)
+{
+    char path[64];
+    uint32_t name, keep_a = g_eax, keep_c = g_ecx, keep_d = g_edx, keep_stack = g_esp, result;
+    snprintf(path, sizeof path, "FrontEnd\\%s", art);
+    name = guest_text(path);
+    if (!name || !MEM32(TEXTURES))
+        return 0;
+    g_esp -= 24;                    /* return address and five arguments */
+    MEM32(g_esp) = 0;
+    MEM32(g_esp + 4) = name;
+    MEM32(g_esp + 8) = 0x8000;
+    MEM32(g_esp + 12) = 1;
+    MEM32(g_esp + 16) = 0;
+    MEM32(g_esp + 20) = 0xFFFFFFFFu;
+    g_ecx = MEM32(TEXTURES);
+    sub_000ECCA0();
+    result = g_eax;
+    g_eax = keep_a;
+    g_ecx = keep_c;
+    g_edx = keep_d;
+    g_esp = keep_stack;
+    return result;
+}
+
+/* Put a custom track's name and picture on the game's own cards, or with
+ * NONE put the originals back. */
+static void show_card(int wanted)
+{
+    uint32_t table = MEM32(STRINGS) ? MEM32(MEM32(STRINGS) + 4u) : 0;
+    uint32_t small_text, picture;
+    int place, i;
+    if (!table)
+        return;
+    if (wanted == NONE) {
+        if (!card_changed)
+            return;
+        for (place = 0; place < 5; place++)
+            for (i = 0; i < 4; i++)
+                MEM32(table + 4u * (PLACE_LINES[place] + i)) = own_lines[place][i];
+        for (i = 0; i < RACE_PICTURE_COUNT; i++)
+            MEM32(RACE_PICTURES + 4u * i) = own_race[i];
+        for (i = 0; i < CHALLENGE_PICTURE_COUNT; i++)
+            MEM32(CHALLENGE_PICTURES + 4u * i) = own_challenge[i];
+        card_changed = 0;
+        return;
+    }
+    if (!card_changed) {
+        for (place = 0; place < 5; place++)
+            for (i = 0; i < 4; i++)
+                own_lines[place][i] = MEM32(table + 4u * (PLACE_LINES[place] + i));
+        for (i = 0; i < RACE_PICTURE_COUNT; i++)
+            own_race[i] = MEM32(RACE_PICTURES + 4u * i);
+        for (i = 0; i < CHALLENGE_PICTURE_COUNT; i++)
+            own_challenge[i] = MEM32(CHALLENGE_PICTURES + 4u * i);
+        card_changed = 1;
+    }
+    if (!tracks[wanted].title)
+        tracks[wanted].title = guest_text(tracks[wanted].name);
+    small_text = guest_text("Custom track");        /* tiny, and rarely */
+    if (!tracks[wanted].picture && tracks[wanted].art[0])
+        tracks[wanted].picture = load_picture(tracks[wanted].art);
+    picture = tracks[wanted].picture;
+    for (place = 0; place < 5; place++)
+        for (i = 0; i < 4; i++)
+            MEM32(table + 4u * (PLACE_LINES[place] + i)) = i ? small_text : tracks[wanted].title;
+    if (tracks[wanted].mode == RACE)
+        for (i = 0; i < RACE_PICTURE_COUNT; i++)
+            MEM32(RACE_PICTURES + 4u * i) = picture ? picture : own_race[i];
+    if (tracks[wanted].mode == CHALLENGE)
+        for (i = 0; i < CHALLENGE_PICTURE_COUNT; i++)
+            MEM32(CHALLENGE_PICTURES + 4u * i) = picture ? picture : own_challenge[i];
+}
+
 void CustomTracks_Frame(void)
 {
     int m = mode, wanted = m == NONE ? NONE : chosen[m];
@@ -353,6 +471,7 @@ void CustomTracks_Frame(void)
     if (wanted == NONE) {
         xbox_set_file_overlay(NULL);
         put_records(live, original);
+        show_card(NONE);
         fprintf(stderr, "[CUSTOM] original tracks\n");
     } else {
         xbox_set_file_overlay(tracks[wanted].files);
@@ -360,8 +479,10 @@ void CustomTracks_Frame(void)
             tracks[wanted].settings = read_settings();
         if (tracks[wanted].settings)
             put_records(live, (const uint8_t *)XBOX_PTR(tracks[wanted].settings + 4u));
-        fprintf(stderr, "[CUSTOM] chose '%s' (%s)\n", tracks[wanted].name,
-                MODE_NAME[tracks[wanted].mode]);
+        show_card(NONE);            /* from one of yours straight to another */
+        show_card(wanted);
+        fprintf(stderr, "[CUSTOM] chose '%s' (%s), picture %#x\n", tracks[wanted].name,
+                MODE_NAME[tracks[wanted].mode], tracks[wanted].picture);
     }
     applied = wanted;
 }
@@ -417,6 +538,8 @@ void CustomTracks_Init(void)
         if (m == MODES)
             continue;
         tracks[track_count].mode = m;
+        if (!json_value(json, "picture", tracks[track_count].art, sizeof tracks[0].art))
+            tracks[track_count].art[0] = 0;
         snprintf(path, sizeof path, "%s\\%s\\files", folder, found.cFileName);
         MultiByteToWideChar(CP_ACP, 0, path, -1, tracks[track_count].files, MAX_PATH);
         fprintf(stderr, "[CUSTOM] found '%s' (%s)\n", tracks[track_count].name, MODE_NAME[m]);

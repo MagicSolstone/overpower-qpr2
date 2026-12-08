@@ -3,52 +3,188 @@
 <meta charset="utf-8">
 <title>QPR2 track editor</title>
 <style>
-  html,body{margin:0;height:100%;background:#181a1e;color:#ddd;font:13px system-ui,sans-serif}
-  body{display:grid;grid-template-columns:1fr 330px}
-  canvas{width:100%;height:100vh;display:block;cursor:grab}
-  aside{overflow:auto;height:100vh;box-sizing:border-box;padding:10px;background:#22252b}
+  html,body{margin:0;height:100%;background:#181a1e;color:#ddd;font:13px system-ui,sans-serif;overflow:hidden}
+  body{display:grid;grid-template-columns:1fr 340px}
+  main{position:relative;height:100vh;overflow:hidden}
+  main canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+  #map{cursor:grab}
+  #bar{position:absolute;left:8px;top:8px;display:flex;gap:4px;z-index:2;flex-wrap:wrap}
+  #help{position:absolute;left:8px;bottom:8px;z-index:2;background:#000a;padding:4px 8px;border-radius:4px;max-width:70%;pointer-events:none}
+  aside{display:flex;flex-direction:column;height:100vh;box-sizing:border-box;background:#22252b;min-height:0}
+  #top{padding:8px 10px 0}
+  #tabs{display:flex;gap:2px;margin-top:6px;border-bottom:1px solid #444}
+  #tabs button{border-bottom:0;border-radius:4px 4px 0 0;flex:1}
+  section{display:none;overflow:auto;padding:4px 10px 20px;flex:1;min-height:0}
+  section.on{display:block}
   h2{font-size:13px;margin:14px 0 6px;color:#9cf}
-  label{display:grid;grid-template-columns:150px 1fr;align-items:center;gap:6px;margin:2px 0;overflow:hidden}
+  p{margin:6px 0}
+  label{display:grid;grid-template-columns:140px 1fr;align-items:center;gap:6px;margin:3px 0;overflow:hidden}
   input,select,button{background:#15171b;color:#eee;border:1px solid #444;border-radius:3px;padding:3px 5px;font:inherit;min-width:0}
-  button{cursor:pointer;padding:5px 10px}
-  #kinds label{display:inline-flex;gap:3px;margin-right:8px}
-  #status{margin:8px 0;color:#fd8;min-height:1.3em}
+  button{cursor:pointer;padding:5px 9px}
+  button.on{background:#f08020;color:#111;border-color:#f08020}
+  #kinds label,.tick{display:inline-flex;gap:3px;margin-right:8px}
+  #status{margin:6px 0 0;color:#fd8;min-height:1.3em}
+  #palette{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:6px}
+  #palette button{display:flex;flex-direction:column;align-items:center;padding:3px;font-size:11px;overflow:hidden}
+  #palette canvas{width:90px;height:64px}
+  #palette span{max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .swatches{display:flex;flex-wrap:wrap;gap:4px}
+  .swatches button{padding:2px;width:58px;height:58px;position:relative}
+  .swatches img,.swatches i{width:100%;height:100%;display:block;object-fit:cover}
+  .row{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0}
 </style>
-<canvas></canvas>
+<main>
+  <canvas id="view"></canvas><canvas id="over"></canvas><canvas id="map" style="display:none"></canvas>
+  <div id="bar">
+    <button id="to3d" class="on">3D</button><button id="to2d">Map</button><span style="width:8px"></span>
+    <button data-tool="select" class="on">Move</button><button data-tool="sculpt">Sculpt</button><button data-tool="paint">Paint</button>
+  </div>
+  <div id="help"></div>
+</main>
 <aside>
-  <label>Track <select id="track"></select></label>
-  <p><button id="save">Save</button> <button id="undo" title="Ctrl+Z">Undo</button>
-  <button id="redo" title="Ctrl+Y">Redo</button> <button id="revert">Remove my changes</button></p>
-  <div id="status"></div>
-  <details id="maker"><summary>Make a new track</summary>
+  <div id="top">
+    <label>Track <select id="track"></select></label>
+    <p><button id="save">Save</button> <button id="undo" title="Ctrl+Z">Undo</button>
+    <button id="redo" title="Ctrl+Y">Redo</button> <button id="revert">Remove my changes</button></p>
+    <div id="status"></div>
+    <div id="tabs"><button data-tab="build" class="on">Objects</button><button data-tab="ground">Ground</button>
+      <button data-tab="shapes">My shapes</button><button data-tab="settings">Track</button></div>
+  </div>
+
+  <section id="build" class="on">
+    <h2>Selected</h2><div id="box">Click something in the view.</div>
+    <p><button id="copy">Copy</button> <button id="remove">Delete</button> <button id="drop">Put on ground</button>
+    <button id="addcp">Add checkpoint after</button></p>
+    <h2>Show</h2><div id="kinds"></div>
+    <h2>Add an object</h2>
+    <div class="row"><select id="group"></select><input id="find" placeholder="search" size="12"></div>
+    <div>Click one, then click the ground. Shift keeps placing; Esc stops.</div>
+    <div id="palette"></div>
+    <p><button id="clearobjects">Delete all objects</button></p>
+  </section>
+
+  <section id="ground">
+    <div id="noground">
+      <p>This track uses its original ground. You can replace it with your own, which you then sculpt and paint.
+      The original scenery disappears.</p>
+      <label>Starting shape <select id="gpreset"><option value="hills">Rolling hills</option><option value="flat">Flat</option>
+        <option value="volcano">Volcano</option><option value="canyon">Canyon</option></select></label>
+      <label>Size <select id="gsize"><option value="256">Small (256 m)</option><option value="512" selected>Medium (512 m)</option>
+        <option value="1024">Large (1 km)</option></select></label>
+      <label>Remove old objects <input type="checkbox" id="gclear" checked></label>
+      <p><button id="gcreate">Make new ground</button></p>
+    </div>
+    <div id="hasground" style="display:none">
+      <h2>Sculpt</h2>
+      <div class="row" id="brushes"><button data-brush="raise" class="on">Raise</button><button data-brush="lower">Lower</button>
+        <button data-brush="smooth">Smooth</button><button data-brush="flatten">Flatten</button><button data-brush="cliff">Cliff</button></div>
+      <label>Brush size (m) <input type="range" id="bradius" min="3" max="80" value="18"></label>
+      <label>Strength <input type="range" id="bstrength" min="1" max="30" value="8"></label>
+      <div>Flatten levels to where you press. Cliff lifts a plateau that many metres above where you press.</div>
+      <h2>Paint</h2><div class="swatches" id="swatches"></div>
+      <label>Add game texture <select id="addtexture"></select></label>
+      <label>Add colour <input type="color" id="addcolour" value="#d04818"></label>
+      <label>Add picture <input type="file" id="addimage" accept="image/*"></label>
+      <h2>Style</h2>
+      <label>Blocky (like bricks) <input type="checkbox" id="blocky"></label>
+      <label>Distant mountains <input type="checkbox" id="mountains"></label>
+      <label>Mountain colour <input type="color" id="mcolour" value="#6a6f80"></label>
+      <label>Mountain height <input type="number" id="mheight" value="90" min="5" max="400"></label>
+      <p><button id="gremove">Back to the original ground</button></p>
+    </div>
+  </section>
+
+  <section id="shapes">
+    <p>Make a ramp, block or hill of any size, or bring a model from a 3D program (.obj). It appears under
+    <b>My shapes</b> in the object list.</p>
+    <label>Name <input id="sname" maxlength="23" placeholder="Big ramp"></label>
+    <label>Shape <select id="sshape"></select></label>
+    <label>Width (m) <input type="number" id="swidth" value="6" step="0.5"></label>
+    <label>Length (m) <input type="number" id="slength" value="8" step="0.5"></label>
+    <label>Height (m) <input type="number" id="sheight" value="2" step="0.5"></label>
+    <label>or .obj file <input type="file" id="sobj" accept=".obj"></label>
+    <label>.obj size factor <input type="number" id="sscale" value="1" step="0.1"></label>
+    <h2>Surface</h2>
+    <label>Colour <input type="color" id="scolour" value="#b08050"></label>
+    <label>or picture <input type="file" id="simage" accept="image/*"></label>
+    <label>or game texture <select id="sgame"></select></label>
+    <label>Picture repeats every (m) <input type="number" id="stile" value="2" step="0.5"></label>
+    <label>Solid <input type="checkbox" id="ssolid" checked></label>
+    <p><button id="smake">Make shape</button> <button id="sdelete">Delete shape of this name</button></p>
+  </section>
+
+  <section id="settings">
+    <h2>Make a new track</h2>
     <label>Name <input id="newname" maxlength="32"></label>
     <label>Mode <select id="newmode"><option value="race">Race</option><option value="freestyle">Freestyle</option><option value="challenge">Challenge</option></select></label>
     <label>Start from <select id="newfrom"></select></label>
     <p><button id="create">Create</button></p>
-  </details>
-  <div>Drag a thing to move it. To turn the selected one, drag its white grip (Shift snaps) or press Q and E.
-  Ctrl+D copies it, Delete removes it. Drag the ground to pan, wheel to zoom.</div>
-  <h2>Show</h2><div id="kinds"></div>
-  <h2>Selected box</h2><div id="box">Click a box on the map.</div>
-  <p><button id="copy">Copy</button> <button id="remove">Delete</button> <button id="drop">Put on ground</button>
-  <button id="addcp">Add checkpoint after</button></p>
-  <h2>Track settings</h2><div id="settings"></div>
+    <div id="cardbox">
+      <h2>Track picture</h2>
+      <div>Shown on the game's track card. Made from the 3D view when you first save.</div>
+      <p><img id="cardimage" alt="no picture yet" width="128" height="128"></p>
+      <p><button id="cardshot">Use the 3D view</button></p>
+      <label>Or a picture file <input type="file" id="cardfile" accept="image/*"></label>
+    </div>
+    <h2>Track settings</h2><div id="trackfields"></div>
+  </section>
 </aside>
 <script>
 const COLOURS={checkpoint:"#ff4040","start line":"#ffffff",grid:"#40ff60",respawn:"#40d0ff",
   "trick box":"#ff60ff",arch:"#e05050",object:"#ff9020",other:"#ffd040"};
-const $=s=>document.querySelector(s), cv=$("canvas"), ctx=cv.getContext("2d");
-let track=null, ground=null, view={x:0,z:0,scale:1}, picked=null, held=null, dirty=false;
-let list=null, past=[], future=[];
+const $=s=>document.querySelector(s), cv=$("#map"), ctx=cv.getContext("2d");
+let track=null, paintedGround=null, view={x:0,z:0,scale:1}, picked=null, mapHeld=null, dirty=false;
+let list=null, past=[], future=[], library=new Map(), textureNames=[], tool="select", placing=null;
+const brush={mode:"raise",radius:18,strength:8,texture:0};
 const shown=new Set(["checkpoint","start line","grid","respawn","trick box","arch","object"]);
+const IDENTITY=[1,0,0,0,1,0,0,0,1];
 
 function say(text){$("#status").textContent=text}
 async function api(url,body){
   const r=await fetch(url,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   const j=await r.json(); if(!r.ok) throw new Error(j.error||r.status); return j}
+const redraw=()=>{View3D.redraw(); if(cv.style.display!=="none") drawMap()};
 
+// ---- the flat map ---------------------------------------------------------
 // the ground is painted once into a large picture, then moved and scaled
+// ground of your own on the map: each cell in its texture's colour, lighter
+// where higher
+const means=new Map();
+function meanColour(choice){
+  if(choice.colour) return [1,3,5].map(i=>parseInt(choice.colour.slice(i,i+2),16));
+  if(choice.image){const rgb=atob(choice.image), sum=[0,0,0];
+    for(let i=0;i<rgb.length;i++) sum[i%3]+=rgb.charCodeAt(i); return sum.map(v=>v*3/rgb.length)}
+  if(!means.has(choice.game)){
+    means.set(choice.game,[128,128,128]);
+    const picture=new Image(), [env,name]=choice.game.split("/");
+    picture.onload=()=>{const c=document.createElement("canvas"); c.width=c.height=1;
+      const g=c.getContext("2d"); g.drawImage(picture,0,0,1,1);
+      means.set(choice.game,[...g.getImageData(0,0,1,1).data.slice(0,3)]);
+      if(track.terrain){paintOwnGround(); redraw()}};
+    picture.src=`/api/png/${env}/${encodeURIComponent(name)}`;
+  }
+  return means.get(choice.game);
+}
+function paintOwnGround(){
+  const t=track.terrain, N=128, cell=6, colours=t.textures.map(meanColour);
+  const c=document.createElement("canvas"); c.width=c.height=N*cell;
+  const g=c.getContext("2d");
+  const low=Math.min(...t.heights), range=Math.max(8,Math.max(...t.heights)-low);
+  for(let k=0;k<N;k++) for(let i=0;i<N;i++){
+    const n=k*(N+1)+i, h=t.heights[n];
+    const light=0.75+0.6*(h-low)/range+Math.max(-0.25,Math.min(0.25,(h-t.heights[n+1])*0.08));
+    g.fillStyle=`rgb(${(colours[t.paint[k*N+i]]||colours[0]).map(v=>Math.min(255,v*light)|0)})`;
+    g.fillRect(i*cell,(N-1-k)*cell,cell,cell);
+  }
+  paintedGround={image:c,left:t.x,top:t.z+t.size,scale:N*cell/t.size};
+}
 function paintGround(){
+  if(track.terrain){
+    paintOwnGround();
+    const t=track.terrain;
+    view={x:t.x+t.size/2,z:t.z+t.size/2,scale:Math.min(innerWidth-340,innerHeight)/t.size*0.95};
+    return;
+  }
   const xs=track.triangles.flatMap(t=>[t[0],t[3],t[6]]), zs=track.triangles.flatMap(t=>[t[2],t[5],t[8]]);
   const least=(a,v)=>Math.min(a,v), most=(a,v)=>Math.max(a,v);
   const left=xs.reduce(least,Infinity), right=xs.reduce(most,-Infinity), low=zs.reduce(least,Infinity), top=zs.reduce(most,-Infinity);
@@ -58,12 +194,13 @@ function paintGround(){
   track.triangles.forEach((t,i)=>{g.fillStyle=g.strokeStyle=track.shades[i];g.beginPath();
     g.moveTo((t[0]-left)*scale,(top-t[2])*scale);g.lineTo((t[3]-left)*scale,(top-t[5])*scale);
     g.lineTo((t[6]-left)*scale,(top-t[8])*scale);g.closePath();g.fill();g.stroke()});
-  ground={image:c,left,top,scale};
-  view={x:(left+right)/2,z:(low+top)/2,scale:Math.min(cv.clientWidth/(right-left),cv.clientHeight/(top-low))*0.95};
+  paintedGround={image:c,left,top,scale};
+  view={x:(left+right)/2,z:(low+top)/2,scale:Math.min(innerWidth-340,innerHeight)/Math.max(right-left,top-low)*0.95};
 }
 
 // height of the surface at a point: the one nearest to the height asked about
 function heightAt(x,z,near){
+  if(track.terrain) return View3D.terrainHeight(x,z);
   let best=null;
   for(const t of track.triangles){
     const d=(t[5]-t[8])*(t[0]-t[6])+(t[6]-t[3])*(t[2]-t[8]); if(Math.abs(d)<1e-6) continue;
@@ -78,20 +215,23 @@ function heightAt(x,z,near){
 const toScreen=(x,z)=>[(x-view.x)*view.scale+cv.width/2,(view.z-z)*view.scale+cv.height/2];
 const toWorld=(sx,sy)=>[(sx-cv.width/2)/view.scale+view.x,view.z-(sy-cv.height/2)/view.scale];
 
-// the box's footprint: width along its first axis, depth along its third
-function corners(b){
-  const r=b.rotation, w=b.size[0]/2, d=b.size[2]/2, p=b.position;
-  return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([i,k])=>[p[0]+r[0]*w*i+r[6]*d*k, p[2]+r[2]*w*i+r[8]*d*k]);
+// a footprint: width along the first axis, depth along the third
+function corners(p,r,x0,x1,z0,z1){
+  return [[x0,z0],[x1,z0],[x1,z1],[x0,z1]].map(([i,k])=>[p[0]+r[0]*i+r[6]*k, p[2]+r[2]*i+r[8]*k]);
 }
+function outline(points){ctx.beginPath(); points.forEach((c,i)=>ctx[i?"lineTo":"moveTo"](...toScreen(...c))); ctx.closePath()}
+function label(text,x,y){ctx.font="12px system-ui"; ctx.lineWidth=3; ctx.strokeStyle="#000";
+  ctx.strokeText(text,x,y); ctx.fillStyle="#fff"; ctx.fillText(text,x,y)}
 
-function draw(){
+function drawMap(){
   if(!track) return;
   cv.width=cv.clientWidth; cv.height=cv.clientHeight;
-  const [ix,iy]=toScreen(ground.left,ground.top), k=view.scale/ground.scale;
-  ctx.drawImage(ground.image,ix,iy,ground.image.width*k,ground.image.height*k);
+  const [ix,iy]=toScreen(paintedGround.left,paintedGround.top), k=view.scale/paintedGround.scale;
+  ctx.drawImage(paintedGround.image,ix,iy,paintedGround.image.width*k,paintedGround.image.height*k);
   for(const b of track.boxes){
     if(!shown.has(b.kind)) continue;
-    ctx.strokeStyle=COLOURS[b.kind]; ctx.lineWidth=b===picked?4:1.5;
+    ctx.strokeStyle=ctx.fillStyle=COLOURS[b.kind]; ctx.lineWidth=b===picked?4:1.5;
+    const [sx,sy]=toScreen(b.position[0],b.position[2]);
     if(b.kind==="arch"){      // its shape from above, where it now stands
       const c=b.rotation[0], s=b.rotation[6], p=b.position;
       ctx.fillStyle=b===picked?"#ff9090":COLOURS.arch; ctx.beginPath();
@@ -99,26 +239,19 @@ function draw(){
         for(let i=0;i<6;i+=2) ctx[i?"lineTo":"moveTo"](...toScreen(p[0]+t[i]*c+t[i+1]*s, p[2]+t[i+1]*c-t[i]*s));
         ctx.closePath()}
       ctx.fill();
-      const [sx,sy]=toScreen(p[0],p[2]);
-      ctx.beginPath(); ctx.arc(sx,sy,b===picked?5:3,0,7); ctx.fill();
-      if(b===picked||view.scale>0.6){ctx.font="12px system-ui"; ctx.lineWidth=3; ctx.strokeStyle="#000";
-        ctx.strokeText(b.name,sx+7,sy+14); ctx.fillStyle="#fff"; ctx.fillText(b.name,sx+7,sy+14)}
+    } else if(b.kind==="object"){
+      const m=library.get(b.name.slice(0,-4).toLowerCase());
+      if(m){outline(corners(b.position,b.rotation,m.low[0]*b.size[0],m.high[0]*b.size[0],m.low[2]*b.size[2],m.high[2]*b.size[2])); ctx.stroke()}
+      ctx.fillRect(sx-2,sy-2,4,4);
+      if(b===picked) label(b.name,sx+9,sy-7);
       continue;
+    } else {
+      const w=b.size[0]/2, d=b.size[2]/2;
+      outline(corners(b.position,b.rotation,-w,w,-d,d)); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(sx+b.rotation[6]*14,sy-b.rotation[8]*14); ctx.stroke();
     }
-    if(b.kind==="object"){   // its real outline is not read yet: a small mark
-      const [sx,sy]=toScreen(b.position[0],b.position[2]), r=b===picked?5:2.5;
-      ctx.fillStyle=COLOURS.object; ctx.fillRect(sx-r,sy-r,2*r,2*r);
-      if(b===picked){ctx.font="12px system-ui"; ctx.lineWidth=3; ctx.strokeStyle="#000";
-        ctx.strokeText(b.name,sx+9,sy-7); ctx.fillStyle="#fff"; ctx.fillText(b.name,sx+9,sy-7)}
-      continue;
-    }
-    ctx.beginPath(); corners(b).forEach((c,i)=>ctx[i?"lineTo":"moveTo"](...toScreen(...c))); ctx.closePath(); ctx.stroke();
-    const [sx,sy]=toScreen(b.position[0],b.position[2]);
-    const len=14; ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(sx+b.rotation[6]*len,sy-b.rotation[8]*len); ctx.stroke();
-    ctx.fillStyle=COLOURS[b.kind]; ctx.beginPath(); ctx.arc(sx,sy,b===picked?5:3,0,7); ctx.fill();
-    if(b===picked||(b.kind==="checkpoint"&&view.scale>0.6)){
-      ctx.font="12px system-ui"; ctx.lineWidth=3; ctx.strokeStyle="#000";
-      ctx.strokeText(b.name,sx+7,sy-5); ctx.fillStyle="#fff"; ctx.fillText(b.name,sx+7,sy-5)}
+    ctx.beginPath(); ctx.arc(sx,sy,b===picked?5:3,0,7); ctx.fill();
+    if(b===picked||(b.kind==="checkpoint"&&view.scale>0.6)) label(b.name,sx+7,sy-5);
   }
   if(picked&&shown.has(picked.kind)){
     const [sx,sy]=toScreen(picked.position[0],picked.position[2]), [hx,hy]=handle(picked);
@@ -126,28 +259,83 @@ function draw(){
     ctx.fillStyle="#fff"; ctx.strokeStyle="#000"; ctx.beginPath(); ctx.arc(hx,hy,7,0,7); ctx.fill(); ctx.stroke();
   }
 }
-
-// the round grip in front of the selected box, for turning it
+// the round grip in front of the selected thing, for turning it
 function handle(b){
   const [sx,sy]=toScreen(b.position[0],b.position[2]), h=heading(b)*Math.PI/180;
   return [sx+Math.sin(h)*40, sy-Math.cos(h)*40];
 }
 
+cv.onpointerdown=e=>{
+  const x=e.offsetX, y=e.offsetY; let best=null, dist=12;
+  cv.setPointerCapture(e.pointerId);
+  if(tool==="place"&&placing){
+    const [wx,wz]=toWorld(x,y), h=heightAt(wx,wz,picked?picked.position[1]:0);
+    if(h!==null) placeObject(placing,[wx,h,wz],e.shiftKey);
+    return;
+  }
+  if(picked&&shown.has(picked.kind)){
+    const [hx,hy]=handle(picked);
+    if(Math.hypot(hx-x,hy-y)<11){remember(); mapHeld={x,y,turning:picked}; return}
+  }
+  for(const b of track.boxes){ if(!shown.has(b.kind)) continue;
+    const [sx,sy]=toScreen(b.position[0],b.position[2]); let d=Math.hypot(sx-x,sy-y);
+    if(b.kind==="arch"){    // anywhere on its shape, though a box's middle wins
+      const c=b.rotation[0], s=b.rotation[6], p=b.position;
+      for(const t of b.shape) for(let i=0;i<6;i+=2){
+        const [vx,vy]=toScreen(p[0]+t[i]*c+t[i+1]*s, p[2]+t[i+1]*c-t[i]*s);
+        d=Math.min(d,Math.max(8,Math.hypot(vx-x,vy-y)))}}
+    if(d<dist){best=b;dist=d}}
+  if(best){picked=best;showBox()}
+  mapHeld={x,y,box:best,start:best&&[...best.position],moved:false}; drawMap();
+};
+cv.onpointermove=e=>{
+  if(!mapHeld) return; const dx=e.offsetX-mapHeld.x, dy=e.offsetY-mapHeld.y;
+  if(mapHeld.turning){
+    const [sx,sy]=toScreen(mapHeld.turning.position[0],mapHeld.turning.position[2]);
+    let degrees=Math.atan2(e.offsetX-sx,sy-e.offsetY)*180/Math.PI;
+    if(e.shiftKey) degrees=Math.round(degrees/15)*15;
+    turn(mapHeld.turning,degrees); dirty=true; showBox(); drawMap(); return;
+  }
+  mapHeld.x=e.offsetX; mapHeld.y=e.offsetY; if(!dx&&!dy) return;
+  if(mapHeld.box&&!mapHeld.moved) remember();
+  mapHeld.moved=true;
+  if(mapHeld.box){mapHeld.box.position[0]+=dx/view.scale; mapHeld.box.position[2]-=dy/view.scale}
+  else{view.x-=dx/view.scale; view.z+=dy/view.scale}
+  drawMap();
+};
+cv.onpointerup=()=>{
+  const held=mapHeld;
+  if(held&&held.box&&held.moved){
+    // keep the same height above the ground; an arch's middle is high up
+    const p=held.box.position, s=held.start;
+    const was=heightAt(s[0],s[2],held.box.kind==="arch"?s[1]-held.box.size[1]/2:s[1]);
+    const now=was===null?null:heightAt(p[0],p[2],was);
+    if(now!==null) p[1]=s[1]+now-was;
+    dirty=true; showBox(); drawMap();
+  }
+  mapHeld=null;
+};
+cv.onwheel=e=>{
+  e.preventDefault(); const before=toWorld(e.offsetX,e.offsetY);
+  view.scale*=Math.exp(-e.deltaY*0.0012); const after=toWorld(e.offsetX,e.offsetY);
+  view.x+=before[0]-after[0]; view.z+=before[1]-after[1]; drawMap();
+};
+onresize=redraw;
+
+// ---- the selected thing ---------------------------------------------------
 function field(parent,text,value,onchange,type="text"){
   const l=document.createElement("label"), i=document.createElement("input");
-  l.append(text,i); i.type=type; i.value=value; i.title=text; i.onchange=()=>{remember();onchange(i.value);dirty=true;draw()};
+  l.append(text,i); i.type=type; i.value=value; i.title=text; i.onchange=()=>{remember();onchange(i.value);dirty=true;redraw()};
   parent.append(l); return i;
 }
-
 const heading=b=>Math.atan2(b.rotation[6],b.rotation[8])*180/Math.PI;
 function turn(b,degrees){
   const d=(degrees-heading(b))*Math.PI/180, c=Math.cos(d), s=Math.sin(d), r=b.rotation;
   for(let i=0;i<9;i+=3){const x=r[i], z=r[i+2]; r[i]=x*c+z*s; r[i+2]=-x*s+z*c}
 }
-
 function showBox(){
   const el=$("#box"); el.textContent="";
-  if(!picked){el.textContent="Click a box on the map.";return}
+  if(!picked){el.textContent="Click something in the view.";return}
   const b=picked, n=v=>Math.round(v*100)/100;
   const object=b.kind==="object", arch=b.kind==="arch";
   const named=field(el,"Name",b.name,v=>b.name=v); named.maxLength=63; named.disabled=object||arch;
@@ -157,27 +345,282 @@ function showBox(){
   field(el,arch?"Turned by (degrees)":"Heading (degrees)",n(heading(b)),v=>turn(b,+v),"number");
 }
 
+// ---- undo -----------------------------------------------------------------
+// undo and redo keep whole copies of what can change
+const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked),track.terrain,!!track.terrainChanged]);
+function remember(){past.push(snapshot()); if(past.length>60) past.shift(); future=[]}
+function restore(state){
+  const [boxes,removed,settings,colours,at,terrain,terrainChanged]=JSON.parse(state);
+  const groundDiffers=JSON.stringify(terrain)!==JSON.stringify(track.terrain);
+  Object.assign(track,{boxes,removed,settings,colours,terrain,terrainChanged:terrainChanged||groundDiffers}); picked=boxes[at]||null; dirty=true;
+  showBox(); showSettings(); showGround(); View3D.groundChanged(); redraw();
+}
+function undo(){if(past.length){future.push(snapshot()); restore(past.pop())}}
+function redo(){if(future.length){past.push(snapshot()); restore(future.pop())}}
+
+// ---- adding and removing ---------------------------------------------------
+// a copy is written by duplicating the file record it came from
+function copyOf(b){
+  const c=structuredClone(b);
+  c.copy=b.copy??b.at; delete c.at;
+  c.position[0]+=4; c.position[2]+=4;
+  track.boxes.push(c); return c;
+}
+function copyPicked(){
+  if(!picked) return say("Select something first.");
+  if(["arch","grid","start line"].includes(picked.kind)) return say("The game expects exactly the ones it has of these.");
+  remember(); picked=copyOf(picked); dirty=true; showBox(); redraw();
+}
+function forget(b){
+  if(b.at!==undefined) track.removed.push(b.at);
+  track.boxes.splice(track.boxes.indexOf(b),1);
+}
+function removePicked(){
+  if(!picked) return say("Select something first.");
+  if(["arch","grid","start line"].includes(picked.kind)) return say("The game needs this one: move it instead.");
+  remember(); forget(picked);
+  const number=/^checkpoint (\d+)/i.exec(picked.name);
+  if(number&&track.settings.Checkpoints!==undefined)
+    track.settings.Checkpoints=order().filter(n=>n!==+number[1]).join(",");
+  picked=null; dirty=true; showBox(); showSettings(); redraw();
+}
+const order=()=>(track.settings.Checkpoints||"").split(",").map(s=>parseInt(s,10)).filter(n=>!isNaN(n));
+function addCheckpoint(){
+  const number=picked&&/^checkpoint (\d+)/i.exec(picked.name);
+  if(!number) return say("Select the checkpoint the new one should follow.");
+  remember();
+  const used=track.boxes.map(b=>/^checkpoint (\d+)/i.exec(b.name)).filter(Boolean).map(m=>+m[1]);
+  const next=Math.max(...used)+1, after=+number[1], now=order(), at=now.indexOf(after);
+  const added=copyOf(picked);
+  added.name=picked.name.replace(/\d+/,next);
+  added.position[0]+=picked.rotation[6]*30-4; added.position[2]+=picked.rotation[8]*30-4;
+  now.splice(at<0?now.length:at+1,0,next);
+  track.settings.Checkpoints=now.join(",");
+  picked=added; dirty=true; showBox(); showSettings(); redraw();
+  say(`Added checkpoint ${next} after ${after}. Drag it into place.`);
+}
+function dropPicked(){
+  if(!picked) return say("Select something first.");
+  const p=picked.position, y=heightAt(p[0],p[2],p[1]);
+  if(y===null) return say("No ground under it.");
+  // boxes and arches are measured from their middle, objects from their foot
+  remember(); p[1]=y+(picked.kind==="object"?0:picked.kind==="arch"?picked.size[1]/2:Math.min(picked.size[1]/2,1.5));
+  dirty=true; showBox(); redraw();
+}
+function placeObject(name,position,more){
+  remember();
+  picked={kind:"object",model:true,name:name+".clm",position:[...position],size:[1,1,1],rotation:[...IDENTITY]};
+  track.boxes.push(picked); dirty=true;
+  if(!more) setTool("select");
+  showBox(); redraw();
+}
+
+// ---- the object list -------------------------------------------------------
+function thumbnail(canvas,model){
+  fetch("/api/mesh/"+encodeURIComponent(model.name)).then(r=>r.ok?r.json():null).then(j=>{
+    if(!j) return;
+    const g=canvas.getContext("2d"), tris=[];
+    const turnIt=p=>{const x=p[0]*0.8+p[2]*0.6, z=-p[0]*0.6+p[2]*0.8; return [x, p[1]*0.86+z*0.5, z*0.86-p[1]*0.5]};
+    for(const data of Object.values(j.groups)) for(let i=0;i<data.length;i+=15)
+      tris.push([0,5,10].map(k=>turnIt([data[i+k],data[i+k+1],data[i+k+2]])));
+    if(!tris.length) return;
+    const all=tris.flat(), min=a=>all.reduce((m,p)=>Math.min(m,p[a]),Infinity), max=a=>all.reduce((m,p)=>Math.max(m,p[a]),-Infinity);
+    const scale=Math.min((canvas.width-6)/(max(0)-min(0)||1),(canvas.height-6)/(max(1)-min(1)||1));
+    const cx=(min(0)+max(0))/2, cy=(min(1)+max(1))/2;
+    tris.sort((a,b)=>(b[0][2]+b[1][2]+b[2][2])-(a[0][2]+a[1][2]+a[2][2]));
+    for(const t of tris){
+      const u=[0,1,2].map(i=>t[1][i]-t[0][i]), v=[0,1,2].map(i=>t[2][i]-t[0][i]);
+      const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+      const light=Math.round(70+150*Math.abs(n[1]*0.7+n[0]*0.3-n[2]*0.5)/(Math.hypot(...n)||1));
+      g.fillStyle=g.strokeStyle=`rgb(${Math.min(255,light+25)},${light},${Math.round(light*0.7)})`;
+      g.beginPath(); t.forEach((p,i)=>g[i?"lineTo":"moveTo"](canvas.width/2+(p[0]-cx)*scale,canvas.height/2-(p[1]-cy)*scale));
+      g.closePath(); g.fill(); g.stroke();
+    }
+  });
+}
+const seen=new IntersectionObserver(entries=>{for(const e of entries) if(e.isIntersecting){
+  seen.unobserve(e.target); thumbnail(e.target,library.get(e.target.dataset.model))}});
+function showPalette(){
+  const group=$("#group").value, wanted=$("#find").value.trim().toLowerCase(), el=$("#palette");
+  el.textContent=""; seen.disconnect();
+  for(const [key,m] of library){
+    const ramp=/ramp|jump|platform|hill|kicker/i.test(m.label);
+    if(group==="Ramps and jumps"?!ramp:group!=="All"&&!m.groups.includes(group)) continue;
+    if(wanted&&!m.label.toLowerCase().includes(wanted)) continue;
+    const b=document.createElement("button"), c=document.createElement("canvas"), s=document.createElement("span");
+    c.width=180; c.height=128; c.dataset.model=key; s.textContent=m.label;
+    b.title=`${m.label}\n${m.groups.join(", ")}\n${m.solid?"solid":"scenery: you drive through it"}`;
+    b.className=placing===m.name?"on":"";
+    b.append(c,s); el.append(b); seen.observe(c);
+    b.onclick=()=>{placing=m.name; setTool("place"); showPalette(); say(`Click the ground to place ${m.label}.`)};
+  }
+}
+async function loadLibrary(){
+  const j=await api("/api/models");
+  library=new Map(j.models.map(m=>[m.name.toLowerCase(),m])); textureNames=j.textures;
+  const group=$("#group"), was=group.value;
+  group.textContent="";
+  for(const g of ["All","Ramps and jumps",...[...new Set(j.models.flatMap(m=>m.groups))].sort()]) group.add(new Option(g,g));
+  if(was) group.value=was;
+  const shape=$("#sshape"); if(!shape.options.length) for(const [k,v] of Object.entries(j.shapes)) shape.add(new Option(v,k));
+  for(const select of [$("#sgame"),$("#addtexture")]){
+    select.textContent=""; select.add(new Option("(choose)",""));
+    for(const t of textureNames) select.add(new Option(t,t));
+  }
+  showPalette();
+}
+
+// ---- tools -------------------------------------------------------------------
+const HELP={
+  select:"Drag a thing to move it (Shift: up and down). Right drag turns the view, wheel zooms, WASD or drag the ground to move. Q/E turn, R/F raise and lower, Z/X shrink and grow.",
+  place:"Click the ground to place it. Shift keeps placing. Esc stops.",
+  sculpt:"Hold the left button on the ground. Right drag turns the view.",
+  paint:"Hold the left button to paint. Pick the texture on the Ground tab."};
+function setTool(name){
+  tool=name; if(name!=="place"&&placing){placing=null; showPalette()}
+  for(const b of document.querySelectorAll("[data-tool]")) b.classList.toggle("on",b.dataset.tool===name);
+  $("#help").textContent=HELP[name];
+  if((name==="sculpt"||name==="paint")&&track){
+    setTab("ground");
+    if(!track.terrain) say("Make new ground first (Ground tab).");
+  }
+  redraw();
+}
+function setTab(name){
+  for(const b of document.querySelectorAll("[data-tab]")) b.classList.toggle("on",b.dataset.tab===name);
+  for(const s of document.querySelectorAll("section")) s.classList.toggle("on",s.id===name);
+}
+function setView(flat){
+  cv.style.display=flat?"block":"none"; $("#view").style.display=$("#over").style.display=flat?"none":"block";
+  $("#to2d").classList.toggle("on",flat); $("#to3d").classList.toggle("on",!flat);
+  if(flat&&track.terrain) paintOwnGround();
+  redraw();
+}
+
+// ---- ground of your own --------------------------------------------------------
+const PRESETS={
+  hills:["Forest/FO_grass1","Forest/FO_track2","Forest/FO_rockface","Dunes/DU_sand_smooth"],
+  flat:["Dunes/DU_sand_smooth","Forest/FO_grass1","Forest/FO_track2","Dunes/DU_newRock_plain"],
+  volcano:["Dunes/DU_sand_tracks","Dunes/DU_newRock_plain","#e8501c","Forest/FO_track2"],
+  canyon:["Dunes/DU_sand_smooth","Dunes/DU_strata","Forest/FO_track2","Dunes/DU_newRock_plain"]};
+function makeGround(){
+  if(!track.custom) return say("Make your own track first (Track tab): originals keep their ground.");
+  const kind=$("#gpreset").value, size=+$("#gsize").value, N=128, step=size/N;
+  const start=track.boxes.find(b=>b.kind==="grid");
+  const base=heightAt(start.position[0],start.position[2],start.position[1])??start.position[1]-1.5;
+  const important=track.boxes.filter(b=>["grid","checkpoint","start line"].includes(b.kind));
+  const mean=a=>(Math.min(...important.map(b=>b.position[a]))+Math.max(...important.map(b=>b.position[a])))/2;
+  // centred on the race, but the start always well inside
+  const inside=(c,s)=>Math.max(s-size/2+50,Math.min(s+size/2-50,c));
+  const cx=inside(mean(0),start.position[0]), cz=inside(mean(2),start.position[2]), x=cx-size/2, z=cz-size/2;
+  const heights=[], paint=[];
+  const shape=(px,pz)=>{
+    const dx=px-cx, dz=pz-cz, r=Math.hypot(dx,dz)/size;
+    if(kind==="hills") return size/60*(Math.sin(px/37)*Math.cos(pz/53)+0.6*Math.sin((px+pz)/23));
+    if(kind==="volcano") return r<0.05?size*0.07-size*0.03*(1-r/0.05):r<0.18?size*0.07*(0.18-r)/0.13:0;
+    if(kind==="canyon") return Math.abs(dz+Math.sin(dx/70)*size*0.08)>size*0.12?size*0.05:0;
+    return 0;
+  };
+  for(let k=0;k<=N;k++) for(let i=0;i<=N;i++){
+    const px=x+i*step, pz=z+k*step;
+    // level around the start, easing into the shape
+    const blend=Math.max(0,Math.min(1,(Math.hypot(px-start.position[0],pz-start.position[2])-35)/40));
+    heights.push(base+shape(px,pz)*blend);
+  }
+  for(let k=0;k<N;k++) for(let i=0;i<N;i++){
+    const a=heights[k*(N+1)+i], b=heights[k*(N+1)+i+1], c=heights[(k+1)*(N+1)+i];
+    const steep=Math.hypot(b-a,c-a)/step, r=Math.hypot(x+i*step-cx,z+k*step-cz)/size;
+    paint.push(kind==="volcano"&&r<0.055?2:steep>0.45?(kind==="hills"?2:1):0);
+  }
+  remember();
+  if($("#gclear").checked) for(const b of track.boxes.filter(b=>b.kind==="object")) forget(b);
+  // the original water and weather volumes are left for the editor to sink
+  track.boxes=track.boxes.filter(b=>b.kind!=="arch"&&b.kind!=="other");
+  track.terrain={size,x,z,heights,paint,blocky:false,mountains:{colour:"#6a6f80",height:Math.round(size/6)},
+    textures:PRESETS[kind].map(t=>t.startsWith("#")?{colour:t}:{game:t})};
+  // bring the race onto the new ground
+  for(const b of track.boxes){
+    if(b.kind==="object") continue;
+    const p=b.position;
+    p[0]=Math.max(x+20,Math.min(x+size-20,p[0])); p[2]=Math.max(z+20,Math.min(z+size-20,p[2]));
+    const under=View3D.terrainHeight(p[0],p[2]);
+    p[1]=under+(["grid","start line","respawn"].includes(b.kind)?1.5:Math.min(b.size[1]/2,4));
+  }
+  picked=null; track.terrainChanged=true; dirty=true;
+  showBox(); showGround(); View3D.groundChanged(); View3D.focus(start.position,120);
+  say("New ground made. Sculpt and paint it, then Save.");
+}
+function groundEdited(){track.terrainChanged=true; dirty=true; showGround(); View3D.groundChanged()}
+function showGround(){
+  const t=track.terrain;
+  $("#noground").style.display=t?"none":"block"; $("#hasground").style.display=t?"block":"none";
+  if(!t) return;
+  $("#blocky").checked=!!t.blocky; $("#mountains").checked=!!t.mountains;
+  if(t.mountains){$("#mcolour").value=t.mountains.colour; $("#mheight").value=t.mountains.height}
+  const el=$("#swatches"); el.textContent="";
+  t.textures.forEach((choice,n)=>{
+    const b=document.createElement("button"); b.className=n===brush.texture?"on":"";
+    if(choice.game){const i=document.createElement("img"); const [env,name]=choice.game.split("/");
+      i.src=`/api/png/${env}/${encodeURIComponent(name)}`; b.append(i); b.title=choice.game}
+    else if(choice.image){const c=document.createElement("canvas"); c.width=choice.width; c.height=choice.height; c.style.cssText="width:100%;height:100%";
+      const g=c.getContext("2d"), data=g.createImageData(c.width,c.height), rgb=atob(choice.image);
+      for(let i=0,k=0;i<rgb.length;i+=3,k+=4){for(let j=0;j<3;j++) data.data[k+j]=rgb.charCodeAt(i+j); data.data[k+3]=255}
+      g.putImageData(data,0,0); b.append(c); b.title="your picture"}
+    else{const i=document.createElement("i"); i.style.background=choice.colour; b.append(i); b.title=choice.colour}
+    b.onclick=()=>{brush.texture=n; setTool("paint"); showGround()};
+    el.append(b);
+  });
+}
+function addTexture(choice){
+  const t=track.terrain;
+  if(t.textures.length>=12) return say("12 textures is the most one ground can have.");
+  remember(); t.textures.push(choice); brush.texture=t.textures.length-1; setTool("paint"); groundEdited();
+}
+// any picture the browser can read, as a square game texture
+async function picture(file,size=256){
+  const image=await createImageBitmap(file), c=document.createElement("canvas");
+  c.width=c.height=size; const g=c.getContext("2d"); g.fillStyle="#000"; g.fillRect(0,0,size,size);
+  g.drawImage(image,0,0,size,size);
+  const rgba=g.getImageData(0,0,size,size).data; let text="";
+  for(let i=0;i<rgba.length;i+=4) text+=String.fromCharCode(rgba[i],rgba[i+1],rgba[i+2]);
+  return {image:btoa(text),width:size,height:size};
+}
+
+// ---- tracks --------------------------------------------------------------------
+// the picture on the game's track card
+function showCard(){
+  $("#cardbox").style.display=track.custom?"block":"none";
+  const image=$("#cardimage");
+  if(track.custom?.picture) image.src=`/api/picture/${track.name}?${track.custom.picture}`;
+  else image.removeAttribute("src");
+}
+async function setCard(source){
+  try{
+    await api("/api/picture/"+track.name,await picture(source));
+    track.custom=(await api("/api/track/"+track.name)).custom; showCard();
+  }catch(err){say("Picture not set: "+err.message)}
+}
 function showSettings(){
-  const el=$("#settings"); el.textContent="";
+  const el=$("#trackfields"); el.textContent="";
   for(const [k,v] of Object.entries(track.settings)){
     const i=field(el,k,v,x=>track.settings[k]=x); if(k==="mTrackName") i.disabled=true}
   const hex=c=>"#"+["R","G","B"].map(k=>Math.round(Math.min(1,Math.max(0,+c[k]))*255).toString(16).padStart(2,"0")).join("");
   for(const [name,c] of Object.entries(track.colours))
     field(el,name,hex(c),v=>["R","G","B"].forEach((k,i)=>c[k]=(parseInt(v.slice(1+2*i,3+2*i),16)/255).toFixed(3)),"color");
 }
-
-async function open(name,keepView){
+async function openTrack(name,keepView){
   say("Loading..."); picked=null; dirty=false; past=[]; future=[];
   track=await api("/api/track/"+name);
-  track.name=name; track.removed=[];
+  track.name=name; track.removed=[]; track.terrainChanged=false;
   track.original=JSON.stringify(track.boxes);
   const was=view; paintGround(); if(keepView) view=was;
-  showBox(); showSettings(); draw();
+  showBox(); showSettings(); showGround(); showCard();
   $("#track").value=name;
   $("#revert").textContent=track.custom?"Delete this track":"Remove my changes";
-  say(track.custom?`Custom ${track.custom.mode} track, built on ${track.base}.`:track.modded?"Showing your changed version.":"");
+  say(track.custom?`Custom ${track.custom.mode} track, built on ${track.base}.`:track.modded?"Showing your changed version.":"An original track. Make your own copy on the Track tab.");
+  redraw();
+  await View3D.load(keepView);
 }
-
 async function refreshList(){
   list=await api("/api/tracks");
   const select=$("#track"); select.textContent="";
@@ -194,148 +637,101 @@ function showSources(){
   for(const n of allowed) from.add(new Option(n,n));
   from.value=mode==="freestyle"?"Stadium1":mode==="challenge"?"Stadium2":allowed[0];
 }
-
-// undo and redo keep whole copies of what can change
-const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked)]);
-function remember(){past.push(snapshot()); if(past.length>100) past.shift(); future=[]}
-function restore(state){
-  const [boxes,removed,settings,colours,at]=JSON.parse(state);
-  Object.assign(track,{boxes,removed,settings,colours}); picked=boxes[at]||null; dirty=true;
-  showBox(); showSettings(); draw();
-}
-function undo(){if(past.length){future.push(snapshot()); restore(past.pop())}}
-function redo(){if(future.length){past.push(snapshot()); restore(future.pop())}}
-
-// a copy is written by duplicating the file record it came from
-function copyOf(b){
-  const c=structuredClone(b);
-  c.copy=b.copy??b.at; delete c.at;
-  c.position[0]+=4; c.position[2]+=4;
-  track.boxes.push(c); return c;
-}
-function copyPicked(){
-  if(!picked) return say("Select something first.");
-  if(["arch","grid","start line"].includes(picked.kind)) return say("The game expects exactly the ones it has of these.");
-  remember(); picked=copyOf(picked); dirty=true; showBox(); draw();
-}
-function removePicked(){
-  if(!picked) return say("Select something first.");
-  if(["arch","grid","start line"].includes(picked.kind)) return say("The game needs this one: move it instead.");
-  remember();
-  if(picked.at!==undefined) track.removed.push(picked.at);
-  track.boxes.splice(track.boxes.indexOf(picked),1);
-  const number=/^checkpoint (\d+)/i.exec(picked.name);
-  if(number&&track.settings.Checkpoints!==undefined)
-    track.settings.Checkpoints=order().filter(n=>n!==+number[1]).join(",");
-  picked=null; dirty=true; showBox(); showSettings(); draw();
-}
-const order=()=>(track.settings.Checkpoints||"").split(",").map(s=>parseInt(s,10)).filter(n=>!isNaN(n));
-function addCheckpoint(){
-  const number=picked&&/^checkpoint (\d+)/i.exec(picked.name);
-  if(!number) return say("Select the checkpoint the new one should follow.");
-  remember();
-  const used=track.boxes.map(b=>/^checkpoint (\d+)/i.exec(b.name)).filter(Boolean).map(m=>+m[1]);
-  const next=Math.max(...used)+1, after=+number[1], now=order(), at=now.indexOf(after);
-  const added=copyOf(picked);
-  added.name=picked.name.replace(/\d+/,next);
-  added.position[0]+=picked.rotation[6]*30-4; added.position[2]+=picked.rotation[8]*30-4;
-  now.splice(at<0?now.length:at+1,0,next);
-  track.settings.Checkpoints=now.join(",");
-  picked=added; dirty=true; showBox(); showSettings(); draw();
-  say(`Added checkpoint ${next} after ${after}. Drag it into place.`);
-}
-function dropPicked(){
-  if(!picked) return say("Select something first.");
-  const p=picked.position, y=heightAt(p[0],p[2],p[1]);
-  if(y===null) return say("No ground under it.");
-  // boxes and arches are measured from their middle, objects from their foot
-  remember(); p[1]=y+(picked.kind==="object"?0:picked.kind==="arch"?picked.size[1]/2:Math.min(picked.size[1]/2,1.5));
-  dirty=true; showBox(); draw();
-}
-cv.onpointerdown=e=>{
-  const x=e.offsetX, y=e.offsetY; let best=null, dist=12;
-  if(picked&&shown.has(picked.kind)){
-    const [hx,hy]=handle(picked);
-    if(Math.hypot(hx-x,hy-y)<11){remember(); held={x,y,turning:picked}; cv.setPointerCapture(e.pointerId); return}
-  }
-  for(const b of track.boxes){ if(!shown.has(b.kind)) continue;
-    const [sx,sy]=toScreen(b.position[0],b.position[2]); let d=Math.hypot(sx-x,sy-y);
-    if(b.kind==="arch"){    // anywhere on its shape, though a box's middle wins
-      const c=b.rotation[0], s=b.rotation[6], p=b.position;
-      for(const t of b.shape) for(let i=0;i<6;i+=2){
-        const [vx,vy]=toScreen(p[0]+t[i]*c+t[i+1]*s, p[2]+t[i+1]*c-t[i]*s);
-        d=Math.min(d,Math.max(8,Math.hypot(vx-x,vy-y)))}}
-    if(d<dist){best=b;dist=d}}
-  if(best){picked=best;showBox()}
-  held={x,y,box:best,start:best&&[...best.position],moved:false}; cv.setPointerCapture(e.pointerId); draw();
-};
-cv.onpointermove=e=>{
-  if(!held) return; const dx=e.offsetX-held.x, dy=e.offsetY-held.y;
-  if(held.turning){
-    const [sx,sy]=toScreen(held.turning.position[0],held.turning.position[2]);
-    let degrees=Math.atan2(e.offsetX-sx,sy-e.offsetY)*180/Math.PI;
-    if(e.shiftKey) degrees=Math.round(degrees/15)*15;
-    turn(held.turning,degrees); dirty=true; showBox(); draw(); return;
-  }
-  held.x=e.offsetX; held.y=e.offsetY; if(!dx&&!dy) return;
-  if(held.box&&!held.moved) remember();
-  held.moved=true;
-  if(held.box){held.box.position[0]+=dx/view.scale; held.box.position[2]-=dy/view.scale}
-  else{view.x-=dx/view.scale; view.z+=dy/view.scale}
-  draw();
-};
-cv.onpointerup=()=>{
-  if(held&&held.box&&held.moved){
-    // keep the same height above the ground
-    const p=held.box.position, s=held.start;
-    // an arch's middle is high up: ask about the ground under its feet
-    const was=heightAt(s[0],s[2],held.box.kind==="arch"?s[1]-held.box.size[1]/2:s[1]);
-    const now=was===null?null:heightAt(p[0],p[2],was);
-    if(now!==null) p[1]=s[1]+now-was;
-    dirty=true; showBox(); draw();
-  }
-  held=null;
-};
-cv.onwheel=e=>{
-  e.preventDefault(); const before=toWorld(e.offsetX,e.offsetY);
-  view.scale*=Math.exp(-e.deltaY*0.0012); const after=toWorld(e.offsetX,e.offsetY);
-  view.x+=before[0]-after[0]; view.z+=before[1]-after[1]; draw();
-};
-onresize=draw;
-onkeydown=e=>{
-  if(/INPUT|SELECT/.test(document.activeElement.tagName)) return;
-  const key=e.key.toLowerCase();
-  if(e.ctrlKey&&key==="z"){e.preventDefault(); return undo()}
-  if(e.ctrlKey&&key==="y"){e.preventDefault(); return redo()}
-  if(e.ctrlKey&&key==="d"){e.preventDefault(); return copyPicked()}
-  if(key==="delete") return removePicked();
-  const step={q:-5,e:5}[key];
-  if(!step||!picked||e.ctrlKey) return;
-  remember(); turn(picked,heading(picked)+step); dirty=true; showBox(); draw();
-};
-onbeforeunload=e=>{if(dirty)e.preventDefault()};
-
-$("#undo").onclick=undo; $("#redo").onclick=redo;
-$("#copy").onclick=copyPicked; $("#remove").onclick=removePicked;
-$("#drop").onclick=dropPicked; $("#addcp").onclick=addCheckpoint;
-
-$("#save").onclick=async()=>{
+async function save(){
   const original=new Map(JSON.parse(track.original).map(b=>[b.kind+":"+b.at,JSON.stringify(b)]));
   const boxes=track.boxes.filter(b=>b.at!==undefined&&JSON.stringify(b)!==original.get(b.kind+":"+b.at));
   const added=track.boxes.filter(b=>b.at===undefined);
+  const changes={boxes,added,removed:track.removed,settings:track.settings,colours:track.colours};
+  if(track.terrainChanged) changes.terrain=track.terrain;
   try{
-    const r=await api("/api/track/"+track.name,{boxes,added,removed:track.removed,settings:track.settings,colours:track.colours});
-    await open(track.name,true);      // the file's layout may have changed
+    say("Saving...");
+    const r=await api("/api/track/"+track.name,changes);
+    await openTrack(track.name,true);      // the file's layout may have changed
+    if(track.custom&&!track.custom.picture){
+      await new Promise(done=>setTimeout(done,2500));       // let the textures arrive
+      await setCard(View3D.capture());
+    }
     say(r.saved.length?"Saved. Start the game to see it.":"Nothing changed.");
   }catch(err){say("Not saved: "+err.message)}
+}
+
+// ---- buttons and keys --------------------------------------------------------
+onkeydown=e=>{
+  const key=e.key.toLowerCase();
+  if(key==="escape"){setTool("select"); return}
+  if(/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  if(e.ctrlKey&&key==="z"){e.preventDefault(); return undo()}
+  if(e.ctrlKey&&key==="y"){e.preventDefault(); return redo()}
+  if(e.ctrlKey&&key==="d"){e.preventDefault(); return copyPicked()}
+  if(e.ctrlKey&&key==="s"){e.preventDefault(); return save()}
+  if(key==="delete") return removePicked();
+  if(!picked||e.ctrlKey) return;
+  const change={q:()=>turn(picked,heading(picked)-5),e:()=>turn(picked,heading(picked)+5),
+    r:()=>picked.position[1]+=0.25,f:()=>picked.position[1]-=0.25,
+    z:()=>picked.size=picked.size.map(v=>Math.max(0.05,v/1.1)),x:()=>picked.size=picked.size.map(v=>v*1.1),
+    g:null}[key];
+  if(key==="g") return dropPicked();
+  if(!change||(picked.kind==="arch"&&!"qe".includes(key))) return;
+  remember(); change(); dirty=true; showBox(); redraw();
+};
+onbeforeunload=e=>{if(dirty)e.preventDefault()};
+
+for(const b of document.querySelectorAll("[data-tool]")) b.onclick=()=>setTool(b.dataset.tool);
+for(const b of document.querySelectorAll("[data-tab]")) b.onclick=()=>setTab(b.dataset.tab);
+for(const b of document.querySelectorAll("[data-brush]")) b.onclick=()=>{
+  brush.mode=b.dataset.brush; for(const o of document.querySelectorAll("[data-brush]")) o.classList.toggle("on",o===b); setTool("sculpt")};
+$("#bradius").oninput=e=>{brush.radius=+e.target.value; View3D.redraw()};
+$("#bstrength").oninput=e=>brush.strength=+e.target.value;
+$("#to3d").onclick=()=>setView(false); $("#to2d").onclick=()=>setView(true);
+$("#undo").onclick=undo; $("#redo").onclick=redo; $("#save").onclick=save;
+$("#copy").onclick=copyPicked; $("#remove").onclick=removePicked;
+$("#drop").onclick=dropPicked; $("#addcp").onclick=addCheckpoint;
+$("#group").onchange=showPalette; $("#find").oninput=showPalette;
+$("#clearobjects").onclick=()=>{
+  if(!confirm("Delete every placed object on this track? Undo brings them back.")) return;
+  remember(); for(const b of track.boxes.filter(b=>b.kind==="object")) forget(b);
+  picked=null; dirty=true; showBox(); redraw();
+};
+$("#gcreate").onclick=makeGround;
+$("#cardshot").onclick=()=>setCard(View3D.capture());
+$("#cardfile").onchange=async e=>{if(e.target.files[0]) await setCard(e.target.files[0]); e.target.value=""};
+$("#gremove").onclick=()=>{
+  if(!confirm("Remove your ground and go back to the original?")) return;
+  remember(); track.terrain=null; track.terrainChanged=true; dirty=true;
+  showGround(); View3D.groundChanged(); say("Save to get the original ground back.");
+};
+$("#blocky").onchange=e=>{remember(); track.terrain.blocky=e.target.checked; groundEdited()};
+const mountains=()=>{remember(); track.terrain.mountains=$("#mountains").checked?{colour:$("#mcolour").value,height:+$("#mheight").value}:null; groundEdited()};
+$("#mountains").onchange=$("#mcolour").onchange=$("#mheight").onchange=mountains;
+$("#addtexture").onchange=e=>{if(e.target.value) addTexture({game:e.target.value}); e.target.value=""};
+$("#addcolour").onchange=e=>addTexture({colour:e.target.value});
+$("#addimage").onchange=async e=>{if(e.target.files[0]) addTexture(await picture(e.target.files[0])); e.target.value=""};
+$("#smake").onclick=async()=>{
+  try{
+    const image=$("#simage").files[0], game=$("#sgame").value, obj=$("#sobj").files[0];
+    const texture=image?await picture(image):game?{game}:{colour:$("#scolour").value};
+    say("Making...");
+    const r=await api("/api/model",{name:$("#sname").value,shape:$("#sshape").value,width:+$("#swidth").value,
+      length:+$("#slength").value,height:+$("#sheight").value,tile:+$("#stile").value,solid:$("#ssolid").checked,
+      obj:obj?await obj.text():undefined,scale:+$("#sscale").value,texture});
+    await loadLibrary(); await View3D.load(true);
+    placing=r.name; setTool("place"); setTab("build"); $("#group").value="My shapes"; showPalette();
+    say("Made. Click the ground to place it.");
+  }catch(err){say("Not made: "+err.message)}
+};
+$("#sdelete").onclick=async()=>{
+  const name="mod_"+$("#sname").value.trim().replace(/[^A-Za-z0-9]/g,"_");
+  if(!confirm(`Delete your shape "${$("#sname").value}"?`)) return;
+  try{await api("/api/delete-model",{name}); await loadLibrary(); say("Deleted.")}
+  catch(err){say("Not deleted: "+err.message)}
 };
 $("#revert").onclick=async()=>{
   if(track.custom){
     if(!confirm(`Delete your track "${track.custom.name}"? This cannot be undone.`)) return;
-    await api("/api/delete/"+track.name,{}); await refreshList(); await open($("#track").value); say("Deleted.");
+    await api("/api/delete/"+track.name,{}); await refreshList(); await openTrack($("#track").value); say("Deleted.");
   }else{
     if(!confirm("Remove all your changes to "+track.name+"?")) return;
-    await api("/api/revert/"+track.name,{}); await open(track.name); say("Back to the original.");
+    await api("/api/revert/"+track.name,{}); await openTrack(track.name); say("Back to the original.");
   }
 };
 $("#newmode").onchange=showSources;
@@ -343,20 +739,25 @@ $("#create").onclick=async()=>{
   if(dirty&&!confirm("Discard unsaved changes?")) return;
   try{
     const r=await api("/api/new",{name:$("#newname").value,mode:$("#newmode").value,from:$("#newfrom").value});
-    await refreshList(); await open(r.key); $("#maker").open=false; $("#newname").value="";
+    await refreshList(); await openTrack(r.key); $("#newname").value=""; setTab("build");
     say("Created. Change it, Save, then choose it in the game with LB / RB.");
   }catch(err){say("Not created: "+err.message)}
 };
-
+</script>
+<script src="/editor3d.js"></script>
+<script>
 (async()=>{
-  await refreshList();
-  $("#track").onchange=e=>{if(!dirty||confirm("Discard unsaved changes?")) open(e.target.value); else e.target.value=track.name};
+  if(!View3D.init($("#view"),$("#over"))) setView(true);
+  $("#track").onchange=e=>{if(!dirty||confirm("Discard unsaved changes?")) openTrack(e.target.value); else e.target.value=track.name};
   for(const kind of Object.keys(COLOURS)){
     const l=document.createElement("label"), i=document.createElement("input");
     i.type="checkbox"; i.checked=shown.has(kind); l.style.color=COLOURS[kind]; l.append(i,kind);
-    i.onchange=()=>{i.checked?shown.add(kind):shown.delete(kind);draw()}; $("#kinds").append(l);
+    i.onchange=()=>{i.checked?shown.add(kind):shown.delete(kind);redraw()}; $("#kinds").append(l);
   }
-  await open($("#track").value);
+  setTool("select");
+  await refreshList();
+  await loadLibrary();
+  await openTrack($("#track").value);
 })();
 </script>
 </html>

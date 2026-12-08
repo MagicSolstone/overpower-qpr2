@@ -1,8 +1,8 @@
 diff --git a/src/kernel/kernel_path.c b/src/kernel/kernel_path.c
-index 3c719cf..05131d8 100644
+index 3c719cf..23809fb 100644
 --- a/src/kernel/kernel_path.c
 +++ b/src/kernel/kernel_path.c
-@@ -382,6 +382,14 @@ int xbox_path_tree(const char *xbox_path)
+@@ -382,6 +382,45 @@ int xbox_path_tree(const char *xbox_path)
  #include <winioctl.h>
  
  static WCHAR s_game_dir[MAX_PATH];
@@ -14,10 +14,41 @@ index 3c719cf..05131d8 100644
 +{
 +    wcsncpy_s(s_chosen_overlay, MAX_PATH, folder ? folder : L"", _TRUNCATE);
 +}
++
++/* The mod copy of a disc file, if one of the folders has it. */
++static int overlay_find(const WCHAR *relative, WCHAR *out)
++{
++    const WCHAR *folders[2];
++    int i;
++
++    folders[0] = s_chosen_overlay;
++    folders[1] = _wgetenv(L"RECOMP_FILE_OVERLAY");
++    for (i = 0; i < 2; i++) {
++        DWORD found;
++        if (!folders[i] || !*folders[i] ||
++            swprintf_s(out, MAX_PATH, L"%s\\%s", folders[i], relative) <= 0)
++            continue;
++        found = GetFileAttributesW(out);
++        if (found != INVALID_FILE_ATTRIBUTES && !(found & FILE_ATTRIBUTE_DIRECTORY))
++            return 1;
++    }
++    return 0;
++}
++
++/* For a title that asks whether a file exists by listing the disc folder,
++ * which cannot see files that only a mod has. relative: path on the disc. */
++int xbox_overlay_has(const char *relative)
++{
++    WCHAR wide[MAX_PATH], found[MAX_PATH];
++
++    return relative && !strchr(relative, ':') && !strstr(relative, "..") &&
++           MultiByteToWideChar(CP_ACP, 0, relative, -1, wide, MAX_PATH) > 0 &&
++           overlay_find(wide, found);
++}
  static WCHAR s_save_dir[MAX_PATH];
  static WCHAR s_user_dir[MAX_PATH];   /* UDATA/TDATA/TitleCache root: s_save_dir or RECOMP_SAVE_DIR */
  static BOOL  s_initialized = FALSE;
-@@ -656,6 +664,29 @@ translate:
+@@ -656,6 +695,17 @@ translate:
                  host_path_buf[--n] = L'\0';
          }
  
@@ -25,22 +56,10 @@ index 3c719cf..05131d8 100644
 +         * disc file with the same path, so mods never touch the disc folder.
 +         * The title can put a second folder in front while it runs. */
 +        if (base_dir == s_game_dir && !sub_dir && remainder_wide[0]) {
-+            const WCHAR *folders[2];
 +            WCHAR modded[MAX_PATH];
-+            int i;
-+            folders[0] = s_chosen_overlay;
-+            folders[1] = _wgetenv(L"RECOMP_FILE_OVERLAY");
-+            for (i = 0; i < 2; i++) {
-+                DWORD found;
-+                if (!folders[i] || !*folders[i] ||
-+                    swprintf_s(modded, MAX_PATH, L"%s\\%s", folders[i], remainder_wide) <= 0)
-+                    continue;
-+                found = GetFileAttributesW(modded);
-+                if (found != INVALID_FILE_ATTRIBUTES && !(found & FILE_ATTRIBUTE_DIRECTORY)) {
-+                    wcscpy_s(host_path_buf, buf_size, modded);
-+                    fprintf(stderr, "  [OVERLAY] %s\n", xbox_path);
-+                    break;
-+                }
++            if (overlay_find(remainder_wide, modded)) {
++                wcscpy_s(host_path_buf, buf_size, modded);
++                fprintf(stderr, "  [OVERLAY] %s\n", xbox_path);
 +            }
 +        }
 +

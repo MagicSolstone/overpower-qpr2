@@ -118,6 +118,59 @@ def chunks(data):
     return found
 
 
+PATCH = 604     # three words, x[16], y[16], z[16], 3 x 16 pairs of UVs, 4 colours
+
+
+def patches(data):
+    """The curved part of the world mesh, much of the ground. A chunk is the
+    same 44-byte header with no triangles or vertices and one or two patch
+    counts, then 604 bytes per patch: 4x4 Bezier control points. The first four
+    UV pairs belong to control points 0, 12, 15 and 3."""
+    count = struct.unpack_from("<I", data, 0x10)[0]
+    marker = b"\xff" * 12
+    found, end, at = [], 0, data.find(marker)
+    while at != -1:
+        start = at - 32
+        at = data.find(marker, at + 1)
+        if start < end or start < 0:
+            continue
+        head = struct.unpack_from("<8i", data, start)
+        if head[3] != -1 or head[4] or head[5] or not 0 <= head[1] < count:
+            continue
+        number = head[6] + head[7]
+        stop = start + 44 + PATCH * number
+        if head[6] < 0 or head[7] < 0 or not 0 < number < 4096 or stop > len(data):
+            continue
+        found += [{"at": start + 44 + PATCH * i, "material": head[1]} for i in range(number)]
+        end = stop
+    return found
+
+
+def patch_mesh(data, at, steps=4):
+    """A patch as ([(position, uv)], [(a, b, c)]) with steps x steps squares."""
+    floats = struct.unpack_from("<48f", data, at + 12)
+    corners = [struct.unpack_from("<2f", data, at + 204 + 8 * i) for i in range(4)]
+    weights = []
+    for n in range(steps + 1):
+        t = n / steps
+        weights.append(((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3))
+    verts = []
+    for r, rows in enumerate(weights):
+        for c, columns in enumerate(weights):
+            position = tuple(sum(rows[i] * columns[j] * floats[16 * axis + 4 * i + j]
+                                 for i in range(4) for j in range(4)) for axis in range(3))
+            s, t = r / steps, c / steps
+            uv = tuple((1 - s) * (1 - t) * corners[0][k] + s * (1 - t) * corners[1][k]
+                       + s * t * corners[2][k] + (1 - s) * t * corners[3][k] for k in (0, 1))
+            verts.append((position, uv))
+    tris, row = [], steps + 1
+    for r in range(steps):
+        for c in range(steps):
+            a = r * row + c
+            tris += [(a, a + row, a + row + 1), (a, a + row + 1, a + 1)]
+    return verts, tris
+
+
 def point(data, at):
     return struct.unpack_from("<3f", data, at)
 
@@ -260,11 +313,23 @@ def refit(kdt):
 TABLES = {"box": (SIZE, 0x18, boxes), "object": (128, 0x24, objects)}
 
 
+def new_object(model):
+    """A fresh object record for a model name, with nothing special about it."""
+    text = (model + ".clm").encode("ascii")
+    if len(text) > 31:
+        raise ValueError(f"model name too long: {model}")
+    record = bytearray(128)
+    record[:len(text)] = text
+    struct.pack_into("<15fI", record, 32, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0xFFFFFFFF)
+    return record
+
+
 def restructure(data, added, removed):
-    """Add copies of records and take records out, keeping the header counts.
+    """Add records and take records out, keeping the header counts.
     added: values as for write_box, with "copy" the offset of the record to
-    copy. removed: offsets. Offsets refer to data as it is now; apply other
-    edits first, since the file's layout changes."""
+    copy, or for a new object "model", the model's name. removed: offsets.
+    Offsets refer to data as it is now; apply other edits first, since the
+    file's layout changes."""
     for table in ("object", "box"):         # objects lie after the boxes
         size, counter, reader = TABLES[table]
         present = {item["at"] for item in reader(bytes(data))}
@@ -274,9 +339,16 @@ def restructure(data, added, removed):
             continue
         copies = []
         for item in new:
-            if item["copy"] not in present:
+            if table == "object" and item.get("model"):
+                copies.append(new_object(item["name"][:-4]))
+            elif item.get("copy") in present:
+                copies.append(bytearray(data[item["copy"]:item["copy"] + size]))
+            else:
                 raise ValueError(f"nothing to copy for {item['name']}")
-            copies.append(bytearray(data[item["copy"]:item["copy"] + size]))
+        # an emptied table could not be found again: keep one, far underground
+        if table == "object" and gone and len(present) + len(new) == len(gone):
+            kept = gone.pop()
+            struct.pack_into("<f", data, kept + 36, -5000.0)
         end = max(present) + size
         data[end:end] = b"".join(copies)
         for i, item in enumerate(new):

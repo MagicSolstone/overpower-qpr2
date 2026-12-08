@@ -164,10 +164,11 @@ To edit tracks or make your own, run this and open <http://127.0.0.1:8137>:
 py -3 tools\track_editor.py
 ```
 
-In the game, **LB / RB** switches between the original and your own race,
-freestyle and challenge tracks. What the editor can change, the track file
-formats and the road to brand new tracks are in
-[docs/track-format.md](docs/track-format.md).
+The editor is 3D: place any of the game's objects, make your own ramps and
+shapes, replace the ground and sculpt and paint it, and give a track its menu
+picture. In the game, **LB / RB** switches between the original and your own
+race, freestyle and challenge tracks. How to use it, its limits and the file
+formats are in [docs/track-format.md](docs/track-format.md).
 
 ## PC renderer
 

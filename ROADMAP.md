@@ -146,9 +146,11 @@ for the button style is still to do. See [docs/textures.md](docs/textures.md).
 
 ## Tracks
 
-Started 2026-12-07. Custom race, freestyle and challenge tracks are switched in the menus with LB / RB. A browser editor moves, copies and deletes checkpoints, objects, the start arch and
-other boxes and changes track settings; changes load from `mods\files\`. Brand
-new tracks (own terrain, scenery and menu entry) are the goal; the steps are in
+Started 2026-12-07. A 3D browser editor places any game object or your own
+shapes, builds, sculpts and paints new ground up to 1 km across, and gives
+custom tracks their own name and picture on the game's track card. They are
+switched in the menus with LB / RB. Still to do: computer riders on new tracks,
+bigger (city-sized) maps, vehicles. Steps are in
 [docs/track-format.md](docs/track-format.md).
 
 ## PC renderer
