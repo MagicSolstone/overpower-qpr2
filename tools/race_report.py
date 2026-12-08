@@ -52,7 +52,7 @@ print(f"Run: {run.name}   frames: {len(frames)}")
 tail = frames[-2000:]
 counts = sorted(number(r["draw_requests"]) for r in tail)
 middle = counts[len(counts) // 2] if len(tail) == 2000 else 0
-if middle >= 400 and sum(abs(d - middle) <= 0.03 * middle for d in counts) >= 1900:
+if middle >= 200 and sum(abs(d - middle) <= 0.03 * middle for d in counts) >= 1900:
     times = sorted(number(r["frame_ms"]) for r in tail)
     print(f"\nSteady scene: last 2000 frames, about {middle:.0f} draws, "
           f"median {times[1000]:.2f} ms, 95th percentile {times[1900]:.2f} ms")

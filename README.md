@@ -87,7 +87,8 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-file-over
   the disc's, a custom track's folder can be put in front while the game runs,
   and the game can watch the controller for the custom track switch.
 - `xboxrecomp-renderer.patch`: texture replacement, a hook for drawing our own
-  objects into the scene (below), a fix for freezes when the model memory fills
+  objects into the scene (below), a fix for freezes when the model memory fills,
+  joining of short triangle strips into fewer draws
   (see [docs/render-plan.md](docs/render-plan.md)), and two picture fixes.
   - Closes one-pixel holes along triangle edges: the pixel shader re-tested
     coverage the graphics card had already decided, and rejected some pixels.

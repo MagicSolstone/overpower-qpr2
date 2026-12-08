@@ -482,10 +482,26 @@ index 30a6f78..4939a33 100644
      /* The output merger clamps depth to the viewport range before testing. */
      if(state.zpass_enable && guest_sample &&
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index f9c5891..f0d7687 100644
+index f9c5891..7810948 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
-@@ -3049,6 +3049,11 @@ static int gpu_capture_draw(const XfTri *first,NvGpuState *state,NvGpuTextureSou
+@@ -100,6 +100,7 @@ static void gpu_finish_named(const char *reason);
+ /* Command decoder and every CPU guest-memory consumer use this barrier. */
+ void nv2a_pb_exec_guest_access(uint64_t address,uint64_t bytes);
+ void nv2a_pb_exec_completion_access(uint64_t address,uint64_t bytes);
++void nv2a_pb_exec_join_flush(void);
+ static void gpu_target_binding_access(uint64_t address,uint64_t bytes);
+ #if defined(NV2A_ENABLE_GPU_RASTER) && defined(_WIN32)
+ #define NV_FENCE_BATCH_MAX 64
+@@ -2863,6 +2864,7 @@ uint32_t nv2a_pb_exec_fifo_begin(void)
+  * Immutable draws still submit before GET permits pushbuffer ring reuse. */
+ void nv2a_pb_exec_fifo_end_continue(int continuing)
+ {
++    nv2a_pb_exec_join_flush();
+     nv_gpu_service_requests();
+     if(s_async_count && s_fifo_scope==1)async_reports_resolve(0);
+     if(s_fifo_scope && --s_fifo_scope==0 && s_pending_completion_count) {
+@@ -3049,6 +3051,11 @@ static int gpu_capture_draw(const XfTri *first,NvGpuState *state,NvGpuTextureSou
          meta->width=t->width;meta->height=t->height;meta->format=t->color;
          meta->normalized=tex_size_from_format(t->color)!=0;meta->addr_u=t->addr_u;meta->addr_v=t->addr_v;
          meta->filter=t->filter;meta->valid=t->valid && sampled;meta->cube=t->cube;
@@ -497,7 +513,7 @@ index f9c5891..f0d7687 100644
          if(!meta->valid)continue;
          size_t bytes=(size_t)tex_face_stride(t)*(t->cube?6u:1u);
          if(!gpu_texture_source_range(t->offset,bytes))return 0;
-@@ -3582,6 +3587,22 @@ static int rt_scanout_state(void)
+@@ -3582,6 +3589,22 @@ static int rt_scanout_state(void)
      return s_gpu.pitch==640u*4u && s_gpu.clip_x==0 && s_gpu.clip_y==0 && s_gpu.clip_w==640 && s_gpu.clip_h==480 &&
             ((s_gpu.format>>8)&15)!=2 && surface_bpp()==4;
  }
@@ -520,7 +536,7 @@ index f9c5891..f0d7687 100644
  static void rt_apply_frame(void)
  {
      if(s_rt.applied || !s_rt.captured)return;
-@@ -3819,6 +3840,9 @@ static int gpu_try_raw_geometry_impl(uint32_t n,int sampled,double started,doubl
+@@ -3819,6 +3842,9 @@ static int gpu_try_raw_geometry_impl(uint32_t n,int sampled,double started,doubl
      in.zmin=s_gpu.clip_z_min;in.zmax=s_gpu.clip_z_max;in.zclip=s_gpu.clip_z_seen==3 && zrange_clips() && isfinite(in.zmin) && isfinite(in.zmax) && in.zmin<=in.zmax;
      if(sampled)*setup_ms=render_wall_ms()-started;
      sun_probe(&snapshot,&state,n,s_gpu.prim);
@@ -530,7 +546,7 @@ index f9c5891..f0d7687 100644
      in.rt_capture=nv_gpu_rt_mode() && !s_rt.applied && state.width==640 && state.height==480 && s_gpu.depth_test && s_gpu.depth_mask;
      if(nv_gpu_rt_mode() && s_rt.applied && state.width==640 && state.height==480 && s_gpu.depth_test && s_gpu.depth_mask && snapshot.position_kind==1)++s_rt.late_world;
      if(in.rt_capture)in.rt_capture=rt_capture_draw(&snapshot,&in);
-@@ -4378,6 +4402,11 @@ static void draw_primitive(void)
+@@ -4378,6 +4404,11 @@ static void draw_primitive(void)
  static void raster_batch(void)
  {
  #if defined(NV2A_ENABLE_GPU_RASTER) && defined(_WIN32)
@@ -542,7 +558,115 @@ index f9c5891..f0d7687 100644
      /* The frame's first undepth-tested draw on the scanout: shadows first. */
      if(s_rt.captured && !s_rt.applied && !s_gpu.depth_test && s_gpu.idx_count>=3 && rt_scanout_state()){++s_rt.by_untested;rt_apply_frame();}
      /* The HUD: QPR2 draws its panels pre-transformed with depth testing on,
-@@ -4944,6 +4973,10 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4683,6 +4714,92 @@ static void tex_stage_method(uint32_t method, uint32_t param)
+         record_tex_reg(method, param);
+ }
+ 
++/* Strip joining. QPR2 draws most models as many short triangle strips with
++ * nothing changed between them, and each strip paid the whole per-draw cost
++ * (model lookup, bounds, textures, target checks). A strip is held back at its
++ * END; the next strip is appended to it, linked by zero-area triangles; the
++ * held strip is drawn as soon as any other method arrives.
++ * RECOMP_PB_JOIN_STRIPS=0 turns it off. */
++#define NV_BREAK_VERTEX_CACHE  0x1710u   /* between strips; changes no state */
++#define JOIN_MAX_INDICES       2048u     /* half of s_gpu.idx */
++static struct {
++    uint32_t held;              /* indices waiting in s_gpu.idx; 0: none */
++    uint32_t lo, hi;            /* vertex range they use */
++    uint64_t joined, drawn;     /* strips appended, joined draws made */
++} s_join;
++
++static void join_flush(void)
++{
++    uint32_t held = s_join.held, open = s_gpu.prim, count = s_gpu.idx_count;
++    if (!held)
++        return;
++    s_join.held = 0;
++    ++s_join.drawn;
++    s_gpu.prim = NV_PRIM_TRIANGLE_STRIP;
++    s_gpu.idx_count = held;
++    draw_primitive();
++    /* Indices of a strip already begun stay, for it. */
++    s_gpu.prim = open;
++    s_gpu.idx_count = open && count > held ? count - held : 0;
++    if (s_gpu.idx_count)
++        memmove(s_gpu.idx, s_gpu.idx + held, s_gpu.idx_count * sizeof s_gpu.idx[0]);
++}
++
++void nv2a_pb_exec_join_flush(void) { join_flush(); }
++
++/* At END of an indexed draw. Returns 1 when it is held to be drawn later. */
++static int join_end(void)
++{
++    static int enabled = -1;
++    uint32_t held, count, n, i, lo = UINT32_MAX, hi = 0;
++    if (enabled < 0) {
++        const char *e = getenv("RECOMP_PB_JOIN_STRIPS");
++        enabled = !e || atoi(e) > 0;
++    }
++    if (!enabled || s_gpu.prim != NV_PRIM_TRIANGLE_STRIP || s_ftrace == 2)
++        return 0;
++    held = s_join.held;
++    count = s_gpu.idx_count;
++    n = count - held;
++    if (n < 3 || (!held && n > JOIN_MAX_INDICES)) {
++        if (!held)
++            return 0;
++        s_gpu.idx_count = held;             /* too short to draw anything */
++        return 1;
++    }
++    for (i = held; i < count; i++) {
++        if (s_gpu.idx[i] < lo) lo = s_gpu.idx[i];
++        if (s_gpu.idx[i] > hi) hi = s_gpu.idx[i];
++    }
++    if (held) {
++        uint32_t both_lo = lo < s_join.lo ? lo : s_join.lo;
++        uint32_t both_hi = hi > s_join.hi ? hi : s_join.hi;
++        /* A draw uploads every vertex between its lowest and highest index,
++         * so strips far apart in the buffer stay separate. */
++        if (count + 3 > JOIN_MAX_INDICES ||
++            both_hi - both_lo > (s_join.hi - s_join.lo) + (hi - lo) + 64u) {
++            join_flush();                   /* leaves this strip at the front */
++            count = s_gpu.idx_count;
++        } else {
++            /* Last vertex again, then the new first one, so the new strip
++             * starts on an even position and keeps its winding. */
++            uint32_t extra = 2u + (held & 1u), first = s_gpu.idx[held];
++            memmove(s_gpu.idx + held + extra, s_gpu.idx + held, n * sizeof s_gpu.idx[0]);
++            s_gpu.idx[held] = s_gpu.idx[held - 1];
++            for (i = 1; i < extra; i++)
++                s_gpu.idx[held + i] = first;
++            count += extra;
++            lo = both_lo;
++            hi = both_hi;
++            ++s_join.joined;
++        }
++    }
++    s_join.held = s_gpu.idx_count = count;
++    s_join.lo = lo;
++    s_join.hi = hi;
++    return 1;
++}
++
+ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+ {
+     static int inited;
+@@ -4722,6 +4839,14 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+                     subch, method, param);
+     }
+ 
++    if (s_join.held && !(subch == 0 && (method == NV097_SET_BEGIN_END ||
++            method == NV097_ARRAY_ELEMENT16 || method == NV097_ARRAY_ELEMENT32 ||
++            method == NV097_DRAW_ARRAYS || method == NV_BREAK_VERTEX_CACHE)) ||
++        /* One method adds at most 256 indices: never let a long strip run
++         * out of room behind a held one. */
++        (s_join.held && s_gpu.idx_count > NV_MAX_INDICES - 256u))
++        join_flush();
++
+     /* Hot draw-data methods dominate FIFO emission in QPR2. They have no
+      * per-method trace output, so handle them before the general method
+      * switch and its texture/subchannel dispatch. Keep the old switch as an
+@@ -4944,6 +5069,10 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              ++s_rt.by_clear;
              rt_apply_frame();
          }
@@ -553,7 +677,29 @@ index f9c5891..f0d7687 100644
  #endif
          clear_surface(param);
          if (param & 0x01)                         /* Z */
-@@ -5080,6 +5113,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4952,8 +5081,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+ 
+     case NV097_SET_BEGIN_END:
+         if (param) {
++            if (s_join.held && (param != NV_PRIM_TRIANGLE_STRIP ||
++                                s_gpu.idx_count != s_join.held))
++                join_flush();
+             s_gpu.prim = param;
+-            s_gpu.idx_count = 0;
++            s_gpu.idx_count = s_join.held;
+             s_gpu.inline_count = 0;
+             s_gpu.imm_count = 0;
+         } else {
+@@ -4964,7 +5096,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+                 draw_immediate();
+             else if (s_gpu.inline_count)
+                 draw_inline_array();
+-            else
++            else if (!join_end())
+                 draw_primitive();
+             s_gpu.prim = 0;
+             s_gpu.inline_count = 0;
+@@ -5080,6 +5212,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
                  nv2a_frame_profile_flip(frame_id,draws,render_wall_ms());
              draws_at_flip = s_gpu.draws;
  #if defined(NV2A_ENABLE_GPU_RASTER) && defined(_WIN32)
@@ -561,3 +707,42 @@ index f9c5891..f0d7687 100644
              rt_flip();
  #endif
              ++s_flip_epoch;
+@@ -5431,6 +5564,9 @@ void nv2a_pb_exec_report(void)
+ {
+     int shadow_race_like=0;
+     gpu_finish();
++    fprintf(stderr,"[PB-JOIN] strips_appended=%llu joined_draws=%llu\n",
++            (unsigned long long)s_join.joined,(unsigned long long)s_join.drawn);
++    s_join.joined=s_join.drawn=0;
+ #if defined(NV2A_ENABLE_GPU_RASTER) && defined(_WIN32)
+     fprintf(stderr,"[GPU-SLICE] enabled=%u decoder_words=4096 max_slices=16 carry_ms=%.1f carries=%llu time_limits=%llu slice_limits=%llu pending=%u\n",
+         (unsigned)(s_slice_pipeline_enabled>0),s_fence_carry_ms,(unsigned long long)s_fence_slice_carries,
+diff --git a/src/kernel/nv2a_pb_scan.c b/src/kernel/nv2a_pb_scan.c
+index d96b675..6ba6300 100644
+--- a/src/kernel/nv2a_pb_scan.c
++++ b/src/kernel/nv2a_pb_scan.c
+@@ -63,6 +63,7 @@ extern uint32_t nv2a_pb_exec_fifo_begin(void);
+ extern void nv2a_pb_exec_fifo_end(void);
+ extern void nv2a_pb_exec_fifo_end_continue(int);
+ extern void nv2a_pb_exec_fifo_idle(void);
++extern void nv2a_pb_exec_join_flush(void);
+ extern void nv2a_pb_exec_guest_access(uint64_t,uint64_t);
+ static int s_exec_enabled = -1;
+ static int s_fifo_timing=-1;
+@@ -318,6 +319,8 @@ void nv2a_pb_scan(uint32_t start_va, uint32_t end_va)
+         end_va = start_va + 0x400000u;
+ 
+     words = pb_walk(start_va, end_va, 0, &jumps, &unknown);
++    if (s_exec_enabled)
++        nv2a_pb_exec_join_flush();
+ 
+     s_tot_words += words;
+     s_tot_unknown += unknown;
+@@ -394,6 +397,7 @@ static uint32_t fifo_run(uint32_t subch,uint32_t method,int noninc,uint32_t va,u
+     nv_stall_method(subch,method);
+     /* Program and constant words go straight to the loader, as the method
+      * switch sends them (TRANSFORM_PROGRAM/CONSTANT(i) load sequentially). */
++    if(method>=0x0B00 && method<0x0C00)nv2a_pb_exec_join_flush();
+     if(method>=0x0B80 && method<0x0C00)for(uint32_t i=0;i<words;i++)nv2a_vsh_constant_word(p[i]);
+     else if(method>=0x0B00 && method<0x0B80)for(uint32_t i=0;i<words;i++)nv2a_vsh_program_word(p[i]);
+     else for(uint32_t i=0;i<words;i++)nv2a_pb_exec_method(subch,method,p[i]);

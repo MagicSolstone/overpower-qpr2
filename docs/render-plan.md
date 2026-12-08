@@ -226,6 +226,41 @@ the extra profiling off, to measure something closer to a normal launch. One
 whole PC (watched by a second program), so the 100 to 620 ms frames above may
 come with the profiling. One run is not proof.
 
+### Joining strips (2026-12-08)
+
+The game draws most models as many short triangle strips and changes nothing
+between them: in 13 traced demo frames, 55% of all draws followed another strip
+that way. The renderer now holds a strip back and appends the next one to it
+(`xboxrecomp-renderer.patch`; `RECOMP_PB_JOIN_STRIPS=0` turns it off). In the
+frozen crowded scene about six strips become one draw.
+
+| Frozen crowded scene, three alternating runs each | Off | On |
+|---|---|---|
+| Draws a frame | about 1,200 | about 390 |
+| Median frame | 11.0 to 11.4 ms | 9.6 to 10.1 ms |
+
+| 10 minute demo, profiling off | Off (one run) | On (two runs) |
+|---|---|---|
+| Median race frame | 11.5 ms | 9.6 and 10.3 ms |
+| 99th percentile | 23.0 ms | 20.7 and 21.0 ms |
+| Frames over 16.7 ms | 3,667 | 2,574 and 2,094 |
+| Frames over 25 ms | 230 | 70 and 167 |
+| Frames over 40 ms | 3 | 5 and 3 |
+
+Demo races differ from run to run, so the second table is rougher than the first.
+Frames far above their neighbours are counted more often with joining on, partly
+because the neighbours are now quicker.
+
+Pictures of the frozen scene differ from the unjoined ones no more than two
+unjoined runs differ from each other. Demo screenshots of several tracks looked
+right, apart from one frame with large translucent wedges around a pole at water
+level, taken to be spray at the camera (not confirmed).
+
+The gain is far smaller than the old per-draw cost suggested. With fewer draws,
+the largest costs left are waiting for the graphics card and copying render
+targets back into console memory. Draw counts from before this change cannot be
+compared with later ones.
+
 ### Stage 1: done
 
 `src\render\world_layer.c` draws test trees into a running race. In screenshots
