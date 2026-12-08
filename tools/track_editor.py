@@ -1,18 +1,21 @@
-"""Edit the game's tracks in your web browser.
+"""Edit the game's tracks and make new ones, in your web browser.
 
     py -3 tools\\track_editor.py            then open http://127.0.0.1:8137
 
-Moves, resizes and turns checkpoints, grid slots, respawns, trick boxes,
-placed objects and other boxes, moves and turns the inflatable arches, and
-edits the track's settings. Saving writes to
-mods\\files\\, which the game reads in place of the disc files; the disc files
-are never changed. "Remove my changes" undoes a track. Everything in mods\\ is
-made from game data: keep it out of the repo.
+Moves, resizes, turns, copies and deletes checkpoints, grid slots, respawns,
+trick boxes and placed objects, moves and turns the inflatable arches, and
+edits the track's settings.
+
+Editing an original track writes to mods\\files\\, which the game reads in place
+of the disc files. A custom track is its own folder in mods\\tracks\\, chosen in
+the game with the switch on the menus. The disc files are never changed.
+Everything in mods\\ is made from game data: keep it out of the repo.
 """
 import json
 import math
 import os
 import re
+import shutil
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,22 +27,74 @@ ROOT = Path(__file__).resolve().parent.parent
 GAME = ROOT / "recomp" / "game"
 DISC = GAME / "ATV"                 # loose copy of what the game's archive holds
 MODS = ROOT / "mods" / "files"
+TRACKS = ROOT / "mods" / "tracks"
 PAGE = Path(__file__).with_name("track_editor.html")
 PORT = int(os.environ.get("PORT") or 8137)
+SETTINGS = Path("Setup/Tracks.xml")
+
+# mode: the slots the game plays it on, and the tracks a new one may start from
+RACE_SLOTS = [f"{place}{n}" for place in ("Dunes", "Forest", "Glacier", "Industrial", "Swamp") for n in (1, 2, 3)]
+STADIUMS = ["Stadium1", "Stadium2", "Stadium3", "Stadium4"]
+MODES = {
+    "race": {"slots": RACE_SLOTS, "from": RACE_SLOTS},
+    "freestyle": {"slots": ["Stadium1"], "from": STADIUMS + RACE_SLOTS},
+    "challenge": {"slots": ["Stadium2"], "from": STADIUMS},
+}
 
 
 def track_names():
     return sorted(p.stem for p in DISC.glob("Levels/*/World/*.row"))
 
 
-def current(relative):
-    """The modded copy of a disc file if there is one, else the disc's."""
-    modded = MODS / relative
-    return modded if modded.exists() else DISC / relative
+def custom_tracks():
+    found = []
+    for path in sorted(TRACKS.glob("*/track.json")):
+        info = json.loads(path.read_text("utf-8"))
+        found.append({"key": "@" + path.parent.name, **info})
+    return found
 
 
 def row_path(track):
     return Path("Levels") / track / "World" / f"{track}.row"
+
+
+def kdt_path(track):
+    return Path("Levels") / track / "Kdt" / f"{track}.kdt"
+
+
+class Target:
+    """What is being edited: an original track, or a custom one ("@folder")."""
+
+    def __init__(self, key):
+        if key.startswith("@"):
+            custom = next((t for t in custom_tracks() if t["key"] == key), None)
+            if not custom:
+                raise ValueError(f"no custom track {key}")
+            self.custom = custom
+            self.base = custom["base"]
+            self.folder = TRACKS / key[1:] / "files"
+            self.layers = [self.folder, MODS, DISC]
+            self.slots = MODES[custom["mode"]]["slots"]
+        else:
+            if key not in track_names():
+                raise ValueError(f"no track {key}")
+            self.custom = None
+            self.base = key
+            self.folder = MODS
+            self.layers = [MODS, DISC]
+            self.slots = [key]
+
+    def find(self, relative):
+        """The copy of a file this track uses."""
+        return next((layer / relative for layer in self.layers if (layer / relative).exists()),
+                    DISC / relative)
+
+    def write(self, relative, data):
+        (self.folder / relative).parent.mkdir(parents=True, exist_ok=True)
+        (self.folder / relative).write_bytes(data)
+
+    def edited(self):
+        return (self.folder / row_path(self.base)).exists()
 
 
 def block(text, track):
@@ -78,14 +133,21 @@ def write_settings(text, track, settings, colours):
     return text[:match.start()] + body + text[match.end():]
 
 
-def kdt_path(track):
-    return Path("Levels") / track / "Kdt" / f"{track}.kdt"
+def put_block(text, slot, body):
+    """Give a slot another track's settings block, keeping its own unlock flags."""
+    old = block(text, slot)
+    tag = re.match(r"<(\w+)", body).group(1)
+    body = f"<{slot}" + body[len(tag) + 1:-len(tag) - 3] + f"</{slot}>"
+    for key in ("mAvailable", "mAvailableForDemo"):
+        value = re.search(rf'\s{key}="([^"]*)"', old.group(0)).group(1)
+        body = re.sub(rf'(\s{key}=)"[^"]*"', lambda m: f'{m.group(1)}"{value}"', body, count=1)
+    return text[:old.start()] + body + text[old.end():]
 
 
-def arch_boxes(track, data):
+def arch_boxes(target, data):
     """The arches as editor boxes: rotation is how far each has been turned."""
-    disc_row = (DISC / row_path(track)).read_bytes()
-    disc_kdt = (DISC / kdt_path(track)).read_bytes()
+    disc_row = (DISC / row_path(target.base)).read_bytes()
+    disc_kdt = (DISC / kdt_path(target.base)).read_bytes()
     found, own = [], set()
     for number, arch in enumerate(track_data.arches(disc_row, disc_kdt)):
         middle, degrees = track_data.arch_state(disc_row, data, arch)
@@ -100,12 +162,22 @@ def arch_boxes(track, data):
     return found, own
 
 
-def load(track):
-    data = current(row_path(track)).read_bytes()
-    settings, colours = read_settings(current(Path("Setup/Tracks.xml")).read_text("latin-1"), track)
-    arches, own = arch_boxes(track, data)
+def flat_area(corners):
+    """A triangle's area seen from above."""
+    a, b, c = corners
+    return abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])) / 2
+
+
+def load(key):
+    target = Target(key)
+    data = target.find(row_path(target.base)).read_bytes()
+    settings, colours = read_settings(target.find(SETTINGS).read_bytes().decode("latin-1"), target.slots[0])
+    arches, own = arch_boxes(target, data)
     # the arches' own surfaces are drawn with the arches, so that they move
-    mesh = [t for t in track_view.triangles(DISC / kdt_path(track)) if t[0] not in own]
+    # also left out: the vast flat catch floor under some tracks, which would
+    # colour everything around them
+    mesh = [t for t in track_view.triangles(DISC / kdt_path(target.base))
+            if t[0] not in own and not (t[1][1] > 0.99 and flat_area(t[0]) > 10000)]
     mesh.sort(key=lambda t: max(p[1] for p in t[0]))          # lowest first, for painting
     boxes = track_data.boxes(data)
     for box in boxes:
@@ -113,21 +185,23 @@ def load(track):
     boxes += [dict(item, kind="object") for item in track_data.objects(data)]
     boxes += arches
     return {"boxes": boxes, "settings": settings, "colours": colours,
-            "modded": (MODS / row_path(track)).exists(),
+            "custom": target.custom, "base": target.base, "modded": target.edited(),
             "triangles": [[round(v, 1) for p in corners for v in p] for corners, _, _ in mesh],
             "shades": ["#" + track_view.shade(normal, kind).hex() for _, normal, kind in mesh]}
 
 
 def use_loose_files():
-    """The game only looks for loose files when user.xml says so."""
+    """The game only looks for loose files when user.xml says so, from start."""
     text = (GAME / "user.xml").read_text("latin-1")
     MODS.mkdir(parents=True, exist_ok=True)
     (MODS / "user.xml").write_text(text.replace('mUseArchive="1"', 'mUseArchive="0"'), "latin-1", newline="")
 
 
-def save(track, changes):
-    done = []
-    data = bytearray(current(row_path(track)).read_bytes())
+def save(key, changes):
+    """changes: boxes (edited), added (copies), removed (offsets), settings, colours."""
+    target = Target(key)
+    base, done = target.base, []
+    data = bytearray(target.find(row_path(base)).read_bytes())
     before = bytes(data)
     moved = []
     for box in changes.get("boxes", []):
@@ -136,9 +210,9 @@ def save(track, changes):
         else:
             track_data.write_box(data, box)
     if moved:
-        disc_row = (DISC / row_path(track)).read_bytes()
-        disc_kdt = (DISC / kdt_path(track)).read_bytes()
-        kdt = bytearray(current(kdt_path(track)).read_bytes())
+        disc_row = (DISC / row_path(base)).read_bytes()
+        disc_kdt = (DISC / kdt_path(base)).read_bytes()
+        kdt = bytearray(target.find(kdt_path(base)).read_bytes())
         old_kdt = bytes(kdt)
         arches = track_data.arches(disc_row, disc_kdt)
         for box in moved:
@@ -149,46 +223,101 @@ def save(track, changes):
             track_data.move_arch(disc_row, disc_kdt, data, kdt, arches[int(box["at"])], position, degrees)
         track_data.refit(kdt)
         if bytes(kdt) != old_kdt:
-            (MODS / kdt_path(track)).parent.mkdir(parents=True, exist_ok=True)
-            (MODS / kdt_path(track)).write_bytes(kdt)
-            done.append(str(kdt_path(track)))
+            target.write(kdt_path(base), kdt)
+            done.append(str(kdt_path(base)))
+    track_data.restructure(data, changes.get("added", []), changes.get("removed", []))
     if bytes(data) != before:
-        (MODS / row_path(track)).parent.mkdir(parents=True, exist_ok=True)
-        (MODS / row_path(track)).write_bytes(data)
-        done.append(str(row_path(track)))
+        target.write(row_path(base), data)
+        done.append(str(row_path(base)))
 
-    relative = Path("Setup/Tracks.xml")
-    text = current(relative).read_bytes().decode("latin-1")
-    new = write_settings(text, track, changes.get("settings", {}), changes.get("colours", {}))
+    text = target.find(SETTINGS).read_bytes().decode("latin-1")
+    new = write_settings(text, target.slots[0], changes.get("settings", {}), changes.get("colours", {}))
     if new != text:
-        (MODS / relative).parent.mkdir(parents=True, exist_ok=True)
-        (MODS / relative).write_bytes(new.encode("latin-1"))
-        done.append(str(relative))
+        for slot in target.slots[1:]:
+            new = put_block(new, slot, block(new, target.slots[0]).group(0))
+        target.write(SETTINGS, new.encode("latin-1"))
+        done.append(str(SETTINGS))
     if done:
         use_loose_files()
     return done
 
 
-def revert(track):
-    (MODS / row_path(track)).unlink(missing_ok=True)
-    (MODS / kdt_path(track)).unlink(missing_ok=True)
-    modded = MODS / "Setup" / "Tracks.xml"
+def new_track(name, mode, source):
+    """A custom track starting as a copy of a track, original or custom."""
+    name = " ".join(str(name).split())
+    if not re.fullmatch(r"[A-Za-z0-9 '!&.,()\-]{1,32}", name):
+        raise ValueError("name: 1 to 32 letters, digits, spaces and ' ! & . , ( ) -")
+    if mode not in MODES:
+        raise ValueError("mode must be race, freestyle or challenge")
+    origin = Target(source)
+    if origin.base not in MODES[mode]["from"]:
+        raise ValueError(f"a {mode} track cannot start from {origin.base}")
+    stem = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "track"
+    folder, n = TRACKS / stem, 2
+    while folder.exists():
+        folder, n = TRACKS / f"{stem}-{n}", n + 1
+
+    row = origin.find(row_path(origin.base)).read_bytes()
+    kdt = origin.find(kdt_path(origin.base)).read_bytes()
+    body = block(origin.find(SETTINGS).read_bytes().decode("latin-1"), origin.slots[0]).group(0)
+    # the settings must name the track whose files they go with
+    body = re.sub(r'(\smTrackName=)"[^"]*"', lambda m: f'{m.group(1)}"{origin.base}"', body, count=1)
+    current = MODS / SETTINGS if (MODS / SETTINGS).exists() else DISC / SETTINGS
+    text = current.read_bytes().decode("latin-1")
+    for slot in MODES[mode]["slots"]:
+        text = put_block(text, slot, body)
+
+    folder.mkdir(parents=True)
+    (folder / "track.json").write_text(
+        json.dumps({"name": name, "mode": mode, "base": origin.base}, indent=1) + "\n", "utf-8")
+    key = "@" + folder.name
+    target = Target(key)
+    target.write(row_path(origin.base), row)
+    target.write(kdt_path(origin.base), kdt)
+    target.write(SETTINGS, text.encode("latin-1"))
+    use_loose_files()
+    return key
+
+
+def tidy():
+    """Remove emptied folders, and the loose-file switch once no mod is left."""
+    if not MODS.exists():
+        return
+    for folder in sorted((p for p in MODS.rglob("*") if p.is_dir()), reverse=True):
+        if not any(folder.iterdir()):
+            folder.rmdir()
+    if [p.name for p in MODS.iterdir()] == ["user.xml"] and not custom_tracks():
+        (MODS / "user.xml").unlink()
+        MODS.rmdir()
+
+
+def revert(key):
+    """Undo the changes to an original track."""
+    target = Target(key)
+    if target.custom:
+        raise ValueError("delete a custom track instead")
+    (MODS / row_path(key)).unlink(missing_ok=True)
+    (MODS / kdt_path(key)).unlink(missing_ok=True)
+    modded = MODS / SETTINGS
     if modded.exists():
-        original = (DISC / "Setup" / "Tracks.xml").read_bytes().decode("latin-1")
+        original = (DISC / SETTINGS).read_bytes().decode("latin-1")
         text = modded.read_bytes().decode("latin-1")
-        match = block(text, track)
-        text = text[:match.start()] + block(original, track).group(0) + text[match.end():]
+        match = block(text, key)
+        text = text[:match.start()] + block(original, key).group(0) + text[match.end():]
         if text == original:
             modded.unlink()
         else:
             modded.write_bytes(text.encode("latin-1"))
-    if MODS.exists():
-        for folder in sorted((p for p in MODS.rglob("*") if p.is_dir()), reverse=True):
-            if not any(folder.iterdir()):
-                folder.rmdir()
-        if [p.name for p in MODS.iterdir()] == ["user.xml"]:
-            (MODS / "user.xml").unlink()
-            MODS.rmdir()
+    tidy()
+
+
+def delete(key):
+    if not Target(key).custom:
+        raise ValueError("only custom tracks can be deleted")
+    shutil.rmtree(TRACKS / key[1:])
+    if not any(TRACKS.iterdir()):
+        TRACKS.rmdir()
+    tidy()
 
 
 class Server(ThreadingHTTPServer):
@@ -211,9 +340,11 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return self.headers.get("Host") in hosts and (not origin or origin.split("//")[-1] in hosts)
 
-    def track(self, prefix):
+    def key(self, prefix):
+        """The track named in the address, if it is one that exists."""
         name = self.path[len(prefix):]
-        return name if self.path.startswith(prefix) and name in track_names() else None
+        known = track_names() + [t["key"] for t in custom_tracks()]
+        return name if self.path.startswith(prefix) and name in known else None
 
     def do_GET(self):
         if not self.local():
@@ -221,9 +352,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/":
             return self.reply(PAGE.read_bytes(), "text/html; charset=utf-8")
         if self.path == "/api/tracks":
-            return self.reply(track_names())
-        if self.track("/api/track/"):
-            return self.reply(load(self.track("/api/track/")))
+            return self.reply({"original": track_names(), "custom": custom_tracks(),
+                               "modes": {mode: rules["from"] for mode, rules in MODES.items()}})
+        if self.key("/api/track/"):
+            return self.reply(load(self.key("/api/track/")))
         return self.reply({"error": "not found"}, status=404)
 
     def do_POST(self):
@@ -231,11 +363,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "refused"}, status=403)
         try:
             changes = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-            if self.track("/api/track/"):
-                return self.reply({"saved": save(self.track("/api/track/"), changes)})
-            if self.track("/api/revert/"):
-                revert(self.track("/api/revert/"))
+            if self.path == "/api/new":
+                return self.reply({"key": new_track(changes["name"], changes["mode"], changes["from"])})
+            if self.key("/api/track/"):
+                return self.reply({"saved": save(self.key("/api/track/"), changes)})
+            if self.key("/api/revert/"):
+                revert(self.key("/api/revert/"))
                 return self.reply({"reverted": True})
+            if self.key("/api/delete/"):
+                delete(self.key("/api/delete/"))
+                return self.reply({"deleted": True})
         except (ValueError, KeyError, TypeError, OSError) as error:
             return self.reply({"error": str(error)}, status=400)
         return self.reply({"error": "not found"}, status=404)

@@ -84,7 +84,8 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-file-over
 - `xboxrecomp-ntsc-factory-region.patch`: answers the factory video region query,
   without which the game picks PAL assets on a USA disc.
 - `xboxrecomp-file-overlay.patch`: files in `mods\files\` are read in place of
-  the disc's.
+  the disc's, a custom track's folder can be put in front while the game runs,
+  and the game can watch the controller for the custom track switch.
 - `xboxrecomp-renderer.patch`: texture replacement, and two picture fixes.
   - Closes one-pixel holes along triangle edges: the pixel shader re-tested
     coverage the graphics card had already decided, and rejected some pixels.
@@ -157,14 +158,16 @@ get PlayStation button pictures.
 
 ## Tracks
 
-To edit tracks, run this and open <http://127.0.0.1:8137>:
+To edit tracks or make your own, run this and open <http://127.0.0.1:8137>:
 
 ```powershell
 py -3 tools\track_editor.py
 ```
 
-What it can change, the track file formats and the road to brand new tracks are
-in [docs/track-format.md](docs/track-format.md).
+In the game, **LB / RB** switches between the original and your own race,
+freestyle and challenge tracks. What the editor can change, the track file
+formats and the road to brand new tracks are in
+[docs/track-format.md](docs/track-format.md).
 
 ## PC renderer
 

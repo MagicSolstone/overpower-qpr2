@@ -190,7 +190,9 @@ def corners_of(kdt, i):
 
 def arch_state(disc_row, row, arch):
     """Where an arch is in a (maybe edited) file: centre and turn in degrees."""
-    now = [point(row, at) for at in arch["at"]]
+    # records added or removed ahead of the mesh move all of it by this much
+    shift = len(row) - len(disc_row)
+    now = [point(row, at + shift) for at in arch["at"]]
     middle = centre(now)
     along = across = 0.0
     for at, p in zip(arch["at"], now):
@@ -213,9 +215,10 @@ def move_arch(disc_row, disc_kdt, row, kdt, arch, position, degrees):
         v = turned([p[a] - old[a] for a in range(3)], cos, sin)
         return [v[a] + position[a] for a in range(3)]
 
+    shift = len(row) - len(disc_row)
     for at in arch["at"]:
-        struct.pack_into("<3f", row, at, *moved(point(disc_row, at)))
-        struct.pack_into("<3f", row, at + 12, *turned(point(disc_row, at + 12), cos, sin))
+        struct.pack_into("<3f", row, at + shift, *moved(point(disc_row, at)))
+        struct.pack_into("<3f", row, at + shift + 12, *turned(point(disc_row, at + 12), cos, sin))
     for i in arch["triangles"]:
         base = 4 + 92 * i
         for plane in range(base, base + 64, 16):
@@ -251,6 +254,37 @@ def refit(kdt):
         return box
 
     walk(0)
+
+
+# kind of table: (bytes per record, header offset of its count, reader)
+TABLES = {"box": (SIZE, 0x18, boxes), "object": (128, 0x24, objects)}
+
+
+def restructure(data, added, removed):
+    """Add copies of records and take records out, keeping the header counts.
+    added: values as for write_box, with "copy" the offset of the record to
+    copy. removed: offsets. Offsets refer to data as it is now; apply other
+    edits first, since the file's layout changes."""
+    for table in ("object", "box"):         # objects lie after the boxes
+        size, counter, reader = TABLES[table]
+        present = {item["at"] for item in reader(bytes(data))}
+        new = [a for a in added if (a.get("kind") == "object") == (table == "object")]
+        gone = sorted((at for at in removed if at in present), reverse=True)
+        if not new and not gone:
+            continue
+        copies = []
+        for item in new:
+            if item["copy"] not in present:
+                raise ValueError(f"nothing to copy for {item['name']}")
+            copies.append(bytearray(data[item["copy"]:item["copy"] + size]))
+        end = max(present) + size
+        data[end:end] = b"".join(copies)
+        for i, item in enumerate(new):
+            write_box(data, dict(item, at=end + i * size))
+        for at in gone:
+            del data[at:at + size]
+        count = struct.unpack_from("<I", data, counter)[0]
+        struct.pack_into("<I", data, counter, count + len(new) - len(gone))
 
 
 def write_box(data, box):

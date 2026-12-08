@@ -1,22 +1,45 @@
 diff --git a/src/kernel/kernel_path.c b/src/kernel/kernel_path.c
-index 3c719cf..3a3ac77 100644
+index 3c719cf..05131d8 100644
 --- a/src/kernel/kernel_path.c
 +++ b/src/kernel/kernel_path.c
-@@ -656,6 +656,21 @@ translate:
+@@ -382,6 +382,14 @@ int xbox_path_tree(const char *xbox_path)
+ #include <winioctl.h>
+ 
+ static WCHAR s_game_dir[MAX_PATH];
++
++/* A mod folder the title has chosen while running; empty when none. */
++static WCHAR s_chosen_overlay[MAX_PATH];
++
++void xbox_set_file_overlay(const WCHAR *folder)
++{
++    wcsncpy_s(s_chosen_overlay, MAX_PATH, folder ? folder : L"", _TRUNCATE);
++}
+ static WCHAR s_save_dir[MAX_PATH];
+ static WCHAR s_user_dir[MAX_PATH];   /* UDATA/TDATA/TitleCache root: s_save_dir or RECOMP_SAVE_DIR */
+ static BOOL  s_initialized = FALSE;
+@@ -656,6 +664,29 @@ translate:
                  host_path_buf[--n] = L'\0';
          }
  
 +        /* RECOMP_FILE_OVERLAY=dir: a file there is served in place of the
-+         * disc file with the same path, so mods never touch the disc folder. */
++         * disc file with the same path, so mods never touch the disc folder.
++         * The title can put a second folder in front while it runs. */
 +        if (base_dir == s_game_dir && !sub_dir && remainder_wide[0]) {
-+            const WCHAR *overlay = _wgetenv(L"RECOMP_FILE_OVERLAY");
++            const WCHAR *folders[2];
 +            WCHAR modded[MAX_PATH];
-+            if (overlay && *overlay &&
-+                swprintf_s(modded, MAX_PATH, L"%s\\%s", overlay, remainder_wide) > 0) {
-+                DWORD found = GetFileAttributesW(modded);
++            int i;
++            folders[0] = s_chosen_overlay;
++            folders[1] = _wgetenv(L"RECOMP_FILE_OVERLAY");
++            for (i = 0; i < 2; i++) {
++                DWORD found;
++                if (!folders[i] || !*folders[i] ||
++                    swprintf_s(modded, MAX_PATH, L"%s\\%s", folders[i], remainder_wide) <= 0)
++                    continue;
++                found = GetFileAttributesW(modded);
 +                if (found != INVALID_FILE_ATTRIBUTES && !(found & FILE_ATTRIBUTE_DIRECTORY)) {
 +                    wcscpy_s(host_path_buf, buf_size, modded);
 +                    fprintf(stderr, "  [OVERLAY] %s\n", xbox_path);
++                    break;
 +                }
 +            }
 +        }
@@ -24,3 +47,55 @@ index 3c719cf..3a3ac77 100644
          XBOX_TRACE(XBOX_LOG_PATH, "%s -> %S", xbox_path, host_path_buf);
          xbox_remember_host_path(host_path_buf);
          return TRUE;
+diff --git a/src/usb/usb_gamepad.c b/src/usb/usb_gamepad.c
+index bb1b7f8..b43b90a 100644
+--- a/src/usb/usb_gamepad.c
++++ b/src/usb/usb_gamepad.c
+@@ -581,6 +581,20 @@ static void usb_gamepad_trace(int pad, const uint8_t *report,
+     }
+ }
+ 
++/* The title may watch, and change, each report before the game sees it. */
++static void (*s_report_filter)(int pad, uint8_t *report);
++
++void usb_gamepad_set_filter(void (*filter)(int pad, uint8_t *report))
++{
++    s_report_filter = filter;
++}
++
++static void report_done(int pad, uint8_t *out)
++{
++    if (s_report_filter)
++        s_report_filter(pad, out);
++}
++
+ int usb_gamepad_report(int pad, uint8_t *out, int max)
+ {
+     XBOX_INPUT_STATE state;
+@@ -605,6 +619,7 @@ int usb_gamepad_report(int pad, uint8_t *out, int max)
+         out[2] = synth;
+         pad_script_apply(pad, out);
+         usb_gamepad_trace(pad, out, NULL, host_rc);
++        report_done(pad, out);
+         return 20;
+     }
+ 
+@@ -623,5 +638,6 @@ int usb_gamepad_report(int pad, uint8_t *out, int max)
+     out[19] = (uint8_t)((g->sThumbRY >> 8) & 0xFF);
+     pad_script_apply(pad, out);
+     usb_gamepad_trace(pad, out, &state, host_rc);
++    report_done(pad, out);
+     return 20;
+ }
+diff --git a/src/usb/usb_gamepad.h b/src/usb/usb_gamepad.h
+index f0e1d8a..625dee4 100644
+--- a/src/usb/usb_gamepad.h
++++ b/src/usb/usb_gamepad.h
+@@ -35,6 +35,7 @@ int usb_gamepad_control(int pad, const UsbSetup *setup, uint8_t *out, int max);
+ 
+ /* Fill in pad `pad`'s 20-byte input report. Returns the byte count written. */
+ int usb_gamepad_report(int pad, uint8_t *out, int max);
++void usb_gamepad_set_filter(void (*filter)(int pad, uint8_t *report));
+ 
+ /* The address the host assigned pad `pad` with SET_ADDRESS, 0 until it does,
+  * and whether it has been configured. */

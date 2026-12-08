@@ -17,12 +17,21 @@
 <canvas></canvas>
 <aside>
   <label>Track <select id="track"></select></label>
-  <p><button id="save">Save</button> <button id="revert">Remove my changes</button></p>
+  <p><button id="save">Save</button> <button id="undo" title="Ctrl+Z">Undo</button>
+  <button id="redo" title="Ctrl+Y">Redo</button> <button id="revert">Remove my changes</button></p>
   <div id="status"></div>
-  <div>Drag a box to move it. To turn the selected box, drag its white grip (Shift snaps) or press Q and E.
-  Drag the ground to pan, wheel to zoom.</div>
+  <details id="maker"><summary>Make a new track</summary>
+    <label>Name <input id="newname" maxlength="32"></label>
+    <label>Mode <select id="newmode"><option value="race">Race</option><option value="freestyle">Freestyle</option><option value="challenge">Challenge</option></select></label>
+    <label>Start from <select id="newfrom"></select></label>
+    <p><button id="create">Create</button></p>
+  </details>
+  <div>Drag a thing to move it. To turn the selected one, drag its white grip (Shift snaps) or press Q and E.
+  Ctrl+D copies it, Delete removes it. Drag the ground to pan, wheel to zoom.</div>
   <h2>Show</h2><div id="kinds"></div>
   <h2>Selected box</h2><div id="box">Click a box on the map.</div>
+  <p><button id="copy">Copy</button> <button id="remove">Delete</button> <button id="drop">Put on ground</button>
+  <button id="addcp">Add checkpoint after</button></p>
   <h2>Track settings</h2><div id="settings"></div>
 </aside>
 <script>
@@ -30,6 +39,7 @@ const COLOURS={checkpoint:"#ff4040","start line":"#ffffff",grid:"#40ff60",respaw
   "trick box":"#ff60ff",arch:"#e05050",object:"#ff9020",other:"#ffd040"};
 const $=s=>document.querySelector(s), cv=$("canvas"), ctx=cv.getContext("2d");
 let track=null, ground=null, view={x:0,z:0,scale:1}, picked=null, held=null, dirty=false;
+let list=null, past=[], future=[];
 const shown=new Set(["checkpoint","start line","grid","respawn","trick box","arch","object"]);
 
 function say(text){$("#status").textContent=text}
@@ -125,7 +135,7 @@ function handle(b){
 
 function field(parent,text,value,onchange,type="text"){
   const l=document.createElement("label"), i=document.createElement("input");
-  l.append(text,i); i.type=type; i.value=value; i.title=text; i.onchange=()=>{onchange(i.value);dirty=true;draw()};
+  l.append(text,i); i.type=type; i.value=value; i.title=text; i.onchange=()=>{remember();onchange(i.value);dirty=true;draw()};
   parent.append(l); return i;
 }
 
@@ -156,19 +166,97 @@ function showSettings(){
     field(el,name,hex(c),v=>["R","G","B"].forEach((k,i)=>c[k]=(parseInt(v.slice(1+2*i,3+2*i),16)/255).toFixed(3)),"color");
 }
 
-async function open(name){
-  say("Loading "+name+"..."); picked=null; dirty=false;
+async function open(name,keepView){
+  say("Loading..."); picked=null; dirty=false; past=[]; future=[];
   track=await api("/api/track/"+name);
-  track.name=name; track.original=JSON.stringify(track.boxes);
-  paintGround(); showBox(); showSettings(); draw();
-  say(track.modded?"Showing your changed version.":"");
+  track.name=name; track.removed=[];
+  track.original=JSON.stringify(track.boxes);
+  const was=view; paintGround(); if(keepView) view=was;
+  showBox(); showSettings(); draw();
+  $("#track").value=name;
+  $("#revert").textContent=track.custom?"Delete this track":"Remove my changes";
+  say(track.custom?`Custom ${track.custom.mode} track, built on ${track.base}.`:track.modded?"Showing your changed version.":"");
 }
 
+async function refreshList(){
+  list=await api("/api/tracks");
+  const select=$("#track"); select.textContent="";
+  const group=(label,items)=>{if(!items.length) return; const g=document.createElement("optgroup"); g.label=label;
+    for(const [value,text] of items) g.append(new Option(text,value)); select.append(g)};
+  group("Your tracks",list.custom.map(t=>[t.key,`${t.name} (${t.mode})`]));
+  group("Original tracks",list.original.map(n=>[n,n]));
+  showSources();
+}
+function showSources(){
+  const from=$("#newfrom"), mode=$("#newmode").value, allowed=list.modes[mode];
+  from.textContent="";
+  for(const t of list.custom) if(allowed.includes(t.base)) from.add(new Option(`your ${t.name}`,t.key));
+  for(const n of allowed) from.add(new Option(n,n));
+  from.value=mode==="freestyle"?"Stadium1":mode==="challenge"?"Stadium2":allowed[0];
+}
+
+// undo and redo keep whole copies of what can change
+const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked)]);
+function remember(){past.push(snapshot()); if(past.length>100) past.shift(); future=[]}
+function restore(state){
+  const [boxes,removed,settings,colours,at]=JSON.parse(state);
+  Object.assign(track,{boxes,removed,settings,colours}); picked=boxes[at]||null; dirty=true;
+  showBox(); showSettings(); draw();
+}
+function undo(){if(past.length){future.push(snapshot()); restore(past.pop())}}
+function redo(){if(future.length){past.push(snapshot()); restore(future.pop())}}
+
+// a copy is written by duplicating the file record it came from
+function copyOf(b){
+  const c=structuredClone(b);
+  c.copy=b.copy??b.at; delete c.at;
+  c.position[0]+=4; c.position[2]+=4;
+  track.boxes.push(c); return c;
+}
+function copyPicked(){
+  if(!picked) return say("Select something first.");
+  if(["arch","grid","start line"].includes(picked.kind)) return say("The game expects exactly the ones it has of these.");
+  remember(); picked=copyOf(picked); dirty=true; showBox(); draw();
+}
+function removePicked(){
+  if(!picked) return say("Select something first.");
+  if(["arch","grid","start line"].includes(picked.kind)) return say("The game needs this one: move it instead.");
+  remember();
+  if(picked.at!==undefined) track.removed.push(picked.at);
+  track.boxes.splice(track.boxes.indexOf(picked),1);
+  const number=/^checkpoint (\d+)/i.exec(picked.name);
+  if(number&&track.settings.Checkpoints!==undefined)
+    track.settings.Checkpoints=order().filter(n=>n!==+number[1]).join(",");
+  picked=null; dirty=true; showBox(); showSettings(); draw();
+}
+const order=()=>(track.settings.Checkpoints||"").split(",").map(s=>parseInt(s,10)).filter(n=>!isNaN(n));
+function addCheckpoint(){
+  const number=picked&&/^checkpoint (\d+)/i.exec(picked.name);
+  if(!number) return say("Select the checkpoint the new one should follow.");
+  remember();
+  const used=track.boxes.map(b=>/^checkpoint (\d+)/i.exec(b.name)).filter(Boolean).map(m=>+m[1]);
+  const next=Math.max(...used)+1, after=+number[1], now=order(), at=now.indexOf(after);
+  const added=copyOf(picked);
+  added.name=picked.name.replace(/\d+/,next);
+  added.position[0]+=picked.rotation[6]*30-4; added.position[2]+=picked.rotation[8]*30-4;
+  now.splice(at<0?now.length:at+1,0,next);
+  track.settings.Checkpoints=now.join(",");
+  picked=added; dirty=true; showBox(); showSettings(); draw();
+  say(`Added checkpoint ${next} after ${after}. Drag it into place.`);
+}
+function dropPicked(){
+  if(!picked) return say("Select something first.");
+  const p=picked.position, y=heightAt(p[0],p[2],p[1]);
+  if(y===null) return say("No ground under it.");
+  // boxes and arches are measured from their middle, objects from their foot
+  remember(); p[1]=y+(picked.kind==="object"?0:picked.kind==="arch"?picked.size[1]/2:Math.min(picked.size[1]/2,1.5));
+  dirty=true; showBox(); draw();
+}
 cv.onpointerdown=e=>{
   const x=e.offsetX, y=e.offsetY; let best=null, dist=12;
   if(picked&&shown.has(picked.kind)){
     const [hx,hy]=handle(picked);
-    if(Math.hypot(hx-x,hy-y)<11){held={x,y,turning:picked}; cv.setPointerCapture(e.pointerId); return}
+    if(Math.hypot(hx-x,hy-y)<11){remember(); held={x,y,turning:picked}; cv.setPointerCapture(e.pointerId); return}
   }
   for(const b of track.boxes){ if(!shown.has(b.kind)) continue;
     const [sx,sy]=toScreen(b.position[0],b.position[2]); let d=Math.hypot(sx-x,sy-y);
@@ -189,7 +277,9 @@ cv.onpointermove=e=>{
     if(e.shiftKey) degrees=Math.round(degrees/15)*15;
     turn(held.turning,degrees); dirty=true; showBox(); draw(); return;
   }
-  held.x=e.offsetX; held.y=e.offsetY; if(!dx&&!dy) return; held.moved=true;
+  held.x=e.offsetX; held.y=e.offsetY; if(!dx&&!dy) return;
+  if(held.box&&!held.moved) remember();
+  held.moved=true;
   if(held.box){held.box.position[0]+=dx/view.scale; held.box.position[2]-=dy/view.scale}
   else{view.x-=dx/view.scale; view.z+=dy/view.scale}
   draw();
@@ -213,36 +303,60 @@ cv.onwheel=e=>{
 };
 onresize=draw;
 onkeydown=e=>{
-  const step={q:-5,e:5}[e.key.toLowerCase()];
-  if(!step||!picked||/INPUT|SELECT/.test(document.activeElement.tagName)) return;
-  turn(picked,heading(picked)+step); dirty=true; showBox(); draw();
+  if(/INPUT|SELECT/.test(document.activeElement.tagName)) return;
+  const key=e.key.toLowerCase();
+  if(e.ctrlKey&&key==="z"){e.preventDefault(); return undo()}
+  if(e.ctrlKey&&key==="y"){e.preventDefault(); return redo()}
+  if(e.ctrlKey&&key==="d"){e.preventDefault(); return copyPicked()}
+  if(key==="delete") return removePicked();
+  const step={q:-5,e:5}[key];
+  if(!step||!picked||e.ctrlKey) return;
+  remember(); turn(picked,heading(picked)+step); dirty=true; showBox(); draw();
 };
 onbeforeunload=e=>{if(dirty)e.preventDefault()};
 
+$("#undo").onclick=undo; $("#redo").onclick=redo;
+$("#copy").onclick=copyPicked; $("#remove").onclick=removePicked;
+$("#drop").onclick=dropPicked; $("#addcp").onclick=addCheckpoint;
+
 $("#save").onclick=async()=>{
-  const original=JSON.parse(track.original);
-  const boxes=track.boxes.filter((b,i)=>JSON.stringify(b)!==JSON.stringify(original[i]));
+  const original=new Map(JSON.parse(track.original).map(b=>[b.kind+":"+b.at,JSON.stringify(b)]));
+  const boxes=track.boxes.filter(b=>b.at!==undefined&&JSON.stringify(b)!==original.get(b.kind+":"+b.at));
+  const added=track.boxes.filter(b=>b.at===undefined);
   try{
-    const r=await api("/api/track/"+track.name,{boxes,settings:track.settings,colours:track.colours});
-    dirty=false; track.original=JSON.stringify(track.boxes);
-    say(r.saved.length?"Saved: "+r.saved.join(", ")+". Start the game to see it.":"Nothing changed.");
+    const r=await api("/api/track/"+track.name,{boxes,added,removed:track.removed,settings:track.settings,colours:track.colours});
+    await open(track.name,true);      // the file's layout may have changed
+    say(r.saved.length?"Saved. Start the game to see it.":"Nothing changed.");
   }catch(err){say("Not saved: "+err.message)}
 };
 $("#revert").onclick=async()=>{
-  if(!confirm("Remove all your changes to "+track.name+"?")) return;
-  await api("/api/revert/"+track.name,{}); await open(track.name); say("Back to the original.");
+  if(track.custom){
+    if(!confirm(`Delete your track "${track.custom.name}"? This cannot be undone.`)) return;
+    await api("/api/delete/"+track.name,{}); await refreshList(); await open($("#track").value); say("Deleted.");
+  }else{
+    if(!confirm("Remove all your changes to "+track.name+"?")) return;
+    await api("/api/revert/"+track.name,{}); await open(track.name); say("Back to the original.");
+  }
+};
+$("#newmode").onchange=showSources;
+$("#create").onclick=async()=>{
+  if(dirty&&!confirm("Discard unsaved changes?")) return;
+  try{
+    const r=await api("/api/new",{name:$("#newname").value,mode:$("#newmode").value,from:$("#newfrom").value});
+    await refreshList(); await open(r.key); $("#maker").open=false; $("#newname").value="";
+    say("Created. Change it, Save, then choose it in the game with LB / RB.");
+  }catch(err){say("Not created: "+err.message)}
 };
 
 (async()=>{
-  const names=await api("/api/tracks");
-  for(const n of names) $("#track").add(new Option(n,n));
+  await refreshList();
   $("#track").onchange=e=>{if(!dirty||confirm("Discard unsaved changes?")) open(e.target.value); else e.target.value=track.name};
   for(const kind of Object.keys(COLOURS)){
     const l=document.createElement("label"), i=document.createElement("input");
     i.type="checkbox"; i.checked=shown.has(kind); l.style.color=COLOURS[kind]; l.append(i,kind);
     i.onchange=()=>{i.checked?shown.add(kind):shown.delete(kind);draw()}; $("#kinds").append(l);
   }
-  await open(names[0]);
+  await open($("#track").value);
 })();
 </script>
 </html>

@@ -146,7 +146,7 @@ for the button style is still to do. See [docs/textures.md](docs/textures.md).
 
 ## Tracks
 
-Started 2026-12-07. A browser editor moves checkpoints, grid slots, objects, the start arch and
+Started 2026-12-07. Custom race, freestyle and challenge tracks are switched in the menus with LB / RB. A browser editor moves, copies and deletes checkpoints, objects, the start arch and
 other boxes and changes track settings; changes load from `mods\files\`. Brand
 new tracks (own terrain, scenery and menu entry) are the goal; the steps are in
 [docs/track-format.md](docs/track-format.md).

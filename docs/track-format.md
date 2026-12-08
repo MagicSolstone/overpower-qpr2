@@ -8,31 +8,63 @@ Found 2026-12-07 on the USA disc.
 py -3 tools\track_editor.py
 ```
 
-Open <http://127.0.0.1:8137>. Drag things on the map, type exact values, or
-change the track's settings, then **Save** and start the game. To turn the
-selected thing, drag its white grip (Shift snaps to 15 degrees) or press Q and
-E. **Remove my changes** puts a track back.
+Open <http://127.0.0.1:8137>. Drag things on the map or type exact values, then
+**Save**. To turn the selected thing, drag its white grip (Shift snaps to 15
+degrees) or press Q and E. Ctrl+D copies it, Delete removes it, Ctrl+Z and
+Ctrl+Y undo and redo. **Add checkpoint after** puts a new checkpoint behind the
+selected one and into the lap order.
 
-| Can edit now | Cannot yet |
+| Can edit | Cannot yet |
 |---|---|
-| Checkpoints, grid slots, start line, respawns, trick boxes: position, size, heading | Add or delete anything |
-| Placed objects (huts, fences, tyres, trees, signs): position, stretch, heading | Terrain, jumps, rocks and other built-in scenery |
+| Checkpoints, grid slots, start line, respawns, trick boxes: position, size, heading | Terrain, jumps, rocks and other built-in scenery |
+| Copy and delete checkpoints, respawns, trick boxes, objects | Add or remove grid slots, the start line or the arch |
+| Placed objects (huts, fences, tyres, trees, signs): position, stretch, heading | An object type the track does not already use |
 | The inflatable arch: position and heading, with its collision | Cameras |
-| Lights, water, weather and other boxes (some keep values in their name) | A new entry in the game's track menu |
-| Fog, light colours, sky, draw distance, checkpoint order, computer riders' lap times | |
+| Fog, light colours, sky, draw distance, checkpoint order, computer riders' lap times | Computer riders' driving line (`.aid`) |
 
-Confirmed in game: turned grid slots (riders start sideways), a fog colour, a
-moved hut and a moved arch (both seen in their new place, and the bike stopped
-against them). Turned or stretched objects and a turned arch have not been
-tried in game. Other kinds of box and setting are written the same way but not
-yet tried.
+## Custom tracks
 
-The arch and the checkpoint at the finish are separate things: move both to
-move the finish line. The shadow the arch casts on the ground is painted
-separately and stays behind. Stadium tracks have no arch of this kind.
-Not found yet: what ends the track out of bounds. Some stadium tracks have a
-box named `DEADZONE`; the barriers in the collision surface may do the rest.
+**Make a new track** in the editor copies a track into `mods\tracks\<name>\`.
+In the game, press **LB / RB** (L1 / R1; keyboard E / Q) to switch between the
+original and your own. The orange banner at the top shows the choice.
 
+| Mode | Where the switch is | Starts from |
+|---|---|---|
+| Race (also time trial) | Track select screen. Whatever track is highlighted, your track loads | Any of the 15 race tracks |
+| Freestyle | Time, rider and quad screens of Freestyle | A stadium, or a race track for free roam |
+| Challenge | Challenge select screen | A stadium |
+
+Career, arcade, training and the custom championship always play the originals.
+
+Limits and things to know:
+
+- A new track appears after the game is restarted.
+- The menu still shows the original track's name and picture; the banner shows
+  yours. Lap records are filed under the highlighted track.
+- Computer riders drive the original driving line, so they run into things you
+  put in their way.
+- Free roam on a race track has no walls where the race never went.
+
+### How it works
+
+A track folder holds `track.json` (name, mode, base track) and `files\`: the
+world and collision files, and a `Setup\Tracks.xml` in which the slots that mode
+plays on describe this track (`mTrackName` decides which files load). Choosing it
+puts `files\` in front of the disc and copies the settings and file paths into
+the game's 19 track records, leaving unlocks and lap records as they were
+(`src\render\custom_tracks.c`).
+
+### Tried in game
+
+| Tried | Result |
+|---|---|
+| Custom race with copied oil drums and red fog | Loaded; the drums are solid |
+| Freestyle on a copy of Dunes1 | Drivable with timer and score; trick scoring not tried |
+| Challenge on a copy of Stadium2 | Loaded and started; a changed challenge not tried |
+| Moved hut, moved arch, turned grid slots | Seen in game, solid |
+
+Not tried in game: deleted objects, an added checkpoint, turned or stretched
+objects, time trial and multiplayer, and more than one custom track per mode.
 ## Changing game files
 
 The game normally reads everything from the archive `ATV.bad` (index
@@ -157,17 +189,33 @@ Start-Process logs\tracks\Dunes1.html
 This draws the collision surface, including barriers that are invisible in the
 game. It does not show textures or scenery.
 
+## How the game lists tracks
+
+Read from the program (addresses in `default.xbe`).
+
+| What | Where |
+|---|---|
+| Table of 19 (number, folder name) pairs | `0x1CCB10`; pointer and count at `0x1CCBAC`, `0x1CCBB0` |
+| Settings loaded from `Tracks.xml` once, 19 records of 700 bytes | Built by `0x95660`, pointer at `0x1D9BA8` |
+| Number of the chosen track | `0x1D8654` |
+| Small menu pictures `FrontEnd\Track_<name>_SMALL` | Loaded by `0x64CF0`, 15 entries |
+
+The number 19 is also written into about 35 functions, and player profiles have
+arrays of exactly 19. Custom tracks therefore borrow these slots (above)
+instead of lengthening the list, which would mean rewriting those functions,
+the menu and the save format.
+
 ## Road to brand new tracks
 
 | # | Step | Gives you |
 |---|---|---|
-| 1 | Edit boxes, objects, the arch and settings (done) | New layouts and races on existing ground |
-| 2 | Add and delete boxes; checkpoint order in the editor | Any number of checkpoints and respawns |
+| 1 | Edit boxes, objects, the arch and settings; custom tracks in the menus (done) | New layouts and races on existing ground |
+| 2 | Copy and delete boxes and objects (done) | Any number of checkpoints, respawns and props |
 | 3 | Collision tree (decoded); rebuild it for new triangles | Reshape the ground you drive on |
 | 4 | Decode the visible world (`.row`) and models (`.rom`) | What you see matches what you drive on; place scenery |
 | 5 | Computer riders' data (`.aid`) and visibility data (`.nin`, `.viz`) | Opponents and drawing work on new ground |
 | 6 | Terrain and jump tools; import from a 3D program | Build a track from nothing |
-| 7 | Decompile the track list and select screen | New menu entries instead of replacing a track |
+| 7 | Decompile the track list and select screen | Menu entries with their own names and pictures |
 
-Until step 7 a new track takes over one of the 19 slots. Steps 3 to 6 are the
+Until step 7 a custom track borrows the original slots. Steps 3 to 6 are the
 large part, and their sizes are unknown until each format is read.

@@ -11,6 +11,7 @@
 #include "recomp/gen/recomp_funcs.h"
 #include "rates.h"
 #include "timing.h"
+#include "custom_tracks.h"
 
 #define GUEST(type, address) ((type *)XBOX_PTR(address))
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))     /* n-th stack argument */
@@ -148,6 +149,7 @@ void decomp_000188B0(void)
 {
     float seconds;
     FIRST_CALL("Game_WaitFrame");
+    CustomTracks_Frame();
 
     /* PC settings (rates.c). Both are off unless chosen. */
     if (Rates_Physics() && MEM32(RACE_STEP_RATE))

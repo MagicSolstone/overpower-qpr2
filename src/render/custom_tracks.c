@@ -1,0 +1,430 @@
+/* The custom track switch in the game's menus.
+ *
+ * A custom track is a folder in QPR2_TRACKS (mods\tracks), written by the
+ * track editor:
+ *     track.json    its name and which mode it is for
+ *     files\        the game files it changes, with a Setup\Tracks.xml in which
+ *                   the slots that mode plays on describe this track
+ * Choosing it puts files\ in front of the disc and takes the track settings
+ * from that Tracks.xml. The game then loads it wherever it would have loaded
+ * the slot, so no game code has to know about it. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+#define RECOMP_GENERATED_CODE
+#include "recomp/gen/recomp_types.h"
+#include "recomp/gen/recomp_funcs.h"
+#include "custom_tracks.h"
+
+/* from the runtime */
+void xbox_set_file_overlay(const wchar_t *folder);
+void usb_gamepad_set_filter(void (*filter)(int pad, uint8_t *report));
+
+/* The game's track settings: 19 records of 700 bytes after a 4-byte header. */
+#define TRACK_SETTINGS 0x1D9BA8u        /* pointer to them, 0 until first use */
+#define SLOTS 19u
+#define RECORD 700u
+#define SETTINGS_SIZE (4u + SLOTS * RECORD)
+
+#define ARG(n) MEM32(g_esp + 4u + 4u * (n))
+
+/* offsets in the pad report */
+#define PAD_A 4
+#define PAD_LB 8            /* Xbox "black"; keyboard E */
+#define PAD_RB 9            /* Xbox "white"; keyboard Q */
+
+enum { NONE = -1, RACE, FREESTYLE, CHALLENGE, MODES };
+static const char *MODE_NAME[MODES] = { "race", "freestyle", "challenge" };
+
+#define MOST 64
+static struct {
+    char name[64];
+    int mode;
+    wchar_t files[MAX_PATH];
+    uint32_t settings;          /* the game's own settings object for it */
+} tracks[MOST];
+static int track_count;
+
+static uint8_t original[SLOTS * RECORD];
+static int have_original;
+
+/* Written by the game thread and the pad's thread; single words, so a stale
+ * read only shows up one frame later. */
+static volatile LONG mode = NONE;
+static volatile LONG chosen[MODES] = { NONE, NONE, NONE };
+static volatile LONG showing;           /* the banner is up */
+static volatile LONG final_page;        /* confirming here starts the game */
+static int applied = NONE;
+
+/* ---- the banner ---------------------------------------------------------- */
+
+static void banner_text(char *out, size_t size)
+{
+    int m = mode, c, i, total = 0, place = 0;
+    out[0] = 0;
+    if (!showing || m == NONE)
+        return;
+    c = chosen[m];
+    for (i = 0; i < track_count; i++) {
+        if (tracks[i].mode != m)
+            continue;
+        total++;
+        if (i == c)
+            place = total;
+    }
+    if (!total)
+        return;
+    if (c == NONE)
+        snprintf(out, size, "ORIGINAL %s\nLB / RB: switch to your own (%d)",
+                 m == RACE ? "TRACKS" : "MAP", total);
+    else
+        snprintf(out, size, "CUSTOM: %s  (%d of %d)\n%s", tracks[c].name, place, total,
+                 m == RACE ? "Any track you pick loads this one.  LB / RB: change"
+                           : "LB / RB: change");
+}
+
+static HWND game_window;
+
+static BOOL CALLBACK find_game(HWND window, LPARAM unused)
+{
+    DWORD process;
+    RECT area;
+    (void)unused;
+    GetWindowThreadProcessId(window, &process);
+    if (process == GetCurrentProcessId() && IsWindowVisible(window) &&
+        !GetWindow(window, GW_OWNER) && GetClientRect(window, &area) && area.right > 300) {
+        char name[64] = "";
+        GetClassNameA(window, name, sizeof name);
+        if (strcmp(name, "QPR2CustomBanner") && strcmp(name, "ConsoleWindowClass")) {
+            game_window = window;
+            fprintf(stderr, "[CUSTOM] banner goes over window '%s', %ld wide\n", name, area.right);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static LRESULT CALLBACK banner_proc(HWND window, UINT message, WPARAM w, LPARAM l)
+{
+    if (message == WM_PAINT) {
+        PAINTSTRUCT paint;
+        HDC dc = BeginPaint(window, &paint);
+        char text[256], *second;
+        RECT area, line;
+        HFONT big, small;
+        GetClientRect(window, &area);
+        FillRect(dc, &area, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        banner_text(text, sizeof text);
+        second = strchr(text, '\n');
+        if (second)
+            *second++ = 0;
+        big = CreateFontA(area.bottom * 48 / 100, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET,
+                          0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI");
+        small = CreateFontA(area.bottom * 32 / 100, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET,
+                            0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI");
+        SetBkMode(dc, TRANSPARENT);
+        line = area;
+        line.bottom = area.bottom * 60 / 100;
+        SelectObject(dc, big);
+        SetTextColor(dc, RGB(255, 170, 40));
+        DrawTextA(dc, text, -1, &line, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        line.top = line.bottom;
+        line.bottom = area.bottom;
+        SelectObject(dc, small);
+        SetTextColor(dc, RGB(220, 220, 220));
+        if (second)
+            DrawTextA(dc, second, -1, &line, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        DeleteObject(big);
+        DeleteObject(small);
+        EndPaint(window, &paint);
+        return 0;
+    }
+    return DefWindowProcA(window, message, w, l);
+}
+
+/* Its own small window over the game's, so the renderer is not touched. */
+static DWORD WINAPI banner_thread(void *unused)
+{
+    WNDCLASSA kind = { 0 };
+    HWND banner;
+    char shown[256] = "";
+    (void)unused;
+    kind.lpfnWndProc = banner_proc;
+    kind.hInstance = GetModuleHandleA(NULL);
+    kind.lpszClassName = "QPR2CustomBanner";
+    RegisterClassA(&kind);
+    banner = CreateWindowExA(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
+                             WS_EX_TOOLWINDOW,
+                             kind.lpszClassName, "", WS_POPUP, 0, 0, 10, 10,
+                             NULL, NULL, kind.hInstance, NULL);
+    if (!banner)
+        return 0;
+    SetLayeredWindowAttributes(banner, 0, 225, LWA_ALPHA);
+    for (;;) {
+        MSG message;
+        HWND above;
+        char text[256];
+        RECT area;
+        POINT corner = { 0, 0 };
+        while (PeekMessageA(&message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageA(&message);
+        Sleep(50);
+        banner_text(text, sizeof text);
+        if (!game_window || !IsWindow(game_window))
+            EnumWindows(find_game, 0);
+        if (!text[0] || !game_window || IsIconic(game_window) ||
+            !GetClientRect(game_window, &area) || !ClientToScreen(game_window, &corner)) {
+            ShowWindow(banner, SW_HIDE);
+            shown[0] = 0;
+            continue;
+        }
+        /* just above the game in the window order, so whatever covers the
+         * game covers the banner too */
+        above = GetWindow(game_window, GW_HWNDPREV);
+        SetWindowPos(banner, above ? above : HWND_TOP, corner.x + area.right / 5,
+                     corner.y + area.bottom / 100, area.right * 3 / 5, area.bottom / 11,
+                     SWP_NOACTIVATE | SWP_SHOWWINDOW | (above == banner ? SWP_NOZORDER : 0));
+        if (strcmp(text, shown)) {
+            strcpy(shown, text);
+            InvalidateRect(banner, NULL, FALSE);
+        }
+    }
+}
+
+/* ---- the controller ------------------------------------------------------ */
+
+static void step(int direction)
+{
+    int m = mode, i, list[MOST + 1], count = 0, at = 0;
+    list[count++] = NONE;
+    for (i = 0; i < track_count; i++) {
+        if (tracks[i].mode != m)
+            continue;
+        if (i == chosen[m])
+            at = count;
+        list[count++] = i;
+    }
+    if (count > 1)
+        chosen[m] = list[(at + direction + count) % count];
+}
+
+static void watch_pad(int pad, uint8_t *report)
+{
+    static uint8_t before[4][3];
+    uint8_t lb, rb, a;
+    if (pad < 0 || pad > 3)
+        return;
+    lb = report[PAD_LB] > 64;
+    rb = report[PAD_RB] > 64;
+    a = report[PAD_A] > 64;
+    if (showing && mode != NONE) {
+        if (lb && !before[pad][0])
+            step(-1);
+        if (rb && !before[pad][1])
+            step(1);
+        report[PAD_LB] = report[PAD_RB] = 0;     /* ours while the banner is up */
+        if (a && !before[pad][2] && final_page)
+            showing = 0;
+    }
+    before[pad][0] = lb;
+    before[pad][1] = rb;
+    before[pad][2] = a;
+}
+
+/* ---- the menus ----------------------------------------------------------- */
+
+static const char *text_at(uint32_t address)
+{
+    return address > 0x10000u && address < 0x4000000u
+           ? (const char *)XBOX_PTR(address) : "";
+}
+
+void CustomTracks_Mode(void)
+{
+    static const struct { const char *name; int mode; } MODES_SEEN[] = {
+        { "SingleRaceSM", RACE }, { "MPSingleRaceSM", RACE }, { "TimeTrialSM", RACE },
+        { "OpenFreestyleSM", FREESTYLE }, { "FreestyleChalSM", CHALLENGE },
+        { "ArcadeSM", NONE }, { "CareerSM", NONE }, { "CustomChampSM", NONE },
+        { "TrainingSM", NONE }, { "DemoSM", NONE },
+    };
+    const char *name;
+    int i;
+    if (!track_count)
+        return;
+    name = text_at(ARG(0));         /* most calls here pass no name */
+    for (i = 0; name[0] && i < (int)(sizeof MODES_SEEN / sizeof MODES_SEEN[0]); i++) {
+        if (!strcmp(name, MODES_SEEN[i].name)) {
+            mode = MODES_SEEN[i].mode;
+            showing = 0;
+            fprintf(stderr, "[CUSTOM] mode %s\n", name);
+        }
+    }
+}
+
+void CustomTracks_Page(void)
+{
+    const char *page;
+    int m, show = 0, last = 0;
+    if (!track_count)
+        return;
+    page = text_at(ARG(1));
+    if (!strcmp(page, "ID_MAINMENUPAGE"))
+        mode = NONE;
+    m = mode;
+    if (m == RACE) {
+        show = last = !strcmp(page, "ID_TRACK_SELECT_PAGE");
+    } else if (m == FREESTYLE) {
+        show = !strcmp(page, "ID_FREESTYLE_TIME_SELECT") || !strcmp(page, "ID_RIDER_SELECT_PAGE") ||
+               !strcmp(page, "ID_ATV_SELECT");
+        last = !strcmp(page, "ID_ATV_SELECT");
+    } else if (m == CHALLENGE) {
+        show = !strcmp(page, "ID_FREESTYLE_CH_SELECT") || !strcmp(page, "ID_RIDER_SELECT_PAGE") ||
+               !strcmp(page, "ID_ATV_SELECT");
+        last = !strcmp(page, "ID_FREESTYLE_CH_SELECT");
+    }
+    final_page = last;
+    showing = show;
+    fprintf(stderr, "[CUSTOM] page %s%s\n", page, show ? " (switch shown)" : "");
+}
+
+/* ---- loading a track's settings ------------------------------------------ */
+
+/* Run a game function from here: arguments and registers as the game does. */
+static uint32_t call_game(void (*function)(void), uint32_t object, const uint32_t *argument)
+{
+    /* (eax, ecx and so on are macros for the emulated registers here) */
+    uint32_t keep_a = g_eax, keep_c = g_ecx, keep_d = g_edx, keep_stack = g_esp, result;
+    if (argument) {
+        g_esp -= 4;
+        MEM32(g_esp) = *argument;
+    }
+    g_esp -= 4;
+    MEM32(g_esp) = 0;               /* return address, never used */
+    g_ecx = object;
+    function();
+    result = g_eax;
+    g_eax = keep_a;
+    g_ecx = keep_c;
+    g_edx = keep_d;
+    g_esp = keep_stack;
+    return result;
+}
+/* A settings object read from Setup\Tracks.xml as the files stand now. */
+static uint32_t read_settings(void)
+{
+    uint32_t size = SETTINGS_SIZE;
+    uint32_t memory = call_game(sub_0012B267, 0, &size);         /* operator new */
+    return memory ? call_game(sub_00095660, memory, NULL) : 0;   /* constructor */
+}
+
+/* Settings and file paths move; unlocks (the first 8 bytes) and lap records
+ * (0x114 to 0x18C) belong to the player and stay. */
+static void put_records(uint32_t live, const uint8_t *from)
+{
+    uint32_t i;
+    for (i = 0; i < SLOTS; i++) {
+        uint8_t *to = (uint8_t *)XBOX_PTR(live + 4u + i * RECORD);
+        const uint8_t *record = from + i * RECORD;
+        memcpy(to + 8, record + 8, 0x114 - 8);
+        memcpy(to + 0x18C, record + 0x18C, RECORD - 0x18C);
+    }
+}
+
+void CustomTracks_Frame(void)
+{
+    int m = mode, wanted = m == NONE ? NONE : chosen[m];
+    uint32_t live;
+    if (!track_count || wanted == applied)
+        return;
+    live = MEM32(TRACK_SETTINGS);
+    if (!live) {
+        if (applied == NONE)
+            xbox_set_file_overlay(NULL);
+        live = read_settings();
+        MEM32(TRACK_SETTINGS) = live;
+        if (!live)
+            return;
+    }
+    if (!have_original) {
+        memcpy(original, (const void *)XBOX_PTR(live + 4u), sizeof original);
+        have_original = 1;
+    }
+    if (wanted == NONE) {
+        xbox_set_file_overlay(NULL);
+        put_records(live, original);
+        fprintf(stderr, "[CUSTOM] original tracks\n");
+    } else {
+        xbox_set_file_overlay(tracks[wanted].files);
+        if (!tracks[wanted].settings)
+            tracks[wanted].settings = read_settings();
+        if (tracks[wanted].settings)
+            put_records(live, (const uint8_t *)XBOX_PTR(tracks[wanted].settings + 4u));
+        fprintf(stderr, "[CUSTOM] chose '%s' (%s)\n", tracks[wanted].name,
+                MODE_NAME[tracks[wanted].mode]);
+    }
+    applied = wanted;
+}
+
+/* ---- start ---------------------------------------------------------------- */
+
+/* The value of "key": "value" in the editor's small json file. */
+static int json_value(const char *json, const char *key, char *out, size_t size)
+{
+    char quoted[32];
+    const char *at;
+    size_t n = 0;
+    snprintf(quoted, sizeof quoted, "\"%s\"", key);
+    at = strstr(json, quoted);
+    if (!at || !(at = strchr(at + strlen(quoted), ':')) || !(at = strchr(at, '"')))
+        return 0;
+    for (at++; *at && *at != '"' && n + 1 < size; at++)
+        out[n++] = *at;
+    out[n] = 0;
+    return n > 0;
+}
+
+void CustomTracks_Init(void)
+{
+    const char *folder = getenv("QPR2_TRACKS");
+    char pattern[MAX_PATH], path[MAX_PATH], json[1024], kind[16];
+    WIN32_FIND_DATAA found;
+    HANDLE search;
+    int m;
+    if (!folder || !*folder)
+        return;
+    snprintf(pattern, sizeof pattern, "%s\\*", folder);
+    search = FindFirstFileA(pattern, &found);
+    if (search == INVALID_HANDLE_VALUE)
+        return;
+    do {
+        FILE *file;
+        size_t length;
+        if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || found.cFileName[0] == '.')
+            continue;
+        snprintf(path, sizeof path, "%s\\%s\\track.json", folder, found.cFileName);
+        file = fopen(path, "rb");
+        if (!file)
+            continue;
+        length = fread(json, 1, sizeof json - 1, file);
+        fclose(file);
+        json[length] = 0;
+        if (!json_value(json, "name", tracks[track_count].name, sizeof tracks[0].name) ||
+            !json_value(json, "mode", kind, sizeof kind))
+            continue;
+        for (m = 0; m < MODES && strcmp(kind, MODE_NAME[m]); m++)
+            ;
+        if (m == MODES)
+            continue;
+        tracks[track_count].mode = m;
+        snprintf(path, sizeof path, "%s\\%s\\files", folder, found.cFileName);
+        MultiByteToWideChar(CP_ACP, 0, path, -1, tracks[track_count].files, MAX_PATH);
+        fprintf(stderr, "[CUSTOM] found '%s' (%s)\n", tracks[track_count].name, MODE_NAME[m]);
+        track_count++;
+    } while (track_count < MOST && FindNextFileA(search, &found));
+    FindClose(search);
+    if (!track_count)
+        return;
+    usb_gamepad_set_filter(watch_pad);
+    CloseHandle(CreateThread(NULL, 0, banner_thread, NULL, 0, NULL));
+}

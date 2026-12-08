@@ -133,3 +133,8 @@ void sub_001A0B60_enter(void) { D3DTrace_Call(60); }
 void sub_001A0BB0_enter(void) { D3DTrace_Call(61); }
 void sub_001A0BE0_enter(void) { D3DTrace_Call(62); }
 void sub_001A0C30_enter(void) { D3DTrace_Call(63); }
+
+/* the menus: a page being made, and a game mode starting */
+#include "custom_tracks.h"
+void sub_00037010_enter(void) { CustomTracks_Page(); }
+void sub_0011E860_enter(void) { CustomTracks_Mode(); }
