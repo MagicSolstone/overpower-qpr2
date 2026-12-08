@@ -281,6 +281,77 @@ variation. Pictures were not checked, and they stay off.
 The first run after a rebuild was about 1 ms slower in both tests (10.9 to
 11.0 ms), so it is left out above.
 
+### Where the model drawing time goes (2026-12-08)
+
+**Game logic is not the limit.** In live demo races the game thread's own work
+(physics, AI, collision and issuing draws) was about 4 to 4.5 ms a frame, against
+10 to 11 ms on the graphics emulation thread running beside it.
+
+**One game function issues 97% of the draws** in the frozen crowded scene:
+`0x0011B510`, now `MeshPart_Draw` in `src\decomp\mesh.c`. A model part holds a
+triangle list and two runs of equal-length strips.
+
+Upper limits, from temporary switches, three alternating runs each. The game is
+capped at 120 fps, so 8.33 ms means "at the cap":
+
+| Frozen scene | Frame | Graphics thread |
+|---|---|---|
+| Normal | 9.8 to 11.5 ms | 9.7 to 11.4 ms |
+| Emulator reads the commands but draws nothing at all | 8.33 ms | 1.5 ms |
+| Game draws no model parts | 8.33 ms | 4.0 to 4.7 ms |
+
+- Reading the Xbox command stream is cheap: about 1.5 ms.
+- Model parts account for roughly 5 to 7 ms of the graphics thread. Skipping
+  them also skips the graphics card's work, so this is more than any replacement
+  could save.
+- About 4 ms remains without them: clears, copy-backs, effects and the HUD.
+
+Within the per-draw work no single step stands out. Comparing each model's data
+with the cached copy, for instance, is only about 0.3 ms.
+
+**Handing each part over as one draw did not help** and was removed. It gave the
+same triangles in the same order, but the draw count stayed near 390 (most parts
+hold only one kind of group, which strip joining already covered), and timings
+overlapped. It did show that many submitted triangles are empty: about 95,000 a
+frame, of which about 72,000 have any area (joining strips adds a few thousand of
+the empty ones; the rest are in the game's own strips).
+
+Timings of the frozen scene fell into two groups on this day, about 9.5 and
+11.2 ms, for the same build and settings. The cause is unknown, so differences
+smaller than that need many alternating runs.
+
+### What a model draw costs, and copy-backs (2026-12-08)
+
+**A "keep models on the graphics card" path is not needed: the recomp's renderer
+already does it.** In the frozen scene it found 99% of models already uploaded.
+Its own sampled timers, per frame at about 390 draws (overlapping, so they do not
+add up exactly):
+
+| Step | ms per frame |
+|---|---|
+| Change render target (includes copy-back waits) | 1.35 |
+| Submit the queued draws to Direct3D | 1.6 |
+| Find the model and check it | 0.55 |
+| Look up textures | 0.46 |
+| Pre-checks, dependency checks, queueing, on-screen test | about 1.2 |
+
+**Copy-backs** of render targets into console memory were about 1.85 ms a frame,
+five copies. No page fault showed the game or the renderer reading them.
+
+- A screen clear done on the processor forces a full synchronisation once a
+  frame. `RECOMP_GPU_CLEAR_PREPARE=1` (with `RECOMP_GPU_READONLY_DEPTH=1` and
+  `RECOMP_GPU_MIRRORED_DEPTH_CLEAR=1`) removed that, but the copies still
+  happened and frames were no faster. Left off.
+- Dropping the copies with a temporary switch made frames slower (10.5 to
+  12.5 ms against 9.6 to 10.1): the renderer fell back to copies it waits for
+  directly. So the possible gain is still unmeasured, and getting it means
+  changing how the renderer tracks which picture owns which memory.
+
+**Where this leaves the speed work.** No single switch or step in the emulator
+gives the missing time. The remaining route is replacing the renderer's tracking
+of console memory for the game's few off-screen passes with our own, which is
+renderer work of several sessions with a real risk of picture faults.
+
 ### Stage 1: done
 
 `src\render\world_layer.c` draws test trees into a running race. In screenshots

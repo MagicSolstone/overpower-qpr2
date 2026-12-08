@@ -59,6 +59,16 @@ void D3DDevice_Clear(uint32_t count, uint32_t rects, uint32_t flags,
     CALL(sub_001985B0, count, rects, flags, colour, z_bits, stencil);
 }
 
+void D3DDevice_SetIndices(uint32_t index_buffer, uint32_t base_vertex)
+{
+    CALL(sub_00196160, index_buffer, base_vertex);
+}
+
+void D3DDevice_DrawIndexedVertices(uint32_t primitive, uint32_t count, uint32_t indices)
+{
+    CALL(sub_001A0600, primitive, count, indices);
+}
+
 void D3DDevice_SetSwapCallback(uint32_t callback)
 {
     CALL(sub_001963F0, callback);

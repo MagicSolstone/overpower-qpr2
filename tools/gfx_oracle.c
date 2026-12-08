@@ -12,6 +12,7 @@
 #include "oracle_image.h"
 #include "d3d.h"
 #include "gfx.h"
+#include "mesh.h"
 
 ptrdiff_t g_xbox_mem_offset = 0;
 
@@ -51,6 +52,8 @@ void D3DDevice_Clear(uint32_t n, uint32_t r, uint32_t f, uint32_t c, uint32_t z,
     RECORD(7, n, r, f, c, z, s);
 }
 void D3DDevice_SetSwapCallback(uint32_t f) { RECORD(8, f); }
+void D3DDevice_SetIndices(uint32_t b, uint32_t v) { RECORD(9, b, v); }
+void D3DDevice_DrawIndexedVertices(uint32_t p, uint32_t n, uint32_t i) { RECORD(10, p, n, i); }
 
 /* Called by the original code, with the original calling conventions. */
 static void __fastcall x_simple(uint32_t c, uint32_t v) { D3DDevice_SetRenderState_Simple(c, v); }
@@ -64,6 +67,11 @@ static void __stdcall x_clear(uint32_t n, uint32_t r, uint32_t f, uint32_t c, ui
     D3DDevice_Clear(n, r, f, c, z, s);
 }
 static void __stdcall x_swap_callback(uint32_t f) { D3DDevice_SetSwapCallback(f); }
+static void __stdcall x_indices(uint32_t b, uint32_t v) { D3DDevice_SetIndices(b, v); }
+static void __stdcall x_draw_indexed(uint32_t p, uint32_t n, uint32_t i)
+{
+    D3DDevice_DrawIndexedVertices(p, n, i);
+}
 
 /* ---- the image ------------------------------------------------------- */
 
@@ -78,6 +86,8 @@ static void load(const char *path)
     redirect(0x00195D90, (void *)x_viewport);
     redirect(0x001985B0, (void *)x_clear);
     redirect(0x001963F0, (void *)x_swap_callback);
+    redirect(0x00196160, (void *)x_indices);
+    redirect(0x001A0600, (void *)x_draw_indexed);
     FlushInstructionCache(GetCurrentProcess(), NULL, 0);
 }
 
@@ -165,7 +175,7 @@ typedef void (*any_fn)(void);
 typedef uint32_t (*call3_fn)(uint32_t, uint32_t, uint32_t);
 
 enum kind { PLAIN, THREE_VALUES, STAGE_VALUE, STAGE_PALETTE, STAGE_TEXTURE,
-            SWAP_DATA, RETURNS };
+            SWAP_DATA, RETURNS, MESH_PART };
 
 static const struct test {
     const char *name;
@@ -200,6 +210,7 @@ static const struct test {
     T(0x000E7B80, Gfx_Blend_DstAlpha_One, PLAIN),
     T(0x000E7C70, Gfx_Blend_InvDstAlpha_One, PLAIN),
     T(0x000E7D60, Gfx_Blend_SrcAlpha_One_AddSigned, PLAIN),
+    T(0x0011B510, MeshPart_Draw, MESH_PART),
 };
 
 /* All are cdecl, so passing more arguments than a function reads is harmless. */
@@ -207,6 +218,10 @@ static uint32_t run(any_fn fn, enum kind kind, const uint32_t *a)
 {
     if (kind == RETURNS)
         return ((uint32_t (*)(void))fn)();
+    if (kind == MESH_PART && (uintptr_t)fn == 0x0011B510u) {  /* original: this in ecx */
+        ((void (__fastcall *)(uint32_t))fn)(a[0]);
+        return 0;
+    }
     ((call3_fn)fn)(a[0], a[1], a[2]);
     return 0;
 }
@@ -237,6 +252,17 @@ static int test_all(void)
                 for (i = 0; i < 4; i++)
                     swap[i] = pick();
                 a[0] = (uint32_t)(uintptr_t)swap;
+            }
+
+            if (test->kind == MESH_PART) {
+                static MeshPart part;
+                for (i = 0; i < (int)(sizeof part / 4); i++)
+                    ((uint32_t *)&part)[i] = pick();
+                part.list_vertices = random32() % 3 ? random32() : 0;
+                part.strip_count = random32() % 6;      /* the recorder holds 256 words */
+                part.spaced_count = random32() % 6;
+                *(uint32_t *)(uintptr_t)0x001A5F98u = random32();
+                a[0] = (uint32_t)(uintptr_t)&part;
             }
 
             copy_state(before, NULL);

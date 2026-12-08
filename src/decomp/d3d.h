@@ -22,5 +22,8 @@ void D3DDevice_SetViewport(const Viewport *viewport);
 void D3DDevice_Clear(uint32_t count, uint32_t rects, uint32_t flags,
                      uint32_t colour, uint32_t z_bits, uint32_t stencil);
 void D3DDevice_SetSwapCallback(uint32_t callback);
+void D3DDevice_SetIndices(uint32_t index_buffer, uint32_t base_vertex);
+/* `indices` is the Xbox address of the first 16-bit index. */
+void D3DDevice_DrawIndexedVertices(uint32_t primitive, uint32_t count, uint32_t indices);
 
 #endif

@@ -218,8 +218,9 @@ formats are in [docs/track-format.md](docs/track-format.md).
 
 ## PC renderer
 
-Measurements and the current plan are in
-[docs/render-plan.md](docs/render-plan.md); the earlier attempt is in
+The plan for our own renderer is in
+[docs/native-renderer.md](docs/native-renderer.md), measurements in
+[docs/render-plan.md](docs/render-plan.md) and the earlier attempt in
 [docs/renderer.md](docs/renderer.md). The hooks in
 `src\render\d3d_hooks.c` are written from `symbols\graphics.csv`; after changing
 that file, run:

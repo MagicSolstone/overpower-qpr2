@@ -1,0 +1,899 @@
+/* Replays a recorded frame with plain Direct3D 11 and times it: stage 1 of
+ * docs\native-renderer.md. The game's vertex shaders are translated by
+ * src\render\vsh_hlsl.c and read vertex data as the game stores it. Pixels are
+ * coloured by the game's pixel shader setup, translated by psh_hlsl.c.
+ *
+ *     replay frame.qpr2 picture.bmp [scale]
+ */
+#define COBJMACROS
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+#include <d3d11.h>
+#include <d3dcompiler.h>
+#include "capture_format.h"
+#include "texture_format.h"
+#include "psh_hlsl.h"
+#include "vsh_hlsl.h"
+
+#define FRAMES   600
+#define MAX_REFS 8192
+
+#define CHECK(call) do { HRESULT hr_ = (call); if (FAILED(hr_)) { \
+    printf("failed %08lX at line %d\n", (unsigned long)hr_, __LINE__); exit(1); } } while (0)
+
+static ID3D11Device *device;
+static ID3D11DeviceContext *context;
+
+typedef struct { const uint8_t *data; uint32_t bytes, dynamic, at; int use; } Blob;
+static Blob blobs[16385];                   /* use: 1 vertex data, 2 indices */
+
+typedef struct {
+    uint32_t handle;
+    const uint32_t *program, *declaration;
+    int instructions;
+    ID3D11VertexShader *shader;
+} Shader;
+static Shader shaders[64];
+static int shader_count;
+
+static const CaptureTexture *texture_records[1025];
+static const CapturePixelShader *pixel_records[64];
+static int pixel_record_count;
+static ID3D11ShaderResourceView *texture_views[1025];
+
+typedef struct { int clear; const void *data; } Item;
+static Item items[16384];
+static int item_count;
+
+static double now_ms(void)
+{
+    LARGE_INTEGER t, f;
+    QueryPerformanceCounter(&t);
+    QueryPerformanceFrequency(&f);
+    return 1000.0 * (double)t.QuadPart / (double)f.QuadPart;
+}
+
+static uint8_t *load(const char *path, size_t *size)
+{
+    FILE *f = fopen(path, "rb");
+    uint8_t *data;
+    if (!f) { printf("cannot read %s\n", path); exit(1); }
+    fseek(f, 0, SEEK_END);
+    *size = (size_t)ftell(f);
+    fseek(f, 0, SEEK_SET);
+    data = malloc(*size);
+    if (!data || fread(data, 1, *size, f) != *size) exit(1);
+    fclose(f);
+    return data;
+}
+
+static void parse(const uint8_t *data, size_t size)
+{
+    size_t at = 4;
+
+    if (size < 4 || *(const uint32_t *)data != CAPTURE_MAGIC) { printf("not a recording\n"); exit(1); }
+    while (at + sizeof(CaptureRecord) <= size) {
+        const CaptureRecord *r = (const CaptureRecord *)(data + at);
+        const uint8_t *body = data + at + sizeof *r;
+        at += sizeof *r + r->bytes;
+        if (r->type == CAPTURE_BLOB) {
+            const CaptureBlob *b = (const CaptureBlob *)body;
+            blobs[b->id].data = body + sizeof *b;
+            blobs[b->id].bytes = r->bytes - sizeof *b;
+            blobs[b->id].dynamic = b->dynamic;
+        } else if (r->type == CAPTURE_SHADER) {
+            const CaptureShader *s = (const CaptureShader *)body;
+            Shader *out = &shaders[shader_count++];
+            out->handle = s->handle;
+            out->program = (const uint32_t *)(body + sizeof *s);
+            out->instructions = (int)s->program_words / 4;
+            out->declaration = out->program + s->program_words;
+        } else if (r->type == CAPTURE_TEXTURE) {
+            const CaptureTexture *t = (const CaptureTexture *)body;
+            texture_records[t->id] = t;
+        } else if (r->type == CAPTURE_PIXEL_SHADER) {
+            pixel_records[pixel_record_count++] = (const CapturePixelShader *)body;
+        } else if (item_count < 16384) {
+            items[item_count].clear = r->type == CAPTURE_CLEAR;
+            items[item_count++].data = body;
+        }
+    }
+}
+
+/* ---- vertex shaders --------------------------------------------------- */
+
+/* What the vertex shader hands to the pixel shader. */
+#define STAGE_STRUCT \
+    "struct Out { float4 pos : SV_Position; float4 d0 : COLOR0; float4 d1 : COLOR1;" \
+    " float4 t[4] : TEXCOORD0; };\n"
+
+/* Per-draw values, read by both shaders. */
+#define DRAW_BUFFER \
+    "cbuffer Draw : register(b1) { uint4 stream_at[2]; uint4 stream_stride[2];" \
+    " float4 screen; float4 alpha; float4 uv[4]; };\n"
+
+static const char *const fetch_code =
+    "ByteAddressBuffer vertex_data : register(t0);\n"
+    DRAW_BUFFER
+    "uint load32(uint a) { uint s = (a & 3) * 8; uint w = vertex_data.Load(a & ~3u);\n"
+    "    return s ? (w >> s) | (vertex_data.Load((a & ~3u) + 4) << (32 - s)) : w; }\n"
+    "uint load16(uint a) { return load32(a) & 0xFFFF; }\n"
+    "float unpack_signed(uint u, uint bits) { int s = (int)(u << (32 - bits)) >> (32 - bits);\n"
+    "    return max((float)s / (float)((1u << (bits - 1)) - 1), -1.0); }\n"
+    "float sint16(uint u) { return (float)((int)(u << 16) >> 16); }\n";
+
+/* Code reading one attribute, `type` being the Xbox format byte. */
+static int attribute(char *out, int room, int reg, unsigned type, int stream, unsigned offset)
+{
+    unsigned kind = type & 15, count = type >> 4, c;
+    int n;
+
+    n = snprintf(out, room, "    { uint a = stream_at[%d][%d] + id * stream_stride[%d][%d] + %u;\n",
+                 stream / 4, stream % 4, stream / 4, stream % 4, offset);
+    if (type == 0x40) {
+        n += snprintf(out + n, room - n, "      uint u = load32(a); v[%d] = float4((u >> 16) & 255, "
+                      "(u >> 8) & 255, u & 255, u >> 24) / 255.0; }\n", reg);
+        return n;
+    }
+    if (kind == 6) {
+        n += snprintf(out + n, room - n, "      uint u = load32(a); v[%d] = float4(unpack_signed(u, 11), "
+                      "unpack_signed(u >> 11, 11), unpack_signed(u >> 22, 10), 1); }\n", reg);
+        return n;
+    }
+    for (c = 0; c < count && c < 4; c++) {
+        const char *part = c == 0 ? "x" : c == 1 ? "y" : c == 2 ? "z" : "w";
+        if (kind == 2)
+            n += snprintf(out + n, room - n, "      v[%d].%s = asfloat(load32(a + %u));\n", reg, part, 4 * c);
+        else if (kind == 1)
+            n += snprintf(out + n, room - n, "      v[%d].%s = unpack_signed(load16(a + %u), 16);\n", reg, part, 2 * c);
+        else if (kind == 5)
+            n += snprintf(out + n, room - n, "      v[%d].%s = sint16(load16(a + %u));\n", reg, part, 2 * c);
+        else
+            n += snprintf(out + n, room - n, "      v[%d].%s = (load32(a + %u) & 255) / 255.0;\n", reg, part, c);
+    }
+    n += snprintf(out + n, room - n, "    }\n");
+    return n;
+}
+
+static unsigned attribute_bytes(unsigned type)
+{
+    unsigned kind = type & 15, count = type >> 4;
+    if (type == 0x40 || kind == 6) return 4;
+    if (kind == 2) return 4 * count;
+    if (kind == 1 || kind == 5) return 2 * count;
+    return count;
+}
+
+static ID3DBlob *compile(const char *code, const char *entry, const char *target)
+{
+    ID3DBlob *out = NULL, *errors = NULL;
+    HRESULT hr = D3DCompile(code, strlen(code), NULL, NULL, NULL, entry, target,
+                            D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &out, &errors);
+    if (FAILED(hr)) {
+        printf("shader error:\n%s\n", errors ? (const char *)ID3D10Blob_GetBufferPointer(errors) : "?");
+        exit(1);
+    }
+    return out;
+}
+
+static void build_vertex_shader(Shader *s)
+{
+    static char code[256 * 1024];
+    unsigned offset[CAPTURE_STREAMS] = { 0 }, i;
+    int n, stream = 0;
+    ID3DBlob *binary;
+
+    n = (int)strlen(strcpy(code, fetch_code));
+    n += Vsh_ToHlsl((const uint32_t (*)[4])s->program, s->instructions, code + n, sizeof code - n - 16384);
+    n += snprintf(code + n, sizeof code - n,
+                  STAGE_STRUCT
+                  "Out main(uint id : SV_VertexID)\n{\n    float4 v[16];\n"
+                  "    [unroll] for (int i = 0; i < 16; i++) v[i] = float4(0, 0, 0, 1);\n");
+    for (i = 0; s->declaration[i] != 0xFFFFFFFFu; i++) {
+        uint32_t token = s->declaration[i];
+        if (token >> 29 == 1) {
+            stream = token & 15;
+        } else if (token >> 29 == 2) {
+            if (token & 0x10000000u) {                  /* skip dwords */
+                offset[stream] += 4 * ((token >> 16) & 15);
+            } else {
+                unsigned type = (token >> 16) & 255, reg = token & 31;
+                if (type != 0x02 && reg < 16 && stream < CAPTURE_STREAMS) {
+                    n += attribute(code + n, (int)(sizeof code - n), (int)reg, type, stream, offset[stream]);
+                    offset[stream] += attribute_bytes(type);
+                }
+            }
+        }
+    }
+    snprintf(code + n, sizeof code - n,
+             "    VshOutput r = vsh(v);\n    Out o;\n    float4 p = r.pos;\n"
+             "    o.pos = float4((p.x / screen.x * 2 - 1) * p.w, (1 - p.y / screen.y * 2) * p.w,\n"
+             "                   p.z / 16777215.0 * p.w, p.w);\n"
+             "    o.d0 = saturate(r.d0);\n    o.d1 = saturate(r.d1);\n"
+             "    o.t[0] = r.t0; o.t[1] = r.t1; o.t[2] = r.t2; o.t[3] = r.t3;\n    return o;\n}\n");
+    binary = compile(code, "main", "vs_5_0");
+    CHECK(ID3D11Device_CreateVertexShader(device, ID3D10Blob_GetBufferPointer(binary),
+                                          ID3D10Blob_GetBufferSize(binary), NULL, &s->shader));
+    ID3D10Blob_Release(binary);
+}
+
+/* ---- things made once per distinct value ------------------------------ */
+
+typedef struct {
+    uint64_t key;
+    void *object, *second;
+    ID3D11ShaderResourceView *view;     /* targets: to draw with the picture */
+    uint32_t width, height, draws, data;
+} Ref;
+typedef struct { Ref ref[MAX_REFS]; int count; } Refs;
+static Refs targets, pixel_shaders, depth_states, raster_states, blend_states, samplers;
+
+static Ref *find(Refs *refs, uint64_t key, int *made)
+{
+    int i;
+    for (i = 0; i < refs->count; i++)
+        if (refs->ref[i].key == key) { *made = 0; return &refs->ref[i]; }
+    if (refs->count == MAX_REFS) { printf("too many objects\n"); exit(1); }
+    memset(&refs->ref[refs->count], 0, sizeof refs->ref[0]);
+    refs->ref[refs->count].key = key;
+    *made = 1;
+    return &refs->ref[refs->count++];
+}
+
+static unsigned scale = 3;
+
+static Ref *target_of(const CaptureTarget *t)
+{
+    int made;
+    Ref *r = find(&targets, (uint64_t)t->color << 32 | t->depth, &made);
+
+    if (made) {
+        D3D11_TEXTURE2D_DESC d = { 0 };
+        ID3D11Texture2D *color, *depth;
+        d.Width = r->width = t->width * scale;
+        d.Height = r->height = t->height * scale;
+        d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+        d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        CHECK(ID3D11Device_CreateTexture2D(device, &d, NULL, &color));
+        CHECK(ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)color, NULL,
+                                                  (ID3D11RenderTargetView **)&r->object));
+        CHECK(ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)color, NULL, &r->view));
+        r->data = t->color;
+        d.Format = DXGI_FORMAT_D32_FLOAT;
+        d.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        CHECK(ID3D11Device_CreateTexture2D(device, &d, NULL, &depth));
+        CHECK(ID3D11Device_CreateDepthStencilView(device, (ID3D11Resource *)depth, NULL,
+                                                  (ID3D11DepthStencilView **)&r->second));
+        ID3D11DeviceContext_ClearDepthStencilView(context, r->second, D3D11_CLEAR_DEPTH, 1.0f, 0);
+        ID3D11Texture2D_Release(depth);
+    }
+    return r;
+}
+
+static ID3D11DepthStencilState *depth_state(const CaptureDraw *d)
+{
+    int made;
+    unsigned func = d->depth_func >= 0x200 && d->depth_func <= 0x207 ? d->depth_func - 0x200 + 1 : 4;
+    Ref *r = find(&depth_states, (uint64_t)!!d->depth_test << 8 | (uint64_t)!!d->depth_write << 4 | func, &made);
+    if (made) {
+        D3D11_DEPTH_STENCIL_DESC desc = { 0 };
+        desc.DepthEnable = !!d->depth_test;
+        desc.DepthWriteMask = d->depth_write ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+        desc.DepthFunc = (D3D11_COMPARISON_FUNC)func;
+        CHECK(ID3D11Device_CreateDepthStencilState(device, &desc, (ID3D11DepthStencilState **)&r->object));
+    }
+    return r->object;
+}
+
+static ID3D11RasterizerState *raster_state(const CaptureDraw *d)
+{
+    int made;
+    Ref *r = find(&raster_states, d->cull, &made);
+    if (made) {
+        D3D11_RASTERIZER_DESC desc = { 0 };
+        desc.FillMode = D3D11_FILL_SOLID;
+        desc.CullMode = d->cull == 0x901 ? D3D11_CULL_BACK : d->cull == 0x900 ? D3D11_CULL_FRONT : D3D11_CULL_NONE;
+        desc.DepthClipEnable = TRUE;
+        CHECK(ID3D11Device_CreateRasterizerState(device, &desc, (ID3D11RasterizerState **)&r->object));
+    }
+    return r->object;
+}
+
+static D3D11_BLEND blend_factor(uint32_t xbox, int alpha)
+{
+    switch (xbox) {
+    case 0:     return D3D11_BLEND_ZERO;
+    case 0x300: return alpha ? D3D11_BLEND_SRC_ALPHA : D3D11_BLEND_SRC_COLOR;
+    case 0x301: return alpha ? D3D11_BLEND_INV_SRC_ALPHA : D3D11_BLEND_INV_SRC_COLOR;
+    case 0x302: return D3D11_BLEND_SRC_ALPHA;
+    case 0x303: return D3D11_BLEND_INV_SRC_ALPHA;
+    case 0x304: return D3D11_BLEND_DEST_ALPHA;
+    case 0x305: return D3D11_BLEND_INV_DEST_ALPHA;
+    case 0x306: return alpha ? D3D11_BLEND_DEST_ALPHA : D3D11_BLEND_DEST_COLOR;
+    case 0x307: return alpha ? D3D11_BLEND_INV_DEST_ALPHA : D3D11_BLEND_INV_DEST_COLOR;
+    default:    return D3D11_BLEND_ONE;
+    }
+}
+
+static ID3D11BlendState *blend_state(const CaptureDraw *d)
+{
+    int made;
+    uint64_t factors = d->blend ? 1 + ((uint64_t)d->blend_source << 16 | d->blend_dest) : 0;
+    UINT8 write = (UINT8)((d->color_write & 0x00010000 ? D3D11_COLOR_WRITE_ENABLE_RED : 0)
+                        | (d->color_write & 0x00000100 ? D3D11_COLOR_WRITE_ENABLE_GREEN : 0)
+                        | (d->color_write & 0x00000001 ? D3D11_COLOR_WRITE_ENABLE_BLUE : 0)
+                        | (d->color_write & 0x01000000 ? D3D11_COLOR_WRITE_ENABLE_ALPHA : 0));
+    D3D11_BLEND_OP op = d->blend_op == 0x800A ? D3D11_BLEND_OP_SUBTRACT
+                      : d->blend_op == 0x800B ? D3D11_BLEND_OP_REV_SUBTRACT
+                      : d->blend_op == 0x8007 ? D3D11_BLEND_OP_MIN
+                      : d->blend_op == 0x8008 ? D3D11_BLEND_OP_MAX : D3D11_BLEND_OP_ADD;
+    Ref *r = find(&blend_states, factors | (uint64_t)write << 40 | (uint64_t)op << 48, &made);
+    if (made) {
+        D3D11_BLEND_DESC desc = { 0 };
+        desc.RenderTarget[0].BlendEnable = !!d->blend;
+        desc.RenderTarget[0].SrcBlend = blend_factor(d->blend_source, 0);
+        desc.RenderTarget[0].DestBlend = blend_factor(d->blend_dest, 0);
+        desc.RenderTarget[0].SrcBlendAlpha = blend_factor(d->blend_source, 1);
+        desc.RenderTarget[0].DestBlendAlpha = blend_factor(d->blend_dest, 1);
+        desc.RenderTarget[0].BlendOp = desc.RenderTarget[0].BlendOpAlpha = op;
+        desc.RenderTarget[0].RenderTargetWriteMask = write;
+        CHECK(ID3D11Device_CreateBlendState(device, &desc, (ID3D11BlendState **)&r->object));
+    }
+    return r->object;
+}
+
+/* alpha: x is the test (0 off, else 1 + the comparison), y the reference.
+ * uv[stage]: xy scales the coordinates, z says there is a texture. */
+static ID3D11PixelShader *pixel_shader(uint32_t handle)
+{
+    static char code[64 * 1024];
+    int made, i, n, stage;
+    Ref *r = find(&pixel_shaders, handle, &made);
+    const uint32_t *def = NULL;
+    ID3DBlob *binary;
+
+    if (!made)
+        return r->object;
+    for (i = 0; i < pixel_record_count; i++)
+        if (pixel_records[i]->handle == handle)
+            def = pixel_records[i]->definition;
+    n = snprintf(code, sizeof code, "%s%s", DRAW_BUFFER STAGE_STRUCT,
+                 "Texture2D image[4] : register(t0);\nSamplerState sampling[4] : register(s0);\n");
+    if (def)
+        n += Psh_ToHlsl(def, code + n, sizeof code - n);
+    else                                    /* no setup recorded */
+        n += snprintf(code + n, sizeof code - n,
+                      "float4 psh(float4 v0, float4 v1, float4 fog, float4 t[4]) { return v0 * t[0]; }\n");
+    n += snprintf(code + n, sizeof code - n, "float4 main(Out i) : SV_Target {\n    float4 t[4];\n");
+    for (stage = 0; stage < 4; stage++) {
+        int mode = def ? Psh_TextureMode(def, stage) : stage == 0;
+        if (mode)
+            n += snprintf(code + n, sizeof code - n,
+                          "    { float2 at = i.t[%d].xy / (i.t[%d].w != 0 ? i.t[%d].w : 1) * uv[%d].xy;\n"
+                          "      t[%d] = uv[%d].z == 0 ? float4(1, 1, 1, 1) : image[%d].Sample(sampling[%d], at); }\n",
+                          stage, stage, stage, stage, stage, stage, stage, stage);
+        else
+            n += snprintf(code + n, sizeof code - n, "    t[%d] = float4(0, 0, 0, 1);\n", stage);
+    }
+    snprintf(code + n, sizeof code - n,
+             "    float4 c = psh(i.d0, i.d1, float4(0, 0, 0, 1), t);\n"
+             "    if (alpha.x > 0) {\n"
+             "        int test = (int)alpha.x - 1;\n"
+             "        float a = floor(c.a * 255 + 0.5);\n"
+             "        bool keep = (a < alpha.y && (test & 1)) || (a == alpha.y && (test & 2))\n"
+             "            || (a > alpha.y && (test & 4));\n"
+             "        if (!keep) discard;\n    }\n    return c;\n}\n");
+    binary = compile(code, "main", "ps_5_0");
+    CHECK(ID3D11Device_CreatePixelShader(device, ID3D10Blob_GetBufferPointer(binary),
+                                         ID3D10Blob_GetBufferSize(binary), NULL,
+                                         (ID3D11PixelShader **)&r->object));
+    ID3D10Blob_Release(binary);
+    return r->object;
+}
+
+/* Decodes every recorded texture, once. */
+static void make_textures(void)
+{
+    int id, made = 0, failed = 0;
+
+    for (id = 1; id < 1025; id++) {
+        const CaptureTexture *t = texture_records[id];
+        TextureInfo info;
+        D3D11_TEXTURE2D_DESC d = { 0 };
+        D3D11_SUBRESOURCE_DATA init = { 0 };
+        ID3D11Texture2D *texture;
+        uint32_t *pixels;
+
+        if (!t)
+            continue;
+        info = Texture_Describe(t->format_word, t->size_word);
+        pixels = malloc((size_t)info.width * info.height * 4);
+        if (!Texture_Decode(&info, blobs[t->pixel_blob].data,
+                            t->palette_blob ? (const uint32_t *)blobs[t->palette_blob].data : NULL, pixels)) {
+            printf("texture format %02X %ux%u not handled\n", info.format, info.width, info.height);
+            failed++;
+            free(pixels);
+            continue;
+        }
+        d.Width = info.width;
+        d.Height = info.height;
+        d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+        d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        init.pSysMem = pixels;
+        init.SysMemPitch = info.width * 4;
+        CHECK(ID3D11Device_CreateTexture2D(device, &d, &init, &texture));
+        CHECK(ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)texture, NULL, &texture_views[id]));
+        ID3D11Texture2D_Release(texture);
+        free(pixels);
+        made++;
+    }
+    printf("%d textures decoded, %d not handled\n", made, failed);
+}
+
+/* What a draw samples: a picture drawn earlier in the frame if the texture
+ * lives where a render target does, otherwise the decoded texture. */
+static ID3D11ShaderResourceView *texture_of(uint32_t id, const Ref *drawing_into, float *uv)
+{
+    const CaptureTexture *t = id ? texture_records[id] : NULL;
+    TextureInfo info;
+    int i;
+
+    uv[0] = uv[1] = 1;
+    uv[2] = uv[3] = 0;
+    if (!t)
+        return NULL;
+    info = Texture_Describe(t->format_word, t->size_word);
+    if (info.linear) {                          /* coordinates count texels */
+        uv[0] = 1.0f / info.width;
+        uv[1] = 1.0f / info.height;
+    }
+    uv[2] = 1;
+    for (i = 0; i < targets.count; i++)
+        if (targets.ref[i].data == t->data && &targets.ref[i] != drawing_into) {
+            return targets.ref[i].view;
+        }
+    return texture_views[id];
+}
+
+/* Whether a texture repeats past its edge, from the stage's settings: words 0
+ * and 1 are the two directions (1 repeat, 2 mirror, else hold the edge). */
+static D3D11_TEXTURE_ADDRESS_MODE address_mode(uint32_t xbox)
+{
+    return xbox == 1 ? D3D11_TEXTURE_ADDRESS_WRAP
+         : xbox == 2 ? D3D11_TEXTURE_ADDRESS_MIRROR : D3D11_TEXTURE_ADDRESS_CLAMP;
+}
+
+static ID3D11SamplerState *sampler_of(const uint32_t *stage_state)
+{
+    int made;
+    Ref *r = find(&samplers, (uint64_t)stage_state[0] << 32 | stage_state[1], &made);
+    if (made) {
+        D3D11_SAMPLER_DESC s = { 0 };
+        s.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        s.AddressU = address_mode(stage_state[0]);
+        s.AddressV = address_mode(stage_state[1]);
+        s.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        s.MaxLOD = D3D11_FLOAT32_MAX;
+        CHECK(ID3D11Device_CreateSamplerState(device, &s, (ID3D11SamplerState **)&r->object));
+    }
+    return r->object;
+}
+
+/* ---- one frame -------------------------------------------------------- */
+
+typedef struct {
+    uint32_t stream_at[8], stream_stride[8];
+    float screen[4], alpha[4], uv[4][4];
+} DrawConstants;
+
+static ID3D11Buffer *vertex_buffer, *index_buffer, *vertex_constants, *draw_constants;
+static ID3D11ShaderResourceView *vertex_view;
+
+static unsigned drawn, skipped, triangles, uploads, upload_bytes, constant_updates;
+
+static void frame(void)
+{
+    const void *bound_target = NULL, *bound_vs = NULL, *bound_ps = NULL;
+    const void *bound_depth = NULL, *bound_raster = NULL, *bound_blend = NULL;
+    ID3D11ShaderResourceView *bound_textures[4] = { 0 };
+    ID3D11SamplerState *bound_samplers[4] = { 0 };
+    uint32_t constants = 0, viewport[4] = { 0 };
+    int i, k, topology = 0;
+
+    drawn = skipped = triangles = uploads = upload_bytes = constant_updates = 0;
+
+    /* Data the game rewrites is sent again, as it would be every frame. */
+    for (i = 1; i < 16385; i++)
+        if (blobs[i].use == 1 && blobs[i].dynamic) {
+            D3D11_BOX box = { blobs[i].at, 0, 0, blobs[i].at + (blobs[i].bytes & ~3u), 1, 1 };
+            ID3D11DeviceContext_UpdateSubresource(context, (ID3D11Resource *)vertex_buffer, 0, &box,
+                                                  blobs[i].data, 0, 0);
+            uploads++;
+            upload_bytes += blobs[i].bytes;
+        }
+
+    for (i = 0; i < item_count; i++) {
+        const CaptureTarget *t = items[i].data;
+        Ref *target = target_of(t);
+
+        if (target != bound_target) {
+            D3D11_VIEWPORT vp = { 0, 0, (float)target->width, (float)target->height, 0, 1 };
+            ID3D11ShaderResourceView *none[4] = { 0 };
+            ID3D11DeviceContext_PSSetShaderResources(context, 0, 4, none);
+            memset(bound_textures, 0, sizeof bound_textures);
+            ID3D11DeviceContext_OMSetRenderTargets(context, 1, (ID3D11RenderTargetView **)&target->object,
+                                                   target->second);
+            ID3D11DeviceContext_RSSetViewports(context, 1, &vp);
+            bound_target = target;
+        }
+        if (items[i].clear) {
+            const CaptureClear *c = items[i].data;
+            float colour[4];
+            colour[0] = ((c->colour >> 16) & 255) / 255.0f;
+            colour[1] = ((c->colour >> 8) & 255) / 255.0f;
+            colour[2] = (c->colour & 255) / 255.0f;
+            colour[3] = (c->colour >> 24) / 255.0f;
+            if (c->flags & 0xF0)
+                ID3D11DeviceContext_ClearRenderTargetView(context, target->object, colour);
+            if (c->flags & 1)
+                ID3D11DeviceContext_ClearDepthStencilView(context, target->second, D3D11_CLEAR_DEPTH, 1.0f, 0);
+            continue;
+        }
+        {
+            const CaptureDraw *d = items[i].data;
+            Shader *vs = NULL;
+            D3D11_MAPPED_SUBRESOURCE map;
+            DrawConstants *dc;
+            ID3D11DepthStencilState *ds;
+            ID3D11RasterizerState *rs;
+            ID3D11BlendState *bs;
+            ID3D11PixelShader *ps;
+            float uv[4][4];
+            int wanted;
+
+            for (k = 0; k < shader_count; k++)
+                if (shaders[k].handle == d->vertex_shader)
+                    vs = &shaders[k];
+            if (!vs || (d->primitive != 5 && d->primitive != 6) || !d->constants_blob) {
+                skipped++;
+                continue;
+            }
+            target->draws++;
+            if (vs->shader != bound_vs) {
+                ID3D11DeviceContext_VSSetShader(context, vs->shader, NULL, 0);
+                bound_vs = vs->shader;
+            }
+            ps = pixel_shader(d->pixel_shader);
+            if (ps != bound_ps) {
+                ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+                bound_ps = ps;
+            }
+            for (k = 0; k < 4; k++) {
+                ID3D11ShaderResourceView *view = texture_of(d->texture[k], target, uv[k]);
+                if (view != bound_textures[k]) {
+                    ID3D11DeviceContext_PSSetShaderResources(context, k, 1, &view);
+                    bound_textures[k] = view;
+                }
+            }
+            for (k = 0; k < 4; k++) {
+                const uint32_t *state = (const uint32_t *)blobs[d->stage_state_blob].data + 32 * k;
+                ID3D11SamplerState *sampler = sampler_of(state);
+                if (sampler != bound_samplers[k]) {
+                    ID3D11DeviceContext_PSSetSamplers(context, k, 1, &sampler);
+                    bound_samplers[k] = sampler;
+                }
+            }
+            ds = depth_state(d);
+            if (ds != bound_depth) {
+                ID3D11DeviceContext_OMSetDepthStencilState(context, ds, 0);
+                bound_depth = ds;
+            }
+            rs = raster_state(d);
+            if (rs != bound_raster) {
+                ID3D11DeviceContext_RSSetState(context, rs);
+                bound_raster = rs;
+            }
+            bs = blend_state(d);
+            if (bs != bound_blend) {
+                ID3D11DeviceContext_OMSetBlendState(context, bs, NULL, 0xFFFFFFFFu);
+                bound_blend = bs;
+            }
+            if (d->constants_blob != constants || memcmp(viewport, d->viewport, sizeof viewport)) {
+                float *k4;
+                constants = d->constants_blob;
+                memcpy(viewport, d->viewport, sizeof viewport);
+                CHECK(ID3D11DeviceContext_Map(context, (ID3D11Resource *)vertex_constants, 0,
+                                              D3D11_MAP_WRITE_DISCARD, 0, &map));
+                memcpy(map.pData, blobs[constants].data, CAPTURE_CONSTANTS);
+                /* The library sets the screen conversion itself, in 58 and 59. */
+                k4 = (float *)map.pData + 58 * 4;
+                k4[0] = viewport[2] * 0.5f;  k4[1] = viewport[3] * -0.5f;
+                k4[2] = 16777215.0f;         k4[3] = 0;
+                k4[4] = viewport[0] + viewport[2] * 0.5f;
+                k4[5] = viewport[1] + viewport[3] * 0.5f;
+                k4[6] = 0;                   k4[7] = 0;
+                ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)vertex_constants, 0);
+                constant_updates++;
+            }
+            CHECK(ID3D11DeviceContext_Map(context, (ID3D11Resource *)draw_constants, 0,
+                                          D3D11_MAP_WRITE_DISCARD, 0, &map));
+            dc = map.pData;
+            for (k = 0; k < CAPTURE_STREAMS; k++) {
+                dc->stream_at[k] = d->stream_blob[k] ? blobs[d->stream_blob[k]].at : 0;
+                dc->stream_stride[k] = d->stream_stride[k];
+            }
+            dc->screen[0] = (float)d->target.width;
+            dc->screen[1] = (float)d->target.height;
+            memcpy(dc->uv, uv, sizeof uv);
+            dc->alpha[0] = d->alpha_test ? (float)(1 + (d->alpha_func & 7)) : 0;
+            dc->alpha[1] = (float)(d->alpha_ref & 255);
+            ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)draw_constants, 0);
+
+            wanted = d->primitive == 5 ? D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST
+                                       : D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
+            if (wanted != topology) {
+                ID3D11DeviceContext_IASetPrimitiveTopology(context, (D3D11_PRIMITIVE_TOPOLOGY)wanted);
+                topology = wanted;
+            }
+            if (d->index_blob)
+                ID3D11DeviceContext_DrawIndexed(context, d->count, blobs[d->index_blob].at / 2, 0);
+            else
+                ID3D11DeviceContext_Draw(context, d->count, 0);
+            drawn++;
+            triangles += d->primitive == 5 ? d->count / 3 : d->count > 2 ? d->count - 2 : 0;
+        }
+    }
+}
+
+/* ---- setup, timing, picture ------------------------------------------- */
+
+static void make_buffers(void)
+{
+    uint8_t *vertices, *indices;
+    uint32_t vertex_bytes = 0, index_bytes = 0, i;
+    D3D11_BUFFER_DESC d = { 0 };
+    D3D11_SUBRESOURCE_DATA init = { 0 };
+    D3D11_SHADER_RESOURCE_VIEW_DESC view = { 0 };
+    int k;
+
+    for (k = 0; k < item_count; k++) {
+        const CaptureDraw *draw = items[k].data;
+        if (items[k].clear)
+            continue;
+        if (draw->index_blob)
+            blobs[draw->index_blob].use = 2;
+        for (i = 0; i < CAPTURE_STREAMS; i++)
+            if (draw->stream_blob[i])
+                blobs[draw->stream_blob[i]].use = 1;
+    }
+    for (i = 1; i < 16385; i++) {
+        if (blobs[i].use == 1) {
+            blobs[i].at = vertex_bytes;
+            vertex_bytes += (blobs[i].bytes + 15) & ~15u;
+        } else if (blobs[i].use == 2) {
+            blobs[i].at = index_bytes;
+            index_bytes += (blobs[i].bytes + 3) & ~3u;
+        }
+    }
+    vertices = calloc(1, vertex_bytes + 16);
+    indices = calloc(1, index_bytes + 16);
+    for (i = 1; i < 16385; i++)
+        if (blobs[i].use)
+            memcpy((blobs[i].use == 1 ? vertices : indices) + blobs[i].at, blobs[i].data, blobs[i].bytes);
+
+    d.ByteWidth = vertex_bytes + 16;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    d.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+    init.pSysMem = vertices;
+    CHECK(ID3D11Device_CreateBuffer(device, &d, &init, &vertex_buffer));
+    view.Format = DXGI_FORMAT_R32_TYPELESS;
+    view.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+    view.BufferEx.NumElements = d.ByteWidth / 4;
+    view.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
+    CHECK(ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)vertex_buffer, &view, &vertex_view));
+
+    d.ByteWidth = index_bytes + 16;
+    d.BindFlags = D3D11_BIND_INDEX_BUFFER;
+    d.MiscFlags = 0;
+    init.pSysMem = indices;
+    CHECK(ID3D11Device_CreateBuffer(device, &d, &init, &index_buffer));
+
+    d.Usage = D3D11_USAGE_DYNAMIC;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    d.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    d.ByteWidth = CAPTURE_CONSTANTS;
+    CHECK(ID3D11Device_CreateBuffer(device, &d, NULL, &vertex_constants));
+    d.ByteWidth = sizeof(DrawConstants);
+    CHECK(ID3D11Device_CreateBuffer(device, &d, NULL, &draw_constants));
+    printf("vertex data %.1f MB, indices %.2f MB\n", vertex_bytes / 1048576.0, index_bytes / 1048576.0);
+    free(vertices);
+    free(indices);
+}
+
+static void bind_all(void)
+{
+    ID3D11Buffer *buffers[2];
+    buffers[0] = vertex_constants;
+    buffers[1] = draw_constants;
+    ID3D11DeviceContext_VSSetConstantBuffers(context, 0, 2, buffers);
+    ID3D11DeviceContext_PSSetConstantBuffers(context, 1, 1, &draw_constants);
+    ID3D11DeviceContext_VSSetShaderResources(context, 0, 1, &vertex_view);
+    ID3D11DeviceContext_IASetIndexBuffer(context, index_buffer, DXGI_FORMAT_R16_UINT, 0);
+}
+
+static void save_picture(const char *path)
+{
+    Ref *best = NULL;
+    ID3D11Resource *resource;
+    ID3D11Texture2D *staging;
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_MAPPED_SUBRESOURCE map;
+    BITMAPFILEHEADER file = { 0 };
+    BITMAPINFOHEADER info = { 0 };
+    uint8_t *row;
+    FILE *f;
+    int i;
+    unsigned x, y;
+
+    for (i = 0; i < targets.count; i++)
+        if (!best || targets.ref[i].draws > best->draws)
+            best = &targets.ref[i];
+    if (!best)
+        return;
+    ID3D11RenderTargetView_GetResource((ID3D11RenderTargetView *)best->object, &resource);
+    ID3D11Texture2D_GetDesc((ID3D11Texture2D *)resource, &d);
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK(ID3D11Device_CreateTexture2D(device, &d, NULL, &staging));
+    ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, resource);
+    CHECK(ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map));
+    f = fopen(path, "wb");
+    if (!f) { printf("cannot write %s\n", path); exit(1); }
+    file.bfType = 0x4D42;
+    file.bfOffBits = sizeof file + sizeof info;
+    file.bfSize = file.bfOffBits + d.Width * d.Height * 4;
+    info.biSize = sizeof info;
+    info.biWidth = (LONG)d.Width;
+    info.biHeight = -(LONG)d.Height;
+    info.biPlanes = 1;
+    info.biBitCount = 32;
+    fwrite(&file, sizeof file, 1, f);
+    fwrite(&info, sizeof info, 1, f);
+    row = malloc(d.Width * 4);
+    for (y = 0; y < d.Height; y++) {
+        const uint8_t *in = (const uint8_t *)map.pData + (size_t)y * map.RowPitch;
+        for (x = 0; x < d.Width; x++) {
+            row[4 * x] = in[4 * x + 2];
+            row[4 * x + 1] = in[4 * x + 1];
+            row[4 * x + 2] = in[4 * x];
+            row[4 * x + 3] = 255;
+        }
+        fwrite(row, 4, d.Width, f);
+    }
+    fclose(f);
+    printf("picture: %ux%u, %u draws into it\n", d.Width, d.Height, best->draws / (FRAMES + 1));
+}
+
+static int compare(const void *a, const void *b)
+{
+    double d = *(const double *)a - *(const double *)b;
+    return d < 0 ? -1 : d > 0;
+}
+
+/* What the game's thread would spend handing this frame over: each draw's
+ * description, the shader constants when they differ from the last draw's, and
+ * the vertex data the game rewrites. Reading the library's state and noticing
+ * rewritten buffers are not included, so treat it as the least it can cost. */
+static void time_recording(void)
+{
+    static uint8_t queue[4 << 20];
+    static double ms[FRAMES];
+    size_t used = 0;
+    int pass, i, k;
+
+    for (pass = 0; pass < FRAMES; pass++) {
+        const uint8_t *constants = NULL;
+        double start = now_ms();
+
+        used = 0;
+        for (i = 0; i < item_count; i++) {
+            const CaptureDraw *d = items[i].data;
+            const Blob *c;
+            if (items[i].clear)
+                continue;
+            memcpy(queue + used, d, sizeof *d);
+            used += sizeof *d;
+            c = &blobs[d->constants_blob];
+            if (!constants || memcmp(constants, c->data, c->bytes)) {
+                memcpy(queue + used, c->data, c->bytes);
+                constants = queue + used;
+                used += c->bytes;
+            }
+            for (k = 0; k < CAPTURE_STREAMS; k++) {
+                const Blob *v = &blobs[d->stream_blob[k]];
+                if (d->stream_blob[k] && v->dynamic && used + v->bytes < sizeof queue) {
+                    memcpy(queue + used, v->data, v->bytes);
+                    used += v->bytes;
+                }
+            }
+        }
+        ms[pass] = now_ms() - start;
+    }
+    qsort(ms, FRAMES, sizeof *ms, compare);
+    printf("handing a frame over: median %.3f ms, 95th percentile %.3f ms (%.0f KB)\n",
+           ms[FRAMES / 2], ms[FRAMES * 95 / 100], used / 1024.0);
+}
+
+int main(int argc, char **argv)
+{
+    static double cpu[FRAMES], gpu[FRAMES];
+    D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0, got;
+    D3D11_QUERY_DESC q = { 0 };
+    ID3D11Query *disjoint, *begin, *end;
+    uint8_t *data;
+    size_t size;
+    int i, measured = 0;
+
+    if (argc < 3) { printf("usage: replay frame.qpr2 picture.bmp [scale]\n"); return 2; }
+    if (argc > 3)
+        scale = (unsigned)atoi(argv[3]);
+    data = load(argv[1], &size);
+    parse(data, size);
+    CHECK(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, &level, 1, D3D11_SDK_VERSION,
+                            &device, &got, &context));
+    for (i = 0; i < shader_count; i++)
+        build_vertex_shader(&shaders[i]);
+    make_buffers();
+    make_textures();
+    bind_all();
+
+    q.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
+    CHECK(ID3D11Device_CreateQuery(device, &q, &disjoint));
+    q.Query = D3D11_QUERY_TIMESTAMP;
+    CHECK(ID3D11Device_CreateQuery(device, &q, &begin));
+    CHECK(ID3D11Device_CreateQuery(device, &q, &end));
+
+    frame();                                    /* make the objects */
+    for (i = 0; i < FRAMES; i++) {
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
+        UINT64 t0, t1;
+        double start;
+
+        ID3D11DeviceContext_Begin(context, (ID3D11Asynchronous *)disjoint);
+        ID3D11DeviceContext_End(context, (ID3D11Asynchronous *)begin);
+        start = now_ms();
+        frame();
+        ID3D11DeviceContext_Flush(context);
+        cpu[i] = now_ms() - start;
+        ID3D11DeviceContext_End(context, (ID3D11Asynchronous *)end);
+        ID3D11DeviceContext_End(context, (ID3D11Asynchronous *)disjoint);
+        /* Waiting for the card is not part of the processor time. */
+        while (ID3D11DeviceContext_GetData(context, (ID3D11Asynchronous *)disjoint, &dj, sizeof dj, 0) == S_FALSE)
+            ;
+        while (ID3D11DeviceContext_GetData(context, (ID3D11Asynchronous *)begin, &t0, sizeof t0, 0) == S_FALSE)
+            ;
+        while (ID3D11DeviceContext_GetData(context, (ID3D11Asynchronous *)end, &t1, sizeof t1, 0) == S_FALSE)
+            ;
+        if (!dj.Disjoint)
+            gpu[measured++] = 1000.0 * (double)(t1 - t0) / (double)dj.Frequency;
+    }
+    qsort(cpu, FRAMES, sizeof *cpu, compare);
+    qsort(gpu, measured, sizeof *gpu, compare);
+    printf("draws %u (skipped %u), triangles %u, %d vertex shaders, %d targets\n",
+           drawn, skipped, triangles, shader_count, targets.count);
+    printf("each frame: %u constant updates, %u data uploads (%.0f KB)\n",
+           constant_updates, uploads, upload_bytes / 1024.0);
+    printf("processor time to submit a frame: median %.3f ms, 95th percentile %.3f ms\n",
+           cpu[FRAMES / 2], cpu[FRAMES * 95 / 100]);
+    if (measured)
+        printf("graphics card time: median %.3f ms\n", gpu[measured / 2]);
+    time_recording();
+    save_picture(argv[2]);
+    return 0;
+}

@@ -19,7 +19,7 @@ if ($LASTEXITCODE -ne 0) { throw 'compile failed' }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # Graphics layer: linked over the game's addresses so its globals work.
-$sources = @("$PSScriptRoot\gfx_oracle.c", "$root\src\decomp\gfx_state.c", "$root\src\decomp\gfx_blend.c") |
+$sources = @("$PSScriptRoot\gfx_oracle.c", "$root\src\decomp\gfx_state.c", "$root\src\decomp\gfx_blend.c", "$root\src\decomp\mesh.c") |
     ForEach-Object { "`"$_`"" }
 $cl = "cl /nologo /O2 /W3 /D_CRT_SECURE_NO_WARNINGS /I `"$root\src\decomp`" " +
       "/Fo`"$out\\`" /Fe`"$out\gfx_oracle.exe`" $($sources -join ' ') `"$out\gfx_space.obj`" /link /BASE:0x10000 /FIXED /DYNAMICBASE:NO /INCREMENTAL:NO"

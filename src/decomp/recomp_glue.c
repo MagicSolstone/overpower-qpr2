@@ -11,6 +11,7 @@
 #include "recomp/gen/recomp_types.h"
 #include "game.h"
 #include "gfx.h"
+#include "mesh.h"
 #include "recomp/gen/recomp_funcs.h"
 #include "rates.h"
 #include "timing.h"
@@ -29,6 +30,13 @@ uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);
     static int seen; \
     if (!seen) { seen = 1; fprintf(stderr, "[DECOMP] first call: %s\n", name); } \
 } while (0)
+
+void decomp_0011B510(void)
+{
+    FIRST_CALL("MeshPart_Draw");
+    MeshPart_Draw(GUEST(const MeshPart, g_ecx));
+    RETURN(0);
+}
 
 void decomp_000CE420(void)
 {

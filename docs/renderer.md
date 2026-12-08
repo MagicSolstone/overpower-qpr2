@@ -1,7 +1,8 @@
 # PC renderer
 
-Current measurements and plan: [render-plan.md](render-plan.md). This page keeps
-the earlier attempt and what was learnt from it.
+Current plan: [native-renderer.md](native-renderer.md). Measurements:
+[render-plan.md](render-plan.md). This page keeps the earlier attempt and what was
+learnt from it.
 
 > **Paused 2026-12-07: most of the stages below already exist.** The recomp's
 > renderer (`third_party\xboxrecomp\src\kernel\nv2a_gpu_*`) already does these,

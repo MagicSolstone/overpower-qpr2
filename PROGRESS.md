@@ -6,8 +6,8 @@ Updated 2026-12-08 by `tools\progress.py`. Do not edit by hand.
 
 | Category | Progress | Bytes done | Functions | Bytes |
 |---|---|---|---|---|
-| **All game code** | `█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.39% | 38 / 5,964 | 4,506 / 1,169,199 |
-| Graphics | `█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 4.16% | 26 / 194 | 3,445 / 82,814 |
+| **All game code** | `█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.40% | 39 / 5,964 | 4,692 / 1,169,199 |
+| Graphics | `█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 4.38% | 27 / 194 | 3,631 / 82,814 |
 | Audio | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 21 | 0 / 3,147 |
 | Input | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 4 | 0 / 1,321 |
 | Video | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` | 0.00% | 0 / 3 | 0 / 543 |
@@ -81,3 +81,4 @@ they do not count above.
 | `0x000E7C70` | `Gfx_Blend_InvDstAlpha_One` | Graphics |
 | `0x000E7D60` | `Gfx_Blend_SrcAlpha_One_AddSigned` | Graphics |
 | `0x000F67C0` | `File_Exists` | Files |
+| `0x0011B510` | `MeshPart_Draw` | Graphics |
