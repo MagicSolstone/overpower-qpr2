@@ -64,9 +64,11 @@ def buffers(text, value, count, samples):
 PAGES = (
     ("Graphics", (
         choice("renderer", "Renderer", "ours",
-               "Ours is this project's own, faster renderer. Original is the one it "
-               "replaces, for comparing.",
-               ("Ours", "ours", {"QPR2_LIVE_ONLY": "1"}), ("Original", "original", {})),
+               "Vulkan and Direct3D are this project's own renderer; Vulkan is the one "
+               "going forward. Original is the one they replace, for comparing.",
+               ("Vulkan", "ours", {"QPR2_LIVE_ONLY": "1", "QPR2_RENDERER": "vulkan"}),
+               ("Direct3D", "direct3d", {"QPR2_LIVE_ONLY": "1", "QPR2_RENDERER": "d3d11"}),
+               ("Original", "original", {})),
         choice("size", "Detail", "3", "How many lines the game is drawn with. "
                "More is sharper and works the graphics card harder.",
                *simple("RECOMP_RENDER_SCALE", ("480p", "1"), ("960p", "2"),

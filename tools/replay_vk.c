@@ -40,7 +40,7 @@ static void records(const uint8_t *data, size_t size)
 
     while (at + sizeof(CaptureRecord) <= size) {
         const CaptureRecord *r = (const CaptureRecord *)(data + at);
-        Renderer_Record(r->type, data + at + sizeof *r, r->bytes);
+        VkRenderer_Record(r->type, data + at + sizeof *r, r->bytes);
         at += sizeof *r + r->bytes;
     }
 }
@@ -74,16 +74,16 @@ int main(int argc, char **argv)
     GetModuleFileNameA(NULL, folder, sizeof folder - 32);
     slash = strrchr(folder, '\\');
     strcpy(slash ? slash + 1 : folder, "qpr2-vulkan");
-    VkRenderer_Create(argc > 3 ? (unsigned)atoi(argv[3]) : 3, folder, failed);
+    VkRenderer_Create(argc > 3 ? (unsigned)atoi(argv[3]) : 3, folder, NULL, failed);
 
     start = now_ms();
-    Renderer_BeginFrame();                      /* makes the objects */
+    VkRenderer_BeginFrame();                    /* makes the objects */
     records(data, size);
-    first = *Renderer_Stats();
+    first = *VkRenderer_Stats();
     VkRenderer_EndFrame();
     printf("first frame, with shaders and pipelines: %.0f ms\n", now_ms() - start);
     for (i = 0; i < FRAMES; i++) {
-        Renderer_BeginFrame();                  /* waiting for the card is not counted */
+        VkRenderer_BeginFrame();                /* waiting for the card is not counted */
         if (VkRenderer_GpuMs() >= 0 && i > 2)
             gpu[measured++] = VkRenderer_GpuMs();
         start = now_ms();
@@ -93,7 +93,7 @@ int main(int argc, char **argv)
     }
     qsort(cpu, FRAMES, sizeof *cpu, compare);
     qsort(gpu, measured, sizeof *gpu, compare);
-    stats = Renderer_Stats();
+    stats = VkRenderer_Stats();
     printf("draws %u (skipped %u), triangles %u, %u textures\n",
            stats->draws, stats->skipped, stats->triangles, first.textures_made);
     printf("processor time to submit a frame: median %.3f ms, 95th percentile %.3f ms\n",
@@ -101,9 +101,9 @@ int main(int argc, char **argv)
     if (measured)
         printf("graphics card time: median %.3f ms\n", gpu[measured / 2]);
     for (i = 0; i < CAPTURE_TESTS; i++)
-        if (Renderer_Visibility((unsigned)i) >= 0)
-            printf("visibility test %d: %ld pixels\n", i, Renderer_Visibility((unsigned)i));
-    if (!Renderer_Save(argv[2])) { printf("cannot write %s\n", argv[2]); return 1; }
+        if (VkRenderer_Visibility((unsigned)i) >= 0)
+            printf("visibility test %d: %ld pixels\n", i, VkRenderer_Visibility((unsigned)i));
+    if (!VkRenderer_Save(argv[2])) { printf("cannot write %s\n", argv[2]); return 1; }
     VkRenderer_ScreenSize(&width, &height);
     printf("picture: %ux%u\n", width, height);
     VkRenderer_Close();

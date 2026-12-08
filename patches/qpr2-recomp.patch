@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0a990b2..be04ebc 100644
+index 0a990b2..2e42be4 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -111,6 +111,22 @@ add_executable(${PROJECT_NAME} WIN32
+@@ -111,6 +111,46 @@ add_executable(${PROJECT_NAME} WIN32
  )
  
  target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
@@ -22,10 +22,34 @@ index 0a990b2..be04ebc 100644
 +        "${CMAKE_CURRENT_SOURCE_DIR}/../src/render" "${CMAKE_CURRENT_SOURCE_DIR}/src"
 +        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/xboxrecomp/src/kernel")
 +endif()
++# The parent project's Vulkan renderer, where the Vulkan SDK is installed.
++set(QPR2_VULKAN_SDK "$ENV{VULKAN_SDK}")
++if(WIN32 AND NOT QPR2_VULKAN_SDK)
++    file(GLOB QPR2_VULKAN_SDKS "C:/VulkanSDK/*")
++    if(QPR2_VULKAN_SDKS)
++        list(SORT QPR2_VULKAN_SDKS)
++        list(GET QPR2_VULKAN_SDKS -1 QPR2_VULKAN_SDK)
++    endif()
++endif()
++file(TO_CMAKE_PATH "${QPR2_VULKAN_SDK}" QPR2_VULKAN_SDK)
++file(GLOB QPR2_VULKAN_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../src/render/vulkan/*.c")
++if(WIN32 AND QPR2_VULKAN_SOURCES AND EXISTS "${QPR2_VULKAN_SDK}/Include/vulkan/vulkan.h"
++        AND EXISTS "${QPR2_VULKAN_SDK}/Lib/glslang.lib")
++    target_sources(${PROJECT_NAME} PRIVATE ${QPR2_VULKAN_SOURCES})
++    target_include_directories(${PROJECT_NAME} PRIVATE "${QPR2_VULKAN_SDK}/Include")
++    target_compile_definitions(${PROJECT_NAME} PRIVATE QPR2_HAS_VULKAN=1)
++    foreach(library vulkan-1 glslang glslang-default-resource-limits SPIRV SPIRV-Tools
++            SPIRV-Tools-opt MachineIndependent GenericCodeGen OSDependent)
++        target_link_libraries(${PROJECT_NAME} PRIVATE "${QPR2_VULKAN_SDK}/Lib/${library}.lib")
++    endforeach()
++    message(STATUS "QPR2: with the Vulkan renderer (${QPR2_VULKAN_SDK})")
++else()
++    message(STATUS "QPR2: without the Vulkan renderer (no Vulkan SDK)")
++endif()
  if(WIN32)
      target_link_libraries(${PROJECT_NAME} PRIVATE
          d3d11
-@@ -158,3 +174,26 @@ if(MSVC)
+@@ -158,3 +198,26 @@ if(MSVC)
          "$<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>")
  endif()
  

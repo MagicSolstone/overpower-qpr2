@@ -11,14 +11,15 @@ recomp's older renderer.
 | 1 | Shared code out of the Direct3D renderer: **done** (`src\render\draw_common.c`) | Replayed frames unchanged |
 | 2 | Shaders to SPIR-V: **done** (`tools\spirv.ps1`) | Every shader of the recorded frames builds |
 | 3 | A Vulkan renderer for recorded frames: **done** (`src\render\vulkan\`) | Its pictures match Direct3D's, apart from rounding |
-| 4 | Vulkan in the game window | 120+ fps with no dips in races and split screen |
+| 4 | Vulkan in the game window: **drawing, still under test** | 120+ fps with no dips in races and split screen |
 | 5 | Delete Direct3D 11, then the old renderer | Nothing draws with them |
 | 6 | Native Linux: our code and patches without Windows calls | Builds and plays on Linux |
 | 7 | Android: ARM64 build, touch and controllers, importing disc files | Plays on a phone |
 
-Besides the main renderer, two more places draw with Direct3D and move in step 4:
-the picture's way into the window (`src\render\live.c`) and the extra objects of
-big maps (`src\render\world_layer.c`).
+Besides the main renderer, two more places use Direct3D. The game's window is
+still the recomp's Direct3D 11 one (below); a Vulkan window comes with step 6.
+The extra objects of big maps (`src\render\world_layer.c`) draw only through the
+old renderer, so step 5 has to move them first.
 
 Vulkan is only part of steps 6 and 7. The recomp already builds for Linux x86-64
 (drawing in software at 1 to 2 fps) and refuses ARM64.
@@ -27,7 +28,7 @@ Vulkan is only part of steps 6 and 7. The recomp already builds for Linux x86-64
 
 `tools\replay.ps1 -Vulkan` draws a recording without a window;
 `tools\compare_pictures.py` compares the result with Direct3D's. It needs the
-Vulkan SDK. `src\render\vulkan\` is not part of the game build yet.
+Vulkan SDK.
 
 Measured on 17 recordings (single player, races, split screen) on the RTX 5070:
 
@@ -39,11 +40,41 @@ Measured on 17 recordings (single player, races, split screen) on the RTX 5070:
 - First frame with our caches emptied: 181 ms; afterwards 49 ms. The driver
   keeps a cache of its own, so a PC's very first run may take longer.
 
-### Left for step 4
+## In the game (2026-12-08)
 
-- A window to draw into, and `live.c` and `world_layer.c` on Vulkan.
-- Building the game would need the Vulkan SDK on each player's PC, unless the
-  headers and glslang come with the project. To decide.
+The game is built with Vulkan where the Vulkan SDK is installed. The launcher's
+default renderer is Vulkan; Direct3D can be picked there, and takes over by itself
+if Vulkan is missing or will not start.
+
+Vulkan draws our picture into the textures the recomp's window already shows
+(`VK_KHR_win32_keyed_mutex`), so the window itself is unchanged.
+
+Measured in a four-player race at 1440p on the RTX 5070:
+
+| | Vulkan | Direct3D 11 |
+|---|---|---|
+| Our drawing thread, median | 1.6 ms | 2.3 ms |
+| Handing the picture to the window | 0.34 ms | 0.17 ms |
+| Frame rate | 120, with a stretch of 75 to 118 | 120, with a stretch of 79 to 118 |
+
+The stretch below 120 comes at the same point of the race on both, with the
+drawing thread far from busy: the limit is elsewhere. **The no-dips target is not
+met yet.**
+
+Fixed on the way: minimizing the window could make our renderer give up for good
+and leave the old one drawing, with Direct3D as well.
+
+**Not explained:** four Vulkan starts in a row ran the intro movie at about
+10 fps instead of 30, with Direct3D starts in between at full speed. Five later
+Vulkan starts were normal, the first of them on the same build. If it
+comes back, keep that run's `run.stderr.log`.
+
+### Left to do
+
+- Race by hand, and listen: scripted runs do not judge how it feels.
+- A window of Vulkan's own, for Linux and Android.
+- Building the game needs the Vulkan SDK for Vulkan, unless the headers and
+  glslang come with the project. To decide; without it players get Direct3D.
 - Pipelines are made when first drawn, which can pause a race. Make the ones
   seen before at start.
 - Each texture has its own piece of graphics memory; drivers limit how many

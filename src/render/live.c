@@ -1,7 +1,10 @@
 /* Draws the game live on our own thread from the records capture.c hands
  * over (live.h): into a window of our own beside the game's, or, when ours is
- * the only renderer, into textures the game's window shows. */
+ * the only renderer, into textures the game's window shows. There it can draw
+ * with Vulkan (QPR2_RENDERER=vulkan, where the program was built with it) and
+ * falls back to Direct3D 11 when Vulkan will not start. */
 #define COBJMACROS
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +14,9 @@
 #include "live.h"
 #include "nv2a_gpu_raster.h"
 #include "renderer.h"
+#ifdef QPR2_HAS_VULKAN
+#include "vulkan/vk_renderer.h"
+#endif
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "ole32.lib")
@@ -46,6 +52,7 @@ static struct {
     UINT64 key;
 } s_shared[SHARED];
 static unsigned s_width, s_height;      /* of what we draw into */
+static volatile LONG s_vulkan;          /* it draws, not Direct3D */
 
 static int set(const char *name)
 {
@@ -67,6 +74,10 @@ int Live_Alone(void)
 
 long Live_Visibility(unsigned test)
 {
+#ifdef QPR2_HAS_VULKAN
+    if (s_vulkan)
+        return VkRenderer_Visibility(test);
+#endif
     return Renderer_Visibility(test);
 }
 
@@ -222,16 +233,43 @@ static void copy_to(ID3D11RenderTargetView *target, ID3D11ShaderResourceView *sc
     ID3D11DeviceContext_PSSetShaderResources(s_context, 0, 1, &none);
 }
 
-/* Into a texture the game's window is not reading, then name it to the window.
- * The old renderer stops drawing once the window has taken our first one. */
+static unsigned s_last;                 /* the texture named last */
+
+/* Names a filled texture to the game's window. The old renderer stops drawing
+ * once the window has taken our first one. */
+static void name_texture(unsigned i)
+{
+    static int taken;
+    static ULONGLONG refused_since;
+
+    s_last = i;
+    if (!xbox_FramebufferWindowShowOther(s_shared[i].handle, s_width, s_height)) {
+        /* Not ready at startup, or resizing (minimized, restored, fullscreen):
+         * only a refusal that lasts means it never will. */
+        if (!refused_since)
+            refused_since = GetTickCount64();
+        if (GetTickCount64() - refused_since < 10000)
+            return;
+        fprintf(stderr, "[LIVE] the game window cannot show our picture\n");
+        fail();
+    }
+    refused_since = 0;
+    if (!taken) {
+        taken = 1;
+        nv_gpu_set_draw_skip(1);
+        InterlockedExchange(&s_alone, 1);
+        fprintf(stderr, "[LIVE] only our renderer draws the game now, %ux%u in its window\n",
+                s_width, s_height);
+    }
+}
+
+/* Into a texture the game's window is not reading. */
 static void hand_over(ID3D11ShaderResourceView *screen)
 {
-    static unsigned last;
-    static int taken;
     unsigned tries, i;
 
     for (tries = 1; tries < SHARED; tries++) {  /* never the one just named */
-        i = (last + tries) % SHARED;
+        i = (s_last + tries) % SHARED;
         if (IDXGIKeyedMutex_AcquireSync(s_shared[i].mutex, s_shared[i].key, 0) == S_OK)
             break;
     }
@@ -241,24 +279,7 @@ static void hand_over(ID3D11ShaderResourceView *screen)
     s_shared[i].key = 1;
     IDXGIKeyedMutex_ReleaseSync(s_shared[i].mutex, 1);
     ID3D11DeviceContext_Flush(s_context);
-    last = i;
-    if (!xbox_FramebufferWindowShowOther(s_shared[i].handle, s_width, s_height)) {
-        /* At startup our first frame can be ready before the window is. */
-        static ULONGLONG waiting_since;
-        if (!waiting_since)
-            waiting_since = GetTickCount64();
-        if (!taken && GetTickCount64() - waiting_since < 10000)
-            return;
-        fprintf(stderr, "[LIVE] the game window cannot show our picture\n");
-        fail();
-    }
-    if (!taken) {
-        taken = 1;
-        nv_gpu_set_draw_skip(1);
-        InterlockedExchange(&s_alone, 1);
-        fprintf(stderr, "[LIVE] only our renderer draws the game now, %ux%u in its window\n",
-                s_width, s_height);
-    }
+    name_texture(i);
 }
 
 static void present(void)
@@ -276,6 +297,51 @@ static void present(void)
     IDXGISwapChain_Present(s_swap, 0, 0);
 }
 
+#ifdef QPR2_HAS_VULKAN
+static jmp_buf s_no_vulkan;
+
+static void vulkan_would_not_start(void)
+{
+    longjmp(s_no_vulkan, 1);
+}
+
+/* Vulkan on the card of our Direct3D device, drawing into the same shared
+ * textures. Returns 0 if any part of that is refused. */
+static int open_vulkan(unsigned scale)
+{
+    static char folder[MAX_PATH];
+    IDXGIDevice *dxgi = NULL;
+    IDXGIAdapter *adapter = NULL;
+    DXGI_ADAPTER_DESC card;
+    void *handles[SHARED];
+    char *slash;
+    unsigned i;
+
+    CHECK(ID3D11Device_QueryInterface(s_device, &IID_IDXGIDevice, (void **)&dxgi));
+    CHECK(IDXGIDevice_GetAdapter(dxgi, &adapter));
+    CHECK(IDXGIAdapter_GetDesc(adapter, &card));
+    IDXGIAdapter_Release(adapter);
+    IDXGIDevice_Release(dxgi);
+    GetModuleFileNameA(NULL, folder, sizeof folder - 32);
+    slash = strrchr(folder, '\\');
+    strcpy(slash ? slash + 1 : folder, "qpr2-vulkan");
+    for (i = 0; i < SHARED; i++)
+        handles[i] = s_shared[i].handle;
+    if (setjmp(s_no_vulkan))
+        return 0;
+    VkRenderer_Create(scale, folder, (const uint8_t *)&card.AdapterLuid, vulkan_would_not_start);
+    VkRenderer_ShareWith(handles, SHARED, s_width, s_height);
+    return 1;
+}
+
+/* A failure once the game is being drawn ends like Direct3D's: the old renderer
+ * takes over. */
+static void vulkan_failed(void)
+{
+    fail();
+}
+#endif
+
 /* Returns the milliseconds spent drawing, not counting the wait to show it. */
 static double draw_frame(const CaptureFrame *frame)
 {
@@ -283,6 +349,37 @@ static double draw_frame(const CaptureFrame *frame)
     size_t at = 0;
     const char *shot = NULL;
 
+#ifdef QPR2_HAS_VULKAN
+    if (s_vulkan) {
+        unsigned tries;
+
+        if (setjmp(s_no_vulkan))
+            vulkan_failed();
+        VkRenderer_BeginFrame();
+        while (at + sizeof(CaptureRecord) <= frame->used) {
+            const CaptureRecord *r = (const CaptureRecord *)(frame->data + at);
+            if (r->type == CAPTURE_SHOT)
+                shot = (const char *)(r + 1);
+            else
+                VkRenderer_Record(r->type, r + 1, r->bytes);
+            at += sizeof *r + r->bytes;
+        }
+        VkRenderer_EndFrame();
+        if (shot)
+            fprintf(stderr, VkRenderer_Save(shot) ? "[LIVE] saved %s\n" : "[LIVE] cannot write %s\n", shot);
+        spent = now_ms() - start;
+        for (tries = 1; tries < SHARED; tries++) {  /* never the one just named */
+            unsigned i = (s_last + tries) % SHARED;
+
+            if (VkRenderer_Show(i, s_shared[i].key, 1)) {
+                s_shared[i].key = 1;
+                name_texture(i);
+                break;
+            }
+        }                                   /* the window holds them: skip */
+        return spent;
+    }
+#endif
     Renderer_BeginFrame();
     while (at + sizeof(CaptureRecord) <= frame->used) {
         const CaptureRecord *r = (const CaptureRecord *)(frame->data + at);
@@ -324,8 +421,19 @@ static DWORD WINAPI draw_thread(LPVOID unused)
         open_shared(scale);
     else
         open_window();
-    make_copier();
-    Renderer_Create(s_device, s_context, scale, fail);
+#ifdef QPR2_HAS_VULKAN
+    if (set("QPR2_LIVE_ONLY") && getenv("QPR2_RENDERER") && !strcmp(getenv("QPR2_RENDERER"), "vulkan")) {
+        if (open_vulkan(scale))
+            InterlockedExchange(&s_vulkan, 1);
+        else
+            fprintf(stderr, "[LIVE] Vulkan would not start; drawing with Direct3D 11\n");
+    }
+#endif
+    if (!s_vulkan) {
+        make_copier();
+        Renderer_Create(s_device, s_context, scale, fail);
+    }
+    fprintf(stderr, "[LIVE] drawing with %s\n", s_vulkan ? "Vulkan" : "Direct3D 11");
     since = now_ms();
     for (;;) {
         MsgWaitForMultipleObjects(1, &s_ready, FALSE, 100, QS_ALLINPUT);
@@ -339,7 +447,11 @@ static DWORD WINAPI draw_thread(LPVOID unused)
             if (samples < SAMPLES)
                 ms[samples++] = spent;
             shown++;
+#ifdef QPR2_HAS_VULKAN
+            skipped += (s_vulkan ? VkRenderer_Stats() : Renderer_Stats())->skipped;
+#else
             skipped += Renderer_Stats()->skipped;
+#endif
             InterlockedExchange(&s_state[s_draw], EMPTY);
             s_draw = (s_draw + 1) % FRAMES;
         }

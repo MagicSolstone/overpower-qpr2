@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define VK_USE_PLATFORM_WIN32_KHR
+#endif
 #include <vulkan/vulkan.h>
 #include "../draw_common.h"
 #include "../replacements.h"
@@ -21,6 +24,7 @@
 #define MAX_PIPELINES 4096                 /* a power of two */
 #define MAX_SETS      4096                 /* a power of two */
 #define QUERIES       64
+#define MAX_SHARED    4
 #define UNIFORM_ROOM  (32u << 20)
 #define STAGING_ROOM  (64u << 20)
 
@@ -136,6 +140,19 @@ static struct {
 } bound;
 
 static int test_open, query_active, test_first;
+
+/* the pipeline cache is written once new pipelines stop appearing */
+static int cache_stale;
+static unsigned cache_changed_at;
+
+#ifdef _WIN32
+static struct { VkImage image; VkDeviceMemory memory; } shared[MAX_SHARED];
+static unsigned shared_count, shared_width, shared_height;
+static VkCommandPool show_pool;
+static VkCommandBuffer show_cb;
+static VkFence show_fence;
+static int can_share;
+#endif
 
 /* ---- memory, buffers, images ------------------------------------------ */
 
@@ -945,6 +962,8 @@ static VkPipeline pipeline_of(const CaptureDraw *d, int vs_index, int ps_index)
     pipelines[i].key = k;
     pipelines[i].pipeline = make_pipeline(&k, vs->module, ps->module);
     pipeline_count++;
+    cache_stale = 1;
+    cache_changed_at = s_frame;
     return pipelines[i].pipeline;
 }
 
@@ -1220,7 +1239,7 @@ static void collect_answers(Frame *f)
     }
 }
 
-long Renderer_Visibility(unsigned test)
+long VkRenderer_Visibility(unsigned test)
 {
     return answers[test % CAPTURE_TESTS] - 1;
 }
@@ -1236,7 +1255,41 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL complain(VkDebugUtilsMessageSeverityFlagBi
     return VK_FALSE;
 }
 
-static void make_device(void)
+#ifdef _WIN32
+/* The two extensions that sharing pictures with Direct3D takes. */
+static const char *const share_extensions[2] = {
+    VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME, VK_KHR_WIN32_KEYED_MUTEX_EXTENSION_NAME };
+
+static int has_share_extensions(void)
+{
+    uint32_t count = 0, i, found = 0;
+    VkExtensionProperties *list;
+
+    vkEnumerateDeviceExtensionProperties(physical, NULL, &count, NULL);
+    list = malloc(count * sizeof *list);
+    if (!list)
+        return 0;
+    vkEnumerateDeviceExtensionProperties(physical, NULL, &count, list);
+    for (i = 0; i < count; i++)
+        if (!strcmp(list[i].extensionName, share_extensions[0])
+            || !strcmp(list[i].extensionName, share_extensions[1]))
+            found++;
+    free(list);
+    return found == 2;
+}
+#endif
+
+static int is_card(VkPhysicalDevice card, const uint8_t *luid)
+{
+    VkPhysicalDeviceIDProperties id = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
+    VkPhysicalDeviceProperties2 two = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+
+    two.pNext = &id;
+    vkGetPhysicalDeviceProperties2(card, &two);
+    return id.deviceLUIDValid && !memcmp(id.deviceLUID, luid, VK_LUID_SIZE);
+}
+
+static void make_device(const uint8_t *luid)
 {
     VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO };
     VkInstanceCreateInfo info = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
@@ -1279,10 +1332,15 @@ static void make_device(void)
     physical = cards[0];
     for (i = 0; i < count; i++) {
         vkGetPhysicalDeviceProperties(cards[i], &properties);
-        if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+        if (luid ? is_card(cards[i], luid)
+                 : properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
             physical = cards[i];
             break;
         }
+    }
+    if (luid && i == count) {
+        fprintf(stderr, "[VULKAN] the window's graphics card has no Vulkan\n");
+        s_fail();
     }
     vkGetPhysicalDeviceProperties(physical, &properties);
     vkGetPhysicalDeviceMemoryProperties(physical, &memories);
@@ -1301,6 +1359,13 @@ static void make_device(void)
     wanted.queueCreateInfoCount = 1;
     wanted.pQueueCreateInfos = &one_queue;
     wanted.pEnabledFeatures = &use;
+#ifdef _WIN32
+    can_share = has_share_extensions();
+    if (can_share) {
+        wanted.enabledExtensionCount = 2;
+        wanted.ppEnabledExtensionNames = share_extensions;
+    }
+#endif
     CHECK(vkCreateDevice(physical, &wanted, NULL, &device));
     vkGetDeviceQueue(device, family, 0, &queue);
 }
@@ -1431,7 +1496,8 @@ static void open_pipeline_cache(const char *folder)
     free(data);
 }
 
-void VkRenderer_Create(unsigned size, const char *folder, void (*fail)(void))
+void VkRenderer_Create(unsigned size, const char *folder, const uint8_t *luid,
+                       void (*fail)(void))
 {
     static const uint32_t white = 0xFFFFFFFFu;
     int i;
@@ -1440,7 +1506,7 @@ void VkRenderer_Create(unsigned size, const char *folder, void (*fail)(void))
     s_fail = fail;
     Replacements_Open();
     VkShaders_Open(folder);
-    make_device();
+    make_device(luid);
     make_layouts();
     open_pipeline_cache(folder);
     make_frames();
@@ -1466,7 +1532,9 @@ void VkRenderer_Create(unsigned size, const char *folder, void (*fail)(void))
 
 /* ---- frames ------------------------------------------------------------ */
 
-void Renderer_BeginFrame(void)
+static void save_pipeline_cache(void);
+
+void VkRenderer_BeginFrame(void)
 {
     uint64_t stamps[2];
     int i;
@@ -1494,6 +1562,10 @@ void Renderer_BeginFrame(void)
     query_active = -1;
     in_pass = NULL;
 
+    if (cache_stale && s_frame - cache_changed_at > 600) {
+        save_pipeline_cache();
+        cache_stale = 0;
+    }
     begin_commands();
     vkCmdResetQueryPool(now->cb, now->occlusion, 0, QUERIES);
     vkCmdResetQueryPool(now->cb, now->stamps, 0, 2);
@@ -1505,7 +1577,7 @@ void Renderer_BeginFrame(void)
     vkCmdBindIndexBuffer(now->cb, index_buffer.buffer, 0, VK_INDEX_TYPE_UINT16);
 }
 
-void Renderer_Record(uint32_t type, const void *body, uint32_t bytes)
+void VkRenderer_Record(uint32_t type, const void *body, uint32_t bytes)
 {
     uint32_t i;
 
@@ -1567,7 +1639,7 @@ unsigned VkRenderer_Complaints(void)
     return complaints;
 }
 
-const RendererStats *Renderer_Stats(void)
+const RendererStats *VkRenderer_Stats(void)
 {
     return &s_stats;
 }
@@ -1588,7 +1660,7 @@ static void put32(uint8_t *at, uint32_t value)
 }
 
 /* The screen as a BMP file, after VkRenderer_EndFrame. */
-int Renderer_Save(const char *path)
+int VkRenderer_Save(const char *path)
 {
     Target *r = screen_target();
     VkCommandBufferBeginInfo begin = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
@@ -1660,14 +1732,12 @@ int Renderer_Save(const char *path)
     return f != NULL;
 }
 
-/* The program ends after this, so the card's objects are left to the system. */
-void VkRenderer_Close(void)
+static void save_pipeline_cache(void)
 {
     size_t bytes = 0;
     void *data;
     FILE *f;
 
-    vkDeviceWaitIdle(device);
     if (vkGetPipelineCacheData(device, pipeline_cache, &bytes, NULL) == VK_SUCCESS && bytes
         && (data = malloc(bytes)) != NULL) {
         if (vkGetPipelineCacheData(device, pipeline_cache, &bytes, data) == VK_SUCCESS
@@ -1678,3 +1748,133 @@ void VkRenderer_Close(void)
         free(data);
     }
 }
+
+/* The program ends after this, so the card's objects are left to the system. */
+void VkRenderer_Close(void)
+{
+    vkDeviceWaitIdle(device);
+    save_pipeline_cache();
+}
+
+#ifdef _WIN32
+void VkRenderer_ShareWith(void *const *handles, unsigned count, unsigned width, unsigned height)
+{
+    VkCommandPoolCreateInfo pool = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
+    VkCommandBufferAllocateInfo cb = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+    VkFenceCreateInfo fence = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+    unsigned i;
+
+    if (!can_share || count > MAX_SHARED) {
+        fprintf(stderr, "[VULKAN] this card cannot share pictures with the window\n");
+        s_fail();
+    }
+    for (i = 0; i < count; i++) {
+        VkExternalMemoryImageCreateInfo outside = { VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO };
+        VkImageCreateInfo image = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+        VkMemoryDedicatedAllocateInfo only = { VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO };
+        VkImportMemoryWin32HandleInfoKHR take = { VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR };
+        VkMemoryAllocateInfo alloc = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+        VkMemoryRequirements need;
+
+        outside.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT;
+        image.pNext = &outside;
+        image.imageType = VK_IMAGE_TYPE_2D;
+        image.format = VK_FORMAT_R8G8B8A8_UNORM;
+        image.extent.width = width;
+        image.extent.height = height;
+        image.extent.depth = 1;
+        image.mipLevels = image.arrayLayers = 1;
+        image.samples = VK_SAMPLE_COUNT_1_BIT;
+        image.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
+                    | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        CHECK(vkCreateImage(device, &image, NULL, &shared[i].image));
+        vkGetImageMemoryRequirements(device, shared[i].image, &need);
+        only.image = shared[i].image;
+        take.pNext = &only;
+        take.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT;
+        take.handle = handles[i];
+        alloc.pNext = &take;
+        alloc.allocationSize = need.size;
+        alloc.memoryTypeIndex = memory_type(need.memoryTypeBits, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        CHECK(vkAllocateMemory(device, &alloc, NULL, &shared[i].memory));
+        CHECK(vkBindImageMemory(device, shared[i].image, shared[i].memory, 0));
+    }
+    shared_count = count;
+    shared_width = width;
+    shared_height = height;
+    pool.queueFamilyIndex = family;
+    CHECK(vkCreateCommandPool(device, &pool, NULL, &show_pool));
+    cb.commandPool = show_pool;
+    cb.commandBufferCount = 1;
+    CHECK(vkAllocateCommandBuffers(device, &cb, &show_cb));
+    CHECK(vkCreateFence(device, &fence, NULL, &show_fence));
+}
+
+int VkRenderer_Show(unsigned index, uint64_t take, uint64_t leave)
+{
+    Target *r = screen_target();
+    VkCommandBufferBeginInfo begin = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+    VkWin32KeyedMutexAcquireReleaseInfoKHR mutex = { VK_STRUCTURE_TYPE_WIN32_KEYED_MUTEX_ACQUIRE_RELEASE_INFO_KHR };
+    VkSubmitInfo info = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+    VkMemoryBarrier earlier = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+    VkImageMemoryBarrier whose = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+    VkImageBlit blit;
+    uint32_t patience = 0;                  /* ms; never wait for the window */
+
+    if (!r || index >= shared_count)
+        return 0;
+    CHECK(vkResetCommandPool(device, show_pool, 0));
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    CHECK(vkBeginCommandBuffer(show_cb, &begin));
+    earlier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    earlier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    whose.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    whose.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;        /* all of it is written */
+    whose.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    whose.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+    whose.dstQueueFamilyIndex = family;
+    whose.image = shared[index].image;
+    whose.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    whose.subresourceRange.levelCount = whose.subresourceRange.layerCount = 1;
+    vkCmdPipelineBarrier(show_cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         0, 1, &earlier, 0, NULL, 1, &whose);
+    memset(&blit, 0, sizeof blit);
+    blit.srcSubresource.aspectMask = blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    blit.srcSubresource.layerCount = blit.dstSubresource.layerCount = 1;
+    blit.srcOffsets[1].x = (int32_t)r->width;
+    blit.srcOffsets[1].y = (int32_t)r->height;
+    blit.srcOffsets[1].z = 1;
+    blit.dstOffsets[1].x = (int32_t)shared_width;
+    blit.dstOffsets[1].y = (int32_t)shared_height;
+    blit.dstOffsets[1].z = 1;
+    vkCmdBlitImage(show_cb, r->color.image, VK_IMAGE_LAYOUT_GENERAL, shared[index].image,
+                   VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_LINEAR);
+    whose.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    whose.dstAccessMask = 0;
+    whose.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    whose.srcQueueFamilyIndex = family;
+    whose.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+    vkCmdPipelineBarrier(show_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                         0, 0, NULL, 0, NULL, 1, &whose);
+    CHECK(vkEndCommandBuffer(show_cb));
+    mutex.acquireCount = 1;
+    mutex.pAcquireSyncs = &shared[index].memory;
+    mutex.pAcquireKeys = &take;
+    mutex.pAcquireTimeouts = &patience;
+    mutex.releaseCount = 1;
+    mutex.pReleaseSyncs = &shared[index].memory;
+    mutex.pReleaseKeys = &leave;
+    info.pNext = &mutex;
+    info.commandBufferCount = 1;
+    info.pCommandBuffers = &show_cb;
+    {
+        VkResult submitted = vkQueueSubmit(queue, 1, &info, show_fence);
+        if (submitted == VK_TIMEOUT)
+            return 0;                       /* the window has it; nothing was sent */
+        CHECK(submitted);
+    }
+    CHECK(vkWaitForFences(device, 1, &show_fence, VK_TRUE, UINT64_MAX));
+    CHECK(vkResetFences(device, 1, &show_fence));
+    return 1;
+}
+#endif
