@@ -180,7 +180,8 @@ powershell -ExecutionPolicy Bypass -File tools\bench_race.ps1 -Demo
 ```
 
 `-Frozen` instead of `-Demo` stops the race at the countdown, so every run draws
-the same scene: use its "Steady scene" line to compare two builds.
+the same scene: use its "Steady scene" line to compare two builds. Add `-Light` to
+switch the extra profiling off, which is closer to a normal launch.
 
 ### Faster build from a recorded race (optional)
 

@@ -7,6 +7,8 @@
 #         little from run to run, so compare settings with two runs of each.
 # Without -Demo: a scripted single race with the player's usual view. The rider
 #         holds accelerate and does not steer, so the pack soon leaves them behind.
+# -Light  switch off the extra profiling (processor sampling, audio and graphics
+#         traces), so frame times and hitches are closer to a normal Play run.
 # -Frozen the steadiest test: a scripted race whose simulation stops shortly after
 #         the start, so every run draws the same scene. Compare the report's
 #         "Steady scene" line. It does not include the cost of anything moving.
@@ -18,13 +20,20 @@ param(
     [int]$FrameRate = 120,
     [int]$Seconds = 150,
     [switch]$Shots,
+    [switch]$Light,
     # Folder of <track>.scenery files (tools\make_scenery.py) to draw in the race.
     [string]$Scenery
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+$profiling = 'RECOMP_CPU_SAMPLE', 'RECOMP_APU_TRACE', 'RECOMP_GAME_TIMING', 'RECOMP_GPU_GEOMETRY_PROFILE',
+    'RECOMP_GPU_PROFILE', 'RECOMP_GPU_PROFILE_MATERIALS', 'RECOMP_GPU_PROFILE_SPREAD', 'RECOMP_RENDER_TIMING'
 $names = 'RECOMP_PAD_SCRIPT', 'RECOMP_FILE_OVERLAY', 'RECOMP_RENDER_SCALE', 'RECOMP_GPU_COMPLETION_ASYNC',
     'QPR2_PHYSICS_RATE', 'RECOMP_FB_DUMP', 'QPR2_SCENERY', 'QPR2_BENCH_FREEZE'
+if ($Light) {
+    foreach ($name in $profiling) { Set-Item "Env:$name" '0' }
+    $names += $profiling
+}
 if ($Scenery) { $env:QPR2_SCENERY = (Resolve-Path $Scenery).Path }
 if ($Demo) {
     # The disc's developer settings file, with a short wait before the demo, no

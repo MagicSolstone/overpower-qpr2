@@ -210,6 +210,22 @@ main depth buffer and by clears done on the processor.
 Still true: a crowded race takes 11 to 20 ms a frame here, so 120 fps is not
 reached.
 
+**Fixed: coarse Windows timers outside benchmarks** (2026-12-08). Windows rounds
+short waits up to about 15.6 ms unless a program asks for 1 ms. A normal launch
+never asked; benchmark runs got 1 ms by accident, because the processor sampler
+asks for it. The game now asks at startup (`src\decomp\rates.c`).
+
+| Profiling off, three runs each | Coarse | 1 ms |
+|---|---|---|
+| Time spent in long frames during the startup screens | 21 s | 7 s |
+| Races | no clear difference | |
+
+So this is not shown to help dips while racing. `bench_race.ps1 -Light` switches
+the extra profiling off, to measure something closer to a normal launch. One
+10 minute demo that way had no unexplained frame over 55 ms and no pause of the
+whole PC (watched by a second program), so the 100 to 620 ms frames above may
+come with the profiling. One run is not proof.
+
 ### Stage 1: done
 
 `src\render\world_layer.c` draws test trees into a running race. In screenshots
@@ -227,9 +243,9 @@ How it works:
 - We draw once per view, just before the first see-through draw, into the
   renderer's own colour and depth buffers. The renderer hook is in
   `patches\xboxrecomp-renderer.patch`.
-- Some demo runs (roughly one in four here) render several views in every frame,
-  with different cameras, into the same picture, clearing the screen before each.
-  Only the last is seen. Our objects are drawn into each.
+- Some demo races (roughly one run in four here) render four views in every
+  frame, with different cameras, into the same picture. Our objects are drawn
+  into each.
 
 Cost, Dunes demo at 3x, instrumented build:
 
@@ -244,10 +260,16 @@ under 30% busy in all of them. Each tree is 28 triangles with flat colours, so
 this says little about detailed, textured models.
 
 The runs with several views per frame are left out of the table. They had about
-three times the draws and took up to 35 ms a frame. Why the game does this, and
-whether it happens in play, is unknown. If the hidden views serve no purpose,
-skipping them would remove the worst slowdowns seen in the demo. The swamp,
-forest and Dunes measurements above were not checked for it.
+three times the draws and took up to 35 ms a frame. The swamp, forest and Dunes
+measurements above were not checked for it.
+
+An earlier version of this section said only the last view is seen. That is in
+doubt: in one traced frame (2026-12-08) the four views' geometry fell mostly in
+four different quarters of the screen, which suggests four-player split screen.
+No screenshot of such a frame, or record of the screen region of each view, has
+been captured, so neither reading is proven. The renderer's own one-frame trace
+(`RECOMP_FRAME_TRACE`, with `RECOMP_FRAME_TRACE_METHODS` for the regions) would
+settle it the next time one turns up.
 
 Not done yet:
 

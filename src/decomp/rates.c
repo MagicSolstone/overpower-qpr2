@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #ifdef _WIN32
 #include <windows.h>
+#include <mmsystem.h>   /* timeBeginPeriod */
 #endif
 #include "rates.h"
 
@@ -25,6 +26,10 @@ static int setting(const char *name, int low, int high)
 void Rates_Init(void)
 {
 #ifdef _WIN32
+    /* Windows rounds short waits up to about 15.6 ms unless a program asks for
+     * 1 ms. The runtime's polling and timer loops are written for 1 ms, and
+     * without this only the profiling builds happened to get it. */
+    timeBeginPeriod(1);
     s_frame = setting("QPR2_FRAME_RATE", 20, 360);
     s_physics = setting("QPR2_PHYSICS_RATE", 60, 360);
     if (s_frame || s_physics) {
