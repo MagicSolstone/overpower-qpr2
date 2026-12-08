@@ -25,7 +25,8 @@
 enum { CAPTURE_SHADER = 1, CAPTURE_BLOB, CAPTURE_DRAW, CAPTURE_CLEAR, CAPTURE_TEXTURE,
        CAPTURE_PIXEL_SHADER,
        CAPTURE_RESET,                     /* forget every blob and texture */
-       CAPTURE_SHOT };                    /* save this frame: a file path */
+       CAPTURE_SHOT,                      /* save this frame: a file path */
+       CAPTURE_VISIBILITY };              /* a visibility test starts or ends */
 
 typedef struct {
     uint32_t type, bytes;                 /* bytes of what follows */
@@ -41,6 +42,13 @@ typedef struct {
 typedef struct {
     uint32_t handle, program_words, declaration_words;
 } CaptureShader;
+
+/* CAPTURE_VISIBILITY: the draws between a start and its end are one test, in
+ * which the game counts the pixels that reach the screen. */
+#define CAPTURE_TESTS 4096                /* test numbers the game may use */
+typedef struct {
+    uint32_t begins, test;                /* the number is given at the end */
+} CaptureVisibility;
 
 /* CAPTURE_PIXEL_SHADER: this alone. */
 typedef struct {

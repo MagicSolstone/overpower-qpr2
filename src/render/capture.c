@@ -73,8 +73,9 @@
 /* What each hooked function means to us, worked out once from its name. */
 enum { OP_NOT_GRAPHICS = 1, OP_OTHER, OP_CREATE_VS, OP_CREATE_PS, OP_SET_VS, OP_SET_PS,
        OP_SET_TEXTURE, OP_SET_PALETTE, OP_SET_TARGET, OP_SET_VIEWPORT, OP_Z_ENABLE,
-       OP_FOG_COLOR, OP_CULL_MODE, OP_SIMPLE, OP_LOCK, OP_BEGIN, OP_DRAW_INDEXED,
-       OP_DRAW, OP_CLEAR, OP_SWAP };
+       OP_FOG_COLOR, OP_CULL_MODE, OP_SIMPLE, OP_LOCK, OP_BEGIN, OP_END, OP_DATA_2F,
+       OP_DATA_4F, OP_DATA_4UB, OP_DRAW_INDEXED, OP_DRAW, OP_CLEAR, OP_SWAP,
+       OP_TEST_BEGIN, OP_TEST_END, OP_TEST_RESULT };
 
 static const char *s_path;              /* of the recording file */
 static const char *s_times;             /* the rest of QPR2_CAPTURE_AT */
@@ -569,6 +570,51 @@ static uint32_t as_triangles(uint16_t *out, const uint16_t *in, uint32_t primiti
     return n;
 }
 
+/* Textures, shader constants and render settings, then the draw itself. */
+static void finish_draw(CaptureDraw *d)
+{
+    uint32_t i;
+
+    for (i = 0; i < 4; i++)
+        d->texture[i] = texture_id((int)i);
+
+    /* Most draws in a row share these, so they are sent when they differ. */
+    if (!s_constants_id || memcmp(s_frame->data + s_constants_at,
+                                  (const void *)XBOX_PTR(LIB_CONSTANTS), CAPTURE_CONSTANTS)) {
+        s_constants_id = new_id(BLOB_DATA, CAPTURE_CONSTANTS, 1);
+        if (!s_constants_id)
+            return;
+        s_constants_at = send(s_constants_id, BLOB_DATA, (const void *)XBOX_PTR(LIB_CONSTANTS),
+                              CAPTURE_CONSTANTS);
+    }
+    if (!s_stages_id || memcmp(s_frame->data + s_stages_at,
+                               (const void *)XBOX_PTR(LIB_STAGES), STAGE_BYTES)) {
+        s_stages_id = new_id(BLOB_DATA, STAGE_BYTES, 1);
+        if (!s_stages_id)
+            return;
+        s_stages_at = send(s_stages_id, BLOB_DATA, (const void *)XBOX_PTR(LIB_STAGES), STAGE_BYTES);
+    }
+    d->constants_blob = s_constants_id;
+    d->stage_state_blob = s_stages_id;
+    d->alpha_func = MEM32(LIB_ALPHAFUNC);
+    d->blend = MEM32(LIB_ALPHABLEND);
+    d->alpha_test = MEM32(LIB_ALPHATEST);
+    d->alpha_ref = MEM32(LIB_ALPHAREF);
+    d->blend_source = MEM32(LIB_SRCBLEND);
+    d->blend_dest = MEM32(LIB_DESTBLEND);
+    d->depth_write = MEM32(LIB_ZWRITE);
+    d->color_write = MEM32(LIB_COLORWRITE);
+    d->blend_op = MEM32(LIB_BLENDOP);
+    d->fog_enable = MEM32(LIB_FOGENABLE);
+    d->fog_mode = MEM32(LIB_FOGMODE);
+    d->fog_start = MEM32(LIB_FOGSTART);
+    d->fog_end = MEM32(LIB_FOGEND);
+    d->fog_density = MEM32(LIB_FOGDENSITY);
+    record(CAPTURE_DRAW, d, sizeof *d, NULL, 0);
+    s_recorded++;
+}
+
+
 static void draw(int indexed)
 {
     static uint16_t rebased[65536], listed[65536 * 3];
@@ -614,9 +660,6 @@ static void draw(int indexed)
     send_shaders(shader, d.pixel_shader);
     if (indices && !(d.index_blob = indices_id(indices, count)))
         return;
-    for (i = 0; i < 4; i++)
-        d.texture[i] = texture_id((int)i);
-
     mask = streams_of(s_shaders[shader].declaration);
     for (i = 0; i < CAPTURE_STREAMS; i++) {
         uint32_t stride = MEM32(LIB_STREAMS + 12 * i);
@@ -631,40 +674,118 @@ static void draw(int indexed)
             return;
     }
 
-    /* Most draws in a row share these, so they are sent when they differ. */
-    if (!s_constants_id || memcmp(s_frame->data + s_constants_at,
-                                  (const void *)XBOX_PTR(LIB_CONSTANTS), CAPTURE_CONSTANTS)) {
-        s_constants_id = new_id(BLOB_DATA, CAPTURE_CONSTANTS, 1);
-        if (!s_constants_id)
-            return;
-        s_constants_at = send(s_constants_id, BLOB_DATA, (const void *)XBOX_PTR(LIB_CONSTANTS),
-                              CAPTURE_CONSTANTS);
+    finish_draw(&d);
+}
+
+/* ---- drawing one corner at a time ------------------------------------- */
+
+/* Between Begin and End the game hands over registers one by one; writing the
+ * position (register 0, or -1) completes a corner. The corners become one draw
+ * with the current program, under a made-up handle whose declaration reads the
+ * registers in use as four numbers each. */
+#define CORNERS 1024
+
+static float s_register[16][4];
+static uint32_t s_used_registers = 1;   /* ever written, as a bit mask */
+static float s_corner[CORNERS][16][4];
+static uint32_t s_corners, s_primitive;
+static uint32_t s_made[64];             /* made-up handles already sent */
+static int s_made_count;
+
+static void corner_data(uint32_t reg, float x, float y, float z, float w)
+{
+    int emits = reg == 0 || reg == 0xFFFFFFFFu;
+
+    if (emits)
+        reg = 0;
+    if (reg >= 16)
+        return;
+    s_register[reg][0] = x;
+    s_register[reg][1] = y;
+    s_register[reg][2] = z;
+    s_register[reg][3] = w;
+    s_used_registers |= 1u << reg;
+    if (emits && s_primitive && s_corners < CORNERS)
+        memcpy(s_corner[s_corners++], s_register, sizeof s_register);
+}
+
+static float as_float(uint32_t word)
+{
+    float f;
+    memcpy(&f, &word, 4);
+    return f;
+}
+
+static uint32_t made_up_shader(int shader)
+{
+    uint32_t handle = 0x80000000u | (uint32_t)shader << 16 | s_used_registers;
+    uint32_t data[544 + 64], words = s_shaders[shader].words, n, reg;
+    CaptureShader head;
+    int i;
+
+    for (i = 0; i < s_made_count; i++)
+        if (s_made[i] == handle)
+            return handle;
+    if (s_made_count == 64)
+        return 0;
+    s_made[s_made_count++] = handle;
+    memcpy(data, s_shaders[shader].program, 4 * words);
+    n = words;
+    data[n++] = 1u << 29;                               /* stream 0 */
+    for (reg = 0; reg < 16; reg++)
+        if (s_used_registers & (1u << reg))
+            data[n++] = 2u << 29 | 0x42u << 16 | reg;   /* four floats */
+    data[n++] = 0xFFFFFFFFu;
+    head.handle = handle;
+    head.program_words = words;
+    head.declaration_words = n - words;
+    record(CAPTURE_SHADER, &head, sizeof head, data, 4 * n);
+    return handle;
+}
+
+static void draw_corners(void)
+{
+    static float packed[CORNERS * 16 * 4];
+    static uint16_t listed[CORNERS * 3];
+    CaptureDraw d = s_current;
+    uint32_t i, reg, stride = 0, count = s_corners, primitive = s_primitive;
+    int shader = shader_of(d.vertex_shader);
+    float *out = packed;
+
+    if (shader < 0 || primitive < 5 || count < 3) {
+        s_missed_immediate++;
+        return;
     }
-    if (!s_stages_id || memcmp(s_frame->data + s_stages_at,
-                               (const void *)XBOX_PTR(LIB_STAGES), STAGE_BYTES)) {
-        s_stages_id = new_id(BLOB_DATA, STAGE_BYTES, 1);
-        if (!s_stages_id)
+    for (i = 0; i < count; i++)
+        for (reg = 0; reg < 16; reg++)
+            if (s_used_registers & (1u << reg)) {
+                memcpy(out, s_corner[i][reg], 16);
+                out += 4;
+            }
+    for (reg = 0; reg < 16; reg++)
+        if (s_used_registers & (1u << reg))
+            stride += 16;
+
+    send_shaders(shader, d.pixel_shader);       /* for the pixel shader */
+    d.vertex_shader = made_up_shader(shader);
+    if (!d.vertex_shader)
+        return;
+    d.vertices = count;
+    d.index_blob = 0;
+    if (primitive == 7 || primitive == 8 || primitive == 10) {
+        count = as_triangles(listed, NULL, primitive, count);
+        primitive = 5;
+        if (!count || !(d.index_blob = indices_id(listed, count)))
             return;
-        s_stages_at = send(s_stages_id, BLOB_DATA, (const void *)XBOX_PTR(LIB_STAGES), STAGE_BYTES);
     }
-    d.constants_blob = s_constants_id;
-    d.stage_state_blob = s_stages_id;
-    d.alpha_func = MEM32(LIB_ALPHAFUNC);
-    d.blend = MEM32(LIB_ALPHABLEND);
-    d.alpha_test = MEM32(LIB_ALPHATEST);
-    d.alpha_ref = MEM32(LIB_ALPHAREF);
-    d.blend_source = MEM32(LIB_SRCBLEND);
-    d.blend_dest = MEM32(LIB_DESTBLEND);
-    d.depth_write = MEM32(LIB_ZWRITE);
-    d.color_write = MEM32(LIB_COLORWRITE);
-    d.blend_op = MEM32(LIB_BLENDOP);
-    d.fog_enable = MEM32(LIB_FOGENABLE);
-    d.fog_mode = MEM32(LIB_FOGMODE);
-    d.fog_start = MEM32(LIB_FOGSTART);
-    d.fog_end = MEM32(LIB_FOGEND);
-    d.fog_density = MEM32(LIB_FOGDENSITY);
-    record(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
-    s_recorded++;
+    d.primitive = primitive;
+    d.count = count;
+    memset(d.stream_blob, 0, sizeof d.stream_blob);
+    memset(d.stream_stride, 0, sizeof d.stream_stride);
+    d.stream_stride[0] = stride;
+    d.stream_blob[0] = send_passing(BLOB_VERTICES, packed, d.vertices * stride);
+    if (d.stream_blob[0])
+        finish_draw(&d);
 }
 
 /* ---- frames ----------------------------------------------------------- */
@@ -679,6 +800,7 @@ static void forget_everything(void)
     s_kept_ids = s_vertex_kept = s_index_kept = 0;
     for (i = 0; i < MAX_SHADERS; i++)
         s_shaders[i].sent = s_pixel_sent[i] = 0;
+    s_made_count = 0;
     s_full = 0;
 }
 
@@ -760,6 +882,32 @@ static int compare(const void *a, const void *b)
 }
 
 /* What handing frames over costs the game's thread. */
+/* The game is about to read how many pixels a visibility test counted. The
+ * library keeps 16 bytes a test, 256 tests to a block: a time, the count, and
+ * all ones in the last word until the card has answered. With the old renderer
+ * not drawing, its count is nothing, so ours goes in its place. */
+static unsigned s_asked, s_early;
+static double s_theirs, s_ours;
+
+static void test_result(uint32_t test)
+{
+    uint32_t block = MEM32(MEM32(LIB_DEVICE) + 4 * (test >> 8) + 0x398);
+    uint32_t at = block + 16 * (test & 255);
+    long ours = Live_Visibility(test);
+
+    if (!block || MEM32(at + 12) == 0xFFFFFFFFu) {
+        s_early++;
+        return;
+    }
+    if (ours < 0)
+        return;
+    s_asked++;
+    s_theirs += MEM32(at + 8);
+    s_ours += ours;
+    if (Live_Alone())
+        MEM32(at + 8) = (uint32_t)ours;
+}
+
 static void report(void)
 {
     static double since;
@@ -775,6 +923,12 @@ static void report(void)
             s_frames_sent, s_frames_seen, s_samples[s_sample_count / 2],
             s_samples[s_sample_count * 95 / 100], s_samples[s_sample_count - 1],
             s_resets, s_missed_immediate);
+    if (s_asked || s_early)
+        fprintf(stderr, "[LIVE] visibility tests: %u answers read, %u not ready; pixels on average "
+                "%.0f from the old renderer, %.0f from ours\n", s_asked, s_early,
+                s_asked ? s_theirs / s_asked : 0, s_asked ? s_ours / s_asked : 0);
+    s_asked = s_early = 0;
+    s_theirs = s_ours = 0;
     s_sample_count = s_frames_sent = s_frames_seen = s_resets = s_missed_immediate = 0;
     since = now;
 }
@@ -872,10 +1026,17 @@ static int operation(const char *function)
         { "D3DTexture_LockRect", OP_LOCK },
         { "D3DPalette_Lock2", OP_LOCK },
         { "D3DDevice_Begin", OP_BEGIN },
+        { "D3DDevice_End", OP_END },
+        { "D3DDevice_SetVertexData2f", OP_DATA_2F },
+        { "D3DDevice_SetVertexData4f", OP_DATA_4F },
+        { "D3DDevice_SetVertexData4ub", OP_DATA_4UB },
         { "D3DDevice_DrawIndexedVertices", OP_DRAW_INDEXED },
         { "D3DDevice_DrawVertices", OP_DRAW },
         { "D3DDevice_Clear", OP_CLEAR },
         { "D3DDevice_Swap", OP_SWAP },
+        { "D3DDevice_BeginVisibilityTest", OP_TEST_BEGIN },
+        { "D3DDevice_EndVisibilityTest", OP_TEST_END },
+        { "D3DDevice_GetVisibilityTestResult", OP_TEST_RESULT },
     };
     int i;
 
@@ -982,8 +1143,23 @@ void Capture_Call(int index)
             locks_of(ARG(0), 1);
         break;
     case OP_BEGIN:
+        s_primitive = ARG(0);
+        s_corners = 0;
+        break;
+    case OP_END:
         if (s_frame)
-            s_missed_immediate++;
+            draw_corners();
+        s_primitive = 0;
+        break;
+    case OP_DATA_2F:
+        corner_data(ARG(0), as_float(ARG(1)), as_float(ARG(2)), 0, 1);
+        break;
+    case OP_DATA_4F:
+        corner_data(ARG(0), as_float(ARG(1)), as_float(ARG(2)), as_float(ARG(3)), as_float(ARG(4)));
+        break;
+    case OP_DATA_4UB:
+        corner_data(ARG(0), (ARG(1) & 255) / 255.0f, (ARG(2) & 255) / 255.0f,
+                    (ARG(3) & 255) / 255.0f, (ARG(4) & 255) / 255.0f);
         break;
     case OP_DRAW_INDEXED:
     case OP_DRAW:
@@ -1004,6 +1180,19 @@ void Capture_Call(int index)
             c.colour = ARG(3);
             record(CAPTURE_CLEAR, &c, sizeof c, NULL, 0);
         }
+        break;
+    case OP_TEST_BEGIN:
+    case OP_TEST_END:
+        if (s_frame) {
+            CaptureVisibility v;
+            v.begins = op == OP_TEST_BEGIN;
+            v.test = v.begins ? 0 : ARG(0);
+            record(CAPTURE_VISIBILITY, &v, sizeof v, NULL, 0);
+        }
+        break;
+    case OP_TEST_RESULT:
+        if (s_live)
+            test_result(ARG(0));
         break;
     case OP_SWAP:
         if (from_game) {

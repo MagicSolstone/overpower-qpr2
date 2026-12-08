@@ -10,7 +10,9 @@ replace one generated function at a time with readable C inside a game that runs
 - One target build only (below). Function addresses differ between releases.
 - A function counts as done when the game behaves the same with it swapped in.
 - Decompiled code is derived from the original game, so a license on this repo
-  cannot grant rights to it.
+  cannot grant rights to it. The [MIT license](LICENSE) covers our own code only,
+  not the game or other people's code (the patches contain lines of theirs, under
+  their licenses).
 
 ## Target build
 
@@ -40,6 +42,18 @@ powershell -ExecutionPolicy Bypass -File tools\check_setup.ps1
 1. Install Git, Python 3.10+, CMake 3.20+, Visual Studio 2022 C++ build tools.
 2. Clone the recomp into `recomp\` (ignored by this repo):
    `git clone --branch clean-v1-v017 --recurse-submodules https://github.com/HawKDesigns/qpr2-recomp.git recomp`
+
+   Our patches were made against these versions. If a patch will not apply, go
+   back to them:
+
+   ```powershell
+   git -C recomp checkout a0257c39fe81182bbade1ba96da5edbea3a460fb
+   ```
+
+   ```powershell
+   git -C recomp submodule update --init --recursive
+   ```
+
 3. Install Capstone: `py -3 -m pip install capstone`
 4. Extract your own disc image into `recomp\game\` with
    [extract-xiso](https://github.com/XboxDev/extract-xiso), kept in `external\`:
@@ -89,7 +103,10 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-file-over
 - `xboxrecomp-renderer.patch`: texture replacement, a hook for drawing our own
   objects into the scene (below), a fix for freezes when the model memory fills,
   joining of short triangle strips into fewer draws
-  (see [docs/render-plan.md](docs/render-plan.md)), and two picture fixes.
+  (see [docs/render-plan.md](docs/render-plan.md)), a switch that stops it
+  drawing while our own renderer draws the game and a way for the game window to
+  show our picture (see [docs/native-renderer.md](docs/native-renderer.md)), and
+  two picture fixes.
   - Closes one-pixel holes along triangle edges: the pixel shader re-tested
     coverage the graphics card had already decided, and rejected some pixels.
   - Draws distant textures from smaller copies (mipmaps) when the game asks.

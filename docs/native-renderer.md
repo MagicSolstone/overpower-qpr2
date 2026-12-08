@@ -3,7 +3,9 @@
 Written 2026-12-08, after tuning the recomp's renderer stopped paying off
 (measurements in [render-plan.md](render-plan.md)). Stage 1 passed, recorded
 frames match (stages 2 and 3), and our renderer now draws the game live in a
-second window (stage 4); the game itself still draws with the recomp's renderer.
+second window (stage 4). It can now also be the only renderer drawing, in the
+game's own window (stage 5, in progress); by default the game still draws with the
+recomp's renderer.
 
 **Goal:** draw the game from what it asks the graphics library to do, with PC
 graphics calls, with no emulated graphics chip and no copying pictures back into
@@ -131,10 +133,8 @@ worst 95th percentile. Side by side, no large object is missing or wrong.
 
 Known gaps:
 
-- One night scene shows a dark angular patch on a far hill that the game does
-  not have. Cause not yet found.
-- Drawing done with `Begin` and `End` (up to 11 times in a frame) is not
-  recorded. It may be why a few small flying bits differ at night; not checked.
+- A dark patch on a far hill at night, and drawing done with `Begin` and `End`:
+  both since fixed (below).
 - Stencil, cube and volume textures, and the game's filter settings.
 - Moving scenes are compared with the nearest saved picture, which may be a
   frame apart.
@@ -162,7 +162,7 @@ the second window stops it; the game goes on.
 
 | Measured | |
 |---|---|
-| Ten pictures from a demo run against the game's | 3.1 to 6.2 of 255 in nine; 11.1 in a rainy one |
+| Ten pictures from a demo run against the game's | 2.5 to 6.0 of 255 |
 | Added to the game's thread | 0.9 ms in the frozen race; at most 1.1 ms median, 1.7 ms at the 95th percentile, 3.6 ms worst in a demo run |
 | Drawing a frame, our thread | 0.4 to 1.8 ms median |
 | Frozen race frame, window off and on | 9.7 to 9.9 ms, 10.2 to 10.5 ms |
@@ -180,10 +180,67 @@ frame without changing them, and looking over model data at every draw was the
 dearest part of recording (now every sixteenth frame). So model data or a texture
 rewritten without a lock can be up to that many frames late in our window.
 
-Not done: `Begin` and `End` drawing (up to about 11 times a frame), and one rainy
-shot showed small dark patches on the ground that the game does not have (11 of
-255), probably the same fault as the patch below. Only automated demo and frozen
-races have been run, not a person playing.
+Only automated demo and frozen races have been run, not a person playing.
+
+Added since: drawing done corner by corner (`Begin` and `End`), and fixes for the
+two kinds of dark patch.
+
+- **Far hills:** a pixel shader with no final stage gets one from the library,
+  which adds the fog.
+- **Water drops and splashes:** they use the last finished screen as a texture.
+
+## Stage 5 so far (2026-12-08): ours alone, in the game's window
+
+With `QPR2_LIVE_ONLY=1` the recomp's renderer reads each draw and drops it, and
+the game's own window shows our picture. Keyboard, resizing and fullscreen stay
+with that window. The drawing size follows the launcher's resolution setting
+unless `QPR2_LIVE_SCALE` is set. If the window cannot show our picture, the
+recomp's renderer draws again.
+
+```powershell
+$env:QPR2_LIVE_ONLY = "1"; powershell -ExecutionPolicy Bypass -File recomp\rebuild-and-run.ps1 -Mode Play
+```
+
+Our draw thread copies each finished frame into a texture shared with the
+window's presenter. Pictures taken of the window during a demo run showed menus
+and races, with no second window.
+
+In the game's window at 1920x1440, demo seconds 30 to 158: median 8.3 ms, 99th
+percentile 9.0 ms, 26 of 15,335 frames over 10 ms (18 over 16.7 ms, worst 39 ms).
+
+Frame times with the limit at 120 fps (8.3 ms), earlier automated runs with ours
+in a second window:
+
+| | Old renderer | Ours only |
+|---|---|---|
+| Frozen race, median | 10.4 to 11.4 ms | 8.3 ms (95th percentile 8.5) |
+| Demo, seconds 30 to 240: frames over 10 ms | 8,067 of 21,156 | 38 of 25,167 |
+| Demo, night races after second 270: median | 22 to 28 ms | 8.3 ms |
+| Demo, after second 270: frames over 16.7 ms | 2,851 of 2,883 | 9 of 10,785 |
+
+The game's own speed is unchanged (59.9 ticks a second in both). The two demo
+runs did not show the same scenes, so compare them as a whole only. Loading
+screens run unpaced, as they did before, only faster.
+
+**Visibility tests** (the game counts how many pixels of a shape reach the
+screen, for glare): our renderer now does the counting, because the old one
+counts nothing while it is not drawing. With both drawing, the two agreed to
+within about a pixel on average. No flare has yet been seen in a picture with
+ours alone.
+
+**Start-up:** our first frame could be ready before the game window, and we then
+gave up and left the old renderer drawing (3 of 17 starts). It now waits up to
+10 s. Only 4 starts have been run with this fix.
+
+Still to do in stage 5:
+
+- One freeze, unexplained: in one ours-only run the recomp's graphics thread
+  stuck in its parallel fill during loading and the game waited on it for good.
+  It did not recur in the 20 starts that followed.
+- The picture pauses briefly the first time a shader is built (up to 0.26 s).
+- The recomp's own screenshot dumps show nothing useful in this mode.
+- Not yet tried: a person playing, fullscreen, and videos the console shows
+  through its overlay hardware, if the game has any.
 
 ## Facts the recorder depends on
 

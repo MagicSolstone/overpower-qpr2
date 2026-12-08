@@ -23,6 +23,10 @@ void Renderer_Record(uint32_t type, const void *body, uint32_t bytes);
 struct ID3D11ShaderResourceView *Renderer_Screen(unsigned *width, unsigned *height);
 int Renderer_Save(const char *path);    /* that picture as a BMP file */
 
+/* The pixels the latest answered run of a visibility test counted, at the
+ * game's own resolution; -1 before the first. Any thread may ask. */
+long Renderer_Visibility(unsigned test);
+
 typedef struct {
     unsigned draws, skipped, triangles, uploads, upload_bytes, constant_updates,
              textures_made;

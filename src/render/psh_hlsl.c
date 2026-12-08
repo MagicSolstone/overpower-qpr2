@@ -188,7 +188,9 @@ int Psh_ToHlsl(const uint32_t *definition, char *out, size_t size)
         }
         emit(&t, "        return saturate(float4(A * B + (1 - A) * C + D, G));\n    }\n}\n");
     } else {
-        emit(&t, "    return saturate(r[12]);\n}\n");
+        /* No final stage of its own: the library supplies one that adds
+         * the fog. */
+        emit(&t, "    return saturate(float4(lerp(fog.rgb, r[12].rgb, saturate(fog.a)), r[12].a));\n}\n");
     }
     return t.failed ? -1 : (int)t.used;
 }

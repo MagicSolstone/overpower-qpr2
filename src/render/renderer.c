@@ -552,13 +552,53 @@ static void take_texture(const CaptureTexture *r)
     s_stats.textures_made++;
 }
 
+/* The last finished picture of the screen. The game samples it for effects such
+ * as drops of water, by the address of the console's other screen buffer. */
+static struct {
+    ID3D11Texture2D *texture;
+    ID3D11ShaderResourceView *view;
+    uint32_t width, height, base_width, base_height;
+} previous;
+
+static Ref *screen_target(void);
+
+static void keep_screen(void)
+{
+    Ref *r = screen_target();
+    ID3D11Resource *picture;
+
+    if (!r)
+        return;
+    if (previous.width != r->width || previous.height != r->height) {
+        D3D11_TEXTURE2D_DESC d = { 0 };
+        if (previous.texture) {
+            ID3D11ShaderResourceView_Release(previous.view);
+            ID3D11Texture2D_Release(previous.texture);
+        }
+        d.Width = previous.width = r->width;
+        d.Height = previous.height = r->height;
+        d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+        d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        CHECK(ID3D11Device_CreateTexture2D(device, &d, NULL, &previous.texture));
+        CHECK(ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)previous.texture,
+                                                    NULL, &previous.view));
+    }
+    previous.base_width = r->base_width;
+    previous.base_height = r->base_height;
+    ID3D11RenderTargetView_GetResource((ID3D11RenderTargetView *)r->object, &picture);
+    ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)previous.texture, picture);
+    ID3D11Resource_Release(picture);
+}
+
 /* What a draw samples: a picture drawn earlier if the texture lives where a
- * render target of its size does, otherwise the decoded texture. */
+ * render target of its size does, the last screen if it is the size of the
+ * screen, otherwise the decoded texture. */
 static ID3D11ShaderResourceView *texture_of(uint32_t id, const Ref *drawing_into, float *uv)
 {
     const Texture *t = id && id < TEXTURE_IDS ? &textures[id] : NULL;
     TextureInfo info;
-    int i;
+    int i, screen;
 
     uv[0] = uv[1] = 1;
     uv[2] = uv[3] = 0;
@@ -570,11 +610,14 @@ static ID3D11ShaderResourceView *texture_of(uint32_t id, const Ref *drawing_into
         uv[1] = 1.0f / info.height;
     }
     uv[2] = 1;
+    screen = info.linear && previous.view && info.width == previous.base_width
+                 && info.height == previous.base_height;
     for (i = 0; i < targets.count; i++)
         if (targets.ref[i].data == t->data && &targets.ref[i] != drawing_into
-            && targets.ref[i].base_width == info.width && targets.ref[i].base_height == info.height)
+            && targets.ref[i].base_width == info.width && targets.ref[i].base_height == info.height
+            && (!screen || targets.ref[i].frame == s_frame))
             return targets.ref[i].view;
-    return t->view;
+    return screen ? previous.view : t->view;
 }
 
 static void take_shader(const CaptureShader *r)
@@ -795,6 +838,58 @@ skip:
     s_stats.skipped++;
 }
 
+/* ---- visibility tests -------------------------------------------------- */
+
+/* The card answers a few frames late; the game is given the latest answer. */
+#define QUERIES 64
+static struct { ID3D11Query *query; uint32_t test; int waiting; } queries[QUERIES];
+static int open_query = -1;
+static volatile LONG answers[CAPTURE_TESTS];    /* pixels + 1; 0: none yet */
+
+static void collect_answers(void)
+{
+    int i;
+
+    for (i = 0; i < QUERIES; i++) {
+        UINT64 pixels;
+        if (queries[i].waiting
+            && ID3D11DeviceContext_GetData(context, (ID3D11Asynchronous *)queries[i].query, &pixels,
+                                           sizeof pixels, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
+            queries[i].waiting = 0;
+            answers[queries[i].test] = (LONG)((pixels + scale * scale / 2) / (scale * scale)) + 1;
+        }
+    }
+}
+
+static void visibility(const CaptureVisibility *v)
+{
+    if (v->begins) {
+        int i;
+        if (open_query >= 0)
+            return;
+        for (i = 0; i < QUERIES && queries[i].waiting; i++)
+            ;
+        if (i == QUERIES)
+            return;
+        if (!queries[i].query) {
+            D3D11_QUERY_DESC d = { D3D11_QUERY_OCCLUSION, 0 };
+            CHECK(ID3D11Device_CreateQuery(device, &d, &queries[i].query));
+        }
+        ID3D11DeviceContext_Begin(context, (ID3D11Asynchronous *)queries[i].query);
+        open_query = i;
+    } else if (open_query >= 0) {
+        ID3D11DeviceContext_End(context, (ID3D11Asynchronous *)queries[open_query].query);
+        queries[open_query].test = v->test % CAPTURE_TESTS;
+        queries[open_query].waiting = 1;
+        open_query = -1;
+    }
+}
+
+long Renderer_Visibility(unsigned test)
+{
+    return answers[test % CAPTURE_TESTS] - 1;
+}
+
 /* ---- the interface ---------------------------------------------------- */
 
 void Renderer_Create(ID3D11Device *dev, ID3D11DeviceContext *ctx, unsigned size, void (*fail)(void))
@@ -838,6 +933,12 @@ void Renderer_BeginFrame(void)
 {
     ID3D11Buffer *buffers[2];
 
+    if (open_query >= 0) {              /* a test the last frame never ended */
+        ID3D11DeviceContext_End(context, (ID3D11Asynchronous *)queries[open_query].query);
+        open_query = -1;
+    }
+    collect_answers();
+    keep_screen();
     s_frame++;
     memset(&s_stats, 0, sizeof s_stats);
     memset(&bound, 0, sizeof bound);
@@ -865,6 +966,9 @@ void Renderer_Record(uint32_t type, const void *body, uint32_t bytes)
         break;
     case CAPTURE_CLEAR:
         clear(body);
+        break;
+    case CAPTURE_VISIBILITY:
+        visibility(body);
         break;
     case CAPTURE_TEXTURE:
         take_texture(body);

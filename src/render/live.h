@@ -1,7 +1,10 @@
-/* The second window: our renderer drawing the game as it runs (live.c).
+/* Our renderer drawing the game as it runs (live.c).
  *
- *   QPR2_LIVE=1         open it
- *   QPR2_LIVE_SCALE=n   draw at n times the game's size (default 2)
+ *   QPR2_LIVE=1         in a second window, beside the game's own
+ *   QPR2_LIVE_ONLY=1    in the game's window, with the old renderer no longer
+ *                       drawing
+ *   QPR2_LIVE_SCALE=n   draw at n times the game's size (default 2; with
+ *                       LIVE_ONLY, the launcher's resolution setting if set)
  *
  * The game's thread never waits for it. It asks for a frame to fill; while the
  * renderer is still busy there is none, and that frame is simply not shown. */
@@ -13,5 +16,8 @@
 int Live_Wanted(void);
 CaptureFrame *Live_Acquire(void);       /* empty frame, or NULL */
 void Live_Submit(CaptureFrame *frame);
+
+int Live_Alone(void);                   /* the old renderer is not drawing */
+long Live_Visibility(unsigned test);    /* as Renderer_Visibility */
 
 #endif

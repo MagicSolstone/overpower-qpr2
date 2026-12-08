@@ -1,5 +1,6 @@
-/* Draws the game live in a window of our own, on our own thread, from the
- * records capture.c hands over (live.h). */
+/* Draws the game live on our own thread from the records capture.c hands
+ * over (live.h): into a window of our own beside the game's, or, when ours is
+ * the only renderer, into textures the game's window shows. */
 #define COBJMACROS
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,12 +9,17 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include "live.h"
+#include "nv2a_gpu_raster.h"
 #include "renderer.h"
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "ole32.lib")
 
+/* The game window's side of the hand-over (patched fb_present.c). */
+int xbox_FramebufferWindowShowOther(void *handle, uint32_t width, uint32_t height);
+
 #define FRAMES  3                       /* one drawing, one waiting, one filling */
+#define SHARED  3                       /* one shown, one being shown, one free */
 #define SAMPLES 4096
 
 enum { EMPTY, FILLING, FULL };
@@ -31,18 +37,52 @@ static ID3D11RenderTargetView *s_back;
 static ID3D11VertexShader *s_copy_vs;
 static ID3D11PixelShader *s_copy_ps;
 static ID3D11SamplerState *s_sampler;
-static HWND s_window;
+static HWND s_window;                   /* NULL: the game's window shows us */
+
+static struct {
+    ID3D11RenderTargetView *target;
+    IDXGIKeyedMutex *mutex;
+    HANDLE handle;
+    UINT64 key;
+} s_shared[SHARED];
+static unsigned s_width, s_height;      /* of what we draw into */
+
+static int set(const char *name)
+{
+    const char *v = getenv(name);
+    return v && *v && strcmp(v, "0");
+}
 
 int Live_Wanted(void)
 {
-    const char *v = getenv("QPR2_LIVE");
-    return v && *v && strcmp(v, "0");
+    return set("QPR2_LIVE") || set("QPR2_LIVE_ONLY");
+}
+
+static volatile LONG s_alone;           /* the old renderer has stopped */
+
+int Live_Alone(void)
+{
+    return s_alone;
+}
+
+long Live_Visibility(unsigned test)
+{
+    return Renderer_Visibility(test);
+}
+
+/* We are gone: the old renderer draws again. */
+static void give_up(void)
+{
+    InterlockedExchange(&s_gone, 1);
+    InterlockedExchange(&s_alone, 0);
+    xbox_FramebufferWindowShowOther(NULL, 0, 0);
+    nv_gpu_set_draw_skip(0);
 }
 
 static void fail(void)
 {
     fprintf(stderr, "[LIVE] stopped; the game goes on\n");
-    InterlockedExchange(&s_gone, 1);
+    give_up();
     ExitThread(1);
 }
 
@@ -61,13 +101,14 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
 {
     if (message == WM_CLOSE) {
         ShowWindow(window, SW_HIDE);
-        InterlockedExchange(&s_gone, 1);
+        give_up();
         return 0;
     }
     return DefWindowProcA(window, message, wparam, lparam);
 }
 
-static void open_window(void)
+/* The copy from the renderer's picture to wherever it is shown. */
+static void make_copier(void)
 {
     static const char *const copy_code =
         "Texture2D image : register(t0); SamplerState sampling : register(s0);\n"
@@ -75,13 +116,30 @@ static void open_window(void)
         "Out vs(uint id : SV_VertexID) { Out o; o.at = float2((id << 1) & 2, id & 2);\n"
         "    o.pos = float4(o.at * float2(2, -2) + float2(-1, 1), 0, 1); return o; }\n"
         "float4 ps(Out i) : SV_Target { return float4(image.Sample(sampling, i.at).rgb, 1); }\n";
+    D3D11_SAMPLER_DESC sampler = { 0 };
+    ID3DBlob *vs = NULL, *ps = NULL;
+
+    CHECK(D3DCompile(copy_code, strlen(copy_code), NULL, NULL, NULL, "vs", "vs_5_0", 0, 0, &vs, NULL));
+    CHECK(D3DCompile(copy_code, strlen(copy_code), NULL, NULL, NULL, "ps", "ps_5_0", 0, 0, &ps, NULL));
+    CHECK(ID3D11Device_CreateVertexShader(s_device, ID3D10Blob_GetBufferPointer(vs),
+                                          ID3D10Blob_GetBufferSize(vs), NULL, &s_copy_vs));
+    CHECK(ID3D11Device_CreatePixelShader(s_device, ID3D10Blob_GetBufferPointer(ps),
+                                         ID3D10Blob_GetBufferSize(ps), NULL, &s_copy_ps));
+    ID3D10Blob_Release(vs);
+    ID3D10Blob_Release(ps);
+    sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampler.MaxLOD = D3D11_FLOAT32_MAX;
+    CHECK(ID3D11Device_CreateSamplerState(s_device, &sampler, &s_sampler));
+}
+
+static void open_window(void)
+{
     WNDCLASSA type = { 0 };
     RECT size = { 0, 0, 960, 720 };
     DXGI_SWAP_CHAIN_DESC chain = { 0 };
     D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0, got;
-    D3D11_SAMPLER_DESC sampler = { 0 };
     ID3D11Texture2D *back;
-    ID3DBlob *vs = NULL, *ps = NULL;
 
     type.lpfnWndProc = window_proc;
     type.hInstance = GetModuleHandleA(NULL);
@@ -110,31 +168,47 @@ static void open_window(void)
     CHECK(IDXGISwapChain_GetBuffer(s_swap, 0, &IID_ID3D11Texture2D, (void **)&back));
     CHECK(ID3D11Device_CreateRenderTargetView(s_device, (ID3D11Resource *)back, NULL, &s_back));
     ID3D11Texture2D_Release(back);
-
-    CHECK(D3DCompile(copy_code, strlen(copy_code), NULL, NULL, NULL, "vs", "vs_5_0", 0, 0, &vs, NULL));
-    CHECK(D3DCompile(copy_code, strlen(copy_code), NULL, NULL, NULL, "ps", "ps_5_0", 0, 0, &ps, NULL));
-    CHECK(ID3D11Device_CreateVertexShader(s_device, ID3D10Blob_GetBufferPointer(vs),
-                                          ID3D10Blob_GetBufferSize(vs), NULL, &s_copy_vs));
-    CHECK(ID3D11Device_CreatePixelShader(s_device, ID3D10Blob_GetBufferPointer(ps),
-                                         ID3D10Blob_GetBufferSize(ps), NULL, &s_copy_ps));
-    ID3D10Blob_Release(vs);
-    ID3D10Blob_Release(ps);
-    sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sampler.MaxLOD = D3D11_FLOAT32_MAX;
-    CHECK(ID3D11Device_CreateSamplerState(s_device, &sampler, &s_sampler));
+    s_width = 960;
+    s_height = 720;
 }
 
-/* The renderer's picture into the window, which stays 960x720 inside. */
-static void present(void)
+/* No window of ours: a device, and textures the game's window can open. */
+static void open_shared(unsigned scale)
 {
-    unsigned width, height;
-    ID3D11ShaderResourceView *screen = Renderer_Screen(&width, &height), *none = NULL;
-    D3D11_VIEWPORT whole = { 0, 0, 960, 720, 0, 1 };
+    D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0, got;
+    D3D11_TEXTURE2D_DESC d = { 0 };
+    unsigned i;
 
-    if (!screen)
-        return;
-    ID3D11DeviceContext_OMSetRenderTargets(s_context, 1, &s_back, NULL);
+    CHECK(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, &level, 1,
+                            D3D11_SDK_VERSION, &s_device, &got, &s_context));
+    d.Width = s_width = 640 * scale;
+    d.Height = s_height = 480 * scale;
+    d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+    d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    d.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+    for (i = 0; i < SHARED; i++) {
+        ID3D11Texture2D *texture;
+        IDXGIResource *resource;
+        CHECK(ID3D11Device_CreateTexture2D(s_device, &d, NULL, &texture));
+        CHECK(ID3D11Device_CreateRenderTargetView(s_device, (ID3D11Resource *)texture, NULL,
+                                                  &s_shared[i].target));
+        CHECK(ID3D11Texture2D_QueryInterface(texture, &IID_IDXGIKeyedMutex, (void **)&s_shared[i].mutex));
+        CHECK(ID3D11Texture2D_QueryInterface(texture, &IID_IDXGIResource, (void **)&resource));
+        CHECK(IDXGIResource_GetSharedHandle(resource, &s_shared[i].handle));
+        IDXGIResource_Release(resource);
+        ID3D11Texture2D_Release(texture);
+    }
+}
+
+static void copy_to(ID3D11RenderTargetView *target, ID3D11ShaderResourceView *screen)
+{
+    ID3D11ShaderResourceView *none = NULL;
+    D3D11_VIEWPORT whole = { 0, 0, 0, 0, 0, 1 };
+
+    whole.Width = (float)s_width;
+    whole.Height = (float)s_height;
+    ID3D11DeviceContext_OMSetRenderTargets(s_context, 1, &target, NULL);
     ID3D11DeviceContext_RSSetViewports(s_context, 1, &whole);
     ID3D11DeviceContext_RSSetState(s_context, NULL);
     ID3D11DeviceContext_OMSetBlendState(s_context, NULL, NULL, 0xFFFFFFFFu);
@@ -146,6 +220,59 @@ static void present(void)
     ID3D11DeviceContext_PSSetSamplers(s_context, 0, 1, &s_sampler);
     ID3D11DeviceContext_Draw(s_context, 3, 0);
     ID3D11DeviceContext_PSSetShaderResources(s_context, 0, 1, &none);
+}
+
+/* Into a texture the game's window is not reading, then name it to the window.
+ * The old renderer stops drawing once the window has taken our first one. */
+static void hand_over(ID3D11ShaderResourceView *screen)
+{
+    static unsigned last;
+    static int taken;
+    unsigned tries, i;
+
+    for (tries = 1; tries < SHARED; tries++) {  /* never the one just named */
+        i = (last + tries) % SHARED;
+        if (IDXGIKeyedMutex_AcquireSync(s_shared[i].mutex, s_shared[i].key, 0) == S_OK)
+            break;
+    }
+    if (tries == SHARED)
+        return;                         /* the window holds them: skip */
+    copy_to(s_shared[i].target, screen);
+    s_shared[i].key = 1;
+    IDXGIKeyedMutex_ReleaseSync(s_shared[i].mutex, 1);
+    ID3D11DeviceContext_Flush(s_context);
+    last = i;
+    if (!xbox_FramebufferWindowShowOther(s_shared[i].handle, s_width, s_height)) {
+        /* At startup our first frame can be ready before the window is. */
+        static ULONGLONG waiting_since;
+        if (!waiting_since)
+            waiting_since = GetTickCount64();
+        if (!taken && GetTickCount64() - waiting_since < 10000)
+            return;
+        fprintf(stderr, "[LIVE] the game window cannot show our picture\n");
+        fail();
+    }
+    if (!taken) {
+        taken = 1;
+        nv_gpu_set_draw_skip(1);
+        InterlockedExchange(&s_alone, 1);
+        fprintf(stderr, "[LIVE] only our renderer draws the game now, %ux%u in its window\n",
+                s_width, s_height);
+    }
+}
+
+static void present(void)
+{
+    unsigned width, height;
+    ID3D11ShaderResourceView *screen = Renderer_Screen(&width, &height);
+
+    if (!screen)
+        return;
+    if (!s_window) {
+        hand_over(screen);
+        return;
+    }
+    copy_to(s_back, screen);
     IDXGISwapChain_Present(s_swap, 0, 0);
 }
 
@@ -182,15 +309,23 @@ static int compare(const void *a, const void *b)
 static DWORD WINAPI draw_thread(LPVOID unused)
 {
     static double ms[SAMPLES];
-    const char *scale = getenv("QPR2_LIVE_SCALE");
-    unsigned samples = 0, shown = 0, skipped = 0;
+    const char *asked = getenv("QPR2_LIVE_SCALE");
+    unsigned scale, samples = 0, shown = 0, skipped = 0;
     double since, showing = 0;
     MSG message;
 
     (void)unused;
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    open_window();
-    Renderer_Create(s_device, s_context, scale ? (unsigned)atoi(scale) : 2, fail);
+    /* In the game's window, the launcher's resolution setting counts too. */
+    if (!asked && set("QPR2_LIVE_ONLY"))
+        asked = getenv("RECOMP_RENDER_SCALE");
+    scale = asked && atoi(asked) >= 1 && atoi(asked) <= 8 ? (unsigned)atoi(asked) : 2;
+    if (set("QPR2_LIVE_ONLY"))
+        open_shared(scale);
+    else
+        open_window();
+    make_copier();
+    Renderer_Create(s_device, s_context, scale, fail);
     since = now_ms();
     for (;;) {
         MsgWaitForMultipleObjects(1, &s_ready, FALSE, 100, QS_ALLINPUT);
@@ -213,7 +348,8 @@ static DWORD WINAPI draw_thread(LPVOID unused)
             qsort(ms, samples, sizeof *ms, compare);
             snprintf(title, sizeof title, "QPR2 - our renderer: %.0f frames a second, %.2f ms each",
                      shown * 1000.0 / (now_ms() - since), ms[samples / 2]);
-            SetWindowTextA(s_window, title);
+            if (s_window)
+                SetWindowTextA(s_window, title);
             fprintf(stderr, "[LIVE] drew %u frames in %.1f s; drawing median %.2f ms, 95th %.2f ms,"
                     " worst %.2f ms, showing %.2f ms on average; %u draws skipped\n", shown, (now_ms() - since) / 1000.0,
                     ms[samples / 2], ms[samples * 95 / 100], ms[samples - 1], showing / shown, skipped);
