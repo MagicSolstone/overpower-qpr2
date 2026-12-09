@@ -3,23 +3,48 @@
 <meta charset="utf-8">
 <title>QPR2 track editor</title>
 <style>
-  html,body{margin:0;height:100%;background:#181a1e;color:#ddd;font:13px system-ui,sans-serif;overflow:hidden}
-  body{display:grid;grid-template-columns:1fr 340px}
-  main{position:relative;height:100vh;overflow:hidden}
+  html,body{margin:0;height:100%;background:#0d0f12;color:#ddd;font:13px system-ui,sans-serif;overflow:hidden}
+  body{display:grid;grid-template-columns:58px 1fr 340px;grid-template-rows:46px 1fr}
+  main{position:relative;min-height:0;overflow:hidden}
+  #head{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:0 12px;background:#0a0c0e;border-bottom:1px solid #22272d;min-width:0}
+  #head .brand{letter-spacing:.5px;white-space:nowrap;margin-right:6px}
+  #head .brand span{color:#f08020}
+  #head label{display:flex;gap:6px;margin:0;grid-template-columns:none}
+  #head select{max-width:190px}
+  #head .sep{width:1px;height:22px;background:#2b3037;margin:0 4px}
+  #head #status{margin:0 0 0 8px;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-height:0}
+  #rail{display:flex;flex-direction:column;gap:6px;padding:8px 6px;background:#0a0c0e;border-right:1px solid #22272d;overflow:auto}
+  #rail button{display:flex;flex-direction:column;align-items:center;gap:1px;padding:6px 2px 4px;font-size:10px;position:relative;background:#13161a;border-color:#22272d}
+  #rail button b{font-size:17px;line-height:1;font-weight:400}
+  #rail button kbd{position:absolute;top:2px;right:3px;font:9px ui-monospace,monospace;color:#7b8590}
+  #rail button.on{background:#f08020;border-color:#f08020;color:#1a0d00}
+  #rail button.on kbd{color:#2a1500}
+  #rail button:hover{border-color:#f08020}
+  #rail hr{width:100%;border:0;border-top:1px solid #22272d;margin:2px 0}
+  kbd{background:#1b1f25;border:1px solid #2f353d;border-bottom-width:2px;border-radius:3px;padding:0 5px;font:11px ui-monospace,monospace;color:#cfd6df}
+  #info{position:absolute;right:10px;bottom:8px;z-index:2;background:#000b;border:1px solid #2b3037;padding:4px 10px;border-radius:4px;pointer-events:none;font-variant-numeric:tabular-nums;display:none}
+  #keys{position:fixed;inset:0;background:#000c;z-index:60;display:none;align-items:center;justify-content:center}
+  #keys .panel{background:#101215;border:1px solid #2b3037;border-radius:6px;width:min(860px,94vw);max-height:90vh;overflow:auto;padding:10px 18px 18px}
+  #keys .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:4px 26px}
+  #keys .line{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px solid #1a1e23}
+  .primary{background:#f08020;color:#1a0d00;border-color:#f08020;font-weight:600}
+  button:hover{border-color:#f08020}
+  .grp button.on,.grp button{border-radius:0}
+  .grp{display:inline-flex}
   main canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
   #map{cursor:grab}
-  #bar{position:absolute;left:8px;top:8px;display:flex;gap:4px;z-index:2;flex-wrap:wrap}
+  #bar{position:absolute;left:8px;top:8px;display:flex;gap:6px;z-index:2;flex-wrap:wrap;align-items:center;background:#0a0c0ecc;padding:4px;border-radius:6px;border:1px solid #22272d}
   #help{position:absolute;left:8px;bottom:8px;z-index:2;background:#000a;padding:4px 8px;border-radius:4px;max-width:70%;pointer-events:none}
-  aside{display:flex;flex-direction:column;height:100vh;box-sizing:border-box;background:#22252b;min-height:0}
+  aside{display:flex;flex-direction:column;min-height:0;box-sizing:border-box;background:#13161a;min-height:0}
   #top{padding:8px 10px 0}
-  #tabs{display:flex;gap:2px;margin-top:6px;border-bottom:1px solid #444}
+  #tabs{display:flex;gap:2px;margin-top:6px;border-bottom:1px solid #2b3037}
   #tabs button{border-bottom:0;border-radius:4px 4px 0 0;flex:1}
   section{display:none;overflow:auto;padding:4px 10px 20px;flex:1;min-height:0}
   section.on{display:block}
-  h2{font-size:13px;margin:14px 0 6px;color:#9cf}
+  h2{font-size:13px;margin:14px 0 6px;color:#8ab4e8}
   p{margin:6px 0}
   label{display:grid;grid-template-columns:140px 1fr;align-items:center;gap:6px;margin:3px 0;overflow:hidden}
-  input,select,button{background:#15171b;color:#eee;border:1px solid #444;border-radius:3px;padding:3px 5px;font:inherit;min-width:0}
+  input,select,button{background:#0a0c0e;color:#eee;border:1px solid #2b3037;border-radius:3px;padding:3px 5px;font:inherit;min-width:0}
   button{cursor:pointer;padding:5px 9px}
   button.on{background:#f08020;color:#111;border-color:#f08020}
   #kinds label,.tick{display:inline-flex;gap:3px;margin-right:8px}
@@ -34,16 +59,16 @@
   .swatches button{padding:2px;width:58px;height:58px;position:relative}
   .swatches img,.swatches i{width:100%;height:100%;display:block;object-fit:cover}
   .row{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0}
-  #things{max-height:180px;overflow:auto;border:1px solid #333;border-radius:3px}
+  #things{max-height:180px;overflow:auto;border:1px solid #22272d;border-radius:3px}
   #things div{padding:2px 6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #things div:hover{background:#2c3038}
+  #things div:hover{background:#1d2229}
   #things div.on{background:#f08020;color:#111}
   #library{position:fixed;inset:0;background:#000c;z-index:50;display:flex;align-items:center;justify-content:center}
-  #libpanel{background:#1c1e22;border:1px solid #444;border-radius:6px;width:min(1000px,94vw);max-height:90vh;display:flex;flex-direction:column}
+  #libpanel{background:#101215;border:1px solid #2b3037;border-radius:6px;width:min(1000px,94vw);max-height:90vh;display:flex;flex-direction:column}
   #libhead{display:flex;justify-content:space-between;align-items:center;padding:6px 14px;border-bottom:1px solid #333}
   #libbody{overflow:auto;padding:6px 14px 14px}
   .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
-  .card{background:#15171b;border:1px solid #333;border-radius:5px;padding:8px;display:flex;flex-direction:column;gap:4px}
+  .card{background:#0a0c0e;border:1px solid #22272d;border-radius:5px;padding:8px;display:flex;flex-direction:column;gap:4px}
   .card.here{border-color:#f08020}
   .card img{width:100%;height:110px;object-fit:cover;border-radius:3px;background:#222}
   .card .nope{height:110px;border-radius:3px;background:#222;display:flex;align-items:center;justify-content:center;color:#666}
@@ -51,32 +76,53 @@
   .card small{color:#999}
   .card .row button{padding:2px 6px;font-size:12px}
 </style>
+<div id="keys"><div class="panel"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="font-size:16px">Shortcuts</h2><button id="keysclose">Close</button></div><div class="cols"></div></div></div>
+<header id="head">
+  <b class="brand">QPR2 <span>Track Studio</span></b>
+  <label>Track <select id="track"></select></label>
+  <button id="maps" title="All your maps and the originals: open, copy to another mode, rename, delete">Map library</button>
+  <span class="sep"></span>
+  <button id="save" class="primary" title="Ctrl+S">Save</button>
+  <button id="testgame" title="Saves, then starts the game with this track chosen">Test in game</button>
+  <span class="sep"></span>
+  <button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y or Ctrl+Shift+Z">Redo</button>
+  <button id="revert">Remove my changes</button>
+  <div id="status"></div>
+  <button id="keysbtn" title="Every shortcut (F1 or ?)">Keys <kbd>?</kbd></button>
+</header>
+<nav id="rail">
+  <button data-tool="select" class="on" title="Pick, move and edit things (1)"><b>&#8598;</b>Edit<kbd>1</kbd></button>
+  <button data-tool="route" title="Add race checkpoints (2)"><b>&#9873;</b>Route<kbd>2</kbd></button>
+  <button data-tool="line" title="Where computer riders drive (3)"><b>&#12336;</b>AI line<kbd>3</kbd></button>
+  <hr>
+  <button data-tool="sculpt" title="Raise, lower, smooth the ground (4)"><b>&#9650;</b>Sculpt<kbd>4</kbd></button>
+  <button data-tool="paint" title="Paint textures on the ground (5)"><b>&#9680;</b>Paint<kbd>5</kbd></button>
+</nav>
 <main>
   <canvas id="view"></canvas><canvas id="over"></canvas><canvas id="map" style="display:none"></canvas>
   <div id="bar">
-    <button id="to3d" class="on">3D</button><button id="to2d">Map</button><span style="width:8px"></span>
-    <button data-tool="select" class="on">Edit</button><button data-tool="route">Route</button><button data-tool="line" title="Where computer riders drive">AI line</button><button data-tool="sculpt">Sculpt</button><button data-tool="paint">Paint</button><span style="width:8px"></span>
-    <button data-gizmo="move" class="on" title="G">Move</button><button data-gizmo="rotate" title="R">Turn</button><button data-gizmo="scale" title="S">Scale</button>
+    <span class="grp"><button id="to3d" class="on" title="Tab switches">3D</button><button id="to2d">Map</button></span>
+    <span class="grp"><button data-gizmo="move" class="on" title="G">Move</button><button data-gizmo="rotate" title="R">Turn</button><button data-gizmo="scale" title="S">Scale</button></span>
     <button id="snap" title="Half metres, 15 degrees, tenths. Holding Ctrl does the same">Snap</button>
   </div>
   <div id="help"></div>
+  <div id="info"></div>
 </main>
 <aside>
   <div id="top">
-    <label>Track <select id="track"></select></label>
-    <p><button id="maps" title="All your maps and the originals: open, copy to another mode, rename, delete">Map library</button></p>
-    <p><button id="save">Save</button> <button id="testgame" title="Saves, then starts the game with this track chosen">Test in game</button> <button id="undo" title="Ctrl+Z">Undo</button>
-    <button id="redo" title="Ctrl+Y">Redo</button> <button id="revert">Remove my changes</button></p>
-    <div id="status"></div>
     <div id="tabs"><button data-tab="build" class="on">Objects</button><button data-tab="ground">Ground</button>
       <button data-tab="shapes">My shapes</button><button data-tab="settings">Track</button></div>
   </div>
 
   <section id="build" class="on">
     <h2>Selected</h2><div id="box">Click something in the view.</div>
-    <p><button id="copy">Copy</button> <button id="remove">Delete</button> <button id="drop">Put on ground</button>
+    <p><button id="copy" title="Ctrl+D">Duplicate</button> <button id="dupmove" title="Shift+D: copies it and lets you move the copy">Duplicate + move</button>
+    <button id="remove" title="Delete or X">Delete</button> <button id="drop" title="End">Put on ground</button>
     <button id="lower" title="Page Down">Lower</button> <button id="raise" title="Page Up">Raise</button>
     <button id="addcp">Add checkpoint after</button></p>
+    <div class="row"><button id="toprefab" title="P: keeps the chosen objects together in your library, for any map">Save to my library</button>
+    <button id="arrayit" title="Copies in a row along its own length: fences, tyre walls, trees">Repeat in a row</button>
+    <input type="number" id="arrayn" value="5" min="2" max="60" style="width:52px" title="how many in all"> <input type="number" id="arraygap" value="0" step="0.5" style="width:58px" title="extra gap in metres"></div>
     <h2>Computer riders</h2>
     <p>They follow the turquoise line. Pick <b>AI line</b> above to change it.</p>
     <div class="row"><button id="linefromcp">Make it from the checkpoints</button>
@@ -201,6 +247,7 @@ const COLOURS={checkpoint:"#ff4040","start line":"#ffffff",grid:"#40ff60",respaw
   "trick box":"#ff60ff",arch:"#e05050",object:"#ff9020",other:"#ffd040","AI line":"#40f0e0"};
 const $=s=>document.querySelector(s), cv=$("#map"), ctx=cv.getContext("2d");
 let track=null, paintedGround=null, view={x:0,z:0,scale:1}, picked=null, mapHeld=null, dirty=false;
+let prefabs=[];
 let list=null, past=[], future=[], library=new Map(), textureNames=[], tool="select", placing=null;
 let snapping=false, listed="";
 const brush={mode:"raise",radius:18,strength:8,texture:0};
@@ -676,6 +723,14 @@ function setGizmo(kind){
 }
 function placeObject(name,position,more){
   remember();
+  if(name.startsWith("prefab:")){
+    const f=prefabs.find(f=>f.name===name.slice(7)); if(!f){past.pop(); return}
+    const added=f.items.map(i=>({kind:"object",model:true,name:i.name,
+      position:[position[0]+i.offset[0],position[1]+i.offset[1],position[2]+i.offset[2]],size:[...i.size],rotation:[...i.rotation]}));
+    for(const b of added) track.boxes.push(b);
+    View3D.choose(added); dirty=true; if(!more) setTool("select");
+    showBox(); redraw(); say(`Placed "${f.name}" (${added.length}). Ctrl+Z undoes it.`); return;
+  }
   picked={kind:"object",model:true,name:name+".clm",position:[...position],size:[1,1,1],rotation:[...IDENTITY]};
   track.boxes.push(picked); dirty=true;
   if(!more) setTool("select");
@@ -721,6 +776,22 @@ const kindOf=m=>{for(const [k,re] of KINDS) if(re.test(m.label)) return k; retur
 function showPalette(){
   const group=$("#group").value, wanted=$("#find").value.trim().toLowerCase(), el=$("#palette");
   el.textContent=""; seen.disconnect();
+  if(group==="My library"){
+    if(!prefabs.length) el.textContent="Nothing kept yet. Select objects, then press P (or Save to my library).";
+    for(const f of prefabs){
+      if(wanted&&!f.name.toLowerCase().includes(wanted)) continue;
+      const b=document.createElement("button"), s=document.createElement("span"), n=document.createElement("b");
+      n.textContent=f.items.length>1?f.items.length+" objects":f.items[0].name.replace(/\.clm$/,""); n.style.cssText="height:64px;display:flex;align-items:center;color:#8ab4e8";
+      s.textContent=f.name; b.append(n,s);
+      b.title=f.name+String.fromCharCode(10)+"Click to place. Right click to remove it from your library.";
+      b.className=placing==="prefab:"+f.name?"on":"";
+      b.onclick=()=>{placing="prefab:"+f.name; setTool("place"); showPalette(); say(`Click the ground to place "${f.name}".`)};
+      b.oncontextmenu=async e=>{e.preventDefault(); if(!confirm(`Remove "${f.name}" from your library? Maps that already use it keep their copies.`)) return;
+        await api("/api/delete-prefab",{name:f.name}); await loadPrefabs(); showPalette()};
+      el.append(b);
+    }
+    return;
+  }
   for(const [key,m] of library){
     if(group!=="All"&&kindOf(m)!==group&&!m.groups.includes(group)) continue;
     if(wanted&&!m.label.toLowerCase().includes(wanted)) continue;
@@ -732,13 +803,16 @@ function showPalette(){
     b.onclick=()=>{placing=m.name; setTool("place"); showPalette(); say(`Click the ground to place ${m.label}.`)};
   }
 }
+async function loadPrefabs(){prefabs=(await api("/api/prefabs")).prefabs; const o=[...$("#group").options].find(o=>o.value==="My library"); if(o) o.text=`My library (${prefabs.length})`}
 async function loadLibrary(){
+  await loadPrefabs();
   const j=await api("/api/models");
   library=new Map(j.models.map(m=>[m.name.toLowerCase(),m])); textureNames=j.textures;
   const group=$("#group"), was=group.value;
   group.textContent="";
   const count=g=>j.models.filter(m=>kindOf(m)===g).length;
   for(const [g] of [["All"],...KINDS,["Other"]]) if(g==="All"||count(g)) group.add(new Option(g==="All"?g:`${g} (${count(g)})`,g));
+  group.add(new Option(`My library (${prefabs.length})`,"My library"));
   const sep=new Option("— by landscape —",""); sep.disabled=true; group.add(sep);
   for(const g of [...new Set(j.models.flatMap(m=>m.groups))].sort()) group.add(new Option(g,g));
   if(was) group.value=was;
@@ -1224,11 +1298,107 @@ async function save(){
 }
 
 // ---- buttons and keys --------------------------------------------------------
+// ---- more ways to place, copy and keep things ------------------------------------
+const turnY=(b,angle)=>{                // turn a model about the upright axis through its own foot
+  const c=Math.cos(angle), s=Math.sin(angle), r=b.rotation, out=[];
+  for(let row=0;row<3;row++){const x=r[row*3], z=r[row*3+2]; out.push(x*c+z*s, r[row*3+1], -x*s+z*c)}
+  b.rotation=out;
+};
+function turnPicked(degrees){
+  const chosen=View3D.selection().filter(b=>b.kind==="object");
+  if(!chosen.length) return say("Select an object first.");
+  remember(); for(const b of chosen) turnY(b,degrees*Math.PI/180); dirty=true; showBox(); redraw();
+}
+function sizePicked(factor){
+  const chosen=View3D.selection().filter(b=>b.kind==="object");
+  if(!chosen.length) return say("Select an object first.");
+  remember(); for(const b of chosen) b.size=b.size.map(v=>Math.max(0.05,Math.round(v*factor*1000)/1000)); dirty=true; showBox(); redraw();
+}
+function slide(dx,dz){                   // arrows with Alt: along the view, not the world
+  const chosen=View3D.selection(); if(!chosen.length) return;
+  const f=View3D.heading(), r=[f[1],-f[0]];
+  remember(); for(const b of chosen){b.position[0]+=r[0]*dx+f[0]*dz; b.position[2]+=r[1]*dx+f[1]*dz}
+  dirty=true; showBox(); redraw();
+}
+function repeatPicked(){
+  const b=picked; if(!b||b.kind!=="object") return say("Select one object, then repeat it in a row.");
+  const n=Math.max(2,Math.min(60,Math.round(+$("#arrayn").value||5))), gap=+$("#arraygap").value||0;
+  const m=library.get(b.name.slice(0,-4).toLowerCase());
+  const length=m?(m.high[0]-m.low[0])*b.size[0]:4, step=length+gap;
+  remember(); const added=[];
+  for(let i=1;i<n;i++){
+    const c=structuredClone(b); c.copy=b.copy??b.at; delete c.at;
+    for(let k=0;k<3;k++) c.position[k]=b.position[k]+b.rotation[k]*step*i;
+    if(b.copy===undefined&&b.at===undefined){delete c.copy; c.model=true}
+    if(c.at===undefined&&c.copy===undefined) c.model=true;
+    const under=heightAt(c.position[0],c.position[2],c.position[1]); if(under!==null) c.position[1]=under;
+    track.boxes.push(c); added.push(c);
+  }
+  View3D.choose([b,...added]); dirty=true; showBox(); redraw();
+  say(`Made a row of ${n}. Move or turn the first one's neighbours together: they are all selected.`);
+}
+async function keepPicked(){
+  const chosen=View3D.selection().filter(b=>b.kind==="object");
+  if(!chosen.length) return say("Select one or more objects first (only objects can be kept).");
+  const first=chosen[0].name.replace(/\.clm$/i,""), name=prompt("Name for this in your library:",chosen.length>1?"My group":first);
+  if(!name) return;
+  const cx=chosen.reduce((s,b)=>s+b.position[0],0)/chosen.length, cz=chosen.reduce((s,b)=>s+b.position[2],0)/chosen.length;
+  const low=Math.min(...chosen.map(b=>b.position[1]));
+  try{
+    await api("/api/prefab",{name,items:chosen.map(b=>({name:b.name,offset:[b.position[0]-cx,b.position[1]-low,b.position[2]-cz],size:b.size,rotation:b.rotation}))});
+    await loadPrefabs(); $("#group").value="My library"; showPalette(); setTab("build");
+    say(`Kept "${name}" in your library: it is under Add an object, My library, for every map.`);
+  }catch(err){say("Not kept: "+err.message)}
+}
+function allObjects(){
+  const list=track.boxes.filter(b=>b.kind==="object");
+  if(!list.length) return say("No objects to select."); View3D.choose(list); showBox(); redraw();
+  say(`Selected ${list.length} objects.`);
+}
+// the line of numbers at the corner of the view
+function updateInfo(){
+  const el=$("#info"), chosen=View3D.selection();
+  if(!chosen.length){el.style.display="none"; return}
+  const b=picked, n=v=>(Math.round(v*10)/10).toFixed(1);
+  el.style.display="block";
+  el.textContent=(chosen.length>1?`${chosen.length} selected, `:"")+b.name+"   x "+n(b.position[0])+"  y "+n(b.position[1])+"  z "+n(b.position[2]);
+}
+{const was=showBox; showBox=function(){was(); updateInfo()}}
+// ---- every shortcut, in one place ----------------------------------------------
+const KEYS=[
+  ["Tools",[["1 to 5","Edit, Route, AI line, Sculpt, Paint"],["Tab","3D view or flat map"],["Esc","Stop what you are doing, back to Edit"],["F","Look at the selection"],["Right mouse + drag","Turn the view (W A S D fly, Q E down and up)"],["Wheel","Zoom"],["Middle mouse + drag","Slide the view"]]],
+  ["Moving things",[["G","Move (then X, Y or Z, or type a number)"],["R","Turn"],["S","Scale"],["Click, then drag","Move over the ground"],["Alt + arrows","Slide the selection along the view (Shift: 10 times as far)"],["Page Up / Down","Raise or lower by a quarter metre"],["End","Put on the ground"],["[   ]","Turn 15 degrees (Shift: 90)"],["-   =","Smaller, bigger by a tenth"],["Ctrl while moving","Snap to the grid"]]],
+  ["Copying and keeping",[["Ctrl + D","Duplicate"],["Shift + D","Duplicate and move the copy"],["Ctrl + C, Ctrl + V","Copy and paste, also into another map"],["P","Save the selection to your library, for every map"],["Delete or X","Remove"],["Ctrl + A","Select every object"],["Shift + click or drag","Add to the selection"],["Right click on a library item","Remove it from the library"]]],
+  ["The file",[["Ctrl + S","Save"],["Ctrl + Z","Undo"],["Ctrl + Y, Ctrl + Shift + Z","Redo"],["F1 or ?","This list"]]],
+];
+function showKeys(){
+  const el=$("#keys .cols"); el.textContent="";
+  for(const [title,rows] of KEYS){
+    const col=document.createElement("div"), h=document.createElement("h2"); h.textContent=title; col.append(h);
+    for(const [k,what] of rows){const d=document.createElement("div"); d.className="line";
+      const a=document.createElement("span"), b=document.createElement("kbd"); a.textContent=what; b.textContent=k; d.append(a,b); col.append(d)}
+    el.append(col);
+  }
+  $("#keys").style.display="flex";
+}
+$("#keys").onclick=e=>{if(e.target.id==="keys"||e.target.id==="keysclose") $("#keys").style.display="none"};
+$("#keysbtn").onclick=showKeys;
+$("#dupmove").onclick=()=>{copyPicked(); if(View3D.visible()) View3D.start("move")};
+$("#toprefab").onclick=keepPicked; $("#arrayit").onclick=repeatPicked;
 onkeydown=e=>{
   const key=e.key.toLowerCase();
   if(View3D.modal()){e.preventDefault(); return View3D.opKey(e)}
-  if(key==="escape"){setTool("select"); return}
+  if(key==="escape"){if($("#keys").style.display==="flex") $("#keys").style.display="none"; else setTool("select"); return}
   if(/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  if(key==="f1"||(e.key==="?"&&!e.ctrlKey)){e.preventDefault(); return showKeys()}
+  if(key==="tab"){e.preventDefault(); return setView(View3D.visible())}
+  if(e.ctrlKey&&e.shiftKey&&key==="z"){e.preventDefault(); return redo()}
+  if(e.ctrlKey&&key==="a"){e.preventDefault(); return allObjects()}
+  if(!e.ctrlKey&&!e.altKey&&"12345".includes(key)&&key.length===1){return setTool(["select","route","line","sculpt","paint"][+key-1])}
+  if(e.altKey&&key.startsWith("arrow")){
+    e.preventDefault(); const k=e.shiftKey?5:0.5;
+    return slide(key==="arrowright"?k:key==="arrowleft"?-k:0, key==="arrowup"?k:key==="arrowdown"?-k:0);
+  }
   if(e.ctrlKey&&key==="z"){e.preventDefault(); return undo()}
   if(e.ctrlKey&&key==="y"){e.preventDefault(); return redo()}
   if(e.ctrlKey&&key==="d"){e.preventDefault(); return copyPicked()}
@@ -1246,6 +1416,9 @@ onkeydown=e=>{
     setTool("select"); setGizmo(kind); View3D.start(kind); return;
   }
   if(key==="f") return View3D.frame();
+  if(key==="p"&&!e.ctrlKey) return keepPicked();
+  if(e.key==="["||e.key==="]") return turnPicked((e.key==="]"?-1:1)*(e.shiftKey?90:15));
+  if(e.key==="-"||e.key==="=") return sizePicked(e.key==="="?1.1:1/1.1);
   if(key==="end"){e.preventDefault(); return dropPicked()}
   if(key==="pageup"||key==="pagedown"){e.preventDefault(); return nudge(key==="pageup"?0.25:-0.25)}
 };

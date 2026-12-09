@@ -162,3 +162,8 @@ in-game reload key would need the level loader decompiled.
 Texture blending (done, v0.5.11): the Ground tab has a Blend textures box. At Save the page paints each tile where
 textures meet into one 512 px picture, with a ragged soft edge; tiles of one texture keep the sharp tiling texture.
 Saving a fully mixed 512 m ground takes about 20 s. Seen working in game on Linux.
+
+Editor rework (December 2026, done): darker look; header with Track, Map library, Save, Test, Undo/Redo; tool rail with
+hotkeys (1 to 5, Tab, F1 lists every key); frames round chosen and hovered objects; Alt+arrows slide along the view;
+[ ] turn, - = size; Ctrl+A; Duplicate, Duplicate + move, Repeat in a row; Save to my library (P) keeps objects as
+a group for every map (`prefabs\*.json` in the mods folder), placed from Add an object, My library.

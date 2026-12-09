@@ -37,6 +37,7 @@ MODS_HOME = Path(os.environ.get("QPR2_MODS_HOME") or ROOT / "mods")   # the laun
 MODS = MODS_HOME / "files"
 TRACKS = MODS_HOME / "tracks"
 MODELS = MODS_HOME / "models"        # your own shapes
+PREFABS = MODS_HOME / "prefabs"      # groups of objects kept for any map: one .json each
 PAGE = Path(__file__).with_name("track_editor.html")
 SCRIPT = Path(__file__).with_name("editor3d.js")
 PORT = int(os.environ.get("PORT") or 8137)
@@ -131,6 +132,47 @@ def library():
                       "low": low, "high": high, "solid": entry["about"].get("solid", True),
                       "about": entry["about"]})
     return found
+
+
+def prefab_stem(name):
+    name = " ".join(str(name).split())
+    if not re.fullmatch(r"[A-Za-z0-9 '!&.,()\-]{1,40}", name):
+        raise ValueError("name: 1 to 40 letters, digits, spaces and ' ! & . , ( ) -")
+    return name
+
+
+def list_prefabs():
+    found = []
+    for path in sorted(PREFABS.glob("*.json")) if PREFABS.is_dir() else []:
+        try:
+            found.append(json.loads(path.read_text("utf-8")))
+        except ValueError:
+            pass
+    return found
+
+
+def save_prefab(name, items):
+    """items: [{name 'Tree.clm', offset [x,y,z], size [3], rotation [9]}]"""
+    name = prefab_stem(name)
+    clean = []
+    for item in list(items)[:200]:
+        model = str(item["name"])
+        if not re.fullmatch(r"[\w .\-]{1,40}\.clm", model):
+            raise ValueError(f"object not usable: {model}")
+        clean.append({"name": model, "offset": [float(v) for v in item["offset"]][:3],
+                      "size": [float(v) for v in item["size"]][:3],
+                      "rotation": [float(v) for v in item["rotation"]][:9]})
+    if not clean:
+        raise ValueError("nothing to keep")
+    PREFABS.mkdir(parents=True, exist_ok=True)
+    (PREFABS / (name + ".json")).write_text(json.dumps({"name": name, "items": clean}, indent=1), "utf-8")
+    return name
+
+
+def delete_prefab(name):
+    path = PREFABS / (prefab_stem(name) + ".json")
+    if path.is_file():
+        path.unlink()
 
 
 def model_file(name):
@@ -854,6 +896,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.key("/api/track/"):
             return self.reply(load(self.key("/api/track/")))
         try:
+            if self.path == "/api/prefabs":
+                return self.reply({"prefabs": list_prefabs()})
             if self.path == "/api/models":
                 return self.reply({"models": library(), "shapes": models.SHAPES,
                                    "textures": list(game_textures())})
@@ -884,6 +928,11 @@ class Handler(BaseHTTPRequestHandler):
             changes = json.loads(self.rfile.read(length) or b"{}")
             if self.path == "/api/model":
                 return self.reply({"name": new_model(changes)})
+            if self.path == "/api/prefab":
+                return self.reply({"name": save_prefab(changes["name"], changes["items"])})
+            if self.path == "/api/delete-prefab":
+                delete_prefab(changes["name"])
+                return self.reply({"deleted": True})
             if self.path == "/api/delete-model":
                 delete_model(str(changes["name"]))
                 return self.reply({"deleted": True})

@@ -8,6 +8,7 @@ const View3D = (() => {
   const CELLS = 128, TILE_METRES = 8;
   const cam = {x: 0, y: 0, z: 0, yaw: 0, pitch: 0.55, dist: 90};
   let cv, over, gl, ctx, program, loc, unit, world = [], ground = [], meshes = new Map(), textures = new Map();
+  let hover = null;
   let held = null, mouse = [0, 0], keys = new Set(), dirtyFrame = true, groundStale = true, generation = 0;
   let plain = false;            // drawing a picture: only the track itself
   let op = null;                // the move, turn or scale in progress
@@ -305,6 +306,19 @@ const View3D = (() => {
       const front = [0, 1, 2].map(i => b.position[i] + b.rotation[6 + i] * (b.size[2] / 2 + 2.5));
       paint(line(b.position, front), identity, [...colour, 1], true);
     }
+    // a frame round every chosen model, and a thin one round the model under the pointer
+    const frame = (b, colour) => {
+      const m = mesh(b.name.slice(0, -4)), r = b.rotation, s = b.size;
+      const mid = [0, 1, 2].map(k => (m.low[k] + m.high[k]) / 2 * s[k]);
+      const centre = [0, 1, 2].map(i => b.position[i] + r[i] * mid[0] + r[3 + i] * mid[1] + r[6 + i] * mid[2]);
+      const size = [0, 1, 2].map(k => Math.max(0.05, (m.high[k] - m.low[k]) * s[k]));
+      paint(unit, modelMatrix(centre, r, size), [...colour, 1], true);
+    };
+    gl.disable(gl.DEPTH_TEST);
+    for (const b of track.boxes)
+      if (b.kind === "object" && shown.has("object") && chosen.has(b)) frame(b, b === picked ? [1, 0.75, 0.2] : [1, 0.55, 0.1]);
+    if (hover && hover.kind === "object" && !chosen.has(hover) && track.boxes.includes(hover)) frame(hover, [0.6, 0.85, 1]);
+    gl.enable(gl.DEPTH_TEST);
     if (tool === "sculpt" || tool === "paint") drawBrush(identity);
     labels();
   }
@@ -764,7 +778,13 @@ const View3D = (() => {
       if (held && held.box) held = {op: true};
       op.at = [...mouse]; op.snap = snapping || e.ctrlKey; apply(); return;
     }
-    if (!held) { if (tool !== "select") redraw(); return }
+    if (!held) {
+      if (tool === "select") {
+        const h = pickAt(...mouse);
+        if (h !== hover) { hover = h; over.style.cursor = h ? "pointer" : "default"; redraw() }
+      } else redraw();
+      return;
+    }
     const dx = e.clientX - (held.x || 0), dy = e.clientY - (held.y || 0);
     if (held.orbit) {
       cam.yaw += dx * 0.006; cam.pitch = Math.max(-0.2, Math.min(1.55, cam.pitch + dy * 0.006));
@@ -820,6 +840,7 @@ const View3D = (() => {
   const visible = () => cv && cv.style.display !== "none";
 
   return {
+    heading: () => [Math.sin(cam.yaw), Math.cos(cam.yaw)],
     redraw,
     visible,
     selection,
@@ -879,7 +900,7 @@ const View3D = (() => {
         e.preventDefault();
         cam.dist = Math.max(4, Math.min(2500, cam.dist * Math.exp(e.deltaY * 0.0012))); redraw();
       };
-      addEventListener("keydown", e => { if (!e.ctrlKey && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) keys.add(e.key.toLowerCase()) });
+      addEventListener("keydown", e => { if (!e.ctrlKey && !(e.altKey && e.key.startsWith("Arrow")) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) keys.add(e.key.toLowerCase()) });
       addEventListener("keyup", e => keys.delete(e.key.toLowerCase()));
       addEventListener("blur", () => keys.clear());
       addEventListener("resize", redraw);
