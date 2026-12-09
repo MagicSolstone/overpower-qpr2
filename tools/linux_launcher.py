@@ -2,7 +2,9 @@
 """QPR2 for Linux: sets your game up from your own disc image and starts it.
 
     qpr2 setup /path/to/your-game.iso    once: unpacks the disc into your data folder
-    qpr2                                 starts the game
+    qpr2                                 starts the game (a window when started from a menu)
+    qpr2 window                          the launcher window
+    qpr2 report                          saves a report to send if something does not work
     qpr2 --help                          the settings you can change
 
 The program here is translated from the game's code; the art, sound and tracks
@@ -163,32 +165,28 @@ def missing_pieces(program, env):
             "\n\nOn Debian/Ubuntu: sudo apt install libsdl2-2.0-0 libvulkan1")
 
 
-def play(extra):
+def prepare(options=None):
+    """Works out the program and its environment. Returns (program, env, problem)."""
+    options = options or {}
     home = data_folder()
-    if not (home / "game" / "default.xbe").exists():
-        if sys.stdin.isatty() and sys.stdout.isatty():
-            print("No game yet. Run: qpr2 setup /path/to/your-game.iso")
-            return 1
-        disc = choose_disc()
-        if not disc:
-            tell("No game yet. Start QPR2 from a terminal with:\n  qpr2 setup /path/to/your-game.iso", True)
-            return 1
-        tell("Unpacking your disc (a few minutes). QPR2 starts when it is done.")
-        if setup(disc):
-            tell("Setup did not finish. See " + str(home / "logs" / "launcher.log"), True)
-            return 1
     program = HERE / "bin" / "qpr2_recomp"
     if not program.exists():
-        tell("The program file is missing: " + str(program), True)
-        return 1
+        return None, None, "The program file is missing: " + str(program)
     env = dict(os.environ)
+    if options.get("frame_rate"):
+        env["QPR2_FRAME_RATE"] = str(options["frame_rate"])
+        env["QPR2_PHYSICS_RATE"] = str(options["frame_rate"])
+    if options.get("light"):
+        env["RECOMP_RENDER_SCALE"] = "1"
+    if options.get("silent"):
+        env["SDL_AUDIODRIVER"] = "dummy"
+    if options.get("x11"):
+        env["SDL_VIDEODRIVER"] = "x11"
     settings = dict(DEFAULTS)
     settings.update(runtime_profile())
-    settings.setdefault("QPR2_PHYSICS_RATE", env.get("QPR2_FRAME_RATE", settings["QPR2_FRAME_RATE"]))
     for name, value in settings.items():
         env.setdefault(name, value)
-    if "QPR2_PHYSICS_RATE" not in os.environ:
-        env["QPR2_PHYSICS_RATE"] = env["QPR2_FRAME_RATE"]
+    env.setdefault("QPR2_PHYSICS_RATE", env["QPR2_FRAME_RATE"])
     for variable, folder in (("QPR2_TEXTURES", "textures"), ("RECOMP_FILE_OVERLAY", "files"),
                              ("QPR2_TRACKS", "tracks"), ("QPR2_SCENERY", "scenery")):
         for base in (home / "mods", HERE / "mods"):
@@ -196,12 +194,66 @@ def play(extra):
                 env.setdefault(variable, str(base / folder))
                 break
     problem = missing_pieces(program, env)
-    if problem:
-        tell(problem, True)
-        return 1
     if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
         env.setdefault("RECOMP_HEADLESS", "1")
         env.setdefault("SDL_AUDIODRIVER", "dummy")
+    return program, env, problem
+
+
+def installed():
+    return (data_folder() / "game" / "default.xbe").exists()
+
+
+def report():
+    """Writes logs/report.txt: what this computer is and how the last run ended."""
+    import platform
+    import shutil
+    import subprocess
+    home = data_folder()
+    (home / "logs").mkdir(parents=True, exist_ok=True)
+    out = ["QPR2 report", "launcher: " + str(HERE), "python: " + sys.version.split()[0],
+           "machine: " + platform.platform(),
+           "session: %s display=%s wayland=%s" % (os.environ.get("XDG_SESSION_TYPE"),
+                                                 os.environ.get("DISPLAY"),
+                                                 os.environ.get("WAYLAND_DISPLAY"))]
+    try:
+        out.append(Path("/etc/os-release").read_text())
+    except OSError:
+        pass
+    for command in (["lspci"], ["vulkaninfo", "--summary"], ["pactl", "info"]):
+        if shutil.which(command[0]):
+            try:
+                text = subprocess.run(command, capture_output=True, text=True, timeout=30).stdout
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if command[0] == "lspci":
+                text = "\n".join(l for l in text.splitlines() if "VGA" in l or "3D" in l)
+            out.append("$ " + " ".join(command) + "\n" + text[:3000])
+        else:
+            out.append("$ %s: not installed" % command[0])
+    for name in ("launcher.log", "game.log"):
+        log = home / "logs" / name
+        if log.exists():
+            lines = [l for l in log.read_text(errors="replace").splitlines() if "DMA_PUT" not in l]
+            out.append("--- %s (last 120 lines)\n%s" % (name, "\n".join(lines[-120:])))
+    path = home / "logs" / "report.txt"
+    path.write_text("\n".join(out), encoding="utf-8")
+    return path
+
+
+def play(extra):
+    if not installed():
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            print("No game yet. Run: qpr2 setup /path/to/your-game.iso")
+            return 1
+        return window()
+    if not extra and not sys.stdout.isatty():
+        return window()
+    program, env, problem = prepare()
+    if problem:
+        tell(problem, True)
+        return 1
+    home = data_folder()
     (home / "logs").mkdir(parents=True, exist_ok=True)
     os.chdir(home)
     if not sys.stdout.isatty():
@@ -212,9 +264,119 @@ def play(extra):
     os.execve(str(program), [str(program)] + extra, env)
 
 
+def window():
+    """The launcher window: set up from a disc, play, adjust, save a report."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog, messagebox, ttk
+    except ImportError:
+        if not installed():
+            disc = choose_disc()
+            if disc and setup(disc) == 0:
+                return play([])
+            return 1
+        return play_in_place()
+    import subprocess
+    import threading
+    root = tk.Tk()
+    root.title("QPR2")
+    root.resizable(False, False)
+    frame = ttk.Frame(root, padding=16)
+    frame.grid()
+    status = tk.StringVar()
+    ttk.Label(frame, text="ATV Quad Power Racing 2", font=("TkDefaultFont", 14, "bold")).grid(columnspan=2, sticky="w")
+    ttk.Label(frame, textvariable=status, wraplength=380, justify="left").grid(columnspan=2, sticky="w", pady=8)
+    rate = tk.StringVar(value="120")
+    light, silent, x11 = tk.BooleanVar(), tk.BooleanVar(), tk.BooleanVar()
+    ttk.Label(frame, text="Frame rate").grid(row=3, sticky="w")
+    ttk.Combobox(frame, textvariable=rate, values=("60", "90", "120", "144", "165", "240"),
+                 width=6, state="readonly").grid(row=3, column=1, sticky="w")
+    ttk.Checkbutton(frame, text="Lighter graphics (try this if the screen is black or slow)",
+                    variable=light).grid(columnspan=2, sticky="w")
+    ttk.Checkbutton(frame, text="No sound", variable=silent).grid(columnspan=2, sticky="w")
+    ttk.Checkbutton(frame, text="Force X11 (try this if the window stays black)",
+                    variable=x11).grid(columnspan=2, sticky="w")
+    buttons = ttk.Frame(frame)
+    buttons.grid(columnspan=2, pady=(12, 0), sticky="ew")
+    state = {"child": None}
+
+    def refresh():
+        running = state["child"] is not None and state["child"].poll() is None
+        if running:
+            status.set("The game is running.")
+        elif installed():
+            status.set("Ready. Your game files are in " + str(data_folder()))
+        else:
+            status.set("First time: choose your game disc image (.iso). It is unpacked into " +
+                       str(data_folder()) + " once.")
+        play_button.config(state="normal" if installed() and not running else "disabled")
+        root.after(1000, refresh)
+
+    def do_setup():
+        disc = filedialog.askopenfilename(title="Your game disc image (.iso)")
+        if not disc:
+            return
+        status.set("Unpacking your disc. This takes a few minutes...")
+        setup_button.config(state="disabled")
+
+        def work():
+            try:
+                code = setup(disc)
+            except Exception as error:
+                tell("Setup failed: %s" % error, True)
+                code = 1
+            root.after(0, lambda: (setup_button.config(state="normal"),
+                                   code and messagebox.showerror("QPR2", "Setup did not finish. See " +
+                                                                 str(data_folder() / "logs" / "launcher.log"))))
+        threading.Thread(target=work, daemon=True).start()
+
+    def do_play():
+        program, env, problem = prepare({"frame_rate": rate.get(), "light": light.get(),
+                                         "silent": silent.get(), "x11": x11.get()})
+        if problem:
+            messagebox.showerror("QPR2", problem)
+            return
+        (data_folder() / "logs").mkdir(parents=True, exist_ok=True)
+        log = open(data_folder() / "logs" / "game.log", "wb")
+        state["child"] = subprocess.Popen([str(program)], cwd=str(data_folder()), env=env,
+                                          stdout=log, stderr=subprocess.STDOUT)
+
+    def do_report():
+        path = report()
+        root.clipboard_clear()
+        root.clipboard_append(path.read_text(encoding="utf-8"))
+        messagebox.showinfo("QPR2", "Saved to %s\nand copied to the clipboard." % path)
+
+    setup_button = ttk.Button(buttons, text="Set up from disc...", command=do_setup)
+    setup_button.grid(row=0, column=0, padx=(0, 6))
+    play_button = ttk.Button(buttons, text="Play", command=do_play)
+    play_button.grid(row=0, column=1, padx=(0, 6))
+    ttk.Button(buttons, text="Save a report", command=do_report).grid(row=0, column=2)
+    refresh()
+    root.mainloop()
+    child = state["child"]
+    if child is not None and child.poll() is None:
+        child.terminate()
+    return 0
+
+
+def play_in_place():
+    program, env, problem = prepare()
+    if problem:
+        tell(problem, True)
+        return 1
+    os.chdir(data_folder())
+    os.execve(str(program), [str(program)], env)
+
+
 def main(argv):
     if argv[:1] == ["setup"] and len(argv) == 2:
         return setup(argv[1])
+    if argv[:1] == ["report"]:
+        print(report())
+        return 0
+    if argv[:1] in (["window"], ["--window"]):
+        return window()
     if argv[:1] in (["-h"], ["--help"], ["help"]):
         print(__doc__)
         return 0

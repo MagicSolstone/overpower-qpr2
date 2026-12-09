@@ -32,6 +32,9 @@ them), and about 3 GB of free space.
 Your game files and saves live in ~/.local/share/qpr2 (set QPR2_HOME to move
 them). Settings can be changed from the environment, e.g.
     QPR2_FRAME_RATE=60 ./qpr2
+If the game window stays black, start ./qpr2 window (needs python3-tk:
+sudo apt install python3-tk), tick "Lighter graphics" or "Force X11", and press
+Play. ./qpr2 report saves a report you can send to the developer.
 In the game, Options -> Graphics changes volume and frame rate.
 
 Not affiliated with or endorsed by the game's makers or rights holders.
