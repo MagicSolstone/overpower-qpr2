@@ -30,7 +30,7 @@ import track_data
 import track_view
 
 ROOT = Path(__file__).resolve().parent.parent
-GAME = ROOT / "recomp" / "game"
+GAME = Path(os.environ.get("QPR2_GAME") or ROOT / "recomp" / "game")   # the launcher says where
 DISC = GAME / "ATV"                 # loose copy of what the game's archive holds
 MODS_HOME = Path(os.environ.get("QPR2_MODS_HOME") or ROOT / "mods")   # the launcher says where
 MODS = MODS_HOME / "files"

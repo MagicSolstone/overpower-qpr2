@@ -123,27 +123,27 @@ PAGES = (
                "which stops tearing.", "RECOMP_PRESENT_VSYNC"),
     )),
     ("Effects", (
-        choice("atmos", "Atmosphere", "0", "Optional extra haze and light, drawn over the "
+        choice("atmos", "Atmosphere (experimental)", "0", "Experimental: can blow out or show halos. Optional extra haze and light, drawn over the "
                "finished picture; it changes nothing in the game itself. Subtle thickens "
                "the distance with soft haze in the sky's colour. Rich adds light shafts "
                "from bright sky. Costs a little speed.",
                *simple("QPR2_ATMOSPHERE", ("Off", "0"), ("Subtle", "1"), ("Rich", "2"))),
-        choice("bloom", "Glow", "0", "Bright highlights on the ground, riders and chrome "
+        choice("bloom", "Glow (experimental)", "0", "Experimental: can blow out. Bright highlights on the ground, riders and chrome "
                "glow softly. Races only; not on the sky or the on-screen display.",
                *simple("QPR2_BLOOM", ("Off", "0"), ("Soft", "1"), ("Strong", "2"))),
         choice("grade", "Colour and contrast", "0", "A touch more contrast and colour, "
                "and darker corners. Races only.",
                *simple("QPR2_GRADE", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
-        choice("fxaa", "Edge smoothing", "0", "Softens jagged edges at a small cost "
+        choice("fxaa", "Edge smoothing (experimental)", "0", "Experimental. Softens jagged edges at a small cost "
                "to sharpness. Races only.",
                *simple("QPR2_FXAA", ("Off", "0"), ("On", "1"))),
-        choice("sharpen", "Sharpen", "0", "Brings back fine detail in textures. Pairs well "
+        choice("sharpen", "Sharpen (experimental)", "0", "Experimental. Brings back fine detail in textures. Pairs well "
                "with Edge smoothing. Races only.",
                *simple("QPR2_SHARPEN", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
-        choice("skylook", "Sky", "0", "Makes the sky richer: clouds stand out more, "
+        choice("skylook", "Sky (experimental)", "0", "Experimental: can look grainy. Makes the sky richer: clouds stand out more, "
                "colours deepen, and the blue darkens toward the top. Races only.",
                *simple("QPR2_SKY", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
-        choice("objects", "Smooth moving things", "1", "Above 60 fps, riders and quads are "
+        choice("objects", "Smooth moving things (experimental)", "1", "Only matters above 60 fps, which is experimental. Riders and quads are "
                "blended between the game's frames. Off leaves them as drawn (60 a "
                "second) while the camera and track stay smooth; try it if they look "
                "glitchy.", *simple("QPR2_SMOOTH_OBJECTS", ("On", "1"), ("Off", "0"))),
@@ -367,7 +367,10 @@ def unpacked():
     """The map editor works from the game's unpacked files."""
     if not os.path.exists(os.path.join(ROOT, "tools", "track_editor.py")):
         return False
-    return os.path.isdir(os.path.join(RECOMP, "game", "ATV"))
+    game = os.path.join(RECOMP, "game")           # (Linux: RECOMP is the data folder)
+    # On Linux the loose copy is made from ATV.BAD the first time the editor opens.
+    return os.path.isdir(os.path.join(game, "ATV")) or (
+        not WINDOWS and os.path.exists(os.path.join(game, "ATV.bad")))
 
 
 def python():
@@ -883,6 +886,44 @@ class Launcher:
         if self.editor and self.editor[0].poll() is None:
             webbrowser.open("http://127.0.0.1:%d" % self.editor[1])
             return
+        game = os.path.join(RECOMP, "game")
+        if not os.path.isdir(os.path.join(game, "ATV")):
+            self.unpack_for_editor(game)
+            return
+        self.start_editor()
+
+    def unpack_for_editor(self, game):
+        """The editor wants the game's files loose, as the Windows build makes them
+        while building. Done once, from ATV.BAD, the first time the editor opens."""
+        script = os.path.join(ROOT, "tools", "bahhhd_extract.py")
+        if not os.path.exists(script):
+            self.status["text"] = "This download has no unpacker for the editor."
+            return
+        target = os.path.join(game, "ATV")
+        partial = target + ".unpacking"
+        shutil.rmtree(partial, ignore_errors=True)
+        os.makedirs(os.path.dirname(EDITOR_LOG), exist_ok=True)
+        with open(EDITOR_LOG, "wb") as out:
+            process = subprocess.Popen(
+                [python(), "-u", script, os.path.join(game, "ATV.bad"), "-o", partial],
+                stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=HIDDEN)
+        self.editor_button["state"] = "disabled"
+        self.status["text"] = "Unpacking the game's files for the editor (once, a minute or two)..."
+        self.await_unpack(process, partial, target)
+
+    def await_unpack(self, process, partial, target):
+        if process.poll() is None:
+            self.window.after(500, self.await_unpack, process, partial, target)
+            return
+        self.editor_button["state"] = "normal"
+        if process.returncode == 0 and os.path.isdir(partial):
+            os.rename(partial, target)
+            self.start_editor()
+        else:
+            shutil.rmtree(partial, ignore_errors=True)
+            self.status["text"] = "Could not unpack the game's files. See " + EDITOR_LOG
+
+    def start_editor(self):
         port = free_port()
         os.makedirs(os.path.dirname(EDITOR_LOG), exist_ok=True)
         with open(EDITOR_LOG, "wb") as out:
@@ -890,7 +931,8 @@ class Launcher:
                 [python(), "-u", os.path.join(ROOT, "tools", "track_editor.py")],
                 stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 cwd=ROOT, env=dict(os.environ, PORT=str(port),
-                         QPR2_MODS_HOME=os.path.join(DATA, "mods")), creationflags=HIDDEN)
+                         QPR2_MODS_HOME=os.path.join(DATA, "mods"),
+                         QPR2_GAME=os.path.join(RECOMP, "game")), creationflags=HIDDEN)
         self.editor = (process, port)
         self.status["text"] = "Opening the map editor in your web browser..."
         self.await_editor(50)
