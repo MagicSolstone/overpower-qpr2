@@ -42,6 +42,7 @@ else:
     GAME = "qpr2_recomp"
 LOG = os.path.join(DATA, "logs", "launcher.log")
 EDITOR_LOG = os.path.join(DATA, "logs", "editor.log")
+PLAY_REQUEST = os.path.join(DATA, "play-request.json")      # left by the map editor
 SAVED = os.path.join(DATA, "launcher.json")
 GAME_LOG = os.path.join(DATA, "logs", "game.log")
 # The ready-built download has the program already: no build, no tools.
@@ -413,6 +414,8 @@ class Launcher:
         self.window = window
         self.task = None                # (process, what it is) while one runs
         self.editor = None              # (process, port) once it was opened
+        self.pick = ""                  # a track to start the game with chosen
+        window.after(700, self.watch_requests)
         self.read_to = 0
         self.choices = load_choices()
         self.repaints = []
@@ -856,6 +859,22 @@ class Launcher:
             return
         self.start("setup", script, "Setting up. The first time takes several minutes.")
 
+    def watch_requests(self):
+        """The map editor's Test in game button leaves a note here: start the game
+        with that track chosen."""
+        try:
+            if os.path.exists(PLAY_REQUEST):
+                with open(PLAY_REQUEST, encoding="utf-8") as f:
+                    wanted = json.load(f).get("track", "")
+                os.remove(PLAY_REQUEST)
+                if self.task is None or self.task[0].poll() is not None:
+                    self.pick = wanted.lstrip("@")
+                    self.play()
+                    self.pick = ""
+        except (OSError, ValueError):
+            pass
+        self.window.after(700, self.watch_requests)
+
     def play(self):
         if game_running():
             messagebox.showinfo("QPR2", "The game is already running.")
@@ -863,6 +882,8 @@ class Launcher:
         self.save()
         if not WINDOWS:
             env = player_environment(self.choices)
+            if self.pick:
+                env["QPR2_TRACK_PICK"] = self.pick
             problem = linux.missing_pieces(env)
             if problem:
                 messagebox.showerror("QPR2", problem)
@@ -874,13 +895,16 @@ class Launcher:
         if PREBUILT:
             self.start("play", [os.path.join(RECOMP, "build-clean-v1", "Release", GAME)],
                        "Playing. The first start on a PC is slow for a few minutes.",
-                       player_environment(self.choices), cwd=RECOMP, log=GAME_LOG)
+                       dict(player_environment(self.choices),
+                            **({"QPR2_TRACK_PICK": self.pick} if self.pick else {})),
+                       cwd=RECOMP, log=GAME_LOG)
             return
         self.start("play", [shutil.which("powershell") or "powershell", "-NoProfile",
                             "-ExecutionPolicy", "Bypass", "-File",
                             os.path.join(RECOMP, "rebuild-and-run.ps1"), "-Mode", "Play"],
                    "Starting the game. The first start on a PC is slow for a few minutes.",
-                   game_environment(self.choices))
+                   dict(game_environment(self.choices),
+                        **({"QPR2_TRACK_PICK": self.pick} if self.pick else {})))
 
     def open_editor(self):
         """Starts the map editor's own small web server and opens its page."""
@@ -933,7 +957,8 @@ class Launcher:
                 stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 cwd=ROOT, env=dict(os.environ, PORT=str(port),
                          QPR2_MODS_HOME=os.path.join(DATA, "mods"),
-                         QPR2_GAME=os.path.join(RECOMP, "game")), creationflags=HIDDEN)
+                         QPR2_GAME=os.path.join(RECOMP, "game"),
+                         QPR2_PLAY_REQUEST=PLAY_REQUEST), creationflags=HIDDEN)
         self.editor = (process, port)
         self.status["text"] = "Opening the map editor in your web browser..."
         self.await_editor(50)

@@ -51,6 +51,7 @@ static const char *MODE_NAME[MODES] = { "race", "freestyle", "challenge" };
 #define MOST 64
 static struct {
     char name[64];
+    char folder[64];            /* its folder under mods/tracks */
     int mode;
     HostPath files[MAX_PATH];
     uint32_t settings;          /* the game's own settings object for it */
@@ -924,6 +925,7 @@ static void add_track(const char *folder, const char *name)
     if (track_count == MOST || name[0] == '.')
         return;
     snprintf(path, sizeof path, "%s/%s/track.json", folder, name);
+    snprintf(tracks[track_count].folder, sizeof tracks[track_count].folder, "%s", name);
     file = fopen(path, "rb");
     if (!file)
         return;
@@ -991,6 +993,18 @@ void CustomTracks_Init(void)
 #endif
     if (!track_count)
         return;
+    {   /* QPR2_TRACK_PICK=<folder name>: the map editor's Test in game starts with that one chosen */
+        const char *pick = getenv("QPR2_TRACK_PICK");
+        int i;
+
+        for (i = 0; pick && *pick && i < track_count; i++)
+            if (!strcmp(tracks[i].folder, pick)) {
+                chosen[tracks[i].mode] = i;
+                fprintf(stderr, "[CUSTOM] starting with '%s' chosen
+", tracks[i].name);
+                break;
+            }
+    }
     usb_gamepad_set_filter(watch_pad);
 #ifdef _WIN32
     CloseHandle(CreateThread(NULL, 0, banner_thread, NULL, 0, NULL));

@@ -326,6 +326,19 @@ def new_model(wanted):
     return stem
 
 
+def request_play(key):
+    """Test in game: ask the launcher (which started this editor) to start the game
+    with this track chosen."""
+    where = os.environ.get("QPR2_PLAY_REQUEST")
+    if not where:
+        raise ValueError("open the editor from the launcher's MAP EDITOR button to test in the game")
+    if not key.startswith("@") or not (TRACKS / key[1:] / "track.json").is_file():
+        raise ValueError("only your own tracks can be tried in the game")
+    Path(where).parent.mkdir(parents=True, exist_ok=True)
+    Path(where).write_text(json.dumps({"track": key}), "utf-8")
+    return {"asked": True}
+
+
 def delete_model(name):
     own = models.custom_models(MODELS).get(name.lower())
     if not own:
@@ -822,6 +835,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/delete-model":
                 delete_model(str(changes["name"]))
                 return self.reply({"deleted": True})
+            if self.path == "/api/play":
+                return self.reply(request_play(str(changes["key"])))
             if self.path == "/api/new":
                 return self.reply({"key": new_track(changes["name"], changes["mode"], changes["from"])})
             if self.key("/api/track/"):

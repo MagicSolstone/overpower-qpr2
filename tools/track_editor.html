@@ -52,7 +52,7 @@
 <aside>
   <div id="top">
     <label>Track <select id="track"></select></label>
-    <p><button id="save">Save</button> <button id="undo" title="Ctrl+Z">Undo</button>
+    <p><button id="save">Save</button> <button id="testgame" title="Saves, then starts the game with this track chosen">Test in game</button> <button id="undo" title="Ctrl+Z">Undo</button>
     <button id="redo" title="Ctrl+Y">Redo</button> <button id="revert">Remove my changes</button></p>
     <div id="status"></div>
     <div id="tabs"><button data-tab="build" class="on">Objects</button><button data-tab="ground">Ground</button>
@@ -1058,6 +1058,14 @@ $("#bradius").oninput=e=>{brush.radius=+e.target.value; View3D.redraw()};
 $("#bstrength").oninput=e=>brush.strength=+e.target.value;
 $("#to3d").onclick=()=>setView(false); $("#to2d").onclick=()=>setView(true);
 $("#undo").onclick=undo; $("#redo").onclick=redo; $("#save").onclick=save;
+$("#testgame").onclick=async()=>{
+  if(!track.custom) return say("Make your own copy of a track first (Track tab), then test that.");
+  await save(); if(dirty) return;                        // a refused save stops here
+  try{
+    await api("/api/play",{key:track.name});
+    say("Asked the launcher to start the game with this track chosen. In the game: choose "+({race:"Race",freestyle:"Freestyle",challenge:"Challenge"}[track.custom.mode]||"the mode")+" (your track is already picked; E / Q change it).");
+  }catch(err){say("Not started: "+err.message)}
+};
 $("#copy").onclick=copyPicked; $("#remove").onclick=removePicked;
 $("#drop").onclick=dropPicked; $("#addcp").onclick=()=>addCheckpoint();
 $("#lower").onclick=()=>nudge(-0.25); $("#raise").onclick=()=>nudge(0.25);
