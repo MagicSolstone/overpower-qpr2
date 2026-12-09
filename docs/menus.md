@@ -233,9 +233,27 @@ already exists in the game. The pieces to learn next are the slider widget
 
 - How the audio sliders store and read back their values (`0x0004D310`).
 - How a page reads the pad and moves the highlight between buttons.
-- Whether the list's button spacing leaves room for a seventh row on screen.
 - How the pause menu pages are built; they look like a separate family
   (`ID_PAUSE_SUBPAGE`, `ID_RACEMENU_*`).
 
 Next step: read the constructor of the options list (`0x00036520`) and the audio
 sub-page, then a test that adds a page entry and shows a blank page.
+
+## Measured on the running game (headless Linux)
+
+`tools/menu_drive_linux.py ROOT options` starts the probe build on a virtual
+display (Xvfb, llvmpipe Vulkan) inside WSL, presses keys with xdotool, finds the
+highlighted row by colour, takes screenshots and leaves the log for reading. No
+window opens on the desktop. Keys: arrows move, Z selects (A), X goes back (B);
+the cursor wraps and its position is remembered between runs, so the script
+looks for the orange highlight instead of counting presses.
+
+Options list (page `0x31`), six button widgets, all vtable `0x1B0D08`, size
+0.115 high; the y value at widget offset `+0x10` is:
+0.3383, 0.18, 0.0217, -0.1367, -0.295, -0.4533 (step -0.1583, x = -0.425
+at `+0x0C`, scale 0.85 at `+0x14`). A seventh row would sit at about
+-0.6117, which on screen is a little above the bottom bar, so a Graphics entry
+fits without moving the others. Screenshot of the page: six rows from AUDIO to
+CREDITS with free space below.
+
+Next: the slider widget and the highlight handling, then add the seventh row.
