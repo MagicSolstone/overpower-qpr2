@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHIPPED = ("START-HERE.txt", "LICENSE", "start.cmd", "install-tools.cmd", "launcher.pyw",
            "patches", "src", "play-linux.sh",
            # setting up, and the map editor
-           "tools/setup_from_iso.py", "tools/xiso.py", "tools/track_editor.py",
+           "tools/setup_from_iso.py", "tools/xiso.py", "tools/linux_support.py", "tools/track_editor.py",
            "tools/track_editor.html", "tools/editor3d.js", "tools/models.py",
            "tools/terrain.py", "tools/track_data.py", "tools/track_view.py")
 # game data, programs and pictures never belong in a release
