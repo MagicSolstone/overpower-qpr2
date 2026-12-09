@@ -957,3 +957,154 @@ index 5f01296..deca36a 100644
              Sleep(16);                  /* D3D11's Present waited for vsync */
      }
  
+diff --git a/src/video/fb_present_sdl.c b/src/video/fb_present_sdl.c
+index 758f3d6..d909bbf 100644
+--- a/src/video/fb_present_sdl.c
++++ b/src/video/fb_present_sdl.c
+@@ -305,6 +305,48 @@ static int env_on(const char *name)
+     return e && *e && *e != '0';
+ }
+ 
++/* The title's own renderer can take the window over and present to it with
++ * Vulkan, as on Windows (fb_present.c). Taking asks the window loop to let go
++ * of it; the window is handed out once it has. */
++static SDL_Window *s_window;
++static int s_for_vulkan, s_taken, s_released;
++
++void *xbox_FramebufferWindowTake(void)
++{
++    if (!__atomic_load_n(&s_running, __ATOMIC_SEQ_CST) || !s_for_vulkan)
++        return NULL;
++    __atomic_store_n(&s_taken, 1, __ATOMIC_SEQ_CST);
++    return __atomic_load_n(&s_released, __ATOMIC_SEQ_CST) ? s_window : NULL;
++}
++
++void xbox_FramebufferWindowGiveBack(void)
++{
++    __atomic_store_n(&s_released, 0, __ATOMIC_SEQ_CST);
++    __atomic_store_n(&s_taken, 0, __ATOMIC_SEQ_CST);
++}
++
++void xbox_FramebufferWindowTakenFrame(void) {}
++
++int xbox_FramebufferWindowShowOther(void *handle, uint32_t width, uint32_t height)
++{
++    (void)handle;
++    (void)width;
++    (void)height;
++    return 0;
++}
++
++/* The F2 panel is a Windows feature. */
++int xbox_FramebufferWindowPanel(uint32_t *pixels, uint32_t room, uint32_t *width,
++                                uint32_t *height, float *place)
++{
++    (void)pixels;
++    (void)room;
++    (void)width;
++    (void)height;
++    (void)place;
++    return 0;
++}
++
+ int xbox_HostWindowMain(int (*guest_main)(void))
+ {
+     SDL_Window *win;
+@@ -313,6 +355,7 @@ int xbox_HostWindowMain(int (*guest_main)(void))
+     uint32_t tex_bpp = 0;
+     uint64_t shown_seq = 0, t_title = 0, flips_title = 0;
+     uint32_t pending_draw_id = 0, last_drawn_id = 0;
++    uint64_t t_untaken = 0;
+     const char *e;
+     int vsync, scale, quit = 0, guest_done = 0, dirty = 1;
+     int widescreen = xbox_video_widescreen();
+@@ -343,14 +386,26 @@ int xbox_HostWindowMain(int (*guest_main)(void))
+     if (env_on("RECOMP_FULLSCREEN"))
+         window_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+ 
+-    win = SDL_CreateWindow(s_title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+-                           xbox_present_display_width(FB_W, FB_H, widescreen) * scale,
+-                           (int)FB_H * scale,
+-                           window_flags);
+-    ren = win ? SDL_CreateRenderer(win, -1,
+-                                   vsync ? SDL_RENDERER_PRESENTVSYNC : 0)
+-              : NULL;
+-    if (!ren) {
++    win = NULL;
++    ren = NULL;
++    if (env_on("QPR2_LIVE_ONLY")) {
++        /* No SDL renderer: the window is the title's own renderer's. */
++        win = SDL_CreateWindow(s_title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
++                               xbox_present_display_width(FB_W, FB_H, widescreen) * scale,
++                               (int)FB_H * scale, window_flags | SDL_WINDOW_VULKAN);
++        s_for_vulkan = win != NULL;
++        if (!win)
++            fprintf(stderr, "  [FBWIN] no Vulkan window (%s)\n", SDL_GetError());
++    }
++    if (!win)
++        win = SDL_CreateWindow(s_title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
++                               xbox_present_display_width(FB_W, FB_H, widescreen) * scale,
++                               (int)FB_H * scale,
++                               window_flags);
++    if (win && !s_for_vulkan)
++        ren = SDL_CreateRenderer(win, -1, vsync ? SDL_RENDERER_PRESENTVSYNC : 0);
++    s_window = win;
++    if (!win || (!ren && !s_for_vulkan)) {
+         fprintf(stderr, "  [FBWIN] SDL window/renderer failed (%s); running headless\n",
+                 SDL_GetError());
+         if (win)
+@@ -358,7 +413,7 @@ int xbox_HostWindowMain(int (*guest_main)(void))
+         SDL_QuitSubSystem(FBWIN_SDL_SUBSYSTEMS);
+         return guest_main();
+     }
+-    {
++    if (ren) {
+         SDL_RendererInfo ri;
+         if (SDL_GetRendererInfo(ren, &ri) == 0)
+             fprintf(stderr, "  [FBWIN] framebuffer window open (%ux%u, SDL %s renderer,"
+@@ -463,6 +518,30 @@ int xbox_HostWindowMain(int (*guest_main)(void))
+             if (bpp == 2 || bpp == 4)
+                 px = (const uint8_t *)((uintptr_t)s_fb_va + xbox_GetMemoryOffset());
+         }
++        if (__atomic_load_n(&s_taken, __ATOMIC_SEQ_CST)) {
++            if (tex)
++                SDL_DestroyTexture(tex);
++            if (ren)
++                SDL_DestroyRenderer(ren);
++            tex = NULL;
++            ren = NULL;
++            __atomic_store_n(&s_released, 1, __ATOMIC_SEQ_CST);
++            px = NULL;
++            dirty = 0;
++        } else if (s_for_vulkan && !ren) {
++            /* Nobody has taken it, or it was given back: show the picture
++             * ourselves once it is clear that nobody will. */
++            if (!shown_seq)
++                t_untaken = now_ms();
++            if (t_untaken && now_ms() - t_untaken > 15000) {
++                SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
++                ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
++            }
++            if (!ren) {
++                px = NULL;
++                dirty = 0;
++            }
++        }
+         if (px) {
+             if (!tex || bpp != tex_bpp) {
+                 if (tex)
+@@ -524,9 +603,13 @@ int xbox_HostWindowMain(int (*guest_main)(void))
+      * the game controllers, so with one open SDL stays up and exit()
+      * reclaims it. The main-pump flag stays set, so those threads do not
+      * start calling SDL_GameControllerUpdate while SDL goes down. */
++    /* A renderer of the title's still draws into a taken window: leave it. */
++    if (__atomic_load_n(&s_taken, __ATOMIC_SEQ_CST) && quit)
++        exit(0);
+     if (tex)
+         SDL_DestroyTexture(tex);
+-    SDL_DestroyRenderer(ren);
++    if (ren)
++        SDL_DestroyRenderer(ren);
+     SDL_DestroyWindow(win);
+     if (!xbox_InputAnyOpen())
+         SDL_Quit();

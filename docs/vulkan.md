@@ -23,6 +23,31 @@ waits until Vulkan has been raced by hand.
 Vulkan is only part of steps 6 and 7. The recomp already builds for Linux x86-64
 (drawing in software at 1 to 2 fps) and refuses ARM64.
 
+## Native Linux (2026-12-08)
+
+The game builds on Ubuntu 24.04 with our Vulkan renderer in an SDL window, and
+was driven from the intro movie through the menus into the first lesson, seen in
+screenshots. This was Ubuntu under Windows (WSL) on a virtual display, with
+Vulkan done by the processor (llvmpipe): 60 fps there, which says nothing about
+a real graphics card.
+
+- Off Windows, `renderer.c` and `world_layer.c` (Direct3D) are not built, and
+  Vulkan is required.
+- `RECOMP_EXT_VMA=1` is needed, or the game's memory collides with the system's
+  libraries and it crashes at start.
+- Translate with Capstone 5. Ubuntu's version 4 produces different code.
+- Ubuntu's glslang has no C call to name a shader's entry point
+  (`vk_entry_point.cpp`).
+- Translated code copied from the Windows folder froze after the first movie;
+  the same sources translated afresh did not. Why that copy differed is unknown.
+
+Later the same day the release zip was set up on Ubuntu from scratch, translating
+there with Capstone 5 (under 4 minutes), then started with `play-linux.sh` and
+driven through a lesson at the 120 setting. Colours looked like Windows.
+
+Not checked: a real graphics card, Wayland, sound, controllers, saves, a full
+race, custom tracks. No custom-track banner, no F2 panel, no launcher.
+
 ## The Vulkan renderer (2026-12-08)
 
 `tools\replay.ps1 -Vulkan` draws a recording without a window;
@@ -143,3 +168,20 @@ speed from the second start (2026-12-08, measured from the release zip). Emptyin
 only the **old** renderer's `recomp\shader-cache` brought the slowness back. That
 renderer still builds its shaders at start, on up to 12 threads, although ours
 does the drawing. Fix: stop it doing so (step 5 removes it altogether).
+
+## Custom maps, menus and view distance (2026-12-08)
+
+- **White race pictures after a custom map:** the track code saved the menu's
+  picture list before a race and wrote it back afterwards, but the menus load their
+  pictures again after a race. It now puts back only what it put there, and loads
+  the track's own picture again after a race.
+- **Frozen ATV picture after a custom map:** the renderer kept every picture the
+  game drew (a race's TV screen) for good and showed it for any texture later at the
+  same address and size. A target is now dropped when new texture contents arrive at
+  its address and it has not been drawn for 8 pictures (`overwritten` in
+  `vk_renderer.c` and `renderer.c`).
+- **`QPR2_VIEW_DISTANCE`:** multiplies each track's `mDrawDistance` (offset 0x0C of
+  its settings record; the fog is a fraction of it). Off unless set. Dunes at 4x
+  (2800 m) ran and drew far scenery that 700 m does not. Not yet known: whether
+  riders far ahead are drawn, how the sky and depth precision cope, and the cost on
+  other tracks. Linux (software Vulkan) only; not tried on Windows.

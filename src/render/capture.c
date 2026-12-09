@@ -28,8 +28,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <windows.h>
 #include <nmmintrin.h>
+#include "host.h"
 #define RECOMP_GENERATED_CODE
 #include "recomp/gen/recomp_types.h"
 #include "capture.h"

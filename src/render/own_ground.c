@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <windows.h>
+#include "host.h"
 #include "xbox_memory_layout.h"
 #include "own_ground.h"
 
@@ -45,8 +45,9 @@ static void load(const char *track)
     s_ground.version = version;
     if (!folder || !*folder)
         return;
-    snprintf(path, sizeof path, "%s\\%s.ground", folder, s_track);
-    if (fopen_s(&f, path, "rb"))
+    snprintf(path, sizeof path, "%s/%s.ground", folder, s_track);
+    f = fopen(path, "rb");
+    if (!f)
         return;
     if (fread(&header, sizeof header, 1, f) == 1 && !memcmp(header.magic, "QGR1", 4) &&
         header.columns >= 2 && header.rows >= 2 && header.columns <= 8192 && header.rows <= 8192 &&

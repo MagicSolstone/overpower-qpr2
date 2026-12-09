@@ -11,14 +11,23 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <windows.h>
+#include "host.h"
+#ifndef _WIN32
+#include <dirent.h>
+#include <sys/stat.h>
+#endif
 #define RECOMP_GENERATED_CODE
 #include "recomp/gen/recomp_types.h"
 #include "recomp/gen/recomp_funcs.h"
 #include "custom_tracks.h"
 
 /* from the runtime */
-void xbox_set_file_overlay(const wchar_t *folder);
+#ifdef _WIN32
+typedef wchar_t HostPath;
+#else
+typedef char HostPath;
+#endif
+void xbox_set_file_overlay(const HostPath *folder);
 void usb_gamepad_set_filter(void (*filter)(int pad, uint8_t *report));
 
 /* The game's track settings: 19 records of 700 bytes after a 4-byte header. */
@@ -41,7 +50,7 @@ static const char *MODE_NAME[MODES] = { "race", "freestyle", "challenge" };
 static struct {
     char name[64];
     int mode;
-    wchar_t files[MAX_PATH];
+    HostPath files[MAX_PATH];
     uint32_t settings;          /* the game's own settings object for it */
     char art[40];               /* its picture's file name, or empty */
     uint32_t title, picture;    /* guest copy of the name, loaded texture */
@@ -60,6 +69,10 @@ static int track_count;
 static const uint16_t PLACE_LINES[5] = { 218, 236, 264, 310, 702 };
 static uint32_t own_lines[5][4], own_race[RACE_PICTURE_COUNT], own_challenge[CHALLENGE_PICTURE_COUNT];
 static int card_changed;
+/* What the card holds from us, so only that is ever put back: the menus load
+ * their pictures anew after a race, and old ones written over them show white. */
+static uint32_t put_lines[5][4], put_picture;
+static int pictured = -1;               /* whose picture list we filled */
 
 static uint8_t original[SLOTS * RECORD];
 static int have_original;
@@ -71,6 +84,8 @@ static volatile LONG chosen[MODES] = { NONE, NONE, NONE };
 static volatile LONG showing;           /* the banner is up */
 static volatile LONG final_page;        /* confirming here starts the game */
 static int applied = NONE;
+static volatile LONG redo;              /* a menu page was made: set the card again */
+static volatile LONG left_menus;        /* a game was started: our pictures are gone */
 
 /* ---- the banner ---------------------------------------------------------- */
 
@@ -99,6 +114,8 @@ static void banner_text(char *out, size_t size)
                            : "LB / RB: change");
 }
 
+/* Only Windows has the banner so far; elsewhere the track card names the track. */
+#ifdef _WIN32
 static HWND game_window;
 
 static BOOL CALLBACK find_game(HWND window, LPARAM unused)
@@ -207,6 +224,8 @@ static DWORD WINAPI banner_thread(void *unused)
     }
 }
 
+#endif
+
 /* ---- the controller ------------------------------------------------------ */
 
 static void step(int direction)
@@ -258,8 +277,10 @@ static void watch_pad(int pad, uint8_t *report)
             ((lb && !before[pad][0]) || (rb && !before[pad][1])))
             switched[pad] = GetTickCount() | 1;
         report[PAD_LB] = report[PAD_RB] = 0;     /* ours while the banner is up */
-        if (a && !before[pad][2] && final_page)
+        if (a && !before[pad][2] && final_page) {
             showing = 0;
+            left_menus = 1;
+        }
     }
     before[pad][0] = lb;
     before[pad][1] = rb;
@@ -319,6 +340,8 @@ void CustomTracks_Page(void)
     }
     final_page = last;
     showing = show;
+    if (show)
+        redo = 1;
     fprintf(stderr, "[CUSTOM] page %s%s\n", page, show ? " (switch shown)" : "");
 }
 
@@ -400,13 +423,21 @@ static uint32_t load_picture(const char *art)
     return result;
 }
 
+/* A picture list of the game: where it is, how long, and its saved copy. */
+static uint32_t picture_list(int which, int *count, uint32_t **own)
+{
+    *count = which == RACE ? RACE_PICTURE_COUNT : CHALLENGE_PICTURE_COUNT;
+    *own = which == RACE ? own_race : own_challenge;
+    return which == RACE ? RACE_PICTURES : CHALLENGE_PICTURES;
+}
+
 /* Put a custom track's name and picture on the game's own cards, or with
  * NONE put the originals back. */
 static void show_card(int wanted)
 {
     uint32_t table = MEM32(STRINGS) ? MEM32(MEM32(STRINGS) + 4u) : 0;
-    uint32_t small_text, picture;
-    int place, i;
+    uint32_t small_text, list, *own;
+    int place, i, count;
     if (!table)
         return;
     if (wanted == NONE) {
@@ -414,47 +445,59 @@ static void show_card(int wanted)
             return;
         for (place = 0; place < 5; place++)
             for (i = 0; i < 4; i++)
-                MEM32(table + 4u * (PLACE_LINES[place] + i)) = own_lines[place][i];
-        for (i = 0; i < RACE_PICTURE_COUNT; i++)
-            MEM32(RACE_PICTURES + 4u * i) = own_race[i];
-        for (i = 0; i < CHALLENGE_PICTURE_COUNT; i++)
-            MEM32(CHALLENGE_PICTURES + 4u * i) = own_challenge[i];
+                if (MEM32(table + 4u * (PLACE_LINES[place] + i)) == put_lines[place][i])
+                    MEM32(table + 4u * (PLACE_LINES[place] + i)) = own_lines[place][i];
+        if (pictured != NONE) {
+            list = picture_list(pictured, &count, &own);
+            /* all of them still ours, or the game has loaded its own again */
+            for (i = 0; i < count && MEM32(list + 4u * i) == put_picture; i++)
+                ;
+            if (i == count)
+                for (i = 0; i < count; i++)
+                    MEM32(list + 4u * i) = own[i];
+        }
+        pictured = NONE;
         card_changed = 0;
         return;
-    }
-    if (!card_changed) {
-        for (place = 0; place < 5; place++)
-            for (i = 0; i < 4; i++)
-                own_lines[place][i] = MEM32(table + 4u * (PLACE_LINES[place] + i));
-        for (i = 0; i < RACE_PICTURE_COUNT; i++)
-            own_race[i] = MEM32(RACE_PICTURES + 4u * i);
-        for (i = 0; i < CHALLENGE_PICTURE_COUNT; i++)
-            own_challenge[i] = MEM32(CHALLENGE_PICTURES + 4u * i);
-        card_changed = 1;
     }
     if (!tracks[wanted].title)
         tracks[wanted].title = guest_text(tracks[wanted].name);
     small_text = guest_text("Custom track");        /* tiny, and rarely */
+    for (place = 0; place < 5; place++)
+        for (i = 0; i < 4; i++) {
+            uint32_t slot = table + 4u * (PLACE_LINES[place] + i);
+            own_lines[place][i] = MEM32(slot);
+            put_lines[place][i] = i ? small_text : tracks[wanted].title;
+            MEM32(slot) = put_lines[place][i];
+        }
+    card_changed = 1;
+    if (tracks[wanted].mode == FREESTYLE)           /* its menus show no picture */
+        return;
     if (!tracks[wanted].picture && tracks[wanted].art[0])
         tracks[wanted].picture = load_picture(tracks[wanted].art);
-    picture = tracks[wanted].picture;
-    for (place = 0; place < 5; place++)
-        for (i = 0; i < 4; i++)
-            MEM32(table + 4u * (PLACE_LINES[place] + i)) = i ? small_text : tracks[wanted].title;
-    if (tracks[wanted].mode == RACE)
-        for (i = 0; i < RACE_PICTURE_COUNT; i++)
-            MEM32(RACE_PICTURES + 4u * i) = picture ? picture : own_race[i];
-    if (tracks[wanted].mode == CHALLENGE)
-        for (i = 0; i < CHALLENGE_PICTURE_COUNT; i++)
-            MEM32(CHALLENGE_PICTURES + 4u * i) = picture ? picture : own_challenge[i];
+    if (!tracks[wanted].picture)
+        return;
+    pictured = tracks[wanted].mode;
+    put_picture = tracks[wanted].picture;
+    list = picture_list(pictured, &count, &own);
+    for (i = 0; i < count; i++) {
+        own[i] = MEM32(list + 4u * i);
+        MEM32(list + 4u * i) = put_picture;
+    }
 }
 
 void CustomTracks_Frame(void)
 {
-    int m = mode, wanted = m == NONE ? NONE : chosen[m];
+    int m = mode, wanted = m == NONE ? NONE : chosen[m], i;
     uint32_t live;
-    if (!track_count || wanted == applied)
+    if (!track_count || (wanted == applied && !(redo && wanted != NONE)))
         return;
+    redo = 0;
+    if (left_menus) {
+        left_menus = 0;
+        for (i = 0; i < track_count; i++)
+            tracks[i].picture = 0;          /* load them again when next shown */
+    }
     live = MEM32(TRACK_SETTINGS);
     if (!live) {
         if (applied == NONE)
@@ -505,49 +548,82 @@ static int json_value(const char *json, const char *key, char *out, size_t size)
     return n > 0;
 }
 
+/* One folder under QPR2_TRACKS: a track if it has a track.json we understand. */
+static void add_track(const char *folder, const char *name)
+{
+    char path[1024], json[1024], kind[16];
+    FILE *file;
+    size_t length;
+    int m;
+
+    if (track_count == MOST || name[0] == '.')
+        return;
+    snprintf(path, sizeof path, "%s/%s/track.json", folder, name);
+    file = fopen(path, "rb");
+    if (!file)
+        return;
+    length = fread(json, 1, sizeof json - 1, file);
+    fclose(file);
+    json[length] = 0;
+    if (!json_value(json, "name", tracks[track_count].name, sizeof tracks[0].name) ||
+        !json_value(json, "mode", kind, sizeof kind))
+        return;
+    for (m = 0; m < MODES && strcmp(kind, MODE_NAME[m]); m++)
+        ;
+    if (m == MODES)
+        return;
+    tracks[track_count].mode = m;
+    if (!json_value(json, "picture", tracks[track_count].art, sizeof tracks[0].art))
+        tracks[track_count].art[0] = 0;
+#ifdef _WIN32
+    snprintf(path, sizeof path, "%s\\%s\\files", folder, name);
+    MultiByteToWideChar(CP_ACP, 0, path, -1, tracks[track_count].files, MAX_PATH);
+#else
+    snprintf(tracks[track_count].files, MAX_PATH, "%s/%s/files", folder, name);
+#endif
+    fprintf(stderr, "[CUSTOM] found '%s' (%s)\n", tracks[track_count].name, MODE_NAME[m]);
+    track_count++;
+}
+
 void CustomTracks_Init(void)
 {
     const char *folder = getenv("QPR2_TRACKS");
-    char pattern[MAX_PATH], path[MAX_PATH], json[1024], kind[16];
-    WIN32_FIND_DATAA found;
-    HANDLE search;
-    int m;
+
     if (!folder || !*folder)
         return;
-    snprintf(pattern, sizeof pattern, "%s\\*", folder);
-    search = FindFirstFileA(pattern, &found);
-    if (search == INVALID_HANDLE_VALUE)
-        return;
-    do {
-        FILE *file;
-        size_t length;
-        if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || found.cFileName[0] == '.')
-            continue;
-        snprintf(path, sizeof path, "%s\\%s\\track.json", folder, found.cFileName);
-        file = fopen(path, "rb");
-        if (!file)
-            continue;
-        length = fread(json, 1, sizeof json - 1, file);
-        fclose(file);
-        json[length] = 0;
-        if (!json_value(json, "name", tracks[track_count].name, sizeof tracks[0].name) ||
-            !json_value(json, "mode", kind, sizeof kind))
-            continue;
-        for (m = 0; m < MODES && strcmp(kind, MODE_NAME[m]); m++)
-            ;
-        if (m == MODES)
-            continue;
-        tracks[track_count].mode = m;
-        if (!json_value(json, "picture", tracks[track_count].art, sizeof tracks[0].art))
-            tracks[track_count].art[0] = 0;
-        snprintf(path, sizeof path, "%s\\%s\\files", folder, found.cFileName);
-        MultiByteToWideChar(CP_ACP, 0, path, -1, tracks[track_count].files, MAX_PATH);
-        fprintf(stderr, "[CUSTOM] found '%s' (%s)\n", tracks[track_count].name, MODE_NAME[m]);
-        track_count++;
-    } while (track_count < MOST && FindNextFileA(search, &found));
-    FindClose(search);
+#ifdef _WIN32
+    {
+        WIN32_FIND_DATAA found;
+        char pattern[MAX_PATH];
+        HANDLE search;
+
+        snprintf(pattern, sizeof pattern, "%s\\*", folder);
+        search = FindFirstFileA(pattern, &found);
+        if (search == INVALID_HANDLE_VALUE)
+            return;
+        do
+            if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                add_track(folder, found.cFileName);
+        while (FindNextFileA(search, &found));
+        FindClose(search);
+    }
+#else
+    {
+        struct dirent **found;
+        int i, count = scandir(folder, &found, NULL, alphasort);    /* as Windows lists them */
+
+        for (i = 0; i < count; i++) {
+            add_track(folder, found[i]->d_name);
+            free(found[i]);
+        }
+        if (count >= 0)
+            free(found);
+    }
+#endif
     if (!track_count)
         return;
     usb_gamepad_set_filter(watch_pad);
+#ifdef _WIN32
     CloseHandle(CreateThread(NULL, 0, banner_thread, NULL, 0, NULL));
+#endif
 }

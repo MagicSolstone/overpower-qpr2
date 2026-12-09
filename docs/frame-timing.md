@@ -53,7 +53,7 @@ launcher under Performance, Frame rate. Unset, the game behaves as before.
 
 | Setting | Effect |
 |---|---|
-| `QPR2_FRAME_RATE` (30, 60, 120, 144) | Holds menus and races to this rate and turns the runtime's 60 fps limit off |
+| `QPR2_FRAME_RATE` (30, 60, 120, 144) | Holds menus and races to this rate and turns the runtime's 60 fps limit off. Above 60 with our Vulkan renderer, see Smooth motion below |
 | `QPR2_PHYSICS_RATE` (120, 144) | Race steps per second, written to `0x001DA024` each frame |
 
 The physics rate is raised to the frame rate when that is higher. No frame may
@@ -72,6 +72,59 @@ Measured with `tools\game_speed.ps1`, one scripted run each, rider at the start:
 
 Uncapped is not offered yet. It needs `0x000A1340` rewritten so that short
 frames are not rounded up.
+
+## What a higher step rate changes (2026-12-08)
+
+At 120 or 144 steps a second the race runs at the right speed, but the quads do
+not behave as they did at 60.
+
+**Charge jump (fixed).** The game calls it "preload" (`PRELOAD*` in each quad's
+`.params` file; right trigger). Releasing it adds its force for one step only,
+so shorter steps gave less push: 42% of it at 144. `src\decomp\physics.c` now
+enlarges that one-step force by rate / 60, which leaves 60 unchanged
+(`tools\physics_oracle.c` matches the original).
+
+Standing jump at full charge, one scripted run each:
+
+| | Rise |
+|---|---|
+| 60 steps | 0.37 m |
+| 144 steps, before | 0.11 m |
+| 144 steps, fixed | 0.34 m |
+
+**Still different at 144, cause not found:**
+
+- The quad rests about 9 cm higher on its wheels.
+- It pulls away more weakly: 6.4 m/s after 0.5 s against 8.7, and 11.7 after 1 s
+  against 13.7 (measured from the first step over 1 m/s). Later acceleration is
+  about the same.
+- Less air off ramps and harder hill climbs are reported from play; not measured.
+
+Gravity itself is not the cause: it is gathered as a force and applied times the
+step length like the others.
+
+## Smooth motion: 60 steps, 120 or 144 pictures (2026-12-08)
+
+Choosing 120 or 144 with our Vulkan renderer now leaves the game at 60 frames and
+60 steps a second, so jumps, handling and the AI are the console's.
+`src\render\smooth.c` draws the extra pictures: each is a blend of the game's
+last two frames. The tables above about higher step rates apply only without it
+(another renderer, or `QPR2_SMOOTH=0`).
+
+- The picture is up to one game frame (17 ms) behind what the game has computed.
+- Draws are paired between frames by model, textures and shaders. Each pass's
+  camera is the matrix many draws share; it gives where anything else is on the
+  track, and a draw is paired only with one that was within 1 m of there. Every
+  quad has the same tyres, and a looser rule put tyres between quads.
+- The display over the race and the name markers are not blended: they move 60
+  times a second.
+- Spinning wheels blend their position only.
+
+Measured in a scripted split-screen race at 144 on an RTX 5070: about 720
+pictures every 5 s, none skipped; the blending costs under 1 ms a game frame; in
+the moving player's view all but at most one draw of about 530 moved between
+frames. Not checked: other tracks, weather, replays, menus, Direct3D (not
+smoothed), Linux.
 
 ## Not yet checked
 

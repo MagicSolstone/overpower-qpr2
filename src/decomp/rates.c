@@ -4,17 +4,36 @@
  *                      the runtime's own 60 fps limit off.
  *   QPR2_PHYSICS_RATE  60 to 360. Race steps per second.
  *
- * Unset, nothing changes. A race frame shorter than one step counts as a whole
- * step, so the physics rate is raised to the frame rate when that is higher. */
+ * Unset, nothing changes. Above 60 fps, our Vulkan renderer smooths the motion
+ * itself (render/smooth.c): the game keeps 60 frames and 60 steps a second, as
+ * on the console, whose physics depend on it.
+ *
+ * Without that (another renderer, or QPR2_SMOOTH=0) the game draws every frame.
+ * A race frame shorter than one step counts as a whole step, so the physics
+ * rate is then raised to the frame rate. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #ifdef _WIN32
 #include <windows.h>
 #include <mmsystem.h>   /* timeBeginPeriod */
+#else
+#include <time.h>
 #endif
 #include "rates.h"
 
-static int s_frame, s_physics;
+static int s_frame, s_physics, s_output;
+
+static int can_smooth(void)
+{
+    const char *ours = getenv("QPR2_LIVE_ONLY"), *off = getenv("QPR2_SMOOTH");
+#ifdef _WIN32
+    const char *renderer = getenv("QPR2_RENDERER");
+    if (!renderer || strcmp(renderer, "vulkan"))
+        return 0;
+#endif
+    return ours && *ours && strcmp(ours, "0") && !(off && !strcmp(off, "0"));
+}
 
 static int setting(const char *name, int low, int high)
 {
@@ -30,8 +49,13 @@ void Rates_Init(void)
      * 1 ms. The runtime's polling and timer loops are written for 1 ms, and
      * without this only the profiling builds happened to get it. */
     timeBeginPeriod(1);
+#endif
     s_frame = setting("QPR2_FRAME_RATE", 20, 360);
     s_physics = setting("QPR2_PHYSICS_RATE", 60, 360);
+    if (s_frame > 60 && can_smooth()) {
+        s_output = s_frame;
+        s_frame = s_physics = 60;
+    }
     if (s_frame || s_physics) {
         if (!s_physics)
             s_physics = 60;
@@ -39,16 +63,30 @@ void Rates_Init(void)
             s_physics = s_frame;
     }
     if (s_frame)
+#ifdef _WIN32
         _putenv_s("RECOMP_FRAME_LIMIT", "0");
-    fprintf(stderr, "[RATES] frame=%d physics=%d (0: the game's own)\n", s_frame, s_physics);
-#endif                  /* other systems: not written yet, so ignored */
+#else
+        setenv("RECOMP_FRAME_LIMIT", "0", 1);
+#endif
+    fprintf(stderr, "[RATES] frame=%d physics=%d (0: the game's own) smoothed to=%d\n",
+            s_frame, s_physics, s_output);
 }
 
 int Rates_Frame(void)   { return s_frame; }
 int Rates_Physics(void) { return s_physics; }
+int Rates_Output(void)  { return s_output; }
 
 #ifdef _WIN32
 static LONGLONG s_started;      /* when the current frame began */
+#else
+static long long s_started;     /* when the current frame began, in microseconds */
+
+static long long now_us(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (long long)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+}
 #endif
 
 void Rates_Sleep(void)
@@ -68,6 +106,12 @@ void Rates_Sleep(void)
     if (left_us > 1500 && left_us <= 1000000 / s_frame && timer &&
         SetWaitableTimer(timer, &wait, 0, NULL, NULL, FALSE))
         WaitForSingleObject(timer, 100);
+#else
+    long long left_us = 1000000 / s_frame - (now_us() - s_started);
+    if (left_us > 1500 && left_us <= 1000000 / s_frame) {
+        struct timespec wait = { 0, (long)(left_us - 1000) * 1000 };    /* wake 1 ms early */
+        nanosleep(&wait, NULL);
+    }
 #endif
 }
 
@@ -77,5 +121,7 @@ void Rates_FrameStarted(void)
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     s_started = now.QuadPart;
+#else
+    s_started = now_us();
 #endif
 }

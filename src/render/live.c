@@ -5,23 +5,38 @@
  * the window itself, and falls back to Direct3D 11, which hands the window
  * textures to show, when Vulkan will not start. */
 #define COBJMACROS
+#include <math.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
 #include <windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#else
+#include <unistd.h>
+#include "host.h"
+#include "world_layer.h"
+#endif
 #include "live.h"
 #include "nv2a_gpu_raster.h"
 #include "renderer.h"
+#include "smooth.h"
 #ifdef QPR2_HAS_VULKAN
 #include "video/present_layout.h"
 #include "vulkan/vk_renderer.h"
 #endif
 
+#ifdef _WIN32
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "ole32.lib")
+#else
+/* The older renderer's scenery is Direct3D; ours draws it itself. */
+void WorldLayer_Init(void)
+{
+}
+#endif
 
 /* The game window's side of the hand-over (patched fb_present.c). */
 int xbox_FramebufferWindowShowOther(void *handle, uint32_t width, uint32_t height);
@@ -30,6 +45,8 @@ void xbox_FramebufferWindowGiveBack(void);
 void xbox_FramebufferWindowTakenFrame(void);
 int xbox_FramebufferWindowPanel(uint32_t *pixels, uint32_t room, uint32_t *width,
                                 uint32_t *height, float *place);
+
+int Rates_Output(void);                 /* pictures a second to smooth up to (rates.c) */
 
 #define FRAMES  3                       /* one drawing, one waiting, one filling */
 #define SHARED  3                       /* one shown, one being shown, one free */
@@ -40,9 +57,14 @@ enum { EMPTY, FILLING, FULL };
 static CaptureFrame s_frames[FRAMES];
 static volatile LONG s_state[FRAMES];
 static unsigned s_fill, s_draw;         /* next to fill (game), to draw (ours) */
+static double s_sent[FRAMES];           /* when the game handed it over */
 static HANDLE s_ready;
 static volatile LONG s_gone;            /* window closed or the card failed */
 
+static unsigned s_width, s_height;      /* of what we draw into */
+static volatile LONG s_vulkan;          /* it draws, not Direct3D */
+
+#ifdef _WIN32
 static ID3D11Device *s_device;
 static ID3D11DeviceContext *s_context;
 static IDXGISwapChain *s_swap;
@@ -58,8 +80,7 @@ static struct {
     HANDLE handle;
     UINT64 key;
 } s_shared[SHARED];
-static unsigned s_width, s_height;      /* of what we draw into */
-static volatile LONG s_vulkan;          /* it draws, not Direct3D */
+#endif
 
 static int set(const char *name)
 {
@@ -87,7 +108,11 @@ void Live_Prepare(void)
     const char *alone = getenv("QPR2_LIVE_ONLY");
 
     if (alone && *alone && strcmp(alone, "0") && !getenv("RECOMP_GPU_SHADER_THREADS"))
+#ifdef _WIN32
         _putenv("RECOMP_GPU_SHADER_THREADS=0");
+#else
+        setenv("RECOMP_GPU_SHADER_THREADS", "0", 1);
+#endif
 }
 
 long Live_Visibility(unsigned test)
@@ -96,7 +121,12 @@ long Live_Visibility(unsigned test)
     if (s_vulkan)
         return VkRenderer_Visibility(test);
 #endif
+#ifdef _WIN32
     return Renderer_Visibility(test);
+#else
+    (void)test;
+    return -1;
+#endif
 }
 
 /* We are gone: the old renderer draws again. */
@@ -116,8 +146,11 @@ static void fail(void)
     ExitThread(1);
 }
 
+#ifdef _WIN32
 #define CHECK(call) do { HRESULT hr_ = (call); if (FAILED(hr_)) { \
     fprintf(stderr, "[LIVE] failed %08lX at line %d\n", (unsigned long)hr_, __LINE__); fail(); } } while (0)
+
+#endif
 
 static double now_ms(void)
 {
@@ -127,6 +160,7 @@ static double now_ms(void)
     return 1000.0 * (double)t.QuadPart / (double)f.QuadPart;
 }
 
+#ifdef _WIN32
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_CLOSE) {
@@ -252,7 +286,7 @@ static void copy_to(ID3D11RenderTargetView *target, ID3D11ShaderResourceView *sc
     ID3D11DeviceContext_PSSetShaderResources(s_context, 0, 1, &none);
 }
 
-static unsigned s_last;                 /* the texture named last */
+#endif
 
 /* The window has our first picture: the old renderer stops drawing. */
 static void took_over(void)
@@ -266,6 +300,9 @@ static void took_over(void)
     InterlockedExchange(&s_alone, 1);
     fprintf(stderr, "[LIVE] only our renderer draws the game now, %ux%u\n", s_width, s_height);
 }
+
+#ifdef _WIN32
+static unsigned s_last;                 /* the texture named last */
 
 /* Names a filled texture to the game's window. */
 static void name_texture(unsigned i)
@@ -320,6 +357,7 @@ static void present(void)
     copy_to(s_back, screen);
     IDXGISwapChain_Present(s_swap, 0, 0);
 }
+#endif
 
 #ifdef QPR2_HAS_VULKAN
 static jmp_buf s_no_vulkan;
@@ -373,17 +411,25 @@ static int open_vulkan(unsigned scale)
     char *slash;
     unsigned tries;
 
+#ifdef _WIN32
     GetModuleFileNameA(NULL, folder, sizeof folder - 32);
     slash = strrchr(folder, '\\');
+#else
+    if (readlink("/proc/self/exe", folder, sizeof folder - 32) < 0)
+        strcpy(folder, "./");
+    slash = strrchr(folder, '/');
+#endif
     strcpy(slash ? slash + 1 : folder, "qpr2-vulkan");
     s_window_filter = xbox_present_filter(XBOX_PRESENT_LINEAR);
     s_widescreen = xbox_video_widescreen();
     s_width = 640 * scale;
     s_height = 480 * scale;
+#ifdef _WIN32
     if (!LoadLibraryA("vulkan-1.dll")) {    /* the graphics driver's */
         fprintf(stderr, "[LIVE] this PC has no Vulkan\n");
         return 0;
     }
+#endif
     if (setjmp(s_no_vulkan)) {
         VkRenderer_CloseWindow();
         xbox_FramebufferWindowGiveBack();
@@ -442,6 +488,7 @@ static double draw_frame(const CaptureFrame *frame)
         return spent;
     }
 #endif
+#ifdef _WIN32
     Renderer_BeginFrame();
     while (at + sizeof(CaptureRecord) <= frame->used) {
         const CaptureRecord *r = (const CaptureRecord *)(frame->data + at);
@@ -456,6 +503,12 @@ static double draw_frame(const CaptureFrame *frame)
         fprintf(stderr, Renderer_Save(shot) ? "[LIVE] saved %s\n" : "[LIVE] cannot write %s\n", shot);
     spent = now_ms() - start;
     present();
+#else
+    (void)at;
+    (void)shot;
+    (void)frame;
+    spent = now_ms() - start;
+#endif
     return spent;
 }
 
@@ -465,55 +518,154 @@ static int compare(const void *a, const void *b)
     return d < 0 ? -1 : d > 0;
 }
 
+/* ---- smooth motion (smooth.h) ----------------------------------------- */
+
+static double s_due;                    /* when the next picture is */
+static double s_begun;                  /* when the last frame taken began */
+static double s_period = 1000.0 / 60;   /* between the game's frames */
+static int s_moving;                    /* that frame has pictures to come */
+
+static int frame_waiting(void)
+{
+    return InterlockedCompareExchange(&s_state[s_draw], FULL, FULL) == FULL;
+}
+
+static void wait_until(double due)
+{
+    double left = due - now_ms();
+#ifdef _WIN32
+    static HANDLE timer;
+    LARGE_INTEGER wait;
+
+    if (!timer)
+        timer = CreateWaitableTimerExW(NULL, NULL,
+            0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+    wait.QuadPart = -(LONGLONG)(left * 10000.0);
+    if (left > 0.1 && timer && SetWaitableTimer(timer, &wait, 0, NULL, NULL, FALSE))
+        WaitForSingleObject(timer, 100);
+#else
+    if (left > 0.1)
+        Sleep(left > 1.0 ? (DWORD)left : 1);
+#endif
+}
+
+/* Draws the picture that is due, if any: -1 if none, else as draw_frame. */
+static double smooth_picture(unsigned rate)
+{
+    double now = now_ms(), gap = 1000.0 / rate, part;
+    const CaptureFrame *picture;
+    int fresh = frame_waiting();
+
+    if ((!fresh && !s_moving) || now < s_due - 0.5)
+        return -1;
+    if (fresh) {
+        static double sent_before;
+        double sent = s_sent[s_draw], expected = s_begun + s_period;
+
+        if (sent - sent_before < 50.0)
+            s_period += 0.05 * (sent - sent_before - s_period);
+        sent_before = sent;
+        /* follow the game's clock without its jitter */
+        s_begun = fabs(sent - expected) > s_period ? sent : expected + 0.1 * (sent - expected);
+        Smooth_Take(&s_frames[s_draw]);
+        InterlockedExchange(&s_state[s_draw], EMPTY);
+        s_draw = (s_draw + 1) % FRAMES;
+    }
+    part = (now - s_begun) / s_period;
+    s_moving = part < 1.0;
+    s_due += gap;
+    if (s_due < now)
+        s_due = now + gap;
+    picture = Smooth_Picture(part < 0 ? 0.0f : part > 1 ? 1.0f : (float)part);
+    return picture ? draw_frame(picture) : -1;
+}
+
 static DWORD WINAPI draw_thread(LPVOID unused)
 {
     static double ms[SAMPLES];
     const char *asked = getenv("QPR2_LIVE_SCALE");
-    unsigned scale, samples = 0, shown = 0, skipped = 0;
+    unsigned scale, samples = 0, shown = 0, skipped = 0, output;
     double since, showing = 0;
+#ifdef _WIN32
     MSG message;
+#endif
 
     (void)unused;
+#ifdef _WIN32
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
+#endif
     /* In the game's window, the launcher's resolution setting counts too. */
     if (!asked && set("QPR2_LIVE_ONLY"))
         asked = getenv("RECOMP_RENDER_SCALE");
     scale = asked && atoi(asked) >= 1 && atoi(asked) <= 8 ? (unsigned)atoi(asked) : 2;
 #ifdef QPR2_HAS_VULKAN
+#ifdef _WIN32
     if (set("QPR2_LIVE_ONLY") && getenv("QPR2_RENDERER") && !strcmp(getenv("QPR2_RENDERER"), "vulkan")) {
+#else
+    if (set("QPR2_LIVE_ONLY")) {        /* Vulkan is the only one here */
+#endif
         if (open_vulkan(scale))
             InterlockedExchange(&s_vulkan, 1);
         else
-            fprintf(stderr, "[LIVE] Vulkan would not start; drawing with Direct3D 11\n");
+            fprintf(stderr, "[LIVE] Vulkan would not start\n");
     }
 #endif
     if (!s_vulkan) {
+#ifdef _WIN32
         if (set("QPR2_LIVE_ONLY"))
             open_shared(scale);
         else
             open_window();
         make_copier();
         Renderer_Create(s_device, s_context, scale, fail);
+#else
+        (void)scale;
+        fail();
+#endif
     }
     fprintf(stderr, "[LIVE] drawing with %s\n", s_vulkan ? "Vulkan" : "Direct3D 11");
+    /* Only Vulkan puts a picture on screen without the game's own flip. */
+    output = s_vulkan ? (unsigned)Rates_Output() : 0;
+    if (output)
+        fprintf(stderr, "[LIVE] smooth motion up to %u pictures a second\n", output);
     since = now_ms();
     for (;;) {
-        MsgWaitForMultipleObjects(1, &s_ready, FALSE, 100, QS_ALLINPUT);
+        if (output && (s_moving || frame_waiting()))
+            wait_until(s_due);
+#ifdef _WIN32
+        else
+            MsgWaitForMultipleObjects(1, &s_ready, FALSE, 100, QS_ALLINPUT);
         while (PeekMessageA(&message, NULL, 0, 0, PM_REMOVE)) {
             TranslateMessage(&message);
             DispatchMessageA(&message);
         }
-        while (InterlockedCompareExchange(&s_state[s_draw], FULL, FULL) == FULL) {
-            double start = now_ms(), spent = draw_frame(&s_frames[s_draw]);
+#else
+        else
+            WaitForSingleObject(s_ready, 100);
+#endif
+        for (;;) {
+            double start = now_ms(), spent;
+            if (output) {
+                if ((spent = smooth_picture(output)) < 0)
+                    break;
+            } else {
+                if (!frame_waiting())
+                    break;
+                spent = draw_frame(&s_frames[s_draw]);
+            }
             showing += now_ms() - start - spent;
             if (samples < SAMPLES)
                 ms[samples++] = spent;
             shown++;
-#ifdef QPR2_HAS_VULKAN
+#if defined(QPR2_HAS_VULKAN) && defined(_WIN32)
             skipped += (s_vulkan ? VkRenderer_Stats() : Renderer_Stats())->skipped;
+#elif defined(QPR2_HAS_VULKAN)
+            skipped += VkRenderer_Stats()->skipped;
 #else
             skipped += Renderer_Stats()->skipped;
 #endif
+            if (output)
+                break;                  /* one picture, then wait again */
             InterlockedExchange(&s_state[s_draw], EMPTY);
             s_draw = (s_draw + 1) % FRAMES;
         }
@@ -522,8 +674,10 @@ static DWORD WINAPI draw_thread(LPVOID unused)
             qsort(ms, samples, sizeof *ms, compare);
             snprintf(title, sizeof title, "QPR2 - our renderer: %.0f frames a second, %.2f ms each",
                      shown * 1000.0 / (now_ms() - since), ms[samples / 2]);
+#ifdef _WIN32
             if (s_window)
                 SetWindowTextA(s_window, title);
+#endif
             fprintf(stderr, "[LIVE] drew %u frames in %.1f s; drawing median %.2f ms, 95th %.2f ms,"
                     " worst %.2f ms, showing %.2f ms on average; %u draws skipped\n", shown, (now_ms() - since) / 1000.0,
                     ms[samples / 2], ms[samples * 95 / 100], ms[samples - 1], showing / shown, skipped);
@@ -558,6 +712,7 @@ CaptureFrame *Live_Acquire(void)
 
 void Live_Submit(CaptureFrame *frame)
 {
+    s_sent[frame - s_frames] = now_ms();
     InterlockedExchange(&s_state[frame - s_frames], FULL);
     s_fill = (s_fill + 1) % FRAMES;
     SetEvent(s_ready);

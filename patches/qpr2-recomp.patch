@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0a990b2..09ba3d0 100644
+index 0a990b2..95acf35 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -111,6 +111,50 @@ add_executable(${PROJECT_NAME} WIN32
+@@ -111,6 +111,86 @@ add_executable(${PROJECT_NAME} WIN32
  )
  
  target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
@@ -16,6 +16,10 @@ index 0a990b2..09ba3d0 100644
 +endif()
 +# PC renderer work in the parent project.
 +file(GLOB QPR2_RENDER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../src/render/*.c")
++if(NOT WIN32)
++    # Direct3D: Windows only.
++    list(FILTER QPR2_RENDER_SOURCES EXCLUDE REGEX "/(renderer|world_layer)\\.c$")
++endif()
 +if(QPR2_RENDER_SOURCES)
 +    target_sources(${PROJECT_NAME} PRIVATE ${QPR2_RENDER_SOURCES})
 +    target_include_directories(${PROJECT_NAME} PRIVATE
@@ -47,13 +51,45 @@ index 0a990b2..09ba3d0 100644
 +    target_link_options(${PROJECT_NAME} PRIVATE "/DELAYLOAD:vulkan-1.dll")
 +    target_link_libraries(${PROJECT_NAME} PRIVATE delayimp)
 +    message(STATUS "QPR2: with the Vulkan renderer (${QPR2_VULKAN_SDK})")
-+else()
++elseif(WIN32)
 +    message(STATUS "QPR2: without the Vulkan renderer (no Vulkan SDK)")
++endif()
++if(NOT WIN32 AND QPR2_RENDER_SOURCES)
++    # Here Vulkan is the only way our renderer draws, so it is required.
++    find_package(Vulkan REQUIRED)
++    find_package(SDL2 REQUIRED)
++    find_package(PkgConfig)
++    enable_language(CXX)
++    target_sources(${PROJECT_NAME} PRIVATE ${QPR2_VULKAN_SOURCES}
++        "${CMAKE_CURRENT_SOURCE_DIR}/../src/render/vulkan/vk_entry_point.cpp")
++    target_include_directories(${PROJECT_NAME} PRIVATE "${XBOXRECOMP_DIR}/src")
++    target_compile_definitions(${PROJECT_NAME} PRIVATE QPR2_HAS_VULKAN=1)
++    set(QPR2_GLSLANG)
++    foreach(library glslang MachineIndependent GenericCodeGen OSDependent SPIRV
++            SPIRV-Tools-opt SPIRV-Tools glslang-default-resource-limits)
++        find_library(QPR2_LIB_${library} ${library})
++        if(QPR2_LIB_${library})
++            list(APPEND QPR2_GLSLANG "${QPR2_LIB_${library}}")
++        endif()
++    endforeach()
++    target_link_libraries(${PROJECT_NAME} PRIVATE Vulkan::Vulkan SDL2::SDL2
++        -Wl,--start-group ${QPR2_GLSLANG} -Wl,--end-group stdc++)
++    if(PKG_CONFIG_FOUND)
++        pkg_check_modules(QPR2_SDL_IMAGE IMPORTED_TARGET SDL2_image)
++        if(QPR2_SDL_IMAGE_FOUND)
++            target_link_libraries(${PROJECT_NAME} PRIVATE PkgConfig::QPR2_SDL_IMAGE)
++            target_compile_definitions(${PROJECT_NAME} PRIVATE QPR2_HAS_SDL_IMAGE=1)
++        endif()
++    endif()
++    # capture.c checksums with the processor's own instruction.
++    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../src/render/capture.c"
++        PROPERTIES COMPILE_OPTIONS "-msse4.2")
++    message(STATUS "QPR2: with the Vulkan renderer")
 +endif()
  if(WIN32)
      target_link_libraries(${PROJECT_NAME} PRIVATE
          d3d11
-@@ -158,3 +202,26 @@ if(MSVC)
+@@ -158,3 +238,26 @@ if(MSVC)
          "$<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>")
  endif()
  
@@ -305,6 +341,21 @@ index 597551e..b926280 100644
          "--runtime-instruction-hooks",
          "--track-guest-pc",
          "--manual-functions",
+diff --git a/tools/qpr2_run_posix.py b/tools/qpr2_run_posix.py
+index 1e0824b..25e642d 100644
+--- a/tools/qpr2_run_posix.py
++++ b/tools/qpr2_run_posix.py
+@@ -246,6 +246,10 @@ def main(argv: list[str] | None = None) -> int:
+             return fail("XboxRecomp does not match the runtime pin. Run git submodule update --init --recursive.")
+         manifest["runtime_lift_identity"] = lift_identity(runtime_revision)
+         key = f"{manifest['runtime_lift_identity']}/{manifest['xbe_sha256']}/{sha256(ROOT / 'tools/qpr2_pipeline.py')}"
++        # Adding a decompiled function changes which functions are lifted.
++        for extra in (ROOT / "../src/decomp/functions.def", ROOT / "../src/render/d3d_hooks.c"):
++            if extra.is_file():
++                key += f"/{sha256(extra)}"
+         stamp = ROOT / "analysis" / "clean-v1-lift.txt"
+         lifted = (stamp.exists() and stamp.read_text().strip() == key
+                   and (ROOT / "src/generated/qpr2_build_config.h").exists()
 diff --git a/tools/qpr2_runtime.psd1 b/tools/qpr2_runtime.psd1
 index 29e07fa..ffa85a2 100644
 --- a/tools/qpr2_runtime.psd1

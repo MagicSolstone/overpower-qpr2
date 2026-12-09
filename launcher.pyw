@@ -9,6 +9,7 @@ game files are used or shipped.
 import ctypes
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -18,11 +19,17 @@ import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import setup_from_iso  # noqa: E402
+
 RECOMP = os.path.join(ROOT, "recomp")
 LOG = os.path.join(ROOT, "logs", "launcher.log")
 EDITOR_LOG = os.path.join(ROOT, "logs", "editor.log")
 SAVED = os.path.join(ROOT, "launcher.json")
+GAME_LOG = os.path.join(ROOT, "logs", "game.log")
 GAME = "qpr2_recomp.exe"
+# The ready-built download has the program already: no build, no tools.
+PREBUILT = os.path.exists(os.path.join(ROOT, "prebuilt.txt"))
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 BACK, PANEL, FIELD = "#101218", "#171a22", "#232834"
@@ -69,10 +76,11 @@ PAGES = (
                ("Vulkan", "ours", {"QPR2_LIVE_ONLY": "1", "QPR2_RENDERER": "vulkan"}),
                ("Direct3D", "direct3d", {"QPR2_LIVE_ONLY": "1", "QPR2_RENDERER": "d3d11"}),
                ("Original", "original", {})),
-        choice("size", "Detail", "3", "How many lines the game is drawn with. "
-               "More is sharper and works the graphics card harder.",
-               *simple("RECOMP_RENDER_SCALE", ("480p", "1"), ("960p", "2"),
-                       ("1440p", "3"), ("1920p", "4"), ("2400p", "5"))),
+        choice("size", "Resolution", "auto", "Auto suits your screen. Original is "
+               "640×480; 2× is 1280×960, 3× 1920×1440, 4× 2560×1920, "
+               "5× 3200×2400.",
+               *simple("RECOMP_RENDER_SCALE", ("Auto", "auto"), ("Original", "1"),
+                       ("2×", "2"), ("3×", "3"), ("4×", "4"), ("5×", "5"))),
         choice("rate", "Frame rate", "120", "Frames per second. The original "
                "console ran races at 60.", rate("60"), rate("120"), rate("144")),
         choice("aspect", "Screen shape", "4:3", "4:3 is the original. 16:9 turns on "
@@ -94,6 +102,23 @@ PAGES = (
         {"kind": "slider", "key": "volume", "label": "Volume", "default": 100,
          "hint": "How loud the whole game is. Takes effect the next time you press "
                  "Play.", "env": "RECOMP_AUDIO_VOLUME"},
+        choice("engine", "Sound effects", "new",
+               "New plays engines, tyres and crashes with this project's own "
+               "mixer. Original is the console's sound chip. Music is the same.",
+               ("Original", "original", {"QPR2_SOUND": "original"}),
+               ("New", "new", {"QPR2_SOUND": "new"})),
+        {"kind": "slider", "key": "music_volume", "label": "Music",
+         "default": 100, "hint": "Only with the new sound.",
+         "env": "QPR2_MUSIC_VOLUME"},
+        {"kind": "slider", "key": "engine_volume", "label": "Engines and tyres",
+         "default": 100, "hint": "Only with the new sound effects.",
+         "env": "QPR2_ENGINE_VOLUME"},
+        {"kind": "slider", "key": "effects_volume", "label": "Hits and crashes",
+         "default": 100, "hint": "Only with the new sound effects.",
+         "env": "QPR2_EFFECTS_VOLUME"},
+        {"kind": "slider", "key": "reverb", "label": "Reverb",
+         "default": 40, "hint": "Echo around sounds in the world; 0 is none. Only "
+                                "with the new sound effects.", "env": "QPR2_REVERB"},
         choice("mix", "Listening on", "console",
                "Headphones leaves out a filter made for TV speakers. Classic is a "
                "simpler mix without the console's sound programs.",
@@ -165,6 +190,38 @@ def controllers():
     return max(1, found)
 
 
+def auto_scale(lines):
+    """The smallest multiple of the original 480 lines that fills the screen."""
+    return max(1, min(5, -(-lines // 480)))
+
+
+def screen_lines():
+    try:
+        return ctypes.windll.user32.GetSystemMetrics(1) or 1080
+    except (AttributeError, OSError):
+        return 1080
+
+
+def refresh_path():
+    """Tools installed since this window opened are not on its PATH yet."""
+    try:
+        import winreg
+    except ImportError:
+        return
+    parts = os.environ.get("PATH", "").split(os.pathsep)
+    for hive, key in ((winreg.HKEY_LOCAL_MACHINE,
+                       r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                      (winreg.HKEY_CURRENT_USER, "Environment")):
+        try:
+            with winreg.OpenKey(hive, key) as opened:
+                value = winreg.QueryValueEx(opened, "Path")[0]
+        except OSError:
+            continue
+        parts += [p for p in os.path.expandvars(value).split(os.pathsep)
+                  if p and p not in parts]
+    os.environ["PATH"] = os.pathsep.join(parts)
+
+
 def game_environment(choices):
     env = dict(os.environ)
     env.setdefault("RECOMP_USB_PADS", str(controllers()))
@@ -178,6 +235,23 @@ def game_environment(choices):
             env[s["env"]] = "1" if value else "0"
         else:
             env[s["env"]] = str(value)
+    if env["RECOMP_RENDER_SCALE"] == "auto":
+        env["RECOMP_RENDER_SCALE"] = str(auto_scale(screen_lines()))
+    return env
+
+
+def player_environment(choices):
+    """For starting the ready-built program, which has no start script: the
+    recomp's own settings, then yours, then any mods folders."""
+    with open(os.path.join(RECOMP, "tools", "qpr2_runtime.psd1"), encoding="utf-8-sig") as f:
+        block = re.search(r"Runtime = @\{(.*?)^\s*\}", f.read(), re.S | re.M).group(1)
+    env = dict(re.findall(r'(\w+) = "([^"]*)"', block))
+    env.update(game_environment(choices))
+    for name, folder in (("QPR2_TEXTURES", "textures"), ("RECOMP_FILE_OVERLAY", "files"),
+                         ("QPR2_TRACKS", "tracks")):
+        path = os.path.join(ROOT, "mods", folder)
+        if os.path.isdir(path):
+            env.setdefault(name, path)
     return env
 
 
@@ -441,8 +515,9 @@ class Launcher:
         tk.Label(page, bg=PANEL, fg=TEXT, font=("Segoe UI", 10), justify="left",
                  anchor="w", wraplength=px(484),
                  text="The game's own files come from your disc image of the North "
-                      "American release. Set up unpacks it and builds the game on "
-                      "this PC.").pack(fill="x", padx=px(16), pady=(px(14), px(8)))
+                      "American release. Set up unpacks it " +
+                      ("on this PC." if PREBUILT else
+                       "and builds the game on this PC.")).pack(fill="x", padx=px(16), pady=(px(14), px(8)))
         row = tk.Frame(page, bg=PANEL)
         row.pack(fill="x", padx=px(16))
         self.iso = tk.StringVar(value=self.choices["iso"])
@@ -480,9 +555,11 @@ class Launcher:
             self.status["text"] = "Could not save your settings: %s" % e
 
     def refresh(self, message=None):
-        ready, busy = installed(), self.task is not None
+        stale = installed() and setup_from_iso.updated_since_setup()
+        ready, busy = installed() and not stale, self.task is not None
         if message is None:
             message = ("Ready to play." if ready else
+                       "Updated. Press Set up once more under Game files." if stale else
                        "Not set up yet. Choose your disc image, then press Set up.")
         self.status["text"] = message
         for button, on in ((self.setup_button, not busy),
@@ -500,14 +577,15 @@ class Launcher:
             self.iso.set(os.path.normpath(path))
             self.save()
 
-    def start(self, what, command, message, env=None):
-        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    def start(self, what, command, message, env=None, cwd=ROOT, log=LOG):
+        os.makedirs(os.path.dirname(log), exist_ok=True)
         # To a file, not a pipe: closing the launcher must not break the game.
-        with open(LOG, "wb") as out:
+        with open(log, "wb") as out:
             process = subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT,
-                                       stdin=subprocess.DEVNULL, cwd=ROOT, env=env,
+                                       stdin=subprocess.DEVNULL, cwd=cwd, env=env,
                                        creationflags=HIDDEN)
         self.task = (process, what)
+        self.log_path = log
         self.read_to = 0
         self.log["state"] = "normal"
         self.log.delete("1.0", "end")
@@ -523,14 +601,31 @@ class Launcher:
             messagebox.showinfo("QPR2", "Choose your disc image first.")
             return
         self.save()
-        self.start("setup", [python(), "-u", os.path.join(ROOT, "tools", "setup_from_iso.py"), iso],
-                   "Setting up. The first time takes several minutes.")
+        script = [python(), "-u", os.path.join(ROOT, "tools", "setup_from_iso.py"), iso]
+        if PREBUILT:
+            self.start("setup", script + ["--unpack-only"],
+                       "Setting up. Unpacking your disc takes a minute or two.")
+            return
+        refresh_path()
+        missing = setup_from_iso.missing_tools()
+        if missing:
+            if messagebox.askyesno("QPR2", "Building the game needs these free tools "
+                                   "first:\n\n" + "\n".join(missing) + "\n\nInstall them now?"):
+                os.startfile(os.path.join(ROOT, "install-tools.cmd"))
+                self.status["text"] = "When the install window says Done, press Set up again."
+            return
+        self.start("setup", script, "Setting up. The first time takes several minutes.")
 
     def play(self):
         if game_running():
             messagebox.showinfo("QPR2", "The game is already running.")
             return
         self.save()
+        if PREBUILT:
+            self.start("play", [os.path.join(RECOMP, "build-clean-v1", "Release", GAME)],
+                       "Playing. The first start on a PC is slow for a few minutes.",
+                       player_environment(self.choices), cwd=RECOMP, log=GAME_LOG)
+            return
         self.start("play", [shutil.which("powershell") or "powershell", "-NoProfile",
                             "-ExecutionPolicy", "Bypass", "-File",
                             os.path.join(RECOMP, "rebuild-and-run.ps1"), "-Mode", "Play"],
@@ -568,6 +663,9 @@ class Launcher:
         process, what = self.task
         finished = process.poll()
         try:
+            # the game's own log is long; only the others are shown
+            if self.log_path == GAME_LOG:
+                raise OSError
             with open(LOG, "rb") as f:
                 f.seek(self.read_to)
                 new = f.read()
@@ -594,7 +692,8 @@ class Launcher:
                          "Setup did not finish. The reason is under Game files.")
         else:
             self.refresh(None if finished == 0 else
-                         "The game closed with code %d. Details are under Game files." % finished)
+                         "The game closed with code %d. Details are in %s." % (finished,
+                             "logs\\game.log" if self.log_path == GAME_LOG else "Game files"))
 
     def close(self):
         editing = self.editor and self.editor[0].poll() is None
@@ -631,6 +730,7 @@ def make_window():
 
 
 def main():
+    refresh_path()
     window = make_window()
     Launcher(window)
     window.mainloop()

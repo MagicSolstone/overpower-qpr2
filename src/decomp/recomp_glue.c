@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <windows.h>
+#include "../render/host.h"
 #define RECOMP_GENERATED_CODE
 #include "recomp/gen/recomp_types.h"
 #include "game.h"
@@ -17,6 +17,7 @@
 #include "timing.h"
 #include "custom_tracks.h"
 #include "own_ground.h"
+#include "physics.h"
 
 int xbox_overlay_has(const char *relative);     /* runtime: kernel_path.c */
 uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);
@@ -191,11 +192,41 @@ void decomp_000F67C0(void)
     RETURN(0);
 }
 
+/* A PC setting, off unless chosen: QPR2_VIEW_DISTANCE multiplies how far each
+ * track is drawn (its mDrawDistance; the fog is measured in it, and moves too).
+ * Set again whenever the game's copy changes, as when it reads a custom track. */
+static void view_distance(void)
+{
+    enum { SETTINGS = 0x001D9BA8, SLOTS = 19, RECORD = 700, DRAW_DISTANCE = 0x0C };
+    static float times = -1, ours[SLOTS];
+    uint32_t settings = MEM32(SETTINGS), i;
+
+    if (times < 0) {
+        const char *asked = getenv("QPR2_VIEW_DISTANCE");
+        times = asked ? (float)atof(asked) : 0;
+        if (times < 0.25f || times > 20.0f)
+            times = 0;
+    }
+    if (!times || !settings)
+        return;
+    for (i = 0; i < SLOTS; i++) {
+        uint32_t at = settings + 4u + i * RECORD + DRAW_DISTANCE;
+        float now = MEMF(at);
+        if (now != ours[i] && now > 50.0f && now < 5000.0f) {
+            ours[i] = now * times;
+            MEMF(at) = ours[i];
+            if (!i)
+                fprintf(stderr, "[VIEW] draw distance %.0f m instead of %.0f\n", ours[i], now);
+        }
+    }
+}
+
 void decomp_000188B0(void)
 {
     float seconds;
     FIRST_CALL("Game_WaitFrame");
     CustomTracks_Frame();
+    view_distance();
 
     /* Benchmark aid (tools\bench_race.ps1 -Frozen): after this many race steps,
      * hold the simulation still, so every run measures the same scene. A
@@ -402,4 +433,25 @@ void decomp_000D37D0(void)
     g_fp_top = (g_fp_top + 7) & 7;      /* returned in x87 ST0 */
     g_fp_stack[g_fp_top] = result;
     RETURN(16);
+}
+
+/* ---- physics --------------------------------------------------------------
+ * Forces that act for one step only did less when the steps got shorter (at 144
+ * a charge jump had 42% of its push). At 60 steps these match the original. */
+
+void decomp_0006CF00(void)
+{
+    float charge = MEMF(g_esp + 4u);
+    FIRST_CALL("Atv_JumpPush");
+    Atv_JumpPush(g_ecx, charge, Physics_OneStepScale(MEM32(RACE_STEP_RATE)));
+    RETURN(4);
+}
+
+void decomp_00023910(void)
+{
+    /* The call that gives a released jump its turn; other callers act every step. */
+    int one_step = MEM32(g_esp) == 0x0006DE09u;
+    FIRST_CALL("Body_AddTurning");
+    Body_AddTurning(g_ecx, ARG(0), one_step ? Physics_OneStepScale(MEM32(RACE_STEP_RATE)) : 1.0f);
+    RETURN(4);
 }

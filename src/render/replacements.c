@@ -7,8 +7,18 @@
  * XXXXXXXX is a checksum of the texture's largest level, the same number
  * textures.c saves it under. */
 #define COBJMACROS
+#ifdef _WIN32
 #include <windows.h>
 #include <wincodec.h>
+#else
+#include <dirent.h>
+#include <strings.h>
+#include <SDL.h>
+#ifdef QPR2_HAS_SDL_IMAGE
+#include <SDL_image.h>
+#endif
+#include "host.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +44,7 @@ static int s_count;
 static const char *s_folder;
 static SRWLOCK s_lock = SRWLOCK_INIT;   /* two renderers, two threads */
 
+#ifdef _WIN32
 /* Decode any picture Windows can read into B8G8R8A8. */
 static uint32_t *load(const char *path, unsigned *width, unsigned *height)
 {
@@ -79,6 +90,33 @@ static uint32_t *load(const char *path, unsigned *width, unsigned *height)
     *height = h;
     return pixels;
 }
+#else
+/* The same elsewhere, with SDL (without its image library, BMP files only). */
+static uint32_t *load(const char *path, unsigned *width, unsigned *height)
+{
+#ifdef QPR2_HAS_SDL_IMAGE
+    SDL_Surface *file = IMG_Load(path);
+#else
+    SDL_Surface *file = SDL_LoadBMP(path);
+#endif
+    SDL_Surface *bgra = file ? SDL_ConvertSurfaceFormat(file, SDL_PIXELFORMAT_ARGB8888, 0) : NULL;
+    uint32_t *pixels = NULL;
+    int y;
+
+    if (bgra && bgra->w > 0 && bgra->h > 0 && bgra->w <= 8192 && bgra->h <= 8192)
+        pixels = malloc((size_t)bgra->w * (size_t)bgra->h * 4);
+    if (pixels) {
+        *width = (unsigned)bgra->w;
+        *height = (unsigned)bgra->h;
+        for (y = 0; y < bgra->h; y++)
+            memcpy(pixels + (size_t)y * *width,
+                   (const uint8_t *)bgra->pixels + (size_t)y * (size_t)bgra->pitch, *width * 4);
+    }
+    SDL_FreeSurface(bgra);
+    SDL_FreeSurface(file);
+    return pixels;
+}
+#endif
 
 static int find(const uint8_t *level0, size_t bytes,
                 unsigned *width, unsigned *height, const uint32_t **pixels)
@@ -119,31 +157,52 @@ int Replacements_Find(const uint8_t *level0, size_t bytes,
     return found;
 }
 
+/* One file of the folder: kept if it is a tex_<checksum> picture. */
+static void consider(const char *name)
+{
+    const char *dot = strrchr(name, '.');
+    unsigned key;
+
+    if (strncmp(name, "tex_", 4) || s_count == MOST || !dot || dot != name + 12 ||
+        (_stricmp(dot, ".png") && _stricmp(dot, ".jpg") && _stricmp(dot, ".bmp")) ||
+        sscanf(name + 4, "%8X", &key) != 1)
+        return;
+    s_list[s_count].key = key;
+    snprintf(s_list[s_count].file, sizeof s_list[s_count].file, "%s", name);
+    s_count++;
+}
+
 static int scan(void)
 {
-    WIN32_FIND_DATAA entry;
-    char pattern[600];
-    HANDLE search;
-
     s_folder = getenv("QPR2_TEXTURES");
     if (!s_folder || !*s_folder)
         return 0;
-    snprintf(pattern, sizeof pattern, "%s/tex_*", s_folder);
-    search = FindFirstFileA(pattern, &entry);
-    if (search == INVALID_HANDLE_VALUE)
-        return 0;
-    do {
-        const char *dot = strrchr(entry.cFileName, '.');
-        unsigned key;
-        if (s_count == MOST || !dot || dot != entry.cFileName + 12 ||
-            (_stricmp(dot, ".png") && _stricmp(dot, ".jpg") && _stricmp(dot, ".bmp")) ||
-            sscanf(entry.cFileName + 4, "%8X", &key) != 1)
-            continue;
-        s_list[s_count].key = key;
-        snprintf(s_list[s_count].file, sizeof s_list[s_count].file, "%s", entry.cFileName);
-        s_count++;
-    } while (FindNextFileA(search, &entry));
-    FindClose(search);
+#ifdef _WIN32
+    {
+        WIN32_FIND_DATAA entry;
+        char pattern[600];
+        HANDLE search;
+
+        snprintf(pattern, sizeof pattern, "%s/tex_*", s_folder);
+        search = FindFirstFileA(pattern, &entry);
+        if (search == INVALID_HANDLE_VALUE)
+            return 0;
+        do
+            consider(entry.cFileName);
+        while (FindNextFileA(search, &entry));
+        FindClose(search);
+    }
+#else
+    {
+        DIR *folder = opendir(s_folder);
+        struct dirent *entry;
+
+        while (folder && (entry = readdir(folder)) != NULL)
+            consider(entry->d_name);
+        if (folder)
+            closedir(folder);
+    }
+#endif
     if (s_count)
         fprintf(stderr, "[TEXTURES] %d replacement(s) in %s\n", s_count, s_folder);
     return s_count;

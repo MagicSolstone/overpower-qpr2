@@ -1,5 +1,5 @@
 diff --git a/src/kernel/kernel_path.c b/src/kernel/kernel_path.c
-index 3c719cf..23809fb 100644
+index 3c719cf..7ef5c2d 100644
 --- a/src/kernel/kernel_path.c
 +++ b/src/kernel/kernel_path.c
 @@ -382,6 +382,45 @@ int xbox_path_tree(const char *xbox_path)
@@ -66,6 +66,70 @@ index 3c719cf..23809fb 100644
          XBOX_TRACE(XBOX_LOG_PATH, "%s -> %S", xbox_path, host_path_buf);
          xbox_remember_host_path(host_path_buf);
          return TRUE;
+@@ -758,6 +808,49 @@ static void fold_case(char *path, size_t keep)
+     }
+ }
+ 
++/* A mod folder the title has chosen while running; empty when none. */
++static char s_chosen_overlay[MAX_PATH];
++
++void xbox_set_file_overlay(const char *folder)
++{
++    snprintf(s_chosen_overlay, sizeof(s_chosen_overlay), "%s", folder ? folder : "");
++}
++
++/* The mod copy of a disc file, if one of the folders has it. */
++static int overlay_find(const char *relative, char *out, size_t size)
++{
++    const char *folders[2];
++    int i;
++
++    folders[0] = s_chosen_overlay;
++    folders[1] = getenv("RECOMP_FILE_OVERLAY");
++    for (i = 0; i < 2; i++) {
++        struct stat found;
++        if (!folders[i] || !*folders[i] ||
++            (size_t)snprintf(out, size, "%s/%s", folders[i], relative) >= size)
++            continue;
++        fold_case(out, strlen(folders[i]));
++        if (stat(out, &found) == 0 && !S_ISDIR(found.st_mode))
++            return 1;
++    }
++    return 0;
++}
++
++/* For a title that asks whether a file exists by listing the disc folder,
++ * which cannot see files that only a mod has. relative: path on the disc. */
++int xbox_overlay_has(const char *relative)
++{
++    char slashed[MAX_PATH], found[MAX_PATH];
++    char *p;
++
++    if (!relative || strchr(relative, ':') || strstr(relative, ".."))
++        return 0;
++    snprintf(slashed, sizeof(slashed), "%s", relative);
++    for (p = slashed; *p; p++)
++        if (*p == '\\') *p = '/';
++    return overlay_find(slashed, found, sizeof(found));
++}
++
+ void xbox_path_init(const char* game_dir, const char* save_dir)
+ {
+     if (game_dir) {
+@@ -944,6 +1037,13 @@ translate:
+                 host_path_buf[--n] = '\0';
+         }
+         fold_case(host_path_buf, strlen(base_dir));
++        if (base_dir == s_game_dir && !sub_dir && remainder_posix[0]) {
++            char modded[MAX_PATH];
++            if (overlay_find(remainder_posix, modded, sizeof(modded))) {
++                snprintf(host_path_buf, buf_size, "%s", modded);
++                fprintf(stderr, "  [OVERLAY] %s\n", xbox_path);
++            }
++        }
+ 
+         XBOX_TRACE(XBOX_LOG_PATH, "%s -> %s", xbox_path, host_path_buf);
+         /* As the Win32 backend does: the bridge reads back the host path
 diff --git a/src/usb/usb_gamepad.c b/src/usb/usb_gamepad.c
 index bb1b7f8..b43b90a 100644
 --- a/src/usb/usb_gamepad.c

@@ -5,6 +5,7 @@
 #include "hd_textures.h"
 #include "replacements.h"
 
+#ifdef _WIN32
 /* Called by the renderer, on its own thread. */
 static int find(const uint8_t *level0, size_t bytes, NvGpuReplacement *out)
 {
@@ -16,3 +17,10 @@ void HdTextures_Init(void)
     if (Replacements_Open())
         nv_gpu_set_texture_replacer(find);
 }
+#else
+/* Only ours draws here, and it asks for replacements itself. */
+void HdTextures_Init(void)
+{
+    Replacements_Open();
+}
+#endif

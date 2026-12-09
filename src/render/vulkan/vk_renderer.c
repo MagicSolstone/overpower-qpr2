@@ -13,6 +13,10 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #endif
 #include <vulkan/vulkan.h>
+#ifndef _WIN32
+#include <SDL.h>
+#include <SDL_vulkan.h>
+#endif
 #include "../draw_common.h"
 #include "../replacements.h"
 #include "../scenery.h"
@@ -106,6 +110,7 @@ typedef struct {
     uint32_t width, height, data;           /* scaled size */
     uint32_t base_width, base_height;       /* the game's */
     uint32_t frame, order;
+    int overwritten;                        /* its memory holds a texture now */
 } Target;
 static Target targets[MAX_TARGETS], *in_pass;
 static int target_count;
@@ -506,6 +511,7 @@ static Target *use_target(const CaptureTarget *t)
         return NULL;
     target = target_of(t);
     target->frame = s_frame;
+    target->overwritten = 0;
     target->order = ++s_order;
     return target;
 }
@@ -713,6 +719,11 @@ static void take_texture(const CaptureTexture *r)
     if (t->have && t->version == r->version && t->data == r->data
         && t->format_word == r->format_word && t->size_word == r->size_word)
         return;
+    /* The game has put something else where a picture it drew earlier was (a
+     * race's TV screen, then a menu's picture): show the new contents. */
+    for (need = 0; need < (size_t)target_count; need++)
+        if (targets[need].data == r->data && s_frame - targets[need].frame > 8)
+            targets[need].overwritten = 1;
     t->have = 0;
     source = blob_of(r->pixel_blob);
     if (!source->data)
@@ -768,7 +779,7 @@ static void texture_of(uint32_t id, const Target *drawing_into, float *uv, VkIma
     screen = info.linear && previous.image.view && info.width == previous.base_width
                  && info.height == previous.base_height;
     for (i = 0; i < target_count; i++)
-        if (targets[i].data == t->data && &targets[i] != drawing_into
+        if (targets[i].data == t->data && &targets[i] != drawing_into && !targets[i].overwritten
             && targets[i].base_width == info.width && targets[i].base_height == info.height
             && (!screen || targets[i].frame == s_frame)) {
             *view = targets[i].color.view;
@@ -1380,7 +1391,7 @@ static void make_device(void)
     VkPhysicalDevice cards[16];
     VkQueueFamilyProperties families[32];
     const char *layer = "VK_LAYER_KHRONOS_validation";
-    const char *extensions[3];
+    const char *extensions[5];
     const char *swapchains = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     const char *validate = getenv("QPR2_VK_VALIDATE");
     uint32_t count = 16, n = 32, i;
@@ -1399,6 +1410,18 @@ static void make_device(void)
         extensions[info.enabledExtensionCount++] = VK_KHR_SURFACE_EXTENSION_NAME;
         extensions[info.enabledExtensionCount++] = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
         can_present = 1;
+    }
+#else
+    /* Whichever kinds of window this system has; SDL makes the surface. */
+    if (has_instance_extension(VK_KHR_SURFACE_EXTENSION_NAME)) {
+        static const char *const kinds[] = { "VK_KHR_wayland_surface", "VK_KHR_xlib_surface",
+                                             "VK_KHR_xcb_surface" };
+        extensions[info.enabledExtensionCount++] = VK_KHR_SURFACE_EXTENSION_NAME;
+        for (i = 0; i < 3; i++)
+            if (has_instance_extension(kinds[i])) {
+                extensions[info.enabledExtensionCount++] = kinds[i];
+                can_present = 1;
+            }
     }
 #endif
     info.ppEnabledExtensionNames = extensions;
@@ -1846,6 +1869,25 @@ void VkRenderer_Close(void)
 
 /* ---- the window --------------------------------------------------------- */
 
+#ifndef _WIN32
+static SDL_Window *sdl_window;
+#endif
+
+/* The window's size in pixels. Wayland leaves it to the program to say. */
+static VkExtent2D size_now(const VkSurfaceCapabilitiesKHR *can)
+{
+    VkExtent2D size = can->currentExtent;
+#ifndef _WIN32
+    if (size.width == 0xFFFFFFFFu) {
+        int width = 0, height = 0;
+        SDL_Vulkan_GetDrawableSize(sdl_window, &width, &height);
+        size.width = (uint32_t)width;
+        size.height = (uint32_t)height;
+    }
+#endif
+    return size;
+}
+
 /* A swapchain of the window's present size; none while that is nothing. */
 static void make_swapchain(void)
 {
@@ -1857,7 +1899,7 @@ static void make_swapchain(void)
 
     CHECK(vkDeviceWaitIdle(device));
     CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &can));
-    window_size = can.currentExtent;
+    window_size = size_now(&can);
     swapchain = VK_NULL_HANDLE;
     window_stale = 0;
     if (window_size.width && window_size.height) {
@@ -1909,7 +1951,11 @@ void VkRenderer_OpenWindow(void *window, int vsync)
         CHECK(vkGetPhysicalDeviceSurfaceSupportKHR(physical, family, surface, &shows));
     }
 #else
-    (void)window;
+    sdl_window = (SDL_Window *)window;
+    if (can_present && SDL_Vulkan_CreateSurface(sdl_window, instance, &surface))
+        CHECK(vkGetPhysicalDeviceSurfaceSupportKHR(physical, family, surface, &shows));
+    else
+        fprintf(stderr, "[VULKAN] no surface: %s\n", SDL_GetError());
 #endif
     if (shows) {
         CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &can));
@@ -2058,8 +2104,8 @@ int VkRenderer_Present(const VkWindowPicture *picture)
     if (!r || !surface)
         return 0;
     CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &can));
-    if (window_stale || can.currentExtent.width != window_size.width
-        || can.currentExtent.height != window_size.height)
+    if (window_stale || size_now(&can).width != window_size.width
+        || size_now(&can).height != window_size.height)
         make_swapchain();
     if (!swapchain)
         return 0;                           /* minimized */
