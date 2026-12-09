@@ -74,7 +74,7 @@ int main(int argc, char **argv)
     GetModuleFileNameA(NULL, folder, sizeof folder - 32);
     slash = strrchr(folder, '\\');
     strcpy(slash ? slash + 1 : folder, "qpr2-vulkan");
-    VkRenderer_Create(argc > 3 ? (unsigned)atoi(argv[3]) : 3, folder, NULL, failed);
+    VkRenderer_Create(argc > 3 ? (unsigned)atoi(argv[3]) : 3, folder, failed);
 
     start = now_ms();
     VkRenderer_BeginFrame();                    /* makes the objects */

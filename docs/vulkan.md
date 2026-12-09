@@ -16,10 +16,9 @@ recomp's older renderer.
 | 6 | Native Linux: our code and patches without Windows calls | Builds and plays on Linux |
 | 7 | Android: ARM64 build, touch and controllers, importing disc files | Plays on a phone |
 
-Besides the main renderer, two more places use Direct3D. The game's window is
-still the recomp's Direct3D 11 one (below); a Vulkan window comes with step 6.
-The extra objects of big maps (`src\render\world_layer.c`) draw only through the
-old renderer, so step 5 has to move them first.
+The Direct3D 11 renderer and the old renderer are still there: the first takes
+over if Vulkan will not start, or in a build made without the Vulkan SDK. Step 5
+waits until Vulkan has been raced by hand.
 
 Vulkan is only part of steps 6 and 7. The recomp already builds for Linux x86-64
 (drawing in software at 1 to 2 fps) and refuses ARM64.
@@ -46,20 +45,27 @@ The game is built with Vulkan where the Vulkan SDK is installed. The launcher's
 default renderer is Vulkan; Direct3D can be picked there, and takes over by itself
 if Vulkan is missing or will not start.
 
-Vulkan draws our picture into the textures the recomp's window already shows
-(`VK_KHR_win32_keyed_mutex`), so the window itself is unchanged.
+Vulkan has the whole window and presents to it itself, with a swapchain of its
+own (mailbox with vsync, immediate without). The recomp's window thread keeps
+the messages, keys, title and F2 statistics, and hands over the panel for us to
+draw. `vulkan-1.dll` is loaded only when asked for, so the game still starts on
+a PC without it. Resizing, maximizing, minimizing, full screen and the F2 panel
+were tried by script.
 
-Measured in a four-player race at 1440p on the RTX 5070:
+Measured in a four-player race in a 1280x960 window on the RTX 5070:
 
 | | Vulkan | Direct3D 11 |
 |---|---|---|
-| Our drawing thread, median | 1.6 ms | 2.3 ms |
-| Handing the picture to the window | 0.34 ms | 0.17 ms |
-| Frame rate | 120, with a stretch of 75 to 118 | 120, with a stretch of 79 to 118 |
+| Our drawing thread, median | 1.7 ms | 2.4 ms |
+| Frame rate late in the race | 114 to 118 | 107 to 112 |
 
-The stretch below 120 comes at the same point of the race on both, with the
-drawing thread far from busy: the limit is elsewhere. **The no-dips target is not
-met yet.**
+Both fall to about 87 to 110 mid-race, with the drawing thread far from busy:
+the limit is elsewhere. **The no-dips target is not met yet.**
+
+The extra objects and ground of big maps (`src\render\scenery.c`) are drawn by
+Vulkan too, in every view of a split screen. Tried with 10,000 test trees and
+the test hill: nothing from Vulkan's validation, about 120 fps late in the race,
+and the quads ride on the hill.
 
 Fixed on the way: minimizing the window could make our renderer give up for good
 and leave the old one drawing, with Direct3D as well.
@@ -72,9 +78,9 @@ comes back, keep that run's `run.stderr.log`.
 ### Left to do
 
 - Race by hand, and listen: scripted runs do not judge how it feels.
-- A window of Vulkan's own, for Linux and Android.
-- Building the game needs the Vulkan SDK for Vulkan, unless the headers and
-  glslang come with the project. To decide; without it players get Direct3D.
+- A window outside Windows: the surface, and the keys and messages around it.
+- Building the game needs the Vulkan SDK for Vulkan, so `install-tools.cmd`
+  installs it (not yet tried on a clean PC). Without it players get Direct3D.
 - Pipelines are made when first drawn, which can pause a race. Make the ones
   seen before at start.
 - Each texture has its own piece of graphics memory; drivers limit how many

@@ -296,7 +296,7 @@ Estimates until stage 5 measures them:
 | The 64 graphics library functions | Named ([symbols/graphics.csv](../symbols/graphics.csv)), hooked, calls counted |
 | Vertex shaders | 12 translated and checked against the emulator (`src\render\vsh_hlsl.c`) |
 | Model drawing function | Decompiled (`src\decomp\mesh.c`); issues most race draws |
-| Drawing into the game's scene | Works (`src\render\world_layer.c`) |
+| Drawing into the game's scene | Works (`src\render\scenery.c`, drawn by Vulkan and the old renderer) |
 | Repeatable test scene and screenshot comparison | `tools\bench_race.ps1 -Frozen` |
 | Pixel shaders, texture formats | The recomp's renderer handles them; usable as reference, or reused |
 

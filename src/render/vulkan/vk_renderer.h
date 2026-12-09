@@ -3,20 +3,22 @@
  * both. One thread, one renderer; only VkRenderer_Visibility may be asked from
  * another.
  *
- * It has no window of its own: tools\replay_vk.c saves its picture, and in the
- * game it is put into textures the game's window shows.
+ * It needs no window: tools\replay_vk.c saves its picture. In the game it takes
+ * over the game's window and presents to it.
  *
  * QPR2_VK_VALIDATE=1 turns on Vulkan's own checks (needs the SDK). */
 #ifndef QPR2_VK_RENDERER_H
 #define QPR2_VK_RENDERER_H
 
 #include "../renderer.h"
+#include "../scenery.h"
 
 /* `folder` keeps built shaders and the driver's pipeline cache between runs.
- * `luid`, if not NULL, is the 8-byte Windows name of the card to draw on.
  * `fail` is called when something is refused; it must not return. */
-void VkRenderer_Create(unsigned scale, const char *folder, const uint8_t *luid,
-                       void (*fail)(void));
+void VkRenderer_Create(unsigned scale, const char *folder, void (*fail)(void));
+
+/* Objects of our own to draw in the game's scene; NULL for none. */
+void VkRenderer_SetScenery(const Scenery *scenery);
 
 void VkRenderer_BeginFrame(void);
 /* The records in order. The bodies must stay put until the frame ends. */
@@ -24,16 +26,26 @@ void VkRenderer_Record(uint32_t type, const void *body, uint32_t bytes);
 /* Sends the frame to the card. */
 void VkRenderer_EndFrame(void);
 
-#ifdef _WIN32
-/* Direct3D 11 textures with keyed mutexes, named by their shared handles, that
- * the picture can be put into. R8G8B8A8, all of one size. */
-void VkRenderer_ShareWith(void *const *handles, unsigned count, unsigned width, unsigned height);
-/* Copies the finished frame's picture into one of them, taking its mutex with
- * `take` and leaving it with `leave`, and returns once the card has done it.
- * 0, without waiting, when nothing has been drawn yet or the other side holds
- * that picture. */
-int VkRenderer_Show(unsigned index, uint64_t take, uint64_t leave);
-#endif
+/* Presents to a window from here on (an HWND on Windows; no other system yet).
+ * Nothing else may be presenting to it. */
+void VkRenderer_OpenWindow(void *window, int vsync);
+
+/* Lets go of the window, so that something else can present to it. */
+void VkRenderer_CloseWindow(void);
+
+typedef struct {
+    /* Where a picture goes in a window: left, top, width, height. */
+    void (*place)(unsigned window_width, unsigned window_height,
+                  unsigned width, unsigned height, int *rect);
+    int sharp;                  /* hard pixel edges when stretched */
+    const uint32_t *panel;      /* a B8G8R8X8 panel over the picture, or NULL */
+    unsigned panel_width, panel_height;
+    float panel_place[4];       /* left, top, width, height in the picture's */
+} VkWindowPicture;
+
+/* Puts the finished frame's picture on the window, black around it. 0 when
+ * there is nothing to show or nowhere to (minimized, resizing). */
+int VkRenderer_Present(const VkWindowPicture *picture);
 
 int VkRenderer_Save(const char *path);          /* the picture as a BMP file */
 long VkRenderer_Visibility(unsigned test);      /* as Renderer_Visibility */

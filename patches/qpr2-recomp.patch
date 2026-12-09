@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0a990b2..2e42be4 100644
+index 0a990b2..09ba3d0 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -111,6 +111,46 @@ add_executable(${PROJECT_NAME} WIN32
+@@ -111,6 +111,50 @@ add_executable(${PROJECT_NAME} WIN32
  )
  
  target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
@@ -36,12 +36,16 @@ index 0a990b2..2e42be4 100644
 +if(WIN32 AND QPR2_VULKAN_SOURCES AND EXISTS "${QPR2_VULKAN_SDK}/Include/vulkan/vulkan.h"
 +        AND EXISTS "${QPR2_VULKAN_SDK}/Lib/glslang.lib")
 +    target_sources(${PROJECT_NAME} PRIVATE ${QPR2_VULKAN_SOURCES})
-+    target_include_directories(${PROJECT_NAME} PRIVATE "${QPR2_VULKAN_SDK}/Include")
++    target_include_directories(${PROJECT_NAME} PRIVATE "${QPR2_VULKAN_SDK}/Include"
++        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/xboxrecomp/src")
 +    target_compile_definitions(${PROJECT_NAME} PRIVATE QPR2_HAS_VULKAN=1)
 +    foreach(library vulkan-1 glslang glslang-default-resource-limits SPIRV SPIRV-Tools
 +            SPIRV-Tools-opt MachineIndependent GenericCodeGen OSDependent)
 +        target_link_libraries(${PROJECT_NAME} PRIVATE "${QPR2_VULKAN_SDK}/Lib/${library}.lib")
 +    endforeach()
++    # Loaded only when asked for, so the game still starts on a PC without it.
++    target_link_options(${PROJECT_NAME} PRIVATE "/DELAYLOAD:vulkan-1.dll")
++    target_link_libraries(${PROJECT_NAME} PRIVATE delayimp)
 +    message(STATUS "QPR2: with the Vulkan renderer (${QPR2_VULKAN_SDK})")
 +else()
 +    message(STATUS "QPR2: without the Vulkan renderer (no Vulkan SDK)")
@@ -49,7 +53,7 @@ index 0a990b2..2e42be4 100644
  if(WIN32)
      target_link_libraries(${PROJECT_NAME} PRIVATE
          d3d11
-@@ -158,3 +198,26 @@ if(MSVC)
+@@ -158,3 +202,26 @@ if(MSVC)
          "$<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>")
  endif()
  

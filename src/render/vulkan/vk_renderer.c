@@ -1,6 +1,7 @@
 /* Our renderer on Vulkan 1.1. It follows renderer.c (Direct3D 11) step for step
  * so that both draw alike; the shader source and the values the shaders get are
- * the same ones (draw_common.c). Nothing here needs Windows.
+ * the same ones (draw_common.c). Only the making of the window's surface is
+ * different from one system to the next.
  *
  * Two frames are in flight. Model data is written straight into memory the card
  * reads, so the part sent again every frame exists once per frame. */
@@ -13,6 +14,7 @@
 #include <vulkan/vulkan.h>
 #include "../draw_common.h"
 #include "../replacements.h"
+#include "../scenery.h"
 #include "../texture_format.h"
 #include "vk_renderer.h"
 #include "vk_shaders.h"
@@ -24,7 +26,7 @@
 #define MAX_PIPELINES 4096                 /* a power of two */
 #define MAX_SETS      4096                 /* a power of two */
 #define QUERIES       64
-#define MAX_SHARED    4
+#define MAX_IMAGES    8                    /* of the window's swapchain */
 #define UNIFORM_ROOM  (32u << 20)
 #define STAGING_ROOM  (64u << 20)
 
@@ -78,6 +80,7 @@ typedef struct {
     uint32_t program[544], declaration[64];
     VkShaderModule module;
     int broken;
+    int world;                  /* places points with the matrix in c96..c99 */
 } Shader;
 static Shader shaders[MAX_SHADERS];
 static int shader_count;
@@ -145,14 +148,23 @@ static int test_open, query_active, test_first;
 static int cache_stale;
 static unsigned cache_changed_at;
 
-#ifdef _WIN32
-static struct { VkImage image; VkDeviceMemory memory; } shared[MAX_SHARED];
-static unsigned shared_count, shared_width, shared_height;
+/* the window, where there is one */
+static int can_present;                     /* the instance and the card can */
+static VkSurfaceKHR surface;
+static VkSwapchainKHR swapchain;
+static VkSurfaceFormatKHR window_format;
+static VkPresentModeKHR window_mode;
+static VkExtent2D window_size;
+static VkImage window_images[MAX_IMAGES];
+static VkSemaphore drawn[MAX_IMAGES], free_image_ready;
+static uint32_t window_image_count;
 static VkCommandPool show_pool;
 static VkCommandBuffer show_cb;
 static VkFence show_fence;
-static int can_share;
-#endif
+static int show_pending, window_stale;
+static Image panel_image;
+static Buffer panel_buffer;
+static unsigned panel_width, panel_height;
 
 /* ---- memory, buffers, images ------------------------------------------ */
 
@@ -1044,6 +1056,8 @@ static uint32_t uniform_room(uint32_t bytes)
     return at;
 }
 
+#include "vk_scenery.inc"
+
 /* ---- clears and draws ------------------------------------------------- */
 
 static void clear(const CaptureClear *c, int has_viewport)
@@ -1056,6 +1070,8 @@ static void clear(const CaptureClear *c, int has_viewport)
 
     if (!target || !(c->flags & 0xF1))
         return;
+    if (c->target.width == 640 && c->target.height == 480)
+        scenery_view_end();
     memset(what, 0, sizeof what);
     memset(&where, 0, sizeof where);
     where.layerCount = 1;
@@ -1114,6 +1130,7 @@ static void draw(const CaptureDraw *d)
         Draw_VertexShaderSource(code, sizeof code, vs->program, vs->words, vs->declaration);
         vs->module = make_module(code, 0);
         vs->broken = !vs->module;
+        vs->world = strstr(code, "k[96]") && strstr(code, "k[99]");
     }
     for (k = 0; k < pixel_count; k++)
         if (pixels_of[k].handle == d->pixel_shader)
@@ -1136,6 +1153,7 @@ static void draw(const CaptureDraw *d)
     if (!set)
         goto skip;
     pipeline = pipeline_of(d, vs_index, ps_index);
+    scenery_before(d, target, (const float (*)[4])constants->data, vs->world);
 
     begin_pass(target);
     if (pipeline != bound.pipeline) {
@@ -1255,15 +1273,23 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL complain(VkDebugUtilsMessageSeverityFlagBi
     return VK_FALSE;
 }
 
-#ifdef _WIN32
-/* The two extensions that sharing pictures with Direct3D takes. */
-static const char *const share_extensions[2] = {
-    VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME, VK_KHR_WIN32_KEYED_MUTEX_EXTENSION_NAME };
-
-static int has_share_extensions(void)
+static int has_instance_extension(const char *name)
 {
-    uint32_t count = 0, i, found = 0;
+    VkExtensionProperties list[64];
+    uint32_t count = 64, i;
+
+    vkEnumerateInstanceExtensionProperties(NULL, &count, list);
+    for (i = 0; i < count; i++)
+        if (!strcmp(list[i].extensionName, name))
+            return 1;
+    return 0;
+}
+
+static int has_device_extension(const char *name)
+{
+    uint32_t count = 0, i;
     VkExtensionProperties *list;
+    int found = 0;
 
     vkEnumerateDeviceExtensionProperties(physical, NULL, &count, NULL);
     list = malloc(count * sizeof *list);
@@ -1271,25 +1297,12 @@ static int has_share_extensions(void)
         return 0;
     vkEnumerateDeviceExtensionProperties(physical, NULL, &count, list);
     for (i = 0; i < count; i++)
-        if (!strcmp(list[i].extensionName, share_extensions[0])
-            || !strcmp(list[i].extensionName, share_extensions[1]))
-            found++;
+        found |= !strcmp(list[i].extensionName, name);
     free(list);
-    return found == 2;
-}
-#endif
-
-static int is_card(VkPhysicalDevice card, const uint8_t *luid)
-{
-    VkPhysicalDeviceIDProperties id = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
-    VkPhysicalDeviceProperties2 two = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
-
-    two.pNext = &id;
-    vkGetPhysicalDeviceProperties2(card, &two);
-    return id.deviceLUIDValid && !memcmp(id.deviceLUID, luid, VK_LUID_SIZE);
+    return found;
 }
 
-static void make_device(const uint8_t *luid)
+static void make_device(void)
 {
     VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO };
     VkInstanceCreateInfo info = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
@@ -1299,7 +1312,8 @@ static void make_device(const uint8_t *luid)
     VkPhysicalDevice cards[16];
     VkQueueFamilyProperties families[32];
     const char *layer = "VK_LAYER_KHRONOS_validation";
-    const char *extension = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+    const char *extensions[3];
+    const char *swapchains = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     const char *validate = getenv("QPR2_VK_VALIDATE");
     uint32_t count = 16, n = 32, i;
     float priority = 1;
@@ -1309,9 +1323,17 @@ static void make_device(const uint8_t *luid)
     if (validate && *validate == '1') {
         info.enabledLayerCount = 1;
         info.ppEnabledLayerNames = &layer;
-        info.enabledExtensionCount = 1;
-        info.ppEnabledExtensionNames = &extension;
+        extensions[info.enabledExtensionCount++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
     }
+#ifdef _WIN32
+    if (has_instance_extension(VK_KHR_SURFACE_EXTENSION_NAME)
+        && has_instance_extension(VK_KHR_WIN32_SURFACE_EXTENSION_NAME)) {
+        extensions[info.enabledExtensionCount++] = VK_KHR_SURFACE_EXTENSION_NAME;
+        extensions[info.enabledExtensionCount++] = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+        can_present = 1;
+    }
+#endif
+    info.ppEnabledExtensionNames = extensions;
     CHECK(vkCreateInstance(&info, NULL, &instance));
     if (info.enabledLayerCount) {
         VkDebugUtilsMessengerCreateInfoEXT m = { VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT };
@@ -1332,15 +1354,10 @@ static void make_device(const uint8_t *luid)
     physical = cards[0];
     for (i = 0; i < count; i++) {
         vkGetPhysicalDeviceProperties(cards[i], &properties);
-        if (luid ? is_card(cards[i], luid)
-                 : properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+        if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
             physical = cards[i];
             break;
         }
-    }
-    if (luid && i == count) {
-        fprintf(stderr, "[VULKAN] the window's graphics card has no Vulkan\n");
-        s_fail();
     }
     vkGetPhysicalDeviceProperties(physical, &properties);
     vkGetPhysicalDeviceMemoryProperties(physical, &memories);
@@ -1359,13 +1376,11 @@ static void make_device(const uint8_t *luid)
     wanted.queueCreateInfoCount = 1;
     wanted.pQueueCreateInfos = &one_queue;
     wanted.pEnabledFeatures = &use;
-#ifdef _WIN32
-    can_share = has_share_extensions();
-    if (can_share) {
-        wanted.enabledExtensionCount = 2;
-        wanted.ppEnabledExtensionNames = share_extensions;
+    can_present = can_present && has_device_extension(swapchains);
+    if (can_present) {
+        wanted.enabledExtensionCount = 1;
+        wanted.ppEnabledExtensionNames = &swapchains;
     }
-#endif
     CHECK(vkCreateDevice(physical, &wanted, NULL, &device));
     vkGetDeviceQueue(device, family, 0, &queue);
 }
@@ -1496,8 +1511,7 @@ static void open_pipeline_cache(const char *folder)
     free(data);
 }
 
-void VkRenderer_Create(unsigned size, const char *folder, const uint8_t *luid,
-                       void (*fail)(void))
+void VkRenderer_Create(unsigned size, const char *folder, void (*fail)(void))
 {
     static const uint32_t white = 0xFFFFFFFFu;
     int i;
@@ -1506,7 +1520,7 @@ void VkRenderer_Create(unsigned size, const char *folder, const uint8_t *luid,
     s_fail = fail;
     Replacements_Open();
     VkShaders_Open(folder);
-    make_device(luid);
+    make_device();
     make_layouts();
     open_pipeline_cache(folder);
     make_frames();
@@ -1622,8 +1636,14 @@ void VkRenderer_Record(uint32_t type, const void *body, uint32_t bytes)
     }
 }
 
+void VkRenderer_SetScenery(const Scenery *ours)
+{
+    scenery = ours;
+}
+
 void VkRenderer_EndFrame(void)
 {
+    scenery_view_end();
     end_pass();
     vkCmdWriteTimestamp(now->cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, now->stamps, 1);
     submit();
@@ -1756,125 +1776,283 @@ void VkRenderer_Close(void)
     save_pipeline_cache();
 }
 
-#ifdef _WIN32
-void VkRenderer_ShareWith(void *const *handles, unsigned count, unsigned width, unsigned height)
+/* ---- the window --------------------------------------------------------- */
+
+/* A swapchain of the window's present size; none while that is nothing. */
+static void make_swapchain(void)
+{
+    VkSwapchainCreateInfoKHR info = { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
+    VkSemaphoreCreateInfo semaphore = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+    VkSurfaceCapabilitiesKHR can;
+    VkSwapchainKHR old = swapchain;
+    uint32_t i;
+
+    CHECK(vkDeviceWaitIdle(device));
+    CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &can));
+    window_size = can.currentExtent;
+    swapchain = VK_NULL_HANDLE;
+    window_stale = 0;
+    if (window_size.width && window_size.height) {
+        info.surface = surface;
+        info.minImageCount = can.minImageCount + 1 > 3 ? can.minImageCount + 1 : 3;
+        if (can.maxImageCount && info.minImageCount > can.maxImageCount)
+            info.minImageCount = can.maxImageCount;
+        info.imageFormat = window_format.format;
+        info.imageColorSpace = window_format.colorSpace;
+        info.imageExtent = window_size;
+        info.imageArrayLayers = 1;
+        info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        info.preTransform = can.currentTransform;
+        info.compositeAlpha = can.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
+            ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+        info.presentMode = window_mode;
+        info.clipped = VK_TRUE;
+        info.oldSwapchain = old;
+        CHECK(vkCreateSwapchainKHR(device, &info, NULL, &swapchain));
+        window_image_count = MAX_IMAGES;
+        CHECK(vkGetSwapchainImagesKHR(device, swapchain, &window_image_count, window_images));
+        for (i = 0; i < window_image_count; i++)
+            if (!drawn[i])
+                CHECK(vkCreateSemaphore(device, &semaphore, NULL, &drawn[i]));
+    }
+    if (old)
+        vkDestroySwapchainKHR(device, old, NULL);
+}
+
+void VkRenderer_OpenWindow(void *window, int vsync)
 {
     VkCommandPoolCreateInfo pool = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
     VkCommandBufferAllocateInfo cb = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
     VkFenceCreateInfo fence = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
-    unsigned i;
+    VkSemaphoreCreateInfo semaphore = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+    VkSurfaceCapabilitiesKHR can;
+    VkSurfaceFormatKHR formats[64];
+    VkPresentModeKHR modes[16];
+    uint32_t format_count = 64, mode_count = 16, i;
+    VkBool32 shows = VK_FALSE;
+    int mailbox = 0, immediate = 0;
 
-    if (!can_share || count > MAX_SHARED) {
-        fprintf(stderr, "[VULKAN] this card cannot share pictures with the window\n");
+#ifdef _WIN32
+    if (can_present) {
+        VkWin32SurfaceCreateInfoKHR info = { VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
+        info.hinstance = GetModuleHandleA(NULL);
+        info.hwnd = (HWND)window;
+        CHECK(vkCreateWin32SurfaceKHR(instance, &info, NULL, &surface));
+        CHECK(vkGetPhysicalDeviceSurfaceSupportKHR(physical, family, surface, &shows));
+    }
+#else
+    (void)window;
+#endif
+    if (shows) {
+        CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &can));
+        shows = (can.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0;
+    }
+    if (!shows) {
+        fprintf(stderr, "[VULKAN] cannot present to this window\n");
         s_fail();
     }
-    for (i = 0; i < count; i++) {
-        VkExternalMemoryImageCreateInfo outside = { VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO };
-        VkImageCreateInfo image = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
-        VkMemoryDedicatedAllocateInfo only = { VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO };
-        VkImportMemoryWin32HandleInfoKHR take = { VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR };
-        VkMemoryAllocateInfo alloc = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
-        VkMemoryRequirements need;
-
-        outside.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT;
-        image.pNext = &outside;
-        image.imageType = VK_IMAGE_TYPE_2D;
-        image.format = VK_FORMAT_R8G8B8A8_UNORM;
-        image.extent.width = width;
-        image.extent.height = height;
-        image.extent.depth = 1;
-        image.mipLevels = image.arrayLayers = 1;
-        image.samples = VK_SAMPLE_COUNT_1_BIT;
-        image.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
-                    | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        CHECK(vkCreateImage(device, &image, NULL, &shared[i].image));
-        vkGetImageMemoryRequirements(device, shared[i].image, &need);
-        only.image = shared[i].image;
-        take.pNext = &only;
-        take.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT;
-        take.handle = handles[i];
-        alloc.pNext = &take;
-        alloc.allocationSize = need.size;
-        alloc.memoryTypeIndex = memory_type(need.memoryTypeBits, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        CHECK(vkAllocateMemory(device, &alloc, NULL, &shared[i].memory));
-        CHECK(vkBindImageMemory(device, shared[i].image, shared[i].memory, 0));
+    vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &format_count, formats);
+    window_format = formats[0];
+    for (i = 0; i < format_count; i++)          /* the bytes as the game wrote them */
+        if (formats[i].format == VK_FORMAT_B8G8R8A8_UNORM
+            || formats[i].format == VK_FORMAT_R8G8B8A8_UNORM) {
+            window_format = formats[i];
+            break;
+        }
+    vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &mode_count, modes);
+    for (i = 0; i < mode_count; i++) {
+        mailbox |= modes[i] == VK_PRESENT_MODE_MAILBOX_KHR;
+        immediate |= modes[i] == VK_PRESENT_MODE_IMMEDIATE_KHR;
     }
-    shared_count = count;
-    shared_width = width;
-    shared_height = height;
+    /* With vsync: the newest frame at each refresh, never making us wait. */
+    window_mode = !vsync && immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR
+                : mailbox ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
     pool.queueFamilyIndex = family;
     CHECK(vkCreateCommandPool(device, &pool, NULL, &show_pool));
     cb.commandPool = show_pool;
     cb.commandBufferCount = 1;
     CHECK(vkAllocateCommandBuffers(device, &cb, &show_cb));
     CHECK(vkCreateFence(device, &fence, NULL, &show_fence));
+    CHECK(vkCreateSemaphore(device, &semaphore, NULL, &free_image_ready));
+    make_swapchain();
+    fprintf(stderr, "[VULKAN] presenting to the window, %ux%u, %s\n",
+            window_size.width, window_size.height,
+            window_mode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox"
+            : window_mode == VK_PRESENT_MODE_FIFO_KHR ? "waiting for the screen" : "immediate");
 }
 
-int VkRenderer_Show(unsigned index, uint64_t take, uint64_t leave)
+void VkRenderer_CloseWindow(void)
 {
-    Target *r = screen_target();
-    VkCommandBufferBeginInfo begin = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-    VkWin32KeyedMutexAcquireReleaseInfoKHR mutex = { VK_STRUCTURE_TYPE_WIN32_KEYED_MUTEX_ACQUIRE_RELEASE_INFO_KHR };
-    VkSubmitInfo info = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
-    VkMemoryBarrier earlier = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
-    VkImageMemoryBarrier whose = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
-    VkImageBlit blit;
-    uint32_t patience = 0;                  /* ms; never wait for the window */
+    if (!surface)
+        return;
+    vkDeviceWaitIdle(device);
+    if (swapchain)
+        vkDestroySwapchainKHR(device, swapchain, NULL);
+    vkDestroySurfaceKHR(instance, surface, NULL);
+    swapchain = VK_NULL_HANDLE;
+    surface = VK_NULL_HANDLE;
+}
 
-    if (!r || index >= shared_count)
-        return 0;
-    CHECK(vkResetCommandPool(device, show_pool, 0));
-    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    CHECK(vkBeginCommandBuffer(show_cb, &begin));
+static void window_barrier(VkImage image, VkImageLayout from, VkImageLayout to)
+{
+    VkMemoryBarrier earlier = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+    VkImageMemoryBarrier one = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+
     earlier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
-    earlier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    whose.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    whose.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;        /* all of it is written */
-    whose.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-    whose.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
-    whose.dstQueueFamilyIndex = family;
-    whose.image = shared[index].image;
-    whose.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    whose.subresourceRange.levelCount = whose.subresourceRange.layerCount = 1;
-    vkCmdPipelineBarrier(show_cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         0, 1, &earlier, 0, NULL, 1, &whose);
+    earlier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    one.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    one.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    one.oldLayout = from;
+    one.newLayout = to;
+    one.srcQueueFamilyIndex = one.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    one.image = image;
+    one.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    one.subresourceRange.levelCount = one.subresourceRange.layerCount = 1;
+    vkCmdPipelineBarrier(show_cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &earlier, 0, NULL, 1, &one);
+}
+
+/* The part of `from` into the rectangle of the window's image, cut to it. */
+static void blit_into(VkImage from, uint32_t width, uint32_t height, VkImage into,
+                      int x, int y, int w, int h, VkFilter filter)
+{
+    int left = x < 0 ? 0 : x, top = y < 0 ? 0 : y;
+    int right = x + w > (int)window_size.width ? (int)window_size.width : x + w;
+    int bottom = y + h > (int)window_size.height ? (int)window_size.height : y + h;
+    VkImageBlit blit;
+
+    if (w <= 0 || h <= 0 || right <= left || bottom <= top)
+        return;
     memset(&blit, 0, sizeof blit);
     blit.srcSubresource.aspectMask = blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     blit.srcSubresource.layerCount = blit.dstSubresource.layerCount = 1;
-    blit.srcOffsets[1].x = (int32_t)r->width;
-    blit.srcOffsets[1].y = (int32_t)r->height;
+    blit.srcOffsets[0].x = (int32_t)((int64_t)(left - x) * width / w);
+    blit.srcOffsets[0].y = (int32_t)((int64_t)(top - y) * height / h);
+    blit.srcOffsets[1].x = (int32_t)((int64_t)(right - x) * width / w);
+    blit.srcOffsets[1].y = (int32_t)((int64_t)(bottom - y) * height / h);
     blit.srcOffsets[1].z = 1;
-    blit.dstOffsets[1].x = (int32_t)shared_width;
-    blit.dstOffsets[1].y = (int32_t)shared_height;
+    blit.dstOffsets[0].x = left;
+    blit.dstOffsets[0].y = top;
+    blit.dstOffsets[1].x = right;
+    blit.dstOffsets[1].y = bottom;
     blit.dstOffsets[1].z = 1;
-    vkCmdBlitImage(show_cb, r->color.image, VK_IMAGE_LAYOUT_GENERAL, shared[index].image,
-                   VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_LINEAR);
-    whose.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    whose.dstAccessMask = 0;
-    whose.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-    whose.srcQueueFamilyIndex = family;
-    whose.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
-    vkCmdPipelineBarrier(show_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                         0, 0, NULL, 0, NULL, 1, &whose);
+    vkCmdBlitImage(show_cb, from, VK_IMAGE_LAYOUT_GENERAL, into,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, filter);
+}
+
+/* Keeps the panel's pixels in an image of their size. */
+static void put_panel(const uint32_t *pixels, unsigned width, unsigned height)
+{
+    VkBufferImageCopy copy;
+
+    if (width != panel_width || height != panel_height) {
+        if (panel_width) {
+            free_image(&panel_image);
+            free_buffer(&panel_buffer);
+        }
+        panel_width = width;
+        panel_height = height;
+        make_image(&panel_image, width, height, 1, VK_FORMAT_B8G8R8A8_UNORM,
+                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
+                   | VK_IMAGE_USAGE_SAMPLED_BIT,    /* make_image makes a view */
+                   VK_IMAGE_ASPECT_COLOR_BIT);
+        make_buffer(&panel_buffer, (VkDeviceSize)width * height * 4,
+                    VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0);
+    }
+    memcpy(panel_buffer.at, pixels, (size_t)width * height * 4);
+    window_barrier(panel_image.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    memset(&copy, 0, sizeof copy);
+    copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    copy.imageSubresource.layerCount = 1;
+    copy.imageExtent.width = width;
+    copy.imageExtent.height = height;
+    copy.imageExtent.depth = 1;
+    vkCmdCopyBufferToImage(show_cb, panel_buffer.buffer, panel_image.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    window_barrier(panel_image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+}
+
+int VkRenderer_Present(const VkWindowPicture *picture)
+{
+    Target *r = screen_target();
+    VkCommandBufferBeginInfo begin = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+    VkSubmitInfo info = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+    VkPresentInfoKHR present = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
+    VkPipelineStageFlags wait_at = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkSurfaceCapabilitiesKHR can;
+    VkClearColorValue black = { { 0.0f, 0.0f, 0.0f, 1.0f } };
+    VkImageSubresourceRange whole = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    VkImage into;
+    VkResult result;
+    uint32_t index;
+    int rect[4];
+
+    if (!r || !surface)
+        return 0;
+    CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &can));
+    if (window_stale || can.currentExtent.width != window_size.width
+        || can.currentExtent.height != window_size.height)
+        make_swapchain();
+    if (!swapchain)
+        return 0;                           /* minimized */
+    if (show_pending) {
+        CHECK(vkWaitForFences(device, 1, &show_fence, VK_TRUE, UINT64_MAX));
+        CHECK(vkResetFences(device, 1, &show_fence));
+        show_pending = 0;
+    }
+    result = vkAcquireNextImageKHR(device, swapchain, 100000000u, free_image_ready,
+                                   VK_NULL_HANDLE, &index);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR)
+        window_stale = 1;
+    if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
+        if (result != VK_TIMEOUT && result != VK_NOT_READY && result != VK_ERROR_OUT_OF_DATE_KHR)
+            CHECK(result);
+        return 0;
+    }
+    into = window_images[index];
+
+    CHECK(vkResetCommandPool(device, show_pool, 0));
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    CHECK(vkBeginCommandBuffer(show_cb, &begin));
+    window_barrier(into, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkCmdClearColorImage(show_cb, into, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &whole);
+    window_barrier(into, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    picture->place(window_size.width, window_size.height, r->width, r->height, rect);
+    blit_into(r->color.image, r->width, r->height, into, rect[0], rect[1], rect[2], rect[3],
+              picture->sharp ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    if (picture->panel) {
+        put_panel(picture->panel, picture->panel_width, picture->panel_height);
+        window_barrier(into, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        blit_into(panel_image.image, panel_width, panel_height, into,
+                  rect[0] + (int)(picture->panel_place[0] * (float)rect[2]),
+                  rect[1] + (int)(picture->panel_place[1] * (float)rect[3]),
+                  (int)(picture->panel_place[2] * (float)rect[2]),
+                  (int)(picture->panel_place[3] * (float)rect[3]), VK_FILTER_LINEAR);
+    }
+    /* also keeps the next frame from drawing over our picture while it is read */
+    window_barrier(into, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     CHECK(vkEndCommandBuffer(show_cb));
-    mutex.acquireCount = 1;
-    mutex.pAcquireSyncs = &shared[index].memory;
-    mutex.pAcquireKeys = &take;
-    mutex.pAcquireTimeouts = &patience;
-    mutex.releaseCount = 1;
-    mutex.pReleaseSyncs = &shared[index].memory;
-    mutex.pReleaseKeys = &leave;
-    info.pNext = &mutex;
+
+    info.waitSemaphoreCount = 1;
+    info.pWaitSemaphores = &free_image_ready;
+    info.pWaitDstStageMask = &wait_at;
     info.commandBufferCount = 1;
     info.pCommandBuffers = &show_cb;
-    {
-        VkResult submitted = vkQueueSubmit(queue, 1, &info, show_fence);
-        if (submitted == VK_TIMEOUT)
-            return 0;                       /* the window has it; nothing was sent */
-        CHECK(submitted);
+    info.signalSemaphoreCount = 1;
+    info.pSignalSemaphores = &drawn[index];
+    CHECK(vkQueueSubmit(queue, 1, &info, show_fence));
+    show_pending = 1;
+    present.waitSemaphoreCount = 1;
+    present.pWaitSemaphores = &drawn[index];
+    present.swapchainCount = 1;
+    present.pSwapchains = &swapchain;
+    present.pImageIndices = &index;
+    result = vkQueuePresentKHR(queue, &present);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
+        window_stale = 1;
+        return result == VK_SUBOPTIMAL_KHR;
     }
-    CHECK(vkWaitForFences(device, 1, &show_fence, VK_TRUE, UINT64_MAX));
-    CHECK(vkResetFences(device, 1, &show_fence));
+    CHECK(result);
     return 1;
 }
-#endif

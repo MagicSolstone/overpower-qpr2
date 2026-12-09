@@ -53,7 +53,8 @@ The same steps by hand follow. Check what is missing:
 powershell -ExecutionPolicy Bypass -File tools\check_setup.ps1
 ```
 
-1. Install Git, Python 3.10+, CMake 3.20+, Visual Studio 2022 C++ build tools.
+1. Install Git, Python 3.10+, CMake 3.20+, Visual Studio 2022 C++ build tools, and
+   the Vulkan SDK (without it the game draws with Direct3D only).
 2. Clone the recomp into `recomp\` (ignored by this repo):
    `git clone --branch clean-v1-v017 --recurse-submodules https://github.com/HawKDesigns/qpr2-recomp.git recomp`
 
@@ -139,7 +140,7 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-file-over
 
 ## Our own objects in a race (experiment)
 
-`src\render\world_layer.c` draws objects from PC memory into the game's 3D
+`src\render\scenery.c` supplies objects from PC memory that are drawn into the game's 3D
 scene. So far they are test trees, and only a picture: quads drive through them.
 Make 10,000 for Dunes Lagoon, then watch the demo race with them:
 

@@ -1,8 +1,9 @@
 /* Draws the game live on our own thread from the records capture.c hands
  * over (live.h): into a window of our own beside the game's, or, when ours is
- * the only renderer, into textures the game's window shows. There it can draw
- * with Vulkan (QPR2_RENDERER=vulkan, where the program was built with it) and
- * falls back to Direct3D 11 when Vulkan will not start. */
+ * the only renderer, in the game's window. There it draws with Vulkan
+ * (QPR2_RENDERER=vulkan, where the program was built with it), which takes over
+ * the window itself, and falls back to Direct3D 11, which hands the window
+ * textures to show, when Vulkan will not start. */
 #define COBJMACROS
 #include <setjmp.h>
 #include <stdio.h>
@@ -15,6 +16,7 @@
 #include "nv2a_gpu_raster.h"
 #include "renderer.h"
 #ifdef QPR2_HAS_VULKAN
+#include "video/present_layout.h"
 #include "vulkan/vk_renderer.h"
 #endif
 
@@ -23,6 +25,11 @@
 
 /* The game window's side of the hand-over (patched fb_present.c). */
 int xbox_FramebufferWindowShowOther(void *handle, uint32_t width, uint32_t height);
+void *xbox_FramebufferWindowTake(void);
+void xbox_FramebufferWindowGiveBack(void);
+void xbox_FramebufferWindowTakenFrame(void);
+int xbox_FramebufferWindowPanel(uint32_t *pixels, uint32_t room, uint32_t *width,
+                                uint32_t *height, float *place);
 
 #define FRAMES  3                       /* one drawing, one waiting, one filling */
 #define SHARED  3                       /* one shown, one being shown, one free */
@@ -87,6 +94,7 @@ static void give_up(void)
     InterlockedExchange(&s_gone, 1);
     InterlockedExchange(&s_alone, 0);
     xbox_FramebufferWindowShowOther(NULL, 0, 0);
+    xbox_FramebufferWindowGiveBack();
     nv_gpu_set_draw_skip(0);
 }
 
@@ -235,11 +243,22 @@ static void copy_to(ID3D11RenderTargetView *target, ID3D11ShaderResourceView *sc
 
 static unsigned s_last;                 /* the texture named last */
 
-/* Names a filled texture to the game's window. The old renderer stops drawing
- * once the window has taken our first one. */
-static void name_texture(unsigned i)
+/* The window has our first picture: the old renderer stops drawing. */
+static void took_over(void)
 {
     static int taken;
+
+    if (taken)
+        return;
+    taken = 1;
+    nv_gpu_set_draw_skip(1);
+    InterlockedExchange(&s_alone, 1);
+    fprintf(stderr, "[LIVE] only our renderer draws the game now, %ux%u\n", s_width, s_height);
+}
+
+/* Names a filled texture to the game's window. */
+static void name_texture(unsigned i)
+{
     static ULONGLONG refused_since;
 
     s_last = i;
@@ -254,13 +273,7 @@ static void name_texture(unsigned i)
         fail();
     }
     refused_since = 0;
-    if (!taken) {
-        taken = 1;
-        nv_gpu_set_draw_skip(1);
-        InterlockedExchange(&s_alone, 1);
-        fprintf(stderr, "[LIVE] only our renderer draws the game now, %ux%u in its window\n",
-                s_width, s_height);
-    }
+    took_over();
 }
 
 /* Into a texture the game's window is not reading. */
@@ -305,32 +318,76 @@ static void vulkan_would_not_start(void)
     longjmp(s_no_vulkan, 1);
 }
 
-/* Vulkan on the card of our Direct3D device, drawing into the same shared
- * textures. Returns 0 if any part of that is refused. */
+/* Where the recomp's own window code would put the picture. */
+static XboxPresentFilter s_window_filter;
+static int s_widescreen;
+
+static void place(unsigned window_width, unsigned window_height, unsigned width,
+                  unsigned height, int *rect)
+{
+    XboxPresentRect p = xbox_present_rect((int)window_width, (int)window_height, (int)width,
+                                          (int)height, s_widescreen, s_window_filter);
+    rect[0] = p.x;
+    rect[1] = p.y;
+    rect[2] = p.width;
+    rect[3] = p.height;
+}
+
+static void show_vulkan(void)
+{
+    static uint32_t panel[320 * 80];
+    VkWindowPicture picture = { 0 };
+    uint32_t width, height;
+
+    picture.place = place;
+    picture.sharp = s_window_filter != XBOX_PRESENT_LINEAR;
+    if (xbox_FramebufferWindowPanel(panel, 320 * 80, &width, &height, picture.panel_place)) {
+        picture.panel = panel;
+        picture.panel_width = width;
+        picture.panel_height = height;
+    }
+    if (VkRenderer_Present(&picture)) {
+        xbox_FramebufferWindowTakenFrame();
+        took_over();
+    }
+}
+
+/* Vulkan, with the game's window to itself. Returns 0, with the window given
+ * back, if any part of that is refused. */
 static int open_vulkan(unsigned scale)
 {
     static char folder[MAX_PATH];
-    IDXGIDevice *dxgi = NULL;
-    IDXGIAdapter *adapter = NULL;
-    DXGI_ADAPTER_DESC card;
-    void *handles[SHARED];
+    const char *vsync = getenv("RECOMP_PRESENT_VSYNC");
+    void *window = NULL;
     char *slash;
-    unsigned i;
+    unsigned tries;
 
-    CHECK(ID3D11Device_QueryInterface(s_device, &IID_IDXGIDevice, (void **)&dxgi));
-    CHECK(IDXGIDevice_GetAdapter(dxgi, &adapter));
-    CHECK(IDXGIAdapter_GetDesc(adapter, &card));
-    IDXGIAdapter_Release(adapter);
-    IDXGIDevice_Release(dxgi);
     GetModuleFileNameA(NULL, folder, sizeof folder - 32);
     slash = strrchr(folder, '\\');
     strcpy(slash ? slash + 1 : folder, "qpr2-vulkan");
-    for (i = 0; i < SHARED; i++)
-        handles[i] = s_shared[i].handle;
-    if (setjmp(s_no_vulkan))
+    s_window_filter = xbox_present_filter(XBOX_PRESENT_LINEAR);
+    s_widescreen = xbox_video_widescreen();
+    s_width = 640 * scale;
+    s_height = 480 * scale;
+    if (!LoadLibraryA("vulkan-1.dll")) {    /* the graphics driver's */
+        fprintf(stderr, "[LIVE] this PC has no Vulkan\n");
         return 0;
-    VkRenderer_Create(scale, folder, (const uint8_t *)&card.AdapterLuid, vulkan_would_not_start);
-    VkRenderer_ShareWith(handles, SHARED, s_width, s_height);
+    }
+    if (setjmp(s_no_vulkan)) {
+        VkRenderer_CloseWindow();
+        xbox_FramebufferWindowGiveBack();
+        return 0;
+    }
+    VkRenderer_Create(scale, folder, vulkan_would_not_start);
+    /* our first frame can be ready before the window is */
+    for (tries = 0; tries < 1000 && !(window = xbox_FramebufferWindowTake()); tries++)
+        Sleep(10);
+    if (!window) {
+        fprintf(stderr, "[LIVE] the game's window cannot be taken over\n");
+        vulkan_would_not_start();
+    }
+    VkRenderer_OpenWindow(window, !vsync || strcmp(vsync, "0"));
+    VkRenderer_SetScenery(Scenery_Open());
     return 1;
 }
 
@@ -338,6 +395,10 @@ static int open_vulkan(unsigned scale)
  * takes over. */
 static void vulkan_failed(void)
 {
+    static int closing;
+
+    if (!closing++)             /* closing can itself be refused */
+        VkRenderer_CloseWindow();
     fail();
 }
 #endif
@@ -351,8 +412,6 @@ static double draw_frame(const CaptureFrame *frame)
 
 #ifdef QPR2_HAS_VULKAN
     if (s_vulkan) {
-        unsigned tries;
-
         if (setjmp(s_no_vulkan))
             vulkan_failed();
         VkRenderer_BeginFrame();
@@ -368,15 +427,7 @@ static double draw_frame(const CaptureFrame *frame)
         if (shot)
             fprintf(stderr, VkRenderer_Save(shot) ? "[LIVE] saved %s\n" : "[LIVE] cannot write %s\n", shot);
         spent = now_ms() - start;
-        for (tries = 1; tries < SHARED; tries++) {  /* never the one just named */
-            unsigned i = (s_last + tries) % SHARED;
-
-            if (VkRenderer_Show(i, s_shared[i].key, 1)) {
-                s_shared[i].key = 1;
-                name_texture(i);
-                break;
-            }
-        }                                   /* the window holds them: skip */
+        show_vulkan();
         return spent;
     }
 #endif
@@ -417,10 +468,6 @@ static DWORD WINAPI draw_thread(LPVOID unused)
     if (!asked && set("QPR2_LIVE_ONLY"))
         asked = getenv("RECOMP_RENDER_SCALE");
     scale = asked && atoi(asked) >= 1 && atoi(asked) <= 8 ? (unsigned)atoi(asked) : 2;
-    if (set("QPR2_LIVE_ONLY"))
-        open_shared(scale);
-    else
-        open_window();
 #ifdef QPR2_HAS_VULKAN
     if (set("QPR2_LIVE_ONLY") && getenv("QPR2_RENDERER") && !strcmp(getenv("QPR2_RENDERER"), "vulkan")) {
         if (open_vulkan(scale))
@@ -430,6 +477,10 @@ static DWORD WINAPI draw_thread(LPVOID unused)
     }
 #endif
     if (!s_vulkan) {
+        if (set("QPR2_LIVE_ONLY"))
+            open_shared(scale);
+        else
+            open_window();
         make_copier();
         Renderer_Create(s_device, s_context, scale, fail);
     }

@@ -770,10 +770,32 @@ index d96b675..6ba6300 100644
      else if(method>=0x0B00 && method<0x0B80)for(uint32_t i=0;i<words;i++)nv2a_vsh_program_word(p[i]);
      else for(uint32_t i=0;i<words;i++)nv2a_pb_exec_method(subch,method,p[i]);
 diff --git a/src/video/fb_present.c b/src/video/fb_present.c
-index 5f01296..59a01db 100644
+index 5f01296..deca36a 100644
 --- a/src/video/fb_present.c
 +++ b/src/video/fb_present.c
-@@ -247,12 +247,32 @@ void xbox_FramebufferWindowPresentGpu(void *handle, uint32_t width, uint32_t hei
+@@ -87,6 +87,12 @@ static void        *s_present_gpu;
+ static uint32_t     s_present_gpu_w, s_present_gpu_h;
+ static volatile LONG s_gpu_frames_failed;
+ static volatile LONG s_pvideo_live;     /* an overlay frame is being composited */
++/* Another renderer may take the whole window and present to it itself: this
++ * thread then draws nothing, and keeps the keys, the title and the stats. */
++static volatile LONG s_taken;           /* it is wanted */
++static HWND volatile s_released;        /* the window, once we have let go */
++static volatile LONG s_taken_frames;    /* it has presented */
++static HANDLE s_taken_event;
+ static SRWLOCK       s_present_lock = SRWLOCK_INIT;
+ 
+ /* The last PVIDEO frame shown. A frame stays on screen until the next one or
+@@ -222,7 +228,7 @@ void xbox_FramebufferWindowPresentShared(const uint32_t *pixels,
+  * (composited on the CPU) is showing. */
+ int xbox_FramebufferWindowGpuFrames(void)
+ {
+-    return s_fb_running && gpu_present_active() &&
++    return s_fb_running && (gpu_present_active() || s_taken) &&
+            !InterlockedCompareExchange(&s_gpu_frames_failed, 0, 0) &&
+            !InterlockedCompareExchange(&s_pvideo_live, 0, 0) && !getenv("RECOMP_FB_VA");
+ }
+@@ -247,12 +253,50 @@ void xbox_FramebufferWindowPresentGpu(void *handle, uint32_t width, uint32_t hei
      xbox_frame_trace_note(XBOX_TRACE_RENDERER, XBOX_TRACE_HANDOFF, frame_id, 0, 0, 0);
      ReleaseSRWLockExclusive(&s_present_lock);
  }
@@ -784,7 +806,7 @@ index 5f01296..59a01db 100644
 +static uint32_t s_other_w, s_other_h;
 +int xbox_FramebufferWindowShowOther(void *handle, uint32_t width, uint32_t height)
 +{
-+    int can = s_fb_running && gpu_present_active() &&
++    int can = s_fb_running && !s_taken && gpu_present_active() &&
 +              !InterlockedCompareExchange(&s_gpu_frames_failed, 0, 0);
 +    AcquireSRWLockExclusive(&s_present_lock);
 +    s_other = can ? handle : NULL;
@@ -792,6 +814,24 @@ index 5f01296..59a01db 100644
 +    s_other_h = height;
 +    ReleaseSRWLockExclusive(&s_present_lock);
 +    return can;
++}
++/* Asks for the window itself. NULL until this thread has let go of it. */
++void *xbox_FramebufferWindowTake(void)
++{
++    if (!s_fb_running || !s_taken_event)
++        return NULL;
++    InterlockedExchange(&s_taken, 1);
++    return (void *)s_released;
++}
++void xbox_FramebufferWindowGiveBack(void)
++{
++    InterlockedExchange(&s_taken, 0);
++}
++/* The renderer that has the window put a new picture on it. */
++void xbox_FramebufferWindowTakenFrame(void)
++{
++    InterlockedIncrement(&s_taken_frames);
++    SetEvent(s_taken_event);
 +}
  /* The current GPU frame, if the latest publication is one. */
  static int fb_take_gpu_frame(void **handle, uint32_t *width, uint32_t *height, uint32_t *frame_id)
@@ -807,3 +847,111 @@ index 5f01296..59a01db 100644
          *handle = s_present_gpu; *width = s_present_gpu_w; *height = s_present_gpu_h;
          *frame_id = s_present_frame_id; taken = 1;
      }
+@@ -473,6 +517,24 @@ static void fb_draw_stats(HDC target)
+     }
+ }
+ 
++static SRWLOCK s_panel_lock = SRWLOCK_INIT;
++static uint32_t s_panel[FB_STATS_W * FB_STATS_H];
++static int s_panel_on;
++
++static void fb_publish_panel(HDC target)
++{
++    int open = InterlockedCompareExchange(&s_stats_open, 0, 0) != 0;
++    int changed = open && fb_render_stats(target) && s_stats_pixels;
++    AcquireSRWLockExclusive(&s_panel_lock);
++    if (changed) {
++        memcpy(s_panel, s_stats_pixels, sizeof s_panel);
++        s_panel_on = 1;
++    }
++    if (!open)
++        s_panel_on = 0;
++    ReleaseSRWLockExclusive(&s_panel_lock);
++}
++
+ static void fb_close_stats(void)
+ {
+     if (!s_stats_canvas) return;
+@@ -483,6 +545,31 @@ static void fb_close_stats(void)
+ }
+ #endif
+ 
++/* The F2 panel (B8G8R8X8) and where it goes, as fractions of the picture:
++ * left, top, width, height. Returns 0 while it is closed. */
++int xbox_FramebufferWindowPanel(uint32_t *pixels, uint32_t room, uint32_t *width,
++                                uint32_t *height, float *place)
++{
++    int on = 0;
++#ifdef XBOX_FRAME_TELEMETRY
++    AcquireSRWLockShared(&s_panel_lock);
++    on = s_panel_on && room >= FB_STATS_W * FB_STATS_H;
++    if (on) {
++        memcpy(pixels, s_panel, sizeof s_panel);
++        *width = FB_STATS_W;
++        *height = FB_STATS_H;
++        place[0] = (float)FB_STATS_X / (float)s_fb_width;
++        place[1] = (float)FB_STATS_Y / (float)s_fb_height;
++        place[2] = (float)FB_STATS_W / (float)s_fb_width;
++        place[3] = (float)FB_STATS_H / (float)s_fb_height;
++    }
++    ReleaseSRWLockShared(&s_panel_lock);
++#else
++    (void)pixels; (void)room; (void)width; (void)height; (void)place;
++#endif
++    return on;
++}
++
+ void xbox_FramebufferWindowSetTitle(const uint16_t *name, int max_chars)
+ {
+     int i;
+@@ -970,6 +1057,7 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+             s_fb_width, s_fb_height);
+     if (gpu_present_enabled())
+         gpu_present_init(hwnd, s_fb_width, s_fb_height);
++    s_taken_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+     gpu_turbo_start(hwnd);               /* GPU clocks up while frames arrive */
+ 
+     while (InterlockedCompareExchange(&s_fb_running, 1, 1)) {
+@@ -984,7 +1072,30 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+         fb_poll_window_keys(hwnd);
+         void *gpu_frame = NULL;
+         uint32_t gpu_w = 0, gpu_h = 0;
+-        if (!fb_pinned && gpu_present_active() &&
++        int taken = !fb_pinned && InterlockedCompareExchange(&s_taken, 0, 0) != 0;
++        if (!taken && s_released) {     /* given back */
++            s_released = NULL;
++            if (gpu_present_enabled())
++                gpu_present_init(hwnd, s_fb_width, s_fb_height);
++        }
++        if (taken) {
++            static LONG seen;
++            LONG presented = InterlockedCompareExchange(&s_taken_frames, 0, 0);
++            if (!s_released) {
++                gpu_present_shutdown();
++                s_released = hwnd;
++            }
++#ifdef XBOX_FRAME_TELEMETRY
++            fb_publish_panel(hdc);
++#endif
++            if (presented != seen) {
++                seen = presented;
++                shown = 1;
++                AcquireSRWLockShared(&s_present_lock);
++                frame_id = s_present_frame_id;
++                ReleaseSRWLockShared(&s_present_lock);
++            }
++        } else if (!fb_pinned && gpu_present_active() &&
+             fb_take_gpu_frame(&gpu_frame, &gpu_w, &gpu_h, &frame_id)) {
+             /* The renderer's frame, still on the GPU: no copy, no upload.
+              * A video overlay starting is composited on the CPU: the
+@@ -1069,7 +1180,9 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+                 t0 = now; f0 = f;
+             }
+         }
+-        if (!paced)
++        if (taken)                      /* its frames, keys and messages */
++            MsgWaitForMultipleObjects(1, &s_taken_event, FALSE, 16, QS_ALLINPUT);
++        else if (!paced)
+             Sleep(16);                  /* D3D11's Present waited for vsync */
+     }
+ 
