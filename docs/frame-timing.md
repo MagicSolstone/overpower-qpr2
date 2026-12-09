@@ -148,3 +148,16 @@ camera: `camera(t) * inverse(camera) * rows` (`rebase_rows` in `render/smooth.c`
 using the camera of the draw's own pass. Checked only that a scripted race still
 draws the rider and quad in place on Linux (llvmpipe); the judgement of the
 motion is by eye, in play.
+
+## Pictures must not overlap on the card (2026-12-09)
+
+Reported on an Intel Iris Xe at 130 and 144 fps, fine at 60: the sky, wheels,
+shadows and riders jumped about and textures seemed to resize. The pacing log
+(`QPR2_SMOOTH_LOG`) showed even timing, so it was not the clock. Each picture is
+its own command buffer, and nothing ordered it after the one before, though they
+share the screen, shadow targets and textures. At 60 a second the card is idle
+between pictures; at 144 a picture takes 4-10 ms of a 6.9 ms gap, so the next began
+while the last was still being drawn. Every command buffer now starts with an
+all-commands barrier (`begin_commands` in vk_renderer.c). The software renderer used
+for tests runs pictures one at a time and cannot show the fault; confirmed only that
+nothing else changed.

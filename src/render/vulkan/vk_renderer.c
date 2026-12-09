@@ -401,6 +401,11 @@ static void begin_commands(void)
     CHECK(vkResetCommandPool(device, now->pool, 0));
     CHECK(vkBeginCommandBuffer(now->cb, &info));
     memset(&bound, 0, sizeof bound);
+    /* Every picture is its own submission, and nothing else orders it after the one
+     * before: they share the screen, the shadow targets and the textures. Without
+     * this the card may start a picture while the last is still being drawn, which
+     * at the shorter gaps of 120 and 144 a second shows as things jumping about. */
+    wait_for_earlier();
 }
 
 static void submit(void)
