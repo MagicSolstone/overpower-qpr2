@@ -38,6 +38,8 @@ void usb_gamepad_set_filter(void (*filter)(int pad, uint8_t *report));
 
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))
 
+#include "options_menu.h"
+
 /* offsets in the pad report */
 #define PAD_A 4
 #define PAD_LB 8            /* Xbox "black"; keyboard E */
@@ -256,6 +258,7 @@ static void watch_pad(int pad, uint8_t *report)
     uint8_t lb, rb, a;
     if (pad < 0 || pad > 3)
         return;
+    Options_WatchPad(pad, report);      /* may take the buttons (options_menu.c) */
     if (switched[pad]) {
         DWORD since = GetTickCount() - switched[pad];
         if (since >= 120 && since < 240)

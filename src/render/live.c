@@ -20,6 +20,7 @@
 #include "world_layer.h"
 #endif
 #include "live.h"
+#include "options_menu.h"
 #include "nv2a_gpu_raster.h"
 #include "renderer.h"
 #include "smooth.h"
@@ -384,13 +385,15 @@ static void place(unsigned window_width, unsigned window_height, unsigned width,
 
 static void show_vulkan(void)
 {
-    static uint32_t panel[320 * 80];
+    static uint32_t panel[320 * 200];
     VkWindowPicture picture = { 0 };
     uint32_t width, height;
 
     picture.place = place;
     picture.sharp = s_window_filter != XBOX_PRESENT_LINEAR;
-    if (xbox_FramebufferWindowPanel(panel, 320 * 80, &width, &height, picture.panel_place)) {
+    /* The options screen (options_menu.c) first, then the F2 frame graph. */
+    if (Options_Panel(panel, 320 * 200, &width, &height, picture.panel_place) ||
+        xbox_FramebufferWindowPanel(panel, 320 * 200, &width, &height, picture.panel_place)) {
         picture.panel = panel;
         picture.panel_width = width;
         picture.panel_height = height;
@@ -700,6 +703,8 @@ CaptureFrame *Live_Acquire(void)
         thread = CreateThread(NULL, 0, draw_thread, NULL, 0, NULL);
         if (thread)
             CloseHandle(thread);
+        if (output && Rates_Output())
+            output = (unsigned)Rates_Output();     /* the options screen can change it */
         else
             s_gone = 1;
     }

@@ -55,6 +55,10 @@ void Rates_Init(void)
     if (s_frame > 60 && can_smooth()) {
         s_output = s_frame;
         s_frame = s_physics = 60;
+    } else if (s_frame > 60 || s_physics > 60) {
+        /* Without the smoothing, faster steps change how the game plays. */
+        fprintf(stderr, "[RATES] above 60 needs the Vulkan renderer; using 60\n");
+        s_frame = s_physics = 60;
     }
     if (s_frame || s_physics) {
         if (!s_physics)
@@ -75,6 +79,14 @@ void Rates_Init(void)
 int Rates_Frame(void)   { return s_frame; }
 int Rates_Physics(void) { return s_physics; }
 int Rates_Output(void)  { return s_output; }
+
+/* Changes the smoothing rate while the game runs. Only where smoothing is
+ * already on: the game's own steps stay at 60. */
+void Rates_SetOutput(int rate)
+{
+    if (s_output && rate > 60 && rate <= 360)
+        s_output = rate;
+}
 
 #ifdef _WIN32
 static LONGLONG s_started;      /* when the current frame began */
