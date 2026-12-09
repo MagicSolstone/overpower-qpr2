@@ -101,6 +101,14 @@ def vertex_normals(spec):
 
 # --- what you see ----------------------------------------------------------------
 
+# How the ground drives, by the number the game's collision uses (the order of
+# Setup/Materials.xml, counting from 1). Checked against the disc's own tracks:
+# sand 11, mud 14, snow 17 and water 21 are what their textures are under; the
+# others follow the same order.
+SURFACES = {"Tarmac": 3, "Dirt": 6, "Gravel": 9, "Grass": 10, "Sand": 11, "Mud": 14,
+            "Snow": 17, "Ice": 20}
+
+
 def texture_files(spec, disc):
     """[(name, .bog bytes, game surface type)] for the painted textures."""
     out = []
@@ -110,15 +118,20 @@ def texture_files(spec, disc):
             path = disc / "Levels" / env / "Textures" / (name + ".bog")
             if path.parent.parent.parent != disc / "Levels" or not path.is_file():
                 raise ValueError(f"no texture {choice['game']}")
-            out.append((name, path.read_bytes(), surface_type(disc, env, name)))
+            out.append((name, path.read_bytes(), chosen_surface(choice) or surface_type(disc, env, name)))
             continue
         if "image" in choice:
             bog = models.write_bog(base64.b64decode(choice["image"]), int(choice["width"]), int(choice["height"]))
         else:
             colour = str(choice.get("colour", "#8a7a50")).lstrip("#")
             bog = models.flat_texture([int(colour[i:i + 2], 16) for i in (0, 2, 4)])
-        out.append((f"mod_gr_{number:02d}", bog, GROUND_TYPE))
+        out.append((f"mod_gr_{number:02d}", bog, chosen_surface(choice) or GROUND_TYPE))
     return out
+
+
+def chosen_surface(choice):
+    """The surface the author picked for a texture, or None to go by the disc."""
+    return SURFACES.get(choice.get("surface"))
 
 
 _types = {}

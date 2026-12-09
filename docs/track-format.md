@@ -341,3 +341,45 @@ the menu and the save format.
 
 Custom tracks still borrow the original slots. Steps 5 and 8 are large, and
 their sizes are unknown until the code and formats are read.
+
+## How the original ground gets its mixed look (found 2026-12-09)
+
+The originals do not use one texture per track. A track's world mesh (`.row`) holds
+roughly 40 to 55 materials (Dunes1 44, Swamp1 39, Glacier1 56), each its own
+texture, and one mesh part per material: Dunes1 is mostly `DU_sand_tracks` (8850
+triangles), `DU_sand_smooth` (8131) and `DU_newRock_plain` (4828), with grass,
+boardwalk and fence pieces besides. Rocks beside a sandy path are simply triangles
+with the rock material next to triangles with the sand material, modelled by hand
+in 3D software. They are part of the one ground mesh, not separate objects.
+
+How the ground drives is separate from how it looks. The collision file (`.kdt`)
+gives each triangle a surface number, and the numbers follow `Setup/Materials.xml`
+(28 entries with Friction, Hardness, dust, skid and wetness), counted from 1 for
+ground: Sand 11, Mud 14, Snow 17, Water 21 are what those textures sit on in the
+disc's tracks (Tarmac 3, Dirt 6, Gravel 9, Grass 10 and Ice 20 follow the same order
+but were not checked on a track). The wall and building numbers (23 to 25) do not
+line up as neatly and are left alone.
+
+What the editor can do with that today:
+- Paint up to 12 textures per ground, per 2 x 2 m cell on the 256 m size (4 m on
+  512, 8 m on 1024); the cliff tool makes the steep faces, and steep faces already
+  drive as rock walls.
+- New: pick how each texture drives (Tarmac, Dirt, Gravel, Grass, Sand, Mud, Snow,
+  Ice), so a rock-textured patch can grip like gravel or a sandy path can be icy.
+  Saved as `"surface"` on the texture in `terrain.json`.
+
+What it cannot do, and why:
+- Overhangs and boulders: the ground is a height map (one height per point), so
+  nothing can hang over or sit as a separate lump. Boulders have to be placed
+  models. The disc has only `rocks`, `rocks02` and `rock_obstruction`; more come
+  from **My shapes** (own shapes with game textures, solid or not).
+- A different "feel" inside one texture (shine, bumpiness): the game has no such
+  per-patch setting; the only per-surface values are in `Materials.xml`.
+- New surface kinds (a new row in `Materials.xml` with its own dust or sound): the
+  file is on the disc and the game reads it by number, so this needs the same
+  overlay mechanism as tracks; not tried.
+
+Suggested next steps for richer ground, in order: a boulder tool in the editor that
+drops a few rock-shaped lumps (a shape with a rock texture, solid) in one click;
+sculpt brushes that stamp a rock mound into the height map; the Materials.xml
+overlay for new surface types.

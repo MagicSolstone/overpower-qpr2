@@ -97,6 +97,8 @@
       <label>Strength <input type="range" id="bstrength" min="1" max="30" value="8"></label>
       <div>Flatten levels to where you press. Cliff lifts a plateau that many metres above where you press.</div>
       <h2>Paint</h2><div class="swatches" id="swatches"></div>
+      <label>How the selected texture drives <select id="surface"></select></label>
+      <div>Auto drives like the original tracks that use it. Grip and dust follow the surface.</div>
       <label>Add game texture <select id="addtexture"></select></label>
       <label>Add colour <input type="color" id="addcolour" value="#d04818"></label>
       <label>Add picture <input type="file" id="addimage" accept="image/*"></label>
@@ -770,6 +772,12 @@ function showGround(){
   if(!t) return;
   $("#blocky").checked=!!t.blocky; $("#mountains").checked=!!t.mountains;
   if(t.mountains){$("#mcolour").value=t.mountains.colour; $("#mheight").value=t.mountains.height}
+  const sel=$("#surface"); sel.textContent="";
+  sel.append(new Option("Auto",""));
+  for(const s of CHOICES.surfaces||[]) sel.append(new Option(s,s));
+  const current=t.textures[brush.texture]; sel.value=(current&&current.surface)||"";
+  sel.onchange=()=>{const c=t.textures[brush.texture]; if(!c) return; remember();
+    if(sel.value) c.surface=sel.value; else delete c.surface; track.terrainChanged=true; dirty=true};
   const el=$("#swatches"); el.textContent="";
   t.textures.forEach((choice,n)=>{
     const b=document.createElement("button"); b.className=n===brush.texture?"on":"";

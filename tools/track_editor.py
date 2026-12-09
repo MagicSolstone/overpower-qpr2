@@ -461,7 +461,7 @@ def setting_choices():
             except ValueError:
                 kept.setdefault(value, value)
         hint[key] = list(kept.values())
-    return {"pick": pick, "hint": hint}
+    return {"pick": pick, "hint": hint, "surfaces": list(terrain.SURFACES)}
 
 
 def read_settings(text, track):
