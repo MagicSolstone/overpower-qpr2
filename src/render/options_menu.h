@@ -2,6 +2,7 @@
 #ifndef QPR2_OPTIONS_MENU_H
 #define QPR2_OPTIONS_MENU_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* Called with each pad report before the game sees it: opens and closes the
@@ -12,5 +13,10 @@ void Options_WatchPad(int pad, uint8_t *report);
  * picture: left, top, width, height. Returns 0 while it is closed. */
 int Options_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t *height,
                   float *place);
+
+/* The settings as rows of the game's own options page. */
+int Options_RowCount(void);
+void Options_RowText(int row, char *out, size_t size);
+void Options_RowCycle(int row);
 
 #endif

@@ -28,7 +28,18 @@ out += ["",
         "/* the menus: a page being made, and a game mode starting */",
         '#include "custom_tracks.h"',
         "void sub_00037010_enter(void) { CustomTracks_Page(); }",
-        "void sub_0011E860_enter(void) { CustomTracks_Mode(); }"]
+        "void sub_0011E860_enter(void) { CustomTracks_Mode(); }",
+        # the options menu: a "Graphics" entry in the game's own list (menu_gfx.c)
+        "void MenuGfx_Button(void);",
+        "void MenuGfx_AddChild(void);",
+        "void MenuGfx_Handler(void);",
+        "void MenuGfx_Factory(void);",
+        "void MenuGfx_Route(void);",
+        "void sub_000BCBD0_enter(void) { MenuGfx_Route(); }",
+        "void sub_00037920_enter(void) { MenuGfx_Factory(); }",
+        "void sub_00035E90_enter(void) { MenuGfx_Button(); }",
+        "void sub_0010FAA0_enter(void) { MenuGfx_AddChild(); }",
+        "void sub_000BA860_enter(void) { MenuGfx_Handler(); }"]
 
 # The DirectSound calls the project's sound mixer listens to (audio_game.c).
 out += ["",

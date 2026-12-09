@@ -257,3 +257,27 @@ fits without moving the others. Screenshot of the page: six rows from AUDIO to
 CREDITS with free space below.
 
 Next: the slider widget and the highlight handling, then add the seventh row.
+
+## The Graphics entry (built, `src/render/menu_gfx.c`)
+
+Verified headless: a seventh button "Graphics" on the Options list, opening a
+page of the game's own buttons (master / engine / effects volume, reverb, frame
+rate, Back) that read and change our settings (`options_menu.c`, the same ones
+as the F1 screen). A on a row steps its value, B returns to the real list.
+
+How, with entry hooks only (no game function is replaced):
+- button constructor `0x35E90`: on the real list the Credits row moves down one
+  step; on our page the six option buttons get our names and labels;
+- `AddChild` `0x10FAA0`: the Graphics button is made with the game's own
+  constructor just before Credits goes in;
+- the page is shown through the game's screen transition (`0xBA050` + `0xBCA10`).
+  That page has no handler object under it (the list made from the main menu
+  has `0xBA860`'s object), so presses go nowhere. The message router `0xBCBD0`
+  hook sees the top of the stack is our transition object and handles the press
+  itself, or hands it to `0xBA860` for the real list we rebuild on Back;
+- the page factory `0x37920` hook tells our page (name ID_OPTIONS_SUBPAGE) from
+  the real list (ID_OPTIONSPAGE).
+
+Gotcha: the lifter defines `eax`, `ecx` ... as macros for `g_eax`, `g_ecx`, so a
+C parameter named `ecx` silently shadows the register global.
+

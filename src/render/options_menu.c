@@ -261,3 +261,46 @@ int Options_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t *he
     place[3] = 0.36f * (4.0f / 3.0f) * (float)H / (float)W;    /* keeps the shape */
     return 1;
 }
+
+/* The same settings as rows of the game's own options page (menu_gfx.c). */
+int Options_RowCount(void) { return 5; }
+
+void Options_RowText(int row, char *out, size_t size)
+{
+    static const char *const NAME[4] = { "Master Volume", "Engine Volume", "Effects Volume",
+                                         "Reverb" };
+    start();
+    if (row >= 0 && row < 4) {
+        int v = row == 0 ? s_master : row == 1 ? s_engine : row == 2 ? s_effects : s_reverb;
+        snprintf(out, size, "%s: %d%%", NAME[row], v);
+    } else if (row == 4) {
+        if (s_motion)
+            snprintf(out, size, "Frame Rate: %d", s_motion);
+        else
+            snprintf(out, size, "Frame Rate: Auto");
+    } else {
+        snprintf(out, size, "Back");
+    }
+}
+
+/* One press of A on a row: the next value, back to the first after the last. */
+void Options_RowCycle(int row)
+{
+    static const int MOTION[] = { 60, 90, 120, 144, 165, 240 };
+    int *volume[4];
+    start();
+    volume[0] = &s_master; volume[1] = &s_engine;
+    volume[2] = &s_effects; volume[3] = &s_reverb;
+    if (row >= 0 && row < 4) {
+        *volume[row] += 10;
+        if (*volume[row] > 100)
+            *volume[row] = 0;
+    } else if (row == 4 && s_motion) {
+        int i, at = -1;
+        for (i = 0; i < 6; i++)
+            if (MOTION[i] <= s_motion)
+                at = i;
+        s_motion = MOTION[(at + 1) % 6];
+    }
+    apply();
+}
