@@ -141,10 +141,10 @@ index a58a412..d3351e6 100644
      # already in the environment, so the pair differs in exactly that set.
      foreach ($name in $x2Variables) { $settings[$name] = "0" }
 diff --git a/src/main.c b/src/main.c
-index 9e182be..4865a2e 100644
+index 9e182be..234da34 100644
 --- a/src/main.c
 +++ b/src/main.c
-@@ -37,6 +37,12 @@ extern void qpr2_mesh_args_dump(void);
+@@ -37,6 +37,13 @@ extern void qpr2_mesh_args_dump(void);
  #include "qpr2_input_config.h"
  #include "platform/frame_trace.h"
  #include "platform/thread_cpu.h"
@@ -153,11 +153,12 @@ index 9e182be..4865a2e 100644
 +#include "hd_textures.h"
 +#include "custom_tracks.h"
 +#include "world_layer.h"
++#include "live.h"
 +#endif
  
  extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
  extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi;
-@@ -416,6 +422,12 @@ static int qpr2_guest_main(void)
+@@ -416,6 +423,13 @@ static int qpr2_guest_main(void)
              fprintf(stderr, "[FRAME-TRACE] could not start recorder\n");
      }
      xbox_WatchdogStart();
@@ -166,6 +167,7 @@ index 9e182be..4865a2e 100644
 +    HdTextures_Init();
 +    CustomTracks_Init();
 +    WorldLayer_Init();
++    Live_Prepare();
 +#endif
      qpr2_display_start();
      /* The thread that runs the title's main loop, for the [THREAD-CPU] report. */

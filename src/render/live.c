@@ -79,6 +79,17 @@ int Live_Alone(void)
     return s_alone;
 }
 
+/* The old renderer builds dozens of shaders ahead of time on many threads, which
+ * slowed a first start to a crawl. When ours is to draw it needs none of them;
+ * should ours fail, it builds what it needs as it goes. */
+void Live_Prepare(void)
+{
+    const char *alone = getenv("QPR2_LIVE_ONLY");
+
+    if (alone && *alone && strcmp(alone, "0") && !getenv("RECOMP_GPU_SHADER_THREADS"))
+        _putenv("RECOMP_GPU_SHADER_THREADS=0");
+}
+
 long Live_Visibility(unsigned test)
 {
 #ifdef QPR2_HAS_VULKAN

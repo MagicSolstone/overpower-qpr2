@@ -13,6 +13,9 @@
 
 #include "capture_format.h"
 
+/* Call once at start, before the game runs. */
+void Live_Prepare(void);
+
 int Live_Wanted(void);
 CaptureFrame *Live_Acquire(void);       /* empty frame, or NULL */
 void Live_Submit(CaptureFrame *frame);

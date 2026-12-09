@@ -5,3 +5,5 @@
 # Windows scripts need Windows line endings, also in a zip made on Linux
 *.cmd text eol=crlf
 *.cmd -export-subst
+# a Linux shell cannot read Windows line endings
+*.sh text eol=lf

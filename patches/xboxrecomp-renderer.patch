@@ -485,7 +485,7 @@ index 30a6f78..4939a33 100644
      /* The output merger clamps depth to the viewport range before testing. */
      if(state.zpass_enable && guest_sample &&
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index f9c5891..b7fb6f0 100644
+index f9c5891..743c771 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -100,6 +100,7 @@ static void gpu_finish_named(const char *reason);
@@ -554,8 +554,8 @@ index f9c5891..b7fb6f0 100644
  }
  
 +/* Set while the title draws the game with a renderer of its own: batches are
-+ * read and dropped. Clears, flips and fences go on, so the game's timing is as
-+ * before. */
++ * read and dropped, and so are clears (filling surfaces nobody sees took much of
++ * this thread's time in split screen). Flips and fences go on. */
 +static volatile int s_skip_draws;
 +void nv_gpu_set_draw_skip(int on) { s_skip_draws = on; }
 +
@@ -689,18 +689,20 @@ index f9c5891..b7fb6f0 100644
      /* Hot draw-data methods dominate FIFO emission in QPR2. They have no
       * per-method trace output, so handle them before the general method
       * switch and its texture/subchannel dispatch. Keep the old switch as an
-@@ -4944,6 +5075,10 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
-             ++s_rt.by_clear;
+@@ -4945,6 +5076,12 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              rt_apply_frame();
          }
-+#endif
+ #endif
 +#if defined(NV2A_ENABLE_GPU_RASTER) && defined(_WIN32)
 +        if ((param & 0xF1) && rt_scanout_state())   /* depth or colour */
 +            layer_view_end();
- #endif
++#endif
++        if (s_skip_draws)       /* nobody sees these buffers */
++            break;
          clear_surface(param);
          if (param & 0x01)                         /* Z */
-@@ -4952,8 +5087,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+             zbuf_clear();
+@@ -4952,8 +5089,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
  
      case NV097_SET_BEGIN_END:
          if (param) {
@@ -713,7 +715,7 @@ index f9c5891..b7fb6f0 100644
              s_gpu.inline_count = 0;
              s_gpu.imm_count = 0;
          } else {
-@@ -4964,7 +5102,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4964,7 +5104,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
                  draw_immediate();
              else if (s_gpu.inline_count)
                  draw_inline_array();
@@ -722,7 +724,7 @@ index f9c5891..b7fb6f0 100644
                  draw_primitive();
              s_gpu.prim = 0;
              s_gpu.inline_count = 0;
-@@ -5080,6 +5218,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5080,6 +5220,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
                  nv2a_frame_profile_flip(frame_id,draws,render_wall_ms());
              draws_at_flip = s_gpu.draws;
  #if defined(NV2A_ENABLE_GPU_RASTER) && defined(_WIN32)
@@ -730,7 +732,7 @@ index f9c5891..b7fb6f0 100644
              rt_flip();
  #endif
              ++s_flip_epoch;
-@@ -5431,6 +5570,9 @@ void nv2a_pb_exec_report(void)
+@@ -5431,6 +5572,9 @@ void nv2a_pb_exec_report(void)
  {
      int shadow_race_like=0;
      gpu_finish();

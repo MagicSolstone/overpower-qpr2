@@ -11,11 +11,15 @@ are not installed yet) and an internet connection for setup.
 2. Double-click install-tools.cmd (once; installs the free build tools)
 3. Double-click start.cmd
 4. Under GAME FILES, choose your disc image and press Set up (several minutes)
-5. Press PLAY. The first start is slow for a few minutes.
+5. Press PLAY. The first start can stutter for a little while.
 
 MAP EDITOR in the launcher opens the track editor in your web browser. It runs
 only on your PC. Save in the editor, then start the game.
 
 Split screen: plug in every controller before pressing PLAY.
+
+Linux (experimental, never tried yet): set up on Windows as above, copy the
+whole folder to the Linux PC, and run "sh play-linux.sh" there. It needs
+umu-launcher (Proton) or wine, and a Vulkan graphics driver.
 
 This is early. Expect rough edges. More in README.md and docs\.

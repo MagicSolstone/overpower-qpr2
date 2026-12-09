@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifdef _WIN32
 #define VK_USE_PLATFORM_WIN32_KHR
 #endif
@@ -18,6 +19,7 @@
 #include "../texture_format.h"
 #include "vk_renderer.h"
 #include "vk_shaders.h"
+#include "spans.h"
 
 #define IN_FLIGHT     2
 #define MAX_SHADERS   256
@@ -34,7 +36,12 @@
     fprintf(stderr, "[VULKAN] failed %d at line %d\n", (int)r_, __LINE__); s_fail(); } } while (0)
 
 typedef struct { VkBuffer buffer; VkDeviceMemory memory; uint8_t *at; } Buffer;
-typedef struct { VkImage image; VkDeviceMemory memory; VkImageView view; } Image;
+/* `block`: the shared block holding it, or -1 when the memory is its own. */
+typedef struct {
+    VkImage image; VkDeviceMemory memory; VkImageView view;
+    uint64_t at, size;
+    int block;
+} Image;
 
 typedef struct {
     VkCommandPool pool;
@@ -212,12 +219,50 @@ static void free_buffer(Buffer *b)
     vkFreeMemory(device, b->memory, NULL);
 }
 
+/* Drivers limit how many pieces of memory there can be (often 4096), and a long
+ * session can load nearly that many textures. So images share large blocks; only
+ * a very large one gets memory of its own. Blocks are kept for reuse. */
+#define BLOCK_BYTES (64u << 20)
+#define BLOCKS_MOST 128
+
+static struct { VkDeviceMemory memory; uint32_t type; Spans spans; } *blocks[BLOCKS_MOST];
+
+static void image_memory(Image *out, const VkMemoryRequirements *need)
+{
+    VkMemoryAllocateInfo alloc = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+    int i;
+
+    alloc.memoryTypeIndex = memory_type(need->memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+    out->size = need->size;
+    if (need->size <= BLOCK_BYTES / 4)
+        for (i = 0; i < BLOCKS_MOST; i++) {
+            if (!blocks[i]) {
+                blocks[i] = malloc(sizeof *blocks[i]);
+                if (!blocks[i])
+                    break;
+                alloc.allocationSize = BLOCK_BYTES;
+                CHECK(vkAllocateMemory(device, &alloc, NULL, &blocks[i]->memory));
+                blocks[i]->type = alloc.memoryTypeIndex;
+                Spans_Start(&blocks[i]->spans, BLOCK_BYTES);
+            }
+            if (blocks[i]->type == alloc.memoryTypeIndex
+                && Spans_Take(&blocks[i]->spans, need->size, need->alignment, &out->at)) {
+                out->memory = blocks[i]->memory;
+                out->block = i;
+                return;
+            }
+        }
+    alloc.allocationSize = need->size;
+    CHECK(vkAllocateMemory(device, &alloc, NULL, &out->memory));
+    out->at = 0;
+    out->block = -1;
+}
+
 static void make_image(Image *out, uint32_t width, uint32_t height, uint32_t levels,
                        VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect)
 {
     VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
     VkImageViewCreateInfo view = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
-    VkMemoryAllocateInfo alloc = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
     VkMemoryRequirements need;
 
     info.imageType = VK_IMAGE_TYPE_2D;
@@ -231,10 +276,8 @@ static void make_image(Image *out, uint32_t width, uint32_t height, uint32_t lev
     info.usage = usage;
     CHECK(vkCreateImage(device, &info, NULL, &out->image));
     vkGetImageMemoryRequirements(device, out->image, &need);
-    alloc.allocationSize = need.size;
-    alloc.memoryTypeIndex = memory_type(need.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-    CHECK(vkAllocateMemory(device, &alloc, NULL, &out->memory));
-    CHECK(vkBindImageMemory(device, out->image, out->memory, 0));
+    image_memory(out, &need);
+    CHECK(vkBindImageMemory(device, out->image, out->memory, out->at));
     view.image = out->image;
     view.viewType = VK_IMAGE_VIEW_TYPE_2D;
     view.format = format;
@@ -248,7 +291,10 @@ static void free_image(Image *i)
 {
     vkDestroyImageView(device, i->view, NULL);
     vkDestroyImage(device, i->image, NULL);
-    vkFreeMemory(device, i->memory, NULL);
+    if (i->block < 0)
+        vkFreeMemory(device, i->memory, NULL);
+    else
+        Spans_Give(&blocks[i->block]->spans, i->at, i->size);
 }
 
 static void *grow(void *list, int *room, int count, size_t each)
@@ -798,13 +844,31 @@ static void take_pixel_shader(const CapturePixelShader *r)
     p->module = VK_NULL_HANDLE;
 }
 
+/* A shader or pipeline made in the middle of a race stalls that frame, so the
+ * slow ones are logged. */
+static double clock_ms(void)
+{
+    struct timespec t;
+    timespec_get(&t, TIME_UTC);
+    return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
+}
+
+static void note_slow(const char *what, double since)
+{
+    double ms = clock_ms() - since;
+    if (ms > 4)
+        fprintf(stderr, "[VULKAN] making a %s took %.1f ms (frame %u)\n", what, ms, (unsigned)s_frame);
+}
+
 static VkShaderModule make_module(const char *code, int pixel)
 {
     VkShaderModuleCreateInfo info = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
     VkShaderModule module = VK_NULL_HANDLE;
     size_t bytes;
+    double since = clock_ms();
     uint32_t *words = VkShaders_Build(code, pixel, &bytes);
 
+    note_slow("shader", since);
     if (!words)
         return VK_NULL_HANDLE;
     info.codeSize = bytes;
@@ -972,7 +1036,11 @@ static VkPipeline pipeline_of(const CaptureDraw *d, int vs_index, int ps_index)
         s_fail();
     }
     pipelines[i].key = k;
-    pipelines[i].pipeline = make_pipeline(&k, vs->module, ps->module);
+    {
+        double since = clock_ms();
+        pipelines[i].pipeline = make_pipeline(&k, vs->module, ps->module);
+        note_slow("pipeline", since);
+    }
     pipeline_count++;
     cache_stale = 1;
     cache_changed_at = s_frame;

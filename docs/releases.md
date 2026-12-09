@@ -16,8 +16,22 @@ first start, see [vulkan.md](vulkan.md); then 120 fps), and the map editor opene
 and saved. Not tried: `install-tools.cmd` on a PC without the tools, clicking
 the launcher's buttons by hand (a script pressed them), and Linux.
 
-Linux: setup needs Windows. To try Proton, build on Windows and copy the whole
-folder over.
+Linux: setup needs Windows. To try Proton, build on Windows, copy the whole
+folder over and run `sh play-linux.sh`. **Never run on Linux.** On Windows only
+its settings were checked (`sh play-linux.sh --check`); it has not started the
+game even there. There is no Linux download of its own until it has.
+
+## Second package test (2026-12-08)
+
+A zip of the working tree, unpacked into an empty folder: setup finished in
+under 6 minutes with Vulkan, copying the recomp from a local folder (no
+download). Play in its launcher drew with Vulkan and held 120 in the menus by
+its log. Its picture was not seen: the PC was locked, which leaves screenshots
+white.
+
+Before a public release: `install-tools.cmd` on a PC without the tools, a
+person playing with real controllers, Linux, and deciding about `src\decomp\`
+(functions decompiled from the game), which the zip includes.
 
 ## Done so far: disc image to playable (2026-12-08)
 

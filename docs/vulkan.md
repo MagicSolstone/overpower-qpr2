@@ -67,6 +67,37 @@ Vulkan too, in every view of a split screen. Tried with 10,000 test trees and
 the test hill: nothing from Vulkan's validation, about 120 fps late in the race,
 and the quads ride on the hill.
 
+**Update, split screen (2026-12-08).** The same race run as the player would
+(no profiling), 1280x960 window:
+
+| Players | Frame rate over 5 s stretches | Our drawing thread |
+|---|---|---|
+| 1 | 120 throughout | 0.3 ms |
+| 2 | 120 throughout | 0.7 to 0.8 ms |
+| 4 before | 82 to 108 | 1.9 to 2.2 ms |
+| 4 after (two runs) | 114 to 120 | 1.4 to 1.9 ms |
+
+The cause: the old renderer, though not drawing, still cleared its own buffers on
+its graphics thread, once or more per view. Clears are now skipped with the
+draws. Still short of locked 120: the slowest frame was about 25 ms. In a sample
+of the four-player race before the fix, recording the frame for our renderer was
+about a fifth of the game thread's working time; that is the next place to look.
+The older tables above include the benchmark profiling and the unfixed clears.
+
+**Reliability (2026-12-08).**
+
+- Textures now share 64 MB blocks of graphics memory (`spans.h`), instead of
+  one allocation each, which a long session could run out of.
+- Shaders and pipelines that take over 4 ms are logged. On a first-ever
+  four-player race a few pipelines took 27 to 35 ms; on the next start one took
+  5 ms. A list to prepare them ahead could not help the first play, so none.
+- The old renderer no longer compiles its shaders ahead of time when ours
+  draws. No difference measured in the first minute on this PC.
+- Recording a frame costs the game's thread 1.4 ms (median, four players),
+  3 ms at worst.
+- The Vulkan SDK stays a build requirement (`install-tools.cmd` installs it):
+  doing without means shipping about 145 MB of headers and libraries.
+
 Fixed on the way: minimizing the window could make our renderer give up for good
 and leave the old one drawing, with Direct3D as well.
 
@@ -81,10 +112,6 @@ comes back, keep that run's `run.stderr.log`.
 - A window outside Windows: the surface, and the keys and messages around it.
 - Building the game needs the Vulkan SDK for Vulkan, so `install-tools.cmd`
   installs it (not yet tried on a clean PC). Without it players get Direct3D.
-- Pipelines are made when first drawn, which can pause a race. Make the ones
-  seen before at start.
-- Each texture has its own piece of graphics memory; drivers limit how many
-  there can be (often 4096). Share larger pieces.
 - Model data sits in one 144 MB buffer; Vulkan only promises 128 MB, which
   matters for phones.
 
