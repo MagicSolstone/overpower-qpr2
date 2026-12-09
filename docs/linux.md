@@ -4,17 +4,20 @@ Two ways, both from your own disc image (nothing from the disc is in a download)
 
 ## Ready-built (recommended)
 
-Download `qpr2-<version>-linux-x86_64.tar.gz` from the releases page, unpack it,
-then:
+Download the AppImage (or the `.tar.gz`) from the releases page and start it. The
+window is the same launcher as on Windows: choose your disc image under **Game
+files**, press **Set up**, then **Play**. Every setting on the Windows launcher is
+there, plus a **System** page with the Linux-only choices (window system: try X11
+if the window stays black on Wayland; sound system).
 
-```sh
-./qpr2 setup /path/to/your-game.iso   # once: unpacks the disc to ~/.local/share/qpr2
-./qpr2                                # play
-```
+Needs x86-64 Linux with glibc 2.39 or newer (Ubuntu 24.04, Zorin 18, Fedora 40),
+Python 3 with Tk (`sudo apt install python3-tk`), and a Vulkan driver. SDL2 is
+included. Your files, settings and saves live in `~/.local/share/qpr2`
+(`QPR2_HOME` moves them).
 
-Needs x86-64 Linux, Python 3, SDL2 and a Vulkan driver (llvmpipe works, slowly).
-`QPR2_HOME` moves the data folder; any setting can be put in front, e.g.
-`QPR2_FRAME_RATE=60 ./qpr2`. With no sound device, set `SDL_AUDIODRIVER=dummy`.
+From a terminal: `./qpr2 setup disc.iso`, `./qpr2 play`, `./qpr2 report` (saves a
+report of the machine and the last run, to send when something does not work).
+Without Tk, `./qpr2 setup` and `./qpr2` still work from a terminal.
 
 ## Build it yourself
 
@@ -23,17 +26,29 @@ python3 tools/setup_from_iso.py /path/to/your-game.iso   # then: sh play-linux.s
 ```
 
 (needs build-essential, cmake, ninja, SDL2 dev files and Capstone 5; see the
-script's message.) Checked from a fresh clone on Ubuntu 24.04.
+script's message.)
 
 ## Making the download
 
 On Linux, in a built copy of the project:
 
 ```sh
-python3 tools/make_linux_release.py v0.4.0 /path/to/built-copy
+python3 tools/make_linux_release.py v0.5.0 /path/to/built-copy
 ```
 
-It writes `dist/qpr2-v0.4.0-linux-x86_64.tar.gz` and, when `appimagetool` is on the PATH, the AppImage too. Get the tool from https://github.com/AppImage/appimagetool/releases (the `continuous` x86_64 AppImage); where FUSE is missing, wrap it: `exec appimagetool.AppImage --appimage-extract-and-run "$@"`.
+It writes `dist/qpr2-<version>-linux-x86_64.tar.gz` and, when `appimagetool` is on
+the PATH, the AppImage too (get it from
+https://github.com/AppImage/appimagetool/releases; where FUSE is missing, wrap it
+with `--appimage-extract-and-run`). SDL2 and its image libraries are copied from
+the build machine into `lib/`.
+
+## Why the game once hung at start on PulseAudio/PipeWire
+
+SDL starts a 256 KB helper thread for PulseAudio and waits for it without checking
+that it started. The program's own thread-local data is about 490 KB, and the C
+library refuses any thread whose stack cannot hold that, so SDL waited for ever
+(a black window). `patches/xboxrecomp-audio-pthread-stack.patch` gives every
+thread at least a 2 MB stack.
 
 ## Testing without a window
 

@@ -35,6 +35,7 @@ PATCHES = (
     (RUNTIME, "xboxrecomp-file-overlay.patch"),
     (RUNTIME, "xboxrecomp-audio-volume.patch"),
     (RUNTIME, "xboxrecomp-sound.patch"),
+    (RUNTIME, "xboxrecomp-audio-pthread-stack.patch"),
 )
 
 

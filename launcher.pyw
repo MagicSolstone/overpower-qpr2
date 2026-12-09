@@ -7,6 +7,7 @@ wins over settings saved anywhere else. The window draws all its own art: no
 game files are used or shipped.
 """
 import ctypes
+import glob
 import json
 import os
 import re
@@ -14,22 +15,37 @@ import shutil
 import socket
 import subprocess
 import sys
-import tkinter as tk
 import webbrowser
-from tkinter import filedialog, messagebox, ttk
 
+try:
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+except ImportError:                     # Linux without python3-tk: see main()
+    tk = None
+
+WINDOWS = sys.platform == "win32"
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-import setup_from_iso  # noqa: E402
-
-RECOMP = os.path.join(ROOT, "recomp")
-LOG = os.path.join(ROOT, "logs", "launcher.log")
-EDITOR_LOG = os.path.join(ROOT, "logs", "editor.log")
-SAVED = os.path.join(ROOT, "launcher.json")
-GAME_LOG = os.path.join(ROOT, "logs", "game.log")
-GAME = "qpr2_recomp.exe"
+sys.path.insert(0, ROOT)
+if WINDOWS:
+    import setup_from_iso  # noqa: E402
+    RECOMP = os.path.join(ROOT, "recomp")
+    DATA = ROOT
+    GAME = "qpr2_recomp.exe"
+else:
+    # Linux: the program and this file may sit in a read-only place (an AppImage);
+    # everything that is written goes to the data folder.
+    import linux_support as linux  # noqa: E402
+    setup_from_iso = None
+    DATA = str(linux.data_folder())
+    RECOMP = DATA
+    GAME = "qpr2_recomp"
+LOG = os.path.join(DATA, "logs", "launcher.log")
+EDITOR_LOG = os.path.join(DATA, "logs", "editor.log")
+SAVED = os.path.join(DATA, "launcher.json")
+GAME_LOG = os.path.join(DATA, "logs", "game.log")
 # The ready-built download has the program already: no build, no tools.
-PREBUILT = os.path.exists(os.path.join(ROOT, "prebuilt.txt"))
+PREBUILT = os.path.exists(os.path.join(ROOT, "prebuilt.txt")) or not WINDOWS
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 BACK, PANEL, FIELD = "#101218", "#171a22", "#232834"
@@ -83,6 +99,27 @@ PAGES = (
                        ("2×", "2"), ("3×", "3"), ("4×", "4"), ("5×", "5"))),
         choice("rate", "Frame rate", "120", "Frames per second. The original "
                "console ran races at 60.", rate("60"), rate("120"), rate("144")),
+        choice("view", "View distance", "1", "How far the track is drawn. Original is "
+               "what the game made for the console; higher shows more of big maps "
+               "and costs speed.",
+               *simple("QPR2_VIEW_DISTANCE", ("Original", "1"), ("2×", "2"),
+                       ("3×", "3"), ("4×", "4"), ("6×", "6"))),
+        choice("aspect", "Screen shape", "4:3", "4:3 is the original. 16:9 turns on "
+               "the game's own widescreen mode.",
+               *simple("RECOMP_VIDEO_ASPECT", ("4:3", "4:3"), ("16:9 wide", "16:9"))),
+        choice("window", "Window size", "2", "The size the window opens at. It "
+               "shrinks to fit your screen.",
+               *simple("RECOMP_WINDOW_SCALE", ("Small", "1"), ("Medium", "2"),
+                       ("Large", "3"))),
+        choice("filter", "Scaling", "linear", "How the picture is stretched to the "
+               "window: smoothed, or with hard pixel edges.",
+               *simple("RECOMP_PRESENT_FILTER", ("Smooth", "linear"), ("Sharp", "point"))),
+        switch("fullscreen", "Fullscreen", False, "Start in fullscreen. F11 or "
+               "Alt+Enter switches while playing.", "RECOMP_FULLSCREEN"),
+        switch("vsync", "V-Sync", True, "Waits for the screen before showing a frame, "
+               "which stops tearing.", "RECOMP_PRESENT_VSYNC"),
+    )),
+    ("Effects", (
         choice("atmos", "Atmosphere", "0", "Optional extra haze and light, drawn over the "
                "finished picture; it changes nothing in the game itself. Subtle thickens "
                "the distance with soft haze in the sky's colour. Rich adds light shafts "
@@ -103,20 +140,14 @@ PAGES = (
         choice("skylook", "Sky", "0", "Makes the sky richer: clouds stand out more, "
                "colours deepen, and the blue darkens toward the top. Races only.",
                *simple("QPR2_SKY", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
-        choice("aspect", "Screen shape", "4:3", "4:3 is the original. 16:9 turns on "
-               "the game's own widescreen mode.",
-               *simple("RECOMP_VIDEO_ASPECT", ("4:3", "4:3"), ("16:9 wide", "16:9"))),
-        choice("window", "Window size", "2", "The size the window opens at. It "
-               "shrinks to fit your screen.",
-               *simple("RECOMP_WINDOW_SCALE", ("Small", "1"), ("Medium", "2"),
-                       ("Large", "3"))),
-        choice("filter", "Scaling", "linear", "How the picture is stretched to the "
-               "window: smoothed, or with hard pixel edges.",
-               *simple("RECOMP_PRESENT_FILTER", ("Smooth", "linear"), ("Sharp", "point"))),
-        switch("fullscreen", "Fullscreen", False, "Start in fullscreen. F11 or "
-               "Alt+Enter switches while playing.", "RECOMP_FULLSCREEN"),
-        switch("vsync", "V-Sync", True, "Waits for the screen before showing a frame, "
-               "which stops tearing.", "RECOMP_PRESENT_VSYNC"),
+        choice("objects", "Smooth moving things", "1", "Above 60 fps, riders and quads are "
+               "blended between the game's frames. Off leaves them as drawn (60 a "
+               "second) while the camera and track stay smooth; try it if they look "
+               "glitchy.", *simple("QPR2_SMOOTH_OBJECTS", ("On", "1"), ("Off", "0"))),
+        choice("buttons", "Button pictures", "xbox", "Which console's button pictures the "
+               "menus and lessons show. The lesson texts still name Xbox buttons.",
+               *simple("QPR2_BUTTONS", ("Xbox", "xbox"), ("PlayStation", "playstation"),
+                       ("Nintendo", "nintendo"))),
     )),
     ("Sound", (
         {"kind": "slider", "key": "volume", "label": "Volume", "default": 100,
@@ -174,6 +205,21 @@ PAGES = (
                "stick.", "QPR2_PAD_INVERT_RY"),
     )),
 )
+if not WINDOWS:
+    PAGES += (("System", (
+        choice("video", "Window system", "auto",
+               "Auto lets SDL pick. Choose X11 if the window stays black on Wayland.",
+               ("Auto", "auto", {"SDL_VIDEODRIVER": ""}),
+               ("X11", "x11", {"SDL_VIDEODRIVER": "x11"}),
+               ("Wayland", "wayland", {"SDL_VIDEODRIVER": "wayland"})),
+        choice("audio", "Sound system", "auto",
+               "Auto lets SDL pick (PipeWire and PulseAudio both work). No sound turns "
+               "the sound off.",
+               ("Auto", "auto", {"SDL_AUDIODRIVER": ""}),
+               ("PulseAudio", "pulseaudio", {"SDL_AUDIODRIVER": "pulseaudio"}),
+               ("ALSA", "alsa", {"SDL_AUDIODRIVER": "alsa"}),
+               ("No sound", "dummy", {"SDL_AUDIODRIVER": "dummy"})),
+    )),)
 SETTINGS = [setting for _, page in PAGES for setting in page]
 
 
@@ -201,6 +247,8 @@ def load_choices():
 def controllers():
     """How many controllers to tell the game about: the ones plugged in now, at
     least one (the keyboard plays as the first). Split screen needs one each."""
+    if not WINDOWS:
+        return max(1, min(4, len(glob.glob("/dev/input/js*"))))
     state = (ctypes.c_ubyte * 16)()         # XINPUT_STATE
     try:
         pads = ctypes.windll.xinput1_4
@@ -216,6 +264,11 @@ def auto_scale(lines):
 
 
 def screen_lines():
+    if not WINDOWS:
+        try:
+            return tk._default_root.winfo_screenheight() or 1080
+        except (AttributeError, tk.TclError):
+            return 1080
     try:
         return ctypes.windll.user32.GetSystemMetrics(1) or 1080
     except (AttributeError, OSError):
@@ -255,37 +308,57 @@ def game_environment(choices):
             env[s["env"]] = "1" if value else "0"
         else:
             env[s["env"]] = str(value)
+    if choices["renderer"] != "ours":       # only Vulkan draws the extra pictures
+        env["QPR2_FRAME_RATE"] = env["QPR2_PHYSICS_RATE"] = "60"
     if env["RECOMP_RENDER_SCALE"] == "auto":
         env["RECOMP_RENDER_SCALE"] = str(auto_scale(screen_lines()))
+    for name in [n for n in env if n.startswith("SDL_") and env[n] == ""]:
+        del env[name]                       # "Auto" leaves SDL to decide
     return env
 
 
 def player_environment(choices):
     """For starting the ready-built program, which has no start script: the
     recomp's own settings, then yours, then any mods folders."""
-    with open(os.path.join(RECOMP, "tools", "qpr2_runtime.psd1"), encoding="utf-8-sig") as f:
-        block = re.search(r"Runtime = @\{(.*?)^\s*\}", f.read(), re.S | re.M).group(1)
-    env = dict(re.findall(r'(\w+) = "([^"]*)"', block))
+    if WINDOWS:
+        with open(os.path.join(RECOMP, "tools", "qpr2_runtime.psd1"), encoding="utf-8-sig") as f:
+            block = re.search(r"Runtime = @\{(.*?)^\s*\}", f.read(), re.S | re.M).group(1)
+        env = dict(re.findall(r'(\w+) = "([^"]*)"', block))
+    else:
+        env = dict(linux.runtime_profile())
     env.update(game_environment(choices))
+    if not WINDOWS:
+        linux.library_path(env)             # the bundled libraries first
+        if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
+            env.setdefault("RECOMP_HEADLESS", "1")
+            env.setdefault("SDL_AUDIODRIVER", "dummy")
     for name, folder in (("QPR2_TEXTURES", "textures"), ("RECOMP_FILE_OVERLAY", "files"),
                          ("QPR2_TRACKS", "tracks")):
-        path = os.path.join(ROOT, "mods", folder)
-        if os.path.isdir(path):
-            env.setdefault(name, path)
+        for base in dict.fromkeys((os.path.join(DATA, "mods"), os.path.join(ROOT, "mods"))):
+            path = os.path.join(base, folder)
+            if os.path.isdir(path):
+                env.setdefault(name, path)
+                break
     return env
 
 
 def installed():
+    if not WINDOWS:
+        return linux.installed()
     return all(os.path.exists(os.path.join(RECOMP, *part)) for part in
                (("build-clean-v1", "Release", GAME), ("game", "default.xbe")))
 
 
 def unpacked():
     """The map editor works from the game's unpacked files."""
+    if not os.path.exists(os.path.join(ROOT, "tools", "track_editor.py")):
+        return False
     return os.path.isdir(os.path.join(RECOMP, "game", "ATV"))
 
 
 def python():
+    if not WINDOWS:
+        return sys.executable
     return os.path.join(os.path.dirname(sys.executable), "python.exe")
 
 
@@ -308,6 +381,10 @@ def answers(port):
 
 
 def game_running():
+    if not WINDOWS:
+        if not shutil.which("pgrep"):
+            return False
+        return subprocess.run(["pgrep", "-x", GAME[:15]], capture_output=True).returncode == 0
     listed = subprocess.run(["tasklist", "/fi", "imagename eq " + GAME, "/nh"],
                             capture_output=True, text=True, creationflags=HIDDEN)
     return GAME in listed.stdout
@@ -320,6 +397,9 @@ class Launcher:
         self.editor = None              # (process, port) once it was opened
         self.read_to = 0
         self.choices = load_choices()
+        self.repaints = []
+        if self.choices["renderer"] != "ours":
+            self.choices["rate"] = "60"
         self.scale = window.winfo_fpixels("1i") / 96.0
         px = self.px
 
@@ -442,13 +522,20 @@ class Launcher:
         def paint():
             for value, button in buttons.items():
                 on = value == self.choices[key]
+                # above 60 fps is Vulkan's: it draws the extra pictures
+                if key == "rate" and value != "60" and self.choices["renderer"] != "ours":
+                    button.configure(bg=FIELD, fg=FAINT, state="disabled")
+                    continue
                 button.configure(bg=ACCENT if on else FIELD, fg="#160a00" if on else DIM,
                                  activebackground=ACCENT_HI if on else "#2e3443",
-                                 activeforeground="#160a00" if on else TEXT)
+                                 activeforeground="#160a00" if on else TEXT, state="normal")
 
         def pick(value):
             self.choices[key] = value
-            paint()
+            if key == "renderer" and value != "ours":
+                self.choices["rate"] = "60"
+            for repaint in self.repaints:
+                repaint()
             self.save()
 
         for text, value, _ in setting["options"]:
@@ -458,6 +545,7 @@ class Launcher:
             button.pack(side="left", padx=(self.px(2), 0))
             self.explain(button, setting["hint"])
             buttons[value] = button
+        self.repaints.append(paint)
         paint()
 
     def add_switch(self, holder, setting):
@@ -551,7 +639,12 @@ class Launcher:
         self.setup_button = self.flat(page, "Set up", self.set_up, bg=FIELD, fg=TEXT,
                                       hover="#2e3443", font=("Segoe UI Semibold", 10),
                                       padx=px(22), pady=px(3))
-        self.setup_button.pack(anchor="w", padx=px(16), pady=px(10))
+        self.setup_button.pack(side="top", anchor="w", padx=px(16), pady=px(10))
+        if not WINDOWS:
+            self.flat(page, "Save a report", self.report, bg=FIELD, fg=TEXT, hover="#2e3443",
+                      font=("Segoe UI", 9), padx=px(10)).pack(anchor="w", padx=px(16),
+                                                              pady=(0, px(8)))
+
         self.log = tk.Text(page, bg=BACK, fg=DIM, bd=0, font=("Consolas", 8),
                            wrap="char", state="disabled", width=10, height=5,
                            padx=px(8), pady=px(6))
@@ -575,7 +668,7 @@ class Launcher:
             self.status["text"] = "Could not save your settings: %s" % e
 
     def refresh(self, message=None):
-        stale = installed() and setup_from_iso.updated_since_setup()
+        stale = WINDOWS and installed() and setup_from_iso.updated_since_setup()
         ready, busy = installed() and not stale, self.task is not None
         if message is None:
             message = ("Ready to play." if ready else
@@ -588,6 +681,15 @@ class Launcher:
                            (self.editor_button, unpacked())):
             button["state"] = "normal" if on else "disabled"
         self.play_button["bg"] = ACCENT if ready and not busy else FIELD
+
+    def report(self):
+        """Saves what this computer is and how the last run ended, and copies it."""
+        path = linux.report()
+        text = open(path, encoding="utf-8").read()
+        self.window.clipboard_clear()
+        self.window.clipboard_append(text)
+        messagebox.showinfo("QPR2", "Saved to %s\nand copied to the clipboard. Send it "
+                                    "if something does not work." % path)
 
     def choose(self):
         path = filedialog.askopenfilename(
@@ -621,6 +723,12 @@ class Launcher:
             messagebox.showinfo("QPR2", "Choose your disc image first.")
             return
         self.save()
+        if not WINDOWS:
+            self.start("setup", [python(), "-u", os.path.join(ROOT, "tools", "linux_support.py")
+                                 if os.path.exists(os.path.join(ROOT, "tools", "linux_support.py"))
+                                 else os.path.join(ROOT, "linux_support.py"), "setup", iso],
+                       "Setting up. Unpacking your disc takes a minute or two.")
+            return
         script = [python(), "-u", os.path.join(ROOT, "tools", "setup_from_iso.py"), iso]
         if PREBUILT:
             self.start("setup", script + ["--unpack-only"],
@@ -641,6 +749,16 @@ class Launcher:
             messagebox.showinfo("QPR2", "The game is already running.")
             return
         self.save()
+        if not WINDOWS:
+            env = player_environment(self.choices)
+            problem = linux.missing_pieces(env)
+            if problem:
+                messagebox.showerror("QPR2", problem)
+                return
+            self.start("play", [str(linux.program())],
+                       "Playing. The first start on a PC is slow for a few minutes.",
+                       env, cwd=DATA, log=GAME_LOG)
+            return
         if PREBUILT:
             self.start("play", [os.path.join(RECOMP, "build-clean-v1", "Release", GAME)],
                        "Playing. The first start on a PC is slow for a few minutes.",
@@ -677,7 +795,7 @@ class Launcher:
         elif process.poll() is None and tries:
             self.window.after(200, self.await_editor, tries - 1)
         else:
-            self.status["text"] = "The map editor did not start. See logs\\editor.log."
+            self.status["text"] = "The map editor did not start. See " + EDITOR_LOG
 
     def watch(self):
         process, what = self.task
@@ -713,7 +831,7 @@ class Launcher:
         else:
             self.refresh(None if finished == 0 else
                          "The game closed with code %d. Details are in %s." % (finished,
-                             "logs\\game.log" if self.log_path == GAME_LOG else "Game files"))
+                             os.path.join("logs", "game.log") if self.log_path == GAME_LOG else "Game files"))
 
     def close(self):
         editing = self.editor and self.editor[0].poll() is None
@@ -724,8 +842,11 @@ class Launcher:
         if self.task and self.task[1] == "setup":
             if not messagebox.askyesno("QPR2", "Stop setting up?"):
                 return
-            subprocess.run(["taskkill", "/f", "/t", "/pid", str(self.task[0].pid)],
-                           capture_output=True, creationflags=HIDDEN)
+            if WINDOWS:
+                subprocess.run(["taskkill", "/f", "/t", "/pid", str(self.task[0].pid)],
+                               capture_output=True, creationflags=HIDDEN)
+            else:
+                self.task[0].kill()
         if editing:
             self.editor[0].terminate()
         self.save()
@@ -749,7 +870,36 @@ def make_window():
     return window
 
 
+def without_window(argv):
+    """Linux, no Tk: setup and play from the command line, or say what to install."""
+    if argv[:1] == ["setup"] and len(argv) == 2:
+        return linux.setup(argv[1])
+    if installed():
+        program, env = str(linux.program()), player_environment(load_choices())
+        problem = linux.missing_pieces(env)
+        if problem:
+            linux.tell(problem)
+            return 1
+        os.makedirs(os.path.dirname(GAME_LOG), exist_ok=True)
+        os.chdir(DATA)
+        if not sys.stdout.isatty():
+            out = os.open(GAME_LOG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+            os.dup2(out, 1)
+            os.dup2(out, 2)
+        os.execve(program, [program], env)
+    linux.tell("QPR2 needs python3-tk for its window (sudo apt install python3-tk), or set up "
+               "from a terminal:\n  ./qpr2 setup /path/to/your-game.iso")
+    return 1
+
+
 def main():
+    if not WINDOWS:
+        args = sys.argv[1:]
+        if args[:1] == ["report"]:
+            print(linux.report())
+            return 0
+        if args[:1] == ["play"] or tk is None or args[:1] == ["setup"]:
+            return without_window(args[1:] if args[:1] == ["play"] else args)
     refresh_path()
     window = make_window()
     Launcher(window)

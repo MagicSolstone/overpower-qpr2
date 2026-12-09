@@ -22,20 +22,20 @@ README = """ATV Quad Power Racing 2 on Linux - early release (unofficial fan pro
 You need your own disc image (ISO) of the North American Xbox release. The art,
 sound and tracks come from it; none of them are in this download.
 
-You need: x86-64 Linux, Python 3, SDL2 and a Vulkan driver (a desktop Linux has
-them), and about 3 GB of free space.
+You need: x86-64 Linux with glibc 2.39 or newer (Ubuntu 24.04, Zorin 18, Fedora
+40 ...), Python 3 with Tk (sudo apt install python3-tk), a Vulkan driver, and
+about 3 GB of free space. SDL2 is included.
 
 1. Unpack this archive anywhere.
-2. Once:   ./qpr2 setup /path/to/your-game.iso
-3. Play:   ./qpr2
+2. Start ./qpr2. The window is the same as the Windows launcher: choose your disc
+   image under "Game files", press Set up, then Play.
 
-Your game files and saves live in ~/.local/share/qpr2 (set QPR2_HOME to move
-them). Settings can be changed from the environment, e.g.
-    QPR2_FRAME_RATE=60 ./qpr2
-If the game window stays black, start ./qpr2 window (needs python3-tk:
-sudo apt install python3-tk), tick "Lighter graphics" or "Force X11", and press
-Play. ./qpr2 report saves a report you can send to the developer.
-In the game, Options -> Graphics changes volume and frame rate.
+Your game files, settings and saves live in ~/.local/share/qpr2 (QPR2_HOME moves
+them). The "System" page has the Linux-only choices: window system (try X11 if
+the window stays black) and sound system.
+
+From a terminal:  ./qpr2 setup disc.iso   ./qpr2 play   ./qpr2 report
+(report saves a file you can send to the developer if something does not work).
 
 Not affiliated with or endorsed by the game's makers or rights holders.
 This is early. Expect rough edges.
@@ -43,7 +43,7 @@ This is early. Expect rough edges.
 
 WRAPPER = """#!/bin/sh
 here=$(dirname "$(readlink -f "$0")")
-exec python3 "$here/qpr2.py" "$@"
+exec python3 "$here/launcher.pyw" "$@"
 """
 
 DESKTOP = """[Desktop Entry]
@@ -97,7 +97,8 @@ def main():
         subprocess.call(["strip", os.path.join(stage, "bin", "qpr2_recomp")])
     bundle_libraries(program, os.path.join(stage, "lib"))
     shutil.copy2(profile, os.path.join(stage, "runtime.psd1"))
-    shutil.copy2(os.path.join(ROOT, "tools", "linux_launcher.py"), os.path.join(stage, "qpr2.py"))
+    shutil.copy2(os.path.join(ROOT, "launcher.pyw"), os.path.join(stage, "launcher.pyw"))
+    shutil.copy2(os.path.join(ROOT, "tools", "linux_support.py"), os.path.join(stage, "linux_support.py"))
     shutil.copy2(os.path.join(ROOT, "tools", "xiso.py"), os.path.join(stage, "xiso.py"))
     shutil.copy2(os.path.join(ROOT, "LICENSE"), os.path.join(stage, "LICENSE"))
     for extra in ("ATTRIBUTION.md",):
@@ -109,7 +110,7 @@ def main():
         with open(os.path.join(stage, file), "w", newline="\n") as made:
             made.write(text)
         os.chmod(os.path.join(stage, file), mode)
-    os.chmod(os.path.join(stage, "qpr2.py"), 0o755)
+    os.chmod(os.path.join(stage, "launcher.pyw"), 0o755)
 
     archive = os.path.join(dist, name + ".tar.gz")
     with tarfile.open(archive, "w:gz") as made:
@@ -123,7 +124,7 @@ def main():
         shutil.copytree(stage, os.path.join(appdir, "usr", "share", "qpr2"))
         with open(os.path.join(appdir, "AppRun"), "w", newline="\n") as made:
             made.write('#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\n'
-                       'exec python3 "$here/usr/share/qpr2/qpr2.py" "$@"\n')
+                       'exec python3 "$here/usr/share/qpr2/launcher.pyw" "$@"\n')
         os.chmod(os.path.join(appdir, "AppRun"), 0o755)
         shutil.copy2(os.path.join(stage, "qpr2.desktop"), os.path.join(appdir, "qpr2.desktop"))
         # a plain 1x1 icon keeps appimagetool happy until there is artwork

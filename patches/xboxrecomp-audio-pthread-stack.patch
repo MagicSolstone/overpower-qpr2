@@ -1,0 +1,39 @@
+--- a/src/apu/apu_sdl2.c
++++ b/src/apu/apu_sdl2.c
+@@ -67,6 +67,36 @@
+     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+ }
+ 
++#if defined(__linux__)
++/* PulseAudio's start-up in SDL starts a helper thread with a 256 KB stack and
++ * then waits for it without checking that it started. This program's own
++ * thread-local data is about half a megabyte, and the C library refuses any
++ * thread whose stack cannot hold that (EINVAL), so SDL waited for ever: a black
++ * window on desktops that use PulseAudio or PipeWire. Giving every thread a
++ * stack of at least 2 MB fixes it for SDL and any other library. */
++#define _GNU_SOURCE
++#include <dlfcn.h>
++#include <pthread.h>
++
++int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
++                   void *(*start)(void *), void *arg)
++{
++    static int (*real)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
++    pthread_attr_t bigger;
++    size_t size = 0;
++
++    if (!real)
++        real = (int (*)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *))
++               dlsym(RTLD_NEXT, "pthread_create");
++    if (attr && pthread_attr_getstacksize(attr, &size) == 0 && size < (2u << 20)) {
++        bigger = *attr;
++        pthread_attr_setstacksize(&bigger, 2u << 20);
++        return real(thread, &bigger, start, arg);
++    }
++    return real(thread, attr, start, arg);
++}
++#endif
++
+ int xa2_init(void)
+ {
+     SDL_AudioSpec want, have;
