@@ -1000,8 +1000,7 @@ void CustomTracks_Init(void)
         for (i = 0; pick && *pick && i < track_count; i++)
             if (!strcmp(tracks[i].folder, pick)) {
                 chosen[tracks[i].mode] = i;
-                fprintf(stderr, "[CUSTOM] starting with '%s' chosen
-", tracks[i].name);
+                fprintf(stderr, "[CUSTOM] starting with '%s' chosen\n", tracks[i].name);
                 break;
             }
     }
