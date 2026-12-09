@@ -155,6 +155,13 @@
   </section>
 
   <section id="settings">
+    <div id="lookbox">
+      <h2>Look of the track</h2>
+      <div>One click sets the ambient light, sun, fog and water (and, on your own tracks, the light on the ground). Change any of them afterwards.</div>
+      <label>Look <select id="look"></select></label>
+      <div id="lookabout"></div>
+      <p><button id="lookapply">Apply this look</button></p>
+    </div>
     <div id="lightbox">
       <h2>Light on the ground</h2>
       <div>Tints and brightens or darkens all the ground of this track (everything the game draws gets this colour, including the sky, riders and objects). The editor view shows the ground only. Applied when you Save.</div>
@@ -170,6 +177,7 @@
     <label>Name <input id="newname" maxlength="32"></label>
     <label>Mode <select id="newmode"><option value="race">Race</option><option value="freestyle">Freestyle</option><option value="challenge">Challenge</option></select></label>
     <label>Start from <select id="newfrom"></select></label>
+    <label>Look <select id="newlook"><option value="">As the original</option></select></label>
     <p><button id="create">Create</button></p>
     <div id="cardbox">
       <h2>Track picture</h2>
@@ -916,6 +924,52 @@ function settingField(el,k,v){
   el.append(l); return i;
 }
 document.getElementById("atmo").onchange=e=>View3D.setAtmosphere(e.target.checked);
+// ---- looks: a time of day or weather in one click ---------------------------------
+// colours are R,G,B 0 to 1 (A is kept as the track has it, except the water's, which is given);
+// fog start and end are fractions of the draw distance
+const LOOKS={
+  "Clear day":{about:"Bright sun and a pale haze, as the Dunes track has it.",
+    colours:{mAmbientColour:[.4,.4,.5],mSunColour:[.8,.8,.7],mFogColour:[.6,.6,.6],mWaterColour:[.9,.9,.9,.7]},
+    settings:{mSunOn:"1",mFogStartDistance:"0.5",mFogEndDistance:"1.0"},light:{tint:"#ffffff",brightness:1}},
+  "Sunset":{about:"Low orange sun, warm haze.",
+    colours:{mAmbientColour:[.5,.35,.3],mSunColour:[1,.6,.3],mFogColour:[.9,.6,.45],mWaterColour:[.9,.6,.5,.7]},
+    settings:{mSunOn:"1",mFogStartDistance:"0.3",mFogEndDistance:"1.0"},light:{tint:"#ffc8a0",brightness:.95}},
+  "Dusk":{about:"Purple evening, sun gone.",
+    colours:{mAmbientColour:[.3,.25,.45],mSunColour:[.5,.35,.6],mFogColour:[.35,.28,.5],mWaterColour:[.4,.35,.6,.7]},
+    settings:{mSunOn:"0",mFogStartDistance:"0.25",mFogEndDistance:"0.9"},light:{tint:"#b9a6f0",brightness:.8}},
+  "Night":{about:"Dark blue night. Hard to see far; the fog is close.",
+    colours:{mAmbientColour:[.12,.14,.3],mSunColour:[.2,.25,.5],mFogColour:[.05,.06,.12],mWaterColour:[.1,.15,.3,.8]},
+    settings:{mSunOn:"0",mFogStartDistance:"0.15",mFogEndDistance:"0.7"},light:{tint:"#7a8be0",brightness:.7}},
+  "Foggy morning":{about:"Thick pale fog that hides the distance.",
+    colours:{mAmbientColour:[.5,.52,.55],mSunColour:[.5,.5,.5],mFogColour:[.78,.8,.82],mWaterColour:[.8,.85,.9,.7]},
+    settings:{mSunOn:"1",mFogStartDistance:"0.05",mFogEndDistance:"0.5"},light:{tint:"#e2e8ec",brightness:.95}},
+  "Overcast":{about:"Grey sky, flat light, no sun.",
+    colours:{mAmbientColour:[.45,.47,.5],mSunColour:[.35,.35,.37],mFogColour:[.62,.64,.66],mWaterColour:[.7,.74,.78,.7]},
+    settings:{mSunOn:"0",mFogStartDistance:"0.4",mFogEndDistance:"1.0"},light:{tint:"#d3d9df",brightness:.9}},
+  "Snowy bright":{about:"Cold white light and a blue-white haze.",
+    colours:{mAmbientColour:[.5,.55,.65],mSunColour:[.85,.9,1],mFogColour:[.85,.9,.95],mWaterColour:[.7,.85,.95,.7]},
+    settings:{mSunOn:"1",mFogStartDistance:"0.35",mFogEndDistance:"1.0"},light:{tint:"#e8f1ff",brightness:1.05}},
+  "Swamp haze":{about:"Green, humid and close.",
+    colours:{mAmbientColour:[.3,.4,.3],mSunColour:[.6,.7,.4],mFogColour:[.4,.5,.35],mWaterColour:[.3,.45,.3,.8]},
+    settings:{mSunOn:"1",mFogStartDistance:"0.1",mFogEndDistance:"0.7"},light:{tint:"#c9e6b0",brightness:.9}},
+};
+function fillNewLooks(){const s=$("#newlook"); if(s.options.length<2) for(const k of Object.keys(LOOKS)) s.add(new Option(k,k))}
+function showLooks(){
+  const s=$("#look"); if(!s.options.length) for(const k of Object.keys(LOOKS)) s.add(new Option(k,k));
+  $("#lookabout").textContent=LOOKS[s.value].about;
+}
+$("#look").onchange=showLooks;
+$("#lookapply").onclick=()=>{
+  const look=LOOKS[$("#look").value]; remember();
+  for(const [name,v] of Object.entries(look.colours)){
+    const old=track.colours[name]||{A:"1.0"};
+    track.colours[name]={A:v.length>3?String(v[3]):old.A,R:String(v[0]),G:String(v[1]),B:String(v[2])};
+  }
+  for(const [k,v] of Object.entries(look.settings)) if(k in track.settings) track.settings[k]=v;
+  if(track.custom){track.lighting={...look.light}; track.lightingChanged=true}
+  dirty=true; showSettings(); showLighting(); View3D.redraw(); redraw();
+  say(`Applied "${$("#look").value}". Save to keep it.`+(track.custom?"":" (The light on the ground is only for your own tracks.)"));
+};
 // ---- the light on the ground -------------------------------------------------
 function lightFactor(l){
   const c=(l&&l.tint||"#ffffff").slice(1), b=l&&l.brightness!==undefined?+l.brightness:1;
@@ -955,7 +1009,7 @@ async function openTrack(name,keepView){
   track.lineWas=lineState();
   track.original=JSON.stringify(track.boxes);
   const was=view; paintGround(); if(keepView) view=was;
-  showBox(); showSettings(); showGround(); showCard(); showLighting();
+  showBox(); showSettings(); showGround(); showCard(); showLighting(); showLooks(); fillNewLooks();
   $("#track").value=name;
   $("#revert").textContent=track.custom?"Delete this track":"Remove my changes";
   say(track.custom?`Custom ${track.custom.mode} track, built on ${track.base}.`:track.modded?"Showing your changed version.":"An original track. Make your own copy on the Track tab.");
@@ -1265,7 +1319,9 @@ $("#create").onclick=async()=>{
   try{
     const r=await api("/api/new",{name:$("#newname").value,mode:$("#newmode").value,from:$("#newfrom").value});
     await refreshList(); await openTrack(r.key); $("#newname").value=""; setTab("build");
-    say("Created. Change it, Save, then choose it in the game with LB / RB.");
+    const lk=$("#newlook").value;
+    if(lk){$("#look").value=lk; showLooks(); $("#lookapply").click()}
+    say("Created."+(lk?` "${lk}" look is applied but not saved yet.`:"")+" Change it, Save, then choose it in the game with LB / RB.");
   }catch(err){say("Not created: "+err.message)}
 };
 </script>
