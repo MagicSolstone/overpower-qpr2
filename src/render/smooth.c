@@ -10,6 +10,7 @@
  *
  * Nothing is guessed forward, so the picture is up to one game frame late. */
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "smooth.h"
@@ -381,13 +382,54 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
 
 /* Whether every vertex is close to where it was: otherwise it is not the same
  * piece of geometry, or it jumped. */
+/* Test aid (QPR2_SMOOTH_LOG=2): how far the vertices of a shape that moved too far went. */
+static void far_report(const uint8_t *now, const uint8_t *was, uint32_t vertices, uint32_t stride)
+{
+    static int shown;
+    float biggest = 0, mean[3] = { 0, 0, 0 };
+    uint32_t v, k, over = 0;
+
+    if (!getenv("QPR2_SMOOTH_LOG") || strcmp(getenv("QPR2_SMOOTH_LOG"), "2") || shown >= 120)
+        return;
+    for (v = 0; v < vertices; v++)
+        for (k = 0; k < 3; k++) {
+            float d = ((const float *)(now + v * stride))[k] - ((const float *)(was + v * stride))[k];
+
+            mean[k] += d / vertices;
+            if (fabsf(d) > biggest)
+                biggest = fabsf(d);
+            if (fabsf(d) >= 0.8f)
+                over++;
+        }
+    shown++;
+    fprintf(stderr, "[FAR] vertices %u stride %u biggest %.2f over %u mean %.2f %.2f %.2f\n", vertices, stride, biggest, over,
+            mean[0], mean[1], mean[2]);
+}
+
+/* How far a vertex may move in one game frame and still be blended (metres). A
+ * bigger move is taken for a different piece or a jump and drawn as the game
+ * drew it. QPR2_SMOOTH_REACH raises it, to try whether shapes that are dropped
+ * now and then (and so flicker) look better blended. */
+static float reach(void)
+{
+    static float metres;
+
+    if (metres == 0) {
+        const char *set = getenv("QPR2_SMOOTH_REACH");
+
+        metres = set && atof(set) > 0 ? (float)atof(set) : 0.8f;
+    }
+    return metres;
+}
+
 static int near_by(const uint8_t *now, const uint8_t *was, uint32_t vertices, uint32_t stride)
 {
     uint32_t v, k;
+    const float limit = reach();
 
     for (v = 0; v < vertices; v++, now += stride, was += stride)
         for (k = 0; k < 3; k++)
-            if (!(fabsf(((const float *)now)[k] - ((const float *)was)[k]) < 0.8f))
+            if (!(fabsf(((const float *)now)[k] - ((const float *)was)[k]) < limit))
                 return 0;
     return 1;
 }
@@ -434,6 +476,62 @@ static void take_notes(const float *now, const float *was)
         }
 }
 
+/* QPR2_SMOOTH_LOG=1: what happened to the draws, by the size of the picture they
+ * go to (the main view is the largest; shadows go to small ones). */
+enum { PAIRED, JUMPED, ALONE, NO_CAMERA, DISPLAY, KINDS };
+static const char *const KIND_NAME[KINDS] = { "paired", "jumped", "alone", "no-constants", "display" };
+static unsigned s_tally[8][KINDS], s_size[8][2], s_logged;
+static unsigned s_still, s_moving;      /* paired draws whose constants did not / did change */
+static unsigned s_same, s_far_list[4], s_each[4];   /* test aid, see QPR2_SMOOTH_LOG=2 */
+static unsigned s_shapes[3];     /* shapes blended, too far apart, no data */
+
+static void tally(const CaptureDraw *d, int kind)
+{
+    int i;
+
+    for (i = 0; i < 8; i++)
+        if (!s_size[i][0] || (s_size[i][0] == d->target.width && s_size[i][1] == d->target.height))
+            break;
+    if (i == 8)
+        return;
+    s_size[i][0] = d->target.width;
+    s_size[i][1] = d->target.height;
+    s_tally[i][kind]++;
+}
+
+static void tally_report(void)
+{
+    static int on = -1;
+    int i, k;
+
+    if (on < 0)
+        on = getenv("QPR2_SMOOTH_LOG") != NULL;
+    if (!on || ++s_logged % 120)
+        return;
+    for (i = 0; i < 8 && s_size[i][0]; i++) {
+        fprintf(stderr, "[SMOOTH] 120 frames, pictures of %ux%u:", s_size[i][0], s_size[i][1]);
+        for (k = 0; k < KINDS; k++)
+            fprintf(stderr, " %s %u", KIND_NAME[k], s_tally[i][k]);
+        fprintf(stderr, "\n");
+    }
+    fprintf(stderr, "[SMOOTH] shapes (skinned vertex data): blended %u, moved too far %u, no data %u\n",
+            s_shapes[0], s_shapes[1], s_shapes[2]);
+    memset(s_tally, 0, sizeof s_tally);
+    memset(s_size, 0, sizeof s_size);
+    memset(s_shapes, 0, sizeof s_shapes);
+}
+
+/* QPR2_SMOOTH_OBJECTS=0: only the camera and the track are smoothed; riders, quads
+ * and anything else that moves is shown as the game drew it (60 a second). */
+static int steady_objects(void)
+{
+    static int on = -1;
+
+    if (on < 0)
+        on = !(getenv("QPR2_SMOOTH_OBJECTS") && !strcmp(getenv("QPR2_SMOOTH_OBJECTS"), "0"));
+    return on;
+}
+
 static void pair_up(const Held *held, const Held *before)
 {
     static uint8_t done[BLOB_IDS / 8];
@@ -459,20 +557,26 @@ static void pair_up(const Held *held, const Held *before)
 
         /* The display over the race (and name markers) is left as the game
          * drew it: its pieces look alike, and a wrong pair stretches them. */
-        if (d->depth_func == ALWAYS && d->blend && !d->depth_write)
+        if (d->depth_func == ALWAYS && d->blend && !d->depth_write) {
+            tally(d, DISPLAY);
             continue;
+        }
         {
             const View *mine = view_of(held, &held->draws[i]), *old = old_view(before, mine);
             const float *rows = rows_of(held, d), *camera = NULL, *old_camera = NULL;
             Constants *c;
 
-            if (!rows)
+            if (!rows) {
+                tally(d, NO_CAMERA);
                 continue;
+            }
             if (mine && old && !memcmp(rows, mine->rows, 64) && judge(mine->rows, old->rows, &how)) {
                 camera = mine->rows;            /* stands still on the track */
                 old_camera = old->rows;
             }
             found = partner(before, held, &held->draws[i], nth[i]);
+            if (!camera && !steady_objects())
+                found = -1;             /* QPR2_SMOOTH_OBJECTS=0: things that move are left as drawn */
             at = data_of(held, d->constants_blob, CAPTURE_CONSTANTS);
             from = NOT_PAIRED;
             how = WHOLE;
@@ -482,9 +586,12 @@ static void pair_up(const Held *held, const Held *before)
                 from = data_of(before, was->constants_blob, CAPTURE_CONSTANTS);
                 if (!judge(rows, rows_of(before, was), &how)) {
                     jumped++;
+                    tally(d, JUMPED);
                     continue;
                 }
+                tally(d, PAIRED);
             } else {
+                tally(d, ALONE);
                 if (camera && !done[blob]) {    /* once the notes are all taken */
                     Alone *a = &s_alone[alone++];
                     done[blob] = 1;
@@ -497,6 +604,10 @@ static void pair_up(const Held *held, const Held *before)
             if (camera)
                 take_notes((const float *)(held->copy.data + at), (const float *)(before->copy.data + from));
             if (!done[blob]) {          /* draws in a row share their constants */
+                if (!memcmp(held->copy.data + at, before->copy.data + from, CAPTURE_CONSTANTS))
+                    s_still++;
+                else
+                    s_moving++;
                 c = &s_constants[s_constants_count++];
                 done[blob] = 1;
                 c->at = at;
@@ -509,12 +620,19 @@ static void pair_up(const Held *held, const Held *before)
         if (stride >= 12 && !(stride & 3) && was->stream_stride[0] == stride) {
             at = data_of(held, d->stream_blob[0], d->vertices * stride);
             from = data_of(before, was->stream_blob[0], d->vertices * stride);
+            if (at && from && !memcmp(held->copy.data + at, before->copy.data + from, d->vertices * stride))
+                s_same++;
             if (at && from && near_by(held->copy.data + at, before->copy.data + from, d->vertices, stride)) {
                 Positions *p = &s_positions[s_positions_count++];
                 p->at = at;
                 p->from = from;
                 p->vertices = d->vertices;
                 p->stride = stride;
+                s_shapes[0]++;
+            } else {
+                s_shapes[at && from ? 1 : 2]++;
+                if (at && from)
+                    far_report(held->copy.data + at, before->copy.data + from, d->vertices, stride);
             }
         }
     }
@@ -528,6 +646,13 @@ static void pair_up(const Held *held, const Held *before)
     }
     if (jumped * 3 > held->count)       /* the view changed: blend nothing */
         s_constants_count = s_positions_count = 0;
+    tally_report();
+    if (getenv("QPR2_SMOOTH_LOG") && !strcmp(getenv("QPR2_SMOOTH_LOG"), "2") && held->count > 300 && ++s_each[0] > 3000 && s_each[0] < 3120)
+        fprintf(stderr, "[SHAPES] draws %d alone %d jumped %d | still %u moving %u | blended %u same %u far %u none %u\n", held->count, alone, jumped,
+                s_still, s_moving, s_shapes[0], s_same, s_shapes[1], s_shapes[2]);
+    s_same = s_still = s_moving = 0;
+    if (getenv("QPR2_SMOOTH_LOG") && !strcmp(getenv("QPR2_SMOOTH_LOG"), "2"))
+        memset(s_shapes, 0, sizeof s_shapes);
 }
 
 void Smooth_Take(const CaptureFrame *frame)

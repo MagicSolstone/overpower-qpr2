@@ -180,11 +180,20 @@ does the drawing. Fix: stop it doing so (step 5 removes it altogether).
   same address and size. A target is now dropped when new texture contents arrive at
   its address and it has not been drawn for 8 pictures (`overwritten` in
   `vk_renderer.c` and `renderer.c`).
+  It is kept when the new texture is all zeros (the card drew a picture there for
+  the game to use: the track loading screen's panels) or the target was shown as a
+  texture in the last 8 frames. Before that, the loading screen was black.
 - **`QPR2_VIEW_DISTANCE`:** multiplies each track's `mDrawDistance` (offset 0x0C of
   its settings record; the fog is a fraction of it). Off unless set. Dunes at 4x
   (2800 m) ran and drew far scenery that 700 m does not. Not yet known: whether
   riders far ahead are drawn, how the sky and depth precision cope, and the cost on
-  other tracks. Linux (software Vulkan) only; not tried on Windows.
+  other tracks. It also runs on Windows (4x Dunes raced fine, lighthouse far off
+  drawn). The same multiplier stretches the 120 m the scenery loader gives each
+  object (`Object_SetFadeDistance`, 0x000241A0, a hook in `recomp_glue.c`); this
+  is a guess at what hides far objects and effects, **not yet shown** to bring back
+  barrel smoke, rider shadows or the quad antenna, whose own distance checks are
+  still unfound. `QPR2_NO_TARGET_TEXTURES=1` turns off showing render targets as
+  textures (a test switch).
 
 ## Atmosphere (2026-12-09)
 

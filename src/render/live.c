@@ -48,6 +48,7 @@ int xbox_FramebufferWindowPanel(uint32_t *pixels, uint32_t room, uint32_t *width
                                 uint32_t *height, float *place);
 
 int Rates_Output(void);                 /* pictures a second to smooth up to (rates.c) */
+int Rates_Frame(void);
 
 #define FRAMES  3                       /* one drawing, one waiting, one filling */
 #define SHARED  3                       /* one shown, one being shown, one free */
@@ -484,6 +485,15 @@ static double draw_frame(const CaptureFrame *frame)
             at += sizeof *r + r->bytes;
         }
         VkRenderer_EndFrame();
+        {   /* QPR2_LOAD_SHOT=folder (a test aid): save the first few frames of just four draws */
+            static int saved, seen;
+            const char *folder = getenv("QPR2_LOAD_SHOT");
+            if (folder && VkRenderer_Stats()->draws == 4 && ++seen > 70 && seen % 12 == 0) {
+                char path[600];
+                snprintf(path, sizeof path, "%s/load%d.bmp", folder, saved++ % 8);
+                VkRenderer_Save(path);
+            }
+        }
         if (shot)
             fprintf(stderr, VkRenderer_Save(shot) ? "[LIVE] saved %s\n" : "[LIVE] cannot write %s\n", shot);
         spent = now_ms() - start;
@@ -552,6 +562,47 @@ static void wait_until(double due)
 #endif
 }
 
+/* QPR2_SMOOTH_DUMP=folder (a test aid): when a file named "go" appears there, save
+ * five pictures of each of the next 16 game frames, at 0, 1/4, 1/2, 3/4 and all of
+ * the way to it, as fNN_K.bmp, so the blending can be looked at. Needs Vulkan. */
+static void dump_pictures(void)
+{
+#ifdef QPR2_HAS_VULKAN
+    static int left = -1, total = 16;
+    static const char *folder;
+    char path[600];
+    int k;
+    FILE *go;
+
+    if (left < 0) {
+        folder = getenv("QPR2_SMOOTH_DUMP");
+        left = folder && *folder ? 0 : -2;
+    }
+    if (left == -2 || !s_vulkan)
+        return;
+    if (!left) {                        /* waits for a file named "go" in the folder */
+        snprintf(path, sizeof path, "%s/go", folder);
+        go = fopen(path, "rb");
+        if (!go)
+            return;
+        fclose(go);
+        remove(path);
+        total = getenv("QPR2_SMOOTH_DUMP_FRAMES") ? atoi(getenv("QPR2_SMOOTH_DUMP_FRAMES")) : 16;
+        left = total;
+    }
+    left--;
+    for (k = 0; k < 4; k++) {
+        const CaptureFrame *picture = Smooth_Picture(k / 4.0f);
+        if (picture && draw_frame(picture) >= 0) {
+            snprintf(path, sizeof path, "%s/f%03d_%d.bmp", folder, total - 1 - left, k);
+            VkRenderer_Save(path);
+        }
+    }
+    if (!left)
+        left = -2;
+#endif
+}
+
 /* Draws the picture that is due, if any: -1 if none, else as draw_frame. */
 static double smooth_picture(unsigned rate)
 {
@@ -571,11 +622,40 @@ static double smooth_picture(unsigned rate)
         /* follow the game's clock without its jitter */
         s_begun = fabs(sent - expected) > s_period ? sent : expected + 0.1 * (sent - expected);
         Smooth_Take(&s_frames[s_draw]);
+        dump_pictures();
         InterlockedExchange(&s_state[s_draw], EMPTY);
         s_draw = (s_draw + 1) % FRAMES;
     }
     part = (now - s_begun) / s_period;
     s_moving = part < 1.0;
+    {   /* QPR2_SMOOTH_LOG=1: how evenly the pictures follow the game's frames. */
+        static int on = -1, frames, pictures, held, early, late, total;
+        static double last = 0, worst_gap, drawn_at;
+        static int bucket[4];
+        if (on < 0)
+            on = getenv("QPR2_SMOOTH_LOG") != NULL;
+        if (on) {
+            if (fresh) {                /* how far the last frame had got when this came */
+                bucket[last < 0.5 ? 0 : last < 0.8 ? 1 : last < 1.0 ? 2 : 3]++;
+                frames++;
+            }
+            if (part > 1.0)
+                held++;                 /* nothing new to show yet: the same again */
+            if (drawn_at && now - drawn_at > worst_gap)
+                worst_gap = now - drawn_at;
+            drawn_at = now;
+            last = part;
+            pictures++;
+            if (++total % 600 == 0) {
+                fprintf(stderr, "[PACE] %d game frames, %d pictures; the last frame had got to <.5: %d, "
+                        ".5-.8: %d, .8-1: %d, over 1: %d; %d pictures repeated; longest gap %.1f ms\n",
+                        frames, pictures, bucket[0], bucket[1], bucket[2], bucket[3], held, worst_gap);
+                frames = pictures = held = early = late = 0;
+                bucket[0] = bucket[1] = bucket[2] = bucket[3] = 0;
+                worst_gap = 0;
+            }
+        }
+    }
     s_due += gap;
     if (s_due < now)
         s_due = now + gap;
@@ -587,8 +667,8 @@ static DWORD WINAPI draw_thread(LPVOID unused)
 {
     static double ms[SAMPLES];
     const char *asked = getenv("QPR2_LIVE_SCALE");
-    unsigned scale, samples = 0, shown = 0, skipped = 0, output;
-    double since, showing = 0;
+    unsigned scale, samples = 0, shown = 0, skipped = 0, output, title_shown = 0;
+    double since, showing = 0, title_since = now_ms();
 #ifdef _WIN32
     MSG message;
 #endif
@@ -662,6 +742,7 @@ static DWORD WINAPI draw_thread(LPVOID unused)
             if (samples < SAMPLES)
                 ms[samples++] = spent;
             shown++;
+            title_shown++;
 #if defined(QPR2_HAS_VULKAN) && defined(_WIN32)
             skipped += (s_vulkan ? VkRenderer_Stats() : Renderer_Stats())->skipped;
 #elif defined(QPR2_HAS_VULKAN)
@@ -674,15 +755,22 @@ static DWORD WINAPI draw_thread(LPVOID unused)
             InterlockedExchange(&s_state[s_draw], EMPTY);
             s_draw = (s_draw + 1) % FRAMES;
         }
-        if (now_ms() - since >= 5000 && samples) {
+        if (now_ms() - title_since >= 1000) {
+            /* The window's own title counts the game's frames, which stay at 60
+             * when the pictures are smoothed; this counts the ones shown. */
             char title[200];
-            qsort(ms, samples, sizeof *ms, compare);
-            snprintf(title, sizeof title, "QPR2 - our renderer: %.0f frames a second, %.2f ms each",
-                     shown * 1000.0 / (now_ms() - since), ms[samples / 2]);
+            snprintf(title, sizeof title, "ATV Quad Power Racing 2 | FPS: %.0f | game: %d",
+                     title_shown * 1000.0 / (now_ms() - title_since),
+                     Rates_Output() ? 60 : Rates_Frame() ? Rates_Frame() : 60);
 #ifdef _WIN32
             if (s_window)
                 SetWindowTextA(s_window, title);
 #endif
+            title_shown = 0;
+            title_since = now_ms();
+        }
+        if (now_ms() - since >= 5000 && samples) {
+            qsort(ms, samples, sizeof *ms, compare);
             fprintf(stderr, "[LIVE] drew %u frames in %.1f s; drawing median %.2f ms, 95th %.2f ms,"
                     " worst %.2f ms, showing %.2f ms on average; %u draws skipped\n", shown, (now_ms() - since) / 1000.0,
                     ms[samples / 2], ms[samples * 95 / 100], ms[samples - 1], showing / shown, skipped);

@@ -164,6 +164,7 @@ typedef struct {
     uint32_t base_width, base_height;   /* the game's */
     uint32_t frame, order;              /* when a target was last used */
     int overwritten;                    /* its memory holds a texture now */
+    unsigned sampled;                   /* the last frame it was shown as a texture */
 } Ref;
 typedef struct { Ref ref[MAX_REFS]; int count; } Refs;
 static Refs targets, depth_states, raster_states, blend_states, samplers;
@@ -471,7 +472,8 @@ static void take_texture(const CaptureTexture *r)
     /* The game has put something else where a picture it drew earlier was (a
      * race's TV screen, then a menu's picture): show the new contents. */
     for (need = 0; need < (size_t)targets.count; need++)
-        if (targets.ref[need].data == r->data && s_frame - targets.ref[need].frame > 8)
+        if (targets.ref[need].data == r->data && s_frame - targets.ref[need].frame > 8
+            && s_frame - targets.ref[need].sampled > 8)
             targets.ref[need].overwritten = 1;
     t->have = 0;
     source = blob_of(r->pixel_blob);
@@ -569,8 +571,10 @@ static ID3D11ShaderResourceView *texture_of(uint32_t id, const Ref *drawing_into
         if (targets.ref[i].data == t->data && &targets.ref[i] != drawing_into
             && !targets.ref[i].overwritten
             && targets.ref[i].base_width == info.width && targets.ref[i].base_height == info.height
-            && (!screen || targets.ref[i].frame == s_frame))
+            && (!screen || targets.ref[i].frame == s_frame)) {
+            targets.ref[i].sampled = s_frame;
             return targets.ref[i].view;
+        }
     return screen ? previous.view : t->view;
 }
 

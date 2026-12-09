@@ -195,11 +195,9 @@ void decomp_000F67C0(void)
 /* A PC setting, off unless chosen: QPR2_VIEW_DISTANCE multiplies how far each
  * track is drawn (its mDrawDistance; the fog is measured in it, and moves too).
  * Set again whenever the game's copy changes, as when it reads a custom track. */
-static void view_distance(void)
+static float view_times(void)
 {
-    enum { SETTINGS = 0x001D9BA8, SLOTS = 19, RECORD = 700, DRAW_DISTANCE = 0x0C };
-    static float times = -1, ours[SLOTS];
-    uint32_t settings = MEM32(SETTINGS), i;
+    static float times = -1;
 
     if (times < 0) {
         const char *asked = getenv("QPR2_VIEW_DISTANCE");
@@ -207,6 +205,32 @@ static void view_distance(void)
         if (times < 0.25f || times > 20.0f)
             times = 0;
     }
+    return times;
+}
+
+/* A scenery object's own distance (the loader gives 120 m), past which the game
+ * stops drawing it; stretched with the view distance. */
+void decomp_000241A0(void)
+{
+    float metres = MEMF(g_esp + 4u), times = view_times();
+    uint32_t shape = MEM32(g_ecx + 0x3DC);
+
+    FIRST_CALL("Object_SetFadeDistance");
+    if (shape) {
+        if (times && times != 1.0f)
+            metres *= times;
+        MEMF(shape + 0x58) = metres;
+    }
+    RETURN(4);
+}
+
+static void view_distance(void)
+{
+    enum { SETTINGS = 0x001D9BA8, SLOTS = 19, RECORD = 700, DRAW_DISTANCE = 0x0C };
+    static float ours[SLOTS];
+    float times = view_times();
+    uint32_t settings = MEM32(SETTINGS), i;
+
     if (!times || !settings)
         return;
     for (i = 0; i < SLOTS; i++) {
@@ -221,10 +245,51 @@ static void view_distance(void)
     }
 }
 
+/* A PC setting: QPR2_BUTTONS=playstation or nintendo shows that console's button
+ * pictures in the menus and lessons (the game carries the PlayStation 2 and
+ * GameCube sets as well as the Xbox one, and names the Xbox set in its program).
+ * The names are changed in memory once, before the pictures are opened. The
+ * lesson texts still say the Xbox buttons. */
+static void button_icons(void)
+{
+    static const struct { uint32_t at; const char *before, *start, *end; } names[] = {
+        { 0x001AEA34, "FrontEnd\\Buttons_XBox", "FrontEnd\\Buttons_", "" },
+        { 0x001AEA4C, "FrontEnd\\TrickPad_XBox", "FrontEnd\\TrickPad_", "" },
+        { 0x001B47D0, "FrontEnd\\Buttons_Xbox", "FrontEnd\\Buttons_", "" },
+        { 0x001B5B78, "FrontEnd\\BigPad_Xbox_Overlay", "FrontEnd\\BigPad_", "_Overlay" },
+        { 0x001B5BA4, "FrontEnd\\BigPad_Xbox", "FrontEnd\\BigPad_", "" },
+        { 0x001B684C, "FrontEnd\\TrickPad_Xbox", "FrontEnd\\TrickPad_", "" },
+    };
+    static int done;
+    const char *asked, *set;
+    size_t i;
+
+    if (done)
+        return;
+    done = 1;
+    asked = getenv("QPR2_BUTTONS");
+    if (!asked)
+        return;
+    set = !strcmp(asked, "playstation") ? "PS2" : !strcmp(asked, "nintendo") ? "GC" : NULL;
+    if (!set)
+        return;
+    for (i = 0; i < sizeof names / sizeof *names; i++) {
+        char *where = GUEST(char, names[i].at);
+
+        if (strcmp(where, names[i].before)) {
+            fprintf(stderr, "[BUTTONS] 0x%08X holds something else; left alone\n", names[i].at);
+            continue;
+        }
+        sprintf(where, "%s%s%s", names[i].start, set, names[i].end);
+    }
+    fprintf(stderr, "[BUTTONS] %s button pictures\n", set);
+}
+
 void decomp_000188B0(void)
 {
     float seconds;
     FIRST_CALL("Game_WaitFrame");
+    button_icons();
     CustomTracks_Frame();
     view_distance();
 

@@ -112,6 +112,7 @@ typedef struct {
     uint32_t base_width, base_height;       /* the game's */
     uint32_t frame, order;
     int overwritten;                        /* its memory holds a texture now */
+    unsigned sampled;                       /* the last frame it was shown as a texture */
 } Target;
 static Target targets[MAX_TARGETS], *in_pass;
 static int target_count;
@@ -505,9 +506,30 @@ static Target *target_of(const CaptureTarget *t)
     return r;
 }
 
+/* QPR2_FRAME_LOG=1: what small frames (a loading screen's) draw and where. */
+static struct { char line[4][160]; int draws, clears, missing, screens, count; uint32_t colour[4]; unsigned width[4]; } dbg;
+
+static int frame_log(void)
+{
+    static int on = -1;
+
+    if (on < 0)
+        on = getenv("QPR2_FRAME_LOG") != NULL;
+    return on;
+}
+
 static Target *use_target(const CaptureTarget *t)
 {
     Target *target;
+    int k;
+
+    for (k = 0; k < dbg.count && dbg.colour[k] != t->color; k++)
+        ;
+    if (k == dbg.count && k < 4) {
+        dbg.colour[k] = t->color;
+        dbg.width[k] = t->width;
+        dbg.count++;
+    }
 
     if (!t->width || !t->height || t->width > 4096 || t->height > 4096)
         return NULL;
@@ -724,8 +746,17 @@ static void take_texture(const CaptureTexture *r)
     /* The game has put something else where a picture it drew earlier was (a
      * race's TV screen, then a menu's picture): show the new contents. */
     for (need = 0; need < (size_t)target_count; need++)
-        if (targets[need].data == r->data && s_frame - targets[need].frame > 8)
-            targets[need].overwritten = 1;
+        if (targets[need].data == r->data && s_frame - targets[need].frame > 8
+            && s_frame - targets[need].sampled > 8) {
+            /* A texture of nothing but zeros is where the card drew a picture for
+             * the game to use (a loading screen's panels): that picture stays. */
+            const Blob *b = blob_of(r->pixel_blob);
+            unsigned nonzero = 0, j;
+            for (j = 0; b->data && j < b->bytes && j < 4096; j++)
+                nonzero += b->data[j] != 0;
+            if (nonzero)
+                targets[need].overwritten = 1;
+        }
     t->have = 0;
     source = blob_of(r->pixel_blob);
     if (!source->data)
@@ -770,8 +801,10 @@ static void texture_of(uint32_t id, const Target *drawing_into, float *uv, VkIma
     uv[2] = uv[3] = 0;
     *view = blank.view;
     *layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    if (!t || !t->have)
+    if (!t || !t->have) {
+        dbg.missing += id != 0;
         return;
+    }
     info = Texture_Describe(t->format_word, t->size_word);
     if (info.linear) {                          /* coordinates count texels */
         uv[0] = 1.0f / info.width;
@@ -780,15 +813,20 @@ static void texture_of(uint32_t id, const Target *drawing_into, float *uv, VkIma
     uv[2] = 1;
     screen = info.linear && previous.image.view && info.width == previous.base_width
                  && info.height == previous.base_height;
-    for (i = 0; i < target_count; i++)
+    static int no_targets = -1;
+    if (no_targets < 0)
+        no_targets = getenv("QPR2_NO_TARGET_TEXTURES") != NULL;
+    for (i = 0; i < target_count && !no_targets; i++)
         if (targets[i].data == t->data && &targets[i] != drawing_into && !targets[i].overwritten
             && targets[i].base_width == info.width && targets[i].base_height == info.height
             && (!screen || targets[i].frame == s_frame)) {
+            targets[i].sampled = s_frame;
             *view = targets[i].color.view;
             *layout = VK_IMAGE_LAYOUT_GENERAL;
             return;
         }
     if (screen) {
+        dbg.screens++;
         *view = previous.image.view;
         *layout = VK_IMAGE_LAYOUT_GENERAL;
     } else {
@@ -1144,7 +1182,7 @@ static uint32_t uniform_room(uint32_t bytes)
 
 static void clear(const CaptureClear *c, int has_viewport)
 {
-    Target *target = use_target(&c->target);
+    Target *target = (dbg.clears++, use_target(&c->target));
     VkClearAttachment what[2];
     VkClearRect where;
     uint32_t area[4];
@@ -1187,7 +1225,7 @@ static void clear(const CaptureClear *c, int has_viewport)
 
 static void draw(const CaptureDraw *d)
 {
-    Target *target = use_target(&d->target);
+    Target *target = (dbg.draws++, use_target(&d->target));
     const Blob *constants = blob_of(d->constants_blob), *state = blob_of(d->stage_state_blob);
     const Blob *indices = d->index_blob ? blob_of(d->index_blob) : NULL;
     static char code[256 * 1024];
@@ -1232,6 +1270,11 @@ static void draw(const CaptureDraw *d)
     for (k = 0; k < 4; k++) {
         texture_of(d->texture[k], target, uv[k], &key.view[k], &key.layout[k]);
         key.sampler[k] = sampler_of((const uint32_t *)state->data + 32 * k);
+    }
+    if (dbg.draws <= 4 && frame_log()) {
+        const Texture *a = d->texture[0] && d->texture[0] < TEXTURE_IDS ? &textures[d->texture[0]] : NULL;
+        snprintf(dbg.line[dbg.draws - 1], sizeof dbg.line[0], "  draw %d: indices %u tex0 id %u have %d data %08X size %08X blend %u depth %u",
+                 dbg.draws, d->vertices, d->texture[0], a ? a->have : -1, a ? a->data : 0, a ? a->size_word : 0, d->blend, d->depth_test);
     }
     set = set_of(&key);
     if (!set)
@@ -1741,6 +1784,21 @@ void VkRenderer_SetScenery(const Scenery *ours)
 
 void VkRenderer_EndFrame(void)
 {
+    static int log = -1;
+
+    if (log < 0)
+        log = getenv("QPR2_FRAME_LOG") != NULL;
+    if (log && dbg.draws < 80 && s_frame > 100) {
+        int k;
+        fprintf(stderr, "[FRAME %u] draws %d clears %d missing %d screen %d targets", (unsigned)s_frame, dbg.draws,
+                dbg.clears, dbg.missing, dbg.screens);
+        for (k = 0; k < dbg.count; k++)
+            fprintf(stderr, " %08X(%u)", dbg.colour[k], dbg.width[k]);
+        fprintf(stderr, "\n");
+        for (k = 0; k < dbg.draws && k < 4; k++)
+            fprintf(stderr, "%s\n", dbg.line[k]);
+    }
+    memset(&dbg, 0, sizeof dbg);
     scenery_view_end();
     end_pass();
     atmo_apply();
