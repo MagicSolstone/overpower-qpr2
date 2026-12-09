@@ -83,6 +83,26 @@ PAGES = (
                        ("2×", "2"), ("3×", "3"), ("4×", "4"), ("5×", "5"))),
         choice("rate", "Frame rate", "120", "Frames per second. The original "
                "console ran races at 60.", rate("60"), rate("120"), rate("144")),
+        choice("atmos", "Atmosphere", "0", "Optional extra haze and light, drawn over the "
+               "finished picture; it changes nothing in the game itself. Subtle thickens "
+               "the distance with soft haze in the sky's colour. Rich adds light shafts "
+               "from bright sky. Costs a little speed.",
+               *simple("QPR2_ATMOSPHERE", ("Off", "0"), ("Subtle", "1"), ("Rich", "2"))),
+        choice("bloom", "Glow", "0", "Bright highlights on the ground, riders and chrome "
+               "glow softly. Races only; not on the sky or the on-screen display.",
+               *simple("QPR2_BLOOM", ("Off", "0"), ("Soft", "1"), ("Strong", "2"))),
+        choice("grade", "Colour and contrast", "0", "A touch more contrast and colour, "
+               "and darker corners. Races only.",
+               *simple("QPR2_GRADE", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
+        choice("fxaa", "Edge smoothing", "0", "Softens jagged edges at a small cost "
+               "to sharpness. Races only.",
+               *simple("QPR2_FXAA", ("Off", "0"), ("On", "1"))),
+        choice("sharpen", "Sharpen", "0", "Brings back fine detail in textures. Pairs well "
+               "with Edge smoothing. Races only.",
+               *simple("QPR2_SHARPEN", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
+        choice("skylook", "Sky", "0", "Makes the sky richer: clouds stand out more, "
+               "colours deepen, and the blue darkens toward the top. Races only.",
+               *simple("QPR2_SKY", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
         choice("aspect", "Screen shape", "4:3", "4:3 is the original. 16:9 turns on "
                "the game's own widescreen mode.",
                *simple("RECOMP_VIDEO_ASPECT", ("4:3", "4:3"), ("16:9 wide", "16:9"))),

@@ -185,3 +185,105 @@ does the drawing. Fix: stop it doing so (step 5 removes it altogether).
   (2800 m) ran and drew far scenery that 700 m does not. Not yet known: whether
   riders far ahead are drawn, how the sky and depth precision cope, and the cost on
   other tracks. Linux (software Vulkan) only; not tried on Windows.
+
+## Atmosphere (2026-12-09)
+
+An opt-in look, **off unless chosen**: the launcher's Graphics page has
+"Atmosphere" (Off, Subtle, Rich), which sets `QPR2_ATMOSPHERE` to 0, 1 or 2. It is
+a pass over the finished picture (`src\render\vulkan\vk_atmosphere.inc`, included
+by `vk_renderer.c`), so it changes nothing in the game's logic or its 60 Hz step,
+and it leaves the game's own picture alone: the result goes to a copy that the
+window and `VkRenderer_Save` show, while the game's effects keep sampling the
+original. With it off, nothing of it runs.
+
+What the game gives us, found by looking at recorded frames:
+
+- The camera. The first solid world draw after the sky carries the matrix in
+  c96..c99 (the same one `scenery.c` uses). Its z row is `a * w + b` times the
+  w row, so the depth buffer holds `a + b / w`, and `w = b / (depth - a)` is the
+  distance along the view. On Dunes: `a = 1.000715`, `b = -0.5004`, so the near
+  plane is 0.5 and the far plane 700, the track's draw distance. Pixels the depth
+  buffer never took (depth 1) are sky.
+- Each pixel's direction in the world comes from the matrix too, so "up" and
+  "toward the sun" can be told. The world is y up.
+- **The game's fog is not in the render state.** Ground draws have the fog mode
+  "from the vertex shader" (0) and a placeholder colour (0.30 grey on Dunes), and
+  the vertex shaders compute the fog themselves. So the pass takes its haze colour
+  from the view's own sky (an average, weighted toward the horizon), a pale blue
+  when no sky is in view, and its reach from the far plane (0.55 of it). Only
+  a linear fog set in render state would be used as it is.
+- Split screen: every view is found and treated on its own (four were seen).
+
+Effects, as proposed and what was done:
+
+| # | Effect | Cost on an RTX 5070, 1920x1440, four-player frame | State |
+|---|---|---|---|
+| 1 | Soft depth haze: starts at 0.2 of the reach, fades in with distance, thins upward, in the sky's colour; warmed toward the sun; a glow over the horizon sky | +0.08 ms of 0.18 | **Subtle** (haze 0.30) |
+| 2 | Light shafts: 24 steps toward the sun over bright sky pixels, so bright sky shows through gaps and over the ground | +0.18 ms in all with 1 | **Rich** (haze 0.50 and shafts) |
+| 3 | Water shading (sky reflection, depth tint) | not done | Nothing in a recorded draw tells water from other see-through surfaces. It needs the track's water plane, or a marker on the draws, found first. |
+
+The sun is found per view by a small pass that reads a 16x12 grid of the view's
+sky and takes the centroid of the bright part (luma over 0.55). No bright sky in
+view means no sun, so no shafts and no warm tint; the haze alone stays.
+
+Seen: Linux llvmpipe (`/root/atmo-test` in the Ubuntu under Windows; a replay of
+`logs\split-test\now\frame-155.qpr2` at scale 2) and the RTX 5070 draw alike
+(mean difference between them 0.75 of 255 with the effect off, so the effect is
+the same pass on both); Vulkan's own checks gave no complaints with it on.
+Level 1 differs from off by a mean of about 2 of 255, level 2 by about 10.
+
+Limits:
+
+- The HUD is drawn after the sky without depth, so it looks like sky to the pass.
+  It is faintly lit by the horizon glow and can feed the shaft search where it is
+  bright. Not yet masked.
+- The sun is the brightest part of the sky, not the game's own sun, which is not
+  known (a sky with no bright patch gets no shafts).
+- It does not fix the game's own fog; on tracks whose fog is heavy it adds to it.
+- The picture is made at the end of the frame, so effects the game puts on
+  top after the world (HUD, dust) are inside it; true "volumetric" light through
+  dust would need the pass between the world and those draws.
+- Not raced by hand: checked on recorded frames only, in the Windows build
+  (`rebuild-and-run.ps1 -Mode Play -BuildOnly` links) and with a replay on Linux.
+
+### More looks, same pass (2026-12-09)
+
+Three more options share the atmosphere pass and are off unless chosen in the
+launcher: `QPR2_BLOOM` (0 off, 1 soft, 2 strong), `QPR2_GRADE` (0, 1, 2) and
+`QPR2_FXAA` (0, 1). Any of them turns the pass on, and each works with or without
+the atmosphere setting. They apply inside the views the pass finds, so in races
+only, not in menus.
+
+- **Glow:** 20 taps around each pixel; only ground, rider and chrome pixels glow
+  (not the sky or the display, which the pass cannot tell apart from sky;
+  an early version with all pixels made ghost copies of the HUD text).
+- **Colour and contrast:** a mild S-curve, slightly more colour, corners darker.
+- **Edge smoothing:** a crude one, a blend with the four neighbours where
+  brightness jumps. It also softens fine texture a little.
+
+Looked at on a recorded four-player frame (Windows replay); not yet raced.
+
+`QPR2_SHARPEN` (0, 1, 2) was added the same way: it adds back the difference
+between a pixel and its four neighbours, capped, to bring out texture detail.
+
+`QPR2_SKY` (0, 1, 2) touches only sky pixels (depth never written) that are blue or
+white (blue at least 0.85 of red, which leaves the orange and red of the display
+alone): it adds back cloud contrast against a ring of neighbours, more colour,
+and a blue that deepens up the top half of the view. It works on the game's own
+sky; a better sky picture is still a texture job. Ideas for later, not done:
+weather and time of day (night, rain, snow) per map, which needs the pass to
+know the track and, for rain and snow, a particle layer in the world.
+
+### Finding the views on other tracks (2026-12-09)
+
+A view's camera is the first ground draw after the sky. Views with no sky (a rainy
+night track in the demo frames) now fall back to the first perspective,
+depth-writing draw with a unit matrix, in a view at least 300x220 of the 640x480
+(so menu previews are left alone). Its depth is still read right (depth is
+`a + b / w` for every draw of a view), but it has no direction: no sun, no
+shafts, no horizon, only distance haze. A clear of the screen starts a new view.
+`QPR2_ATMOSPHERE_LOG=1` prints the first 50 screen draws and any camera found.
+
+Replayed on 17 recordings: every race view, split screen included, and the
+sky-less rainy demo frames get the pass; menus do not. Still unseen: a real night,
+snow or custom-track race, and a snow sky.

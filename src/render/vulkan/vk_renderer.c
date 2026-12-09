@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <time.h>
 #ifdef _WIN32
 #define VK_USE_PLATFORM_WIN32_KHR
@@ -478,7 +479,8 @@ static Target *target_of(const CaptureTarget *t)
                | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                VK_IMAGE_ASPECT_COLOR_BIT);
     make_image(&r->depth, r->width, r->height, 1, VK_FORMAT_D32_SFLOAT,
-               VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+               VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
+               | VK_IMAGE_USAGE_SAMPLED_BIT,         /* the atmosphere pass reads it */
                VK_IMAGE_ASPECT_DEPTH_BIT);
     change_layout(r->color.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED,
                   VK_IMAGE_LAYOUT_GENERAL);
@@ -1136,6 +1138,7 @@ static uint32_t uniform_room(uint32_t bytes)
 }
 
 #include "vk_scenery.inc"
+#include "vk_atmosphere.inc"
 
 /* ---- clears and draws ------------------------------------------------- */
 
@@ -1151,6 +1154,8 @@ static void clear(const CaptureClear *c, int has_viewport)
         return;
     if (c->target.width == 640 && c->target.height == 480)
         scenery_view_end();
+    if (c->target.width == 640 && c->target.height == 480)
+        atmo_clear();
     memset(what, 0, sizeof what);
     memset(&where, 0, sizeof where);
     where.layerCount = 1;
@@ -1233,6 +1238,7 @@ static void draw(const CaptureDraw *d)
         goto skip;
     pipeline = pipeline_of(d, vs_index, ps_index);
     scenery_before(d, target, (const float (*)[4])constants->data, vs->world);
+    atmo_note(d, target, (const float (*)[4])constants->data, vs->world);
 
     begin_pass(target);
     if (pipeline != bound.pipeline) {
@@ -1676,6 +1682,7 @@ void VkRenderer_BeginFrame(void)
     vkCmdResetQueryPool(now->cb, now->stamps, 0, 2);
     vkCmdWriteTimestamp(now->cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, now->stamps, 0);
     keep_screen();
+    atmo_begin();
     s_frame++;
     memset(&s_stats, 0, sizeof s_stats);
     vertex_passing = index_passing = 0;
@@ -1736,6 +1743,7 @@ void VkRenderer_EndFrame(void)
 {
     scenery_view_end();
     end_pass();
+    atmo_apply();
     vkCmdWriteTimestamp(now->cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, now->stamps, 1);
     submit();
 }
@@ -1803,7 +1811,7 @@ int VkRenderer_Save(const char *path)
     copy.imageExtent.width = r->width;
     copy.imageExtent.height = r->height;
     copy.imageExtent.depth = 1;
-    vkCmdCopyImageToBuffer(cb, r->color.image, VK_IMAGE_LAYOUT_GENERAL, back.buffer, 1, &copy);
+    vkCmdCopyImageToBuffer(cb, atmo_source(r), VK_IMAGE_LAYOUT_GENERAL, back.buffer, 1, &copy);
     CHECK(vkEndCommandBuffer(cb));
     info.commandBufferCount = 1;
     info.pCommandBuffers = &cb;
@@ -2132,7 +2140,7 @@ int VkRenderer_Present(const VkWindowPicture *picture)
     vkCmdClearColorImage(show_cb, into, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &whole);
     window_barrier(into, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     picture->place(window_size.width, window_size.height, r->width, r->height, rect);
-    blit_into(r->color.image, r->width, r->height, into, rect[0], rect[1], rect[2], rect[3],
+    blit_into(atmo_source(r), r->width, r->height, into, rect[0], rect[1], rect[2], rect[3],
               picture->sharp ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
     if (picture->panel) {
         put_panel(picture->panel, picture->panel_width, picture->panel_height);
