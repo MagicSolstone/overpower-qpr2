@@ -557,20 +557,25 @@ function copyPicked(){
 }
 // Ctrl+C keeps a copy of the selection; Ctrl+V puts it back, then you move it.
 // The copy lives across tracks, so things can be carried from one map to another.
-let clipboard=[];
+let clipboard=[], clipboardFrom=null;
 function copyToClipboard(){
   const chosen=View3D.selection().filter(b=>!FIXED.includes(b.kind)&&b.kind!=="AI line");
   if(!chosen.length) return say(picked?"The game expects exactly the ones it has of these.":"Select something first.");
-  clipboard=chosen.map(b=>{const c=structuredClone(b); delete c.at; return c});
+  clipboardFrom=track.name;
+  clipboard=chosen.map(b=>{const c=structuredClone(b); c.copy=b.copy??b.at; delete c.at; return c});
   say(`Copied ${clipboard.length}. Ctrl+V pastes.`);
 }
 function pasteClipboard(){
   if(!clipboard.length) return say("Nothing copied yet: select something and press Ctrl+C.");
   remember();
-  const added=clipboard.map(b=>{const c=structuredClone(b); delete c.copy; track.boxes.push(c); return c});
+  // a copy is made from the file record it came from, which only exists in the same track;
+  // in another track a model object is made new instead
+  const same=clipboardFrom===track.name, usable=clipboard.filter(b=>same&&b.copy!==undefined||b.kind==="object");
+  if(!usable.length){past.pop(); return say("Only objects can be carried to another track; the other kinds are copied within their own track.")}
+  const added=usable.map(b=>{const c=structuredClone(b); if(!same||c.copy===undefined){delete c.copy; c.model=true} track.boxes.push(c); return c});
   View3D.choose(added); dirty=true; showBox(); redraw();
   if(View3D.visible()){setTool("select"); View3D.start("move")}
-  say(`Pasted ${added.length}. Move them and click to put them down.`);
+  say(`Pasted ${added.length}${added.length<clipboard.length?" (only objects can go to another track)":""}. Move them and click to put them down.`);
 }
 function forget(b){
   if(b.at!==undefined) track.removed.push(b.at);
