@@ -241,7 +241,7 @@ then 92 bytes per triangle:
 
 A corner is where the surface plane meets two of the edge planes
 (`dot(normal, point) + distance = 0`). Y is up. Surface types seen on Dunes:
-1, 2, 10, 11, 12, 20 to 25; their meanings are not worked out.
+1, 2, 10, 11, 12, 20 to 25 (Invisible, Tarmac, Sand, Loose sand, Sand bank, Water, Wood, Wall stone, Wall metal, Wall wood, No friction; see the list under the ground section).
 
 After the triangles is a four-way tree used to find them quickly: a 32-bit node
 count (5461, or 1365 on two stadium tracks), then 48 bytes per node:
@@ -354,18 +354,24 @@ in 3D software. They are part of the one ground mesh, not separate objects.
 
 How the ground drives is separate from how it looks. The collision file (`.kdt`)
 gives each triangle a surface number, and the numbers follow `Setup/Materials.xml`
-(28 entries with Friction, Hardness, dust, skid and wetness), counted from 1 for
-ground: Sand 11, Mud 14, Snow 17, Water 21 are what those textures sit on in the
-disc's tracks (Tarmac 3, Dirt 6, Gravel 9, Grass 10 and Ice 20 follow the same order
-but were not checked on a track). The wall and building numbers (23 to 25) do not
-line up as neatly and are left alone.
+(28 entries with Friction, Hardness, dust, skid, spray and wetness), counted from 0:
+None 0, Invisible 1, Tarmac 2, Wet tarmac 3, Icy tarmac 4, Dirt 5, Loose dirt 6, Dirt bank 7,
+Gravel 8, Grass 9, Sand 10, Loose sand 11, Sand bank 12, Mud 13, Loose mud 14, Mud bank 15,
+Snow 16, Loose snow 17, Snow bank 18, Ice 19, Water 20, Wood 21, Wall stone 22, Wall metal 23,
+Wall wood 24, No friction 25, Deep water 26, Shallow water 27. The disc's tracks agree:
+Glacier is mostly 16, 17 and 19 with metal walls (23); Dunes 10, 11, a little water (20),
+boardwalk wood (24) and steep rock that does not grip (25); Swamp 13, 9 and wood (21).
+(This file said "counted from 1" until v0.5.10, which made painted Ice drive as Water
+and Snow as Loose snow, both of which throw up water spray.) Wet tarmac, loose snow, snow
+bank and water are the ones with water spray.
 
 What the editor can do with that today:
 - Paint up to 12 textures per ground, per 2 x 2 m cell on the 256 m size (4 m on
   512, 8 m on 1024); the cliff tool makes the steep faces, and steep faces already
   drive as rock walls.
 - New: pick how each texture drives (Tarmac, Dirt, Gravel, Grass, Sand, Mud, Snow,
-  Ice), so a rock-textured patch can grip like gravel or a sandy path can be icy.
+  Ice, and the loose and bank versions), so a rock-textured patch can grip like gravel or a
+  sandy path can be icy.
   Saved as `"surface"` on the texture in `terrain.json`.
 
 What it cannot do, and why:

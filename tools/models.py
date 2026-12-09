@@ -320,7 +320,82 @@ def _revolve(rings, sides):
 
 SHAPES = {"ramp": "Ramp", "kicker": "Curved kicker", "tabletop": "Tabletop jump", "block": "Block",
           "wall": "Wall", "cylinder": "Pillar", "cone": "Cone / volcano", "hill": "Round hill",
-          "boulder": "Boulder", "boulders": "Pile of boulders"}
+          "boulder": "Boulder", "boulders": "Pile of boulders",
+          "roller": "Roller (smooth hump)", "whoops": "Whoops (row of bumps)", "double": "Double jump",
+          "stairs": "Steps", "quarter": "Quarter pipe",
+          "tree": "Tree", "pine": "Pine tree", "palm": "Palm tree", "bush": "Bush"}
+PLANTS = ("tree", "pine", "palm", "bush")      # made of bark (solid) and leaves (not), from one two-colour picture
+
+
+class _Bark(list):
+    """A face of a trunk."""
+
+
+class _Leaf(list):
+    """A face of leaves."""
+
+
+def _moved(faces, kind, dx=0.0, dy=0.0, dz=0.0, bend=0.0, top=1.0):
+    """Faces copied as `kind`, shifted, and for a leaning trunk bent along x as y rises."""
+    return [kind([[p[0] + dx + bend * (p[1] / top) ** 2, p[1] + dy, p[2] + dz] for p in f]) for f in faces]
+
+
+def plant(kind, w, l, h, seed):
+    """A tree, pine, palm or bush standing on y = 0: bark faces first, then leaves."""
+    import random
+    rng = random.Random(seed)
+    trunk_r = max(0.12, min(w, l) * 0.05)
+    bark, leaves = [], []
+    if kind == "tree":
+        top = h * 0.5
+        bark = _moved(_revolve([(trunk_r * 1.3, 0), (trunk_r, top)], 8), _Bark)
+        leaves += _moved(_rock(0, 0, w / 2, l / 2, h * 0.5, rng), _Leaf, dy=h * 0.45)
+        for i in range(3):
+            a = 2 * math.pi * (i + rng.random()) / 3
+            leaves += _moved(_rock(0, 0, w * 0.28, l * 0.28, h * 0.3, rng), _Leaf,
+                             dx=math.cos(a) * w * 0.28, dy=h * (0.35 + 0.1 * i), dz=math.sin(a) * l * 0.28)
+    elif kind == "pine":
+        bark = _moved(_revolve([(trunk_r * 1.3, 0), (trunk_r * 0.6, h * 0.9)], 8), _Bark)
+        for i in range(4):
+            lift = h * (0.18 + 0.2 * i)
+            reach = w / 2 * (1 - i * 0.22)
+            leaves += _moved(_revolve([(reach, 0), (reach * 0.08, h * (0.36 - 0.04 * i))], 10), _Leaf, dy=lift)
+    elif kind == "palm":
+        lean = w * 0.3
+        bark = _moved(_revolve([(trunk_r * 1.4, 0), (trunk_r * 1.1, h * 0.35), (trunk_r, h * 0.7), (trunk_r * 0.9, h)],
+                               8), _Bark, bend=lean, top=h)
+        tip = [lean + 0.0, h, 0.0]
+        for i in range(8):
+            a = 2 * math.pi * i / 8 + rng.random() * 0.3
+            reach = w / 2 * (0.8 + 0.4 * rng.random())
+            dx, dz = math.cos(a), math.sin(a)
+            end = [tip[0] + dx * reach, tip[1] - reach * 0.45, tip[2] + dz * reach]
+            mid = [tip[0] + dx * reach * 0.5, tip[1] + reach * 0.12, tip[2] + dz * reach * 0.5]
+            side = [-dz * reach * 0.16, 0.0, dx * reach * 0.16]
+            for a0, a1 in ((tip, mid), (mid, end)):
+                s0, s1 = (0.0, 1.0) if a0 is tip else (1.0, 0.0)
+                quad = _Leaf([[a0[0] - side[0] * (1 - s0 * 0.2), a0[1], a0[2] - side[2] * (1 - s0 * 0.2)],
+                              [a1[0] - side[0] * s1, a1[1], a1[2] - side[2] * s1],
+                              [a1[0] + side[0] * s1, a1[1], a1[2] + side[2] * s1],
+                              [a0[0] + side[0] * (1 - s0 * 0.2), a0[1], a0[2] + side[2] * (1 - s0 * 0.2)]])
+                leaves += [quad, _Leaf(quad[::-1])]            # seen from both sides
+    elif kind == "bush":
+        for i in range(4):
+            a = 2 * math.pi * (i + rng.random()) / 4
+            leaves += _moved(_rock(0, 0, w * 0.32, l * 0.32, h * (0.7 + 0.3 * rng.random()), rng), _Leaf,
+                             dx=math.cos(a) * w * 0.22, dz=math.sin(a) * l * 0.22)
+        leaves += _moved(_rock(0, 0, w * 0.4, l * 0.4, h, rng), _Leaf)
+    return bark + leaves
+
+
+def plant_texture(bark, leaf):
+    """16 x 16: bark colour on the left half, leaf colour on the right."""
+    def rgb(text):
+        text = str(text).lstrip("#")
+        return [int(text[i:i + 2], 16) for i in (0, 2, 4)]
+    left, right = rgb(bark), rgb(leaf)
+    row = bytes(left * 8 + right * 8)
+    return write_bog(row * 16, 16, 16)
 
 
 def _rock(cx, cz, half_x, half_z, height, rng, rings=5, sides=11):
@@ -381,6 +456,25 @@ def shape(kind, width, length, height):
         return _revolve([(half * (1 - i / 8), h * math.sin(math.pi / 2 * i / 8) ** 2) for i in range(9)], 24)
     if kind in ("boulder", "boulders"):
         return _boulders(w, l, h, 1 if kind == "boulder" else 5, int(w * 100 + l * 10 + h))
+    if kind == "roller":
+        return _profile([(-end + l * i / 12, h * math.sin(math.pi * i / 12) ** 2) for i in range(13)], half)
+    if kind == "whoops":
+        return _profile([(-end + l * i / 32, h * 0.5 * (1 - math.cos(2 * math.pi * 4 * i / 32))) for i in range(33)], half)
+    if kind == "double":
+        return _profile([(-end, 0), (-end + l * 0.22, h * 0.6), (-end + l * 0.32, h * 0.6), (-end + l * 0.5, 0),
+                         (-end + l * 0.72, h), (-end + l * 0.82, h), (end, 0)], half)
+    if kind == "stairs":
+        steps = 5
+        points = [(-end, 0)]
+        for i in range(steps):
+            z = -end + l * (i + 1) / steps
+            points += [(z - l / steps, h * (i + 1) / steps), (z, h * (i + 1) / steps)]
+        return _profile(points + [(end, 0)], half)
+    if kind == "quarter":
+        return _profile([(-end + l * i / 10, h * (1 - math.sqrt(max(0.0, 1 - (i / 10) ** 2)))) for i in range(11)]
+                        + [(end, h)], half)
+    if kind in PLANTS:
+        return plant(kind, w, l, h, int(w * 100 + l * 10 + h))
     raise ValueError("unknown shape")
 
 
@@ -392,9 +486,10 @@ def mesh_from_faces(faces, tile):
         axis = max(range(3), key=lambda i: abs(n[i]))
         u, v = ((2, 1), (0, 2), (0, 1))[axis]
         colour = shade(n)
+        flat = (0.25, 0.5) if isinstance(face, _Bark) else (0.75, 0.5) if isinstance(face, _Leaf) else None
         for i in range(1, len(face) - 1):
             for p in (face[0], face[i], face[i + 1]):
-                verts.append((p, n, (p[u] / tile, -p[v] / tile), colour))
+                verts.append((p, n, flat or (p[u] / tile, -p[v] / tile), colour))
     return verts
 
 
@@ -453,6 +548,8 @@ def make(disc, folder, label, verts, texture, solid=True, about=None):
     ink.unlink(missing_ok=True)
     if solid:
         triangles = [[v[0] for v in verts[i:i + 3]] for i in range(0, len(verts), 3)]
+        if solid is not True:                  # a number: only that many triangles, the first ones, are solid
+            triangles = triangles[:int(solid)]
         if len(triangles) > MAX_COLLISION:
             raise ValueError(f"a solid model may have at most {MAX_COLLISION} triangles")
         ink.write_bytes(write_ink(triangles))

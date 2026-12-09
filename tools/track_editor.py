@@ -317,10 +317,16 @@ def new_model(wanted):
     else:
         kind = wanted.get("shape", "ramp")
         sides = [float(wanted.get(k) or d) for k, d in (("width", 4), ("length", 6), ("height", 1.5))]
-        verts = models.mesh_from_faces(models.shape(kind, *sides), tile)
+        faces = models.shape(kind, *sides)
+        verts = models.mesh_from_faces(faces, tile)
         about = {"shape": kind, "width": sides[0], "length": sides[1], "height": sides[2]}
-    stem = models.make(DISC, MODELS, label, verts, texture_bytes(wanted.get("texture") or {}),
-                       wanted.get("solid", True), about)
+    solid, texture = wanted.get("solid", True), None
+    if not wanted.get("obj") and kind in models.PLANTS:
+        # trunks are solid, leaves are not; the picture is bark on one half and leaves on the other
+        texture = models.plant_texture(wanted.get("bark") or "#6b4a2b", wanted.get("leaf") or "#3f7a2e")
+        solid = sum(len(f) - 2 for f in faces if isinstance(f, models._Bark)) if solid else False
+    stem = models.make(DISC, MODELS, label, verts, texture or texture_bytes(wanted.get("texture") or {}),
+                       solid, about)
     for key in track_names() + [t["key"] for t in custom_tracks()]:
         supply_track(Target(key), only=stem)      # refresh tracks already using it
     return stem

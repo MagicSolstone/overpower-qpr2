@@ -138,6 +138,13 @@
     <label>.obj size factor <input type="number" id="sscale" value="1" step="0.1"></label>
     <p><button id="qrock" title="Makes a boulder and a pile of boulders with this track's rock texture, then lets you place them">Quick boulders</button>
     Ready-made rocks in one click; for your own sizes choose Boulder or Pile of boulders above.</p>
+    <div id="plantbox">
+      <label>Bark <input type="color" id="sbark" value="#6b4a2b"></label>
+      <label>Leaves <input type="color" id="sleaf" value="#3f7a2e"></label>
+      <div>Trees, palms and bushes use these two colours instead of the surface below. Only the trunk is solid.</div>
+    </div>
+    <p><button id="qtrees" title="Makes a tree, a pine, a palm and a bush in the bark and leaf colours above, then lets you place them">Quick trees</button>
+    Tree, pine, palm and bush in one click.</p>
     <h2>Surface</h2>
     <label>Colour <input type="color" id="scolour" value="#b08050"></label>
     <label>or picture <input type="file" id="simage" accept="image/*"></label>
@@ -1154,6 +1161,7 @@ $("#smake").onclick=async()=>{
     say("Making...");
     const r=await api("/api/model",{name:$("#sname").value,shape:$("#sshape").value,width:+$("#swidth").value,
       length:+$("#slength").value,height:+$("#sheight").value,tile:+$("#stile").value,solid:$("#ssolid").checked,
+      bark:$("#sbark").value,leaf:$("#sleaf").value,
       obj:obj?await obj.text():undefined,scale:+$("#sscale").value,texture});
     await loadLibrary(); await View3D.load(true);
     placing=r.name; setTool("place"); setTab("build"); $("#group").value="My shapes"; showPalette();
@@ -1161,6 +1169,20 @@ $("#smake").onclick=async()=>{
   }catch(err){say("Not made: "+err.message)}
 };
 // boulders in one click, textured with the track's own rock where the game has one
+const PLANT_SHAPES=["tree","pine","palm","bush"];
+function showPlantBox(){$("#plantbox").style.display=PLANT_SHAPES.includes($("#sshape").value)?"block":"none"}
+$("#sshape").addEventListener("change",showPlantBox); showPlantBox();
+$("#qtrees").onclick=async()=>{
+  try{
+    say("Making trees...");
+    let last;
+    for(const [name,shape,w,l,h] of [["Tree","tree",6,6,8],["Pine","pine",5,5,10],["Palm","palm",6,6,9],["Bush","bush",3,3,1.6]])
+      last=await api("/api/model",{name,shape,width:w,length:l,height:h,solid:true,bark:$("#sbark").value,leaf:$("#sleaf").value,texture:{colour:"#888888"}});
+    await loadLibrary(); await View3D.load(true);
+    placing=last.name; setTool("place"); setTab("build"); $("#group").value="My shapes"; showPalette();
+    say("Made Tree, Pine, Palm and Bush under My shapes. Click the ground to place; Shift keeps placing.");
+  }catch(err){say("Not made: "+err.message)}
+};
 $("#qrock").onclick=async()=>{
   try{
     const names=[...$("#sgame").options].map(o=>o.value).filter(Boolean);

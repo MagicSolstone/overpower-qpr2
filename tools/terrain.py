@@ -28,7 +28,7 @@ SIZES = (256, 512, 1024)
 PREFIX = "mod_tr_"
 NODES = 5461                # a four-way tree six levels deep, as the disc uses
 WALL_TYPE = 25              # surface type of steep rock on the disc's tracks
-GROUND_TYPE = 11            # and of ordinary ground
+GROUND_TYPE = 10            # and of ordinary ground (sand)
 
 
 def check(spec):
@@ -102,11 +102,15 @@ def vertex_normals(spec):
 # --- what you see ----------------------------------------------------------------
 
 # How the ground drives, by the number the game's collision uses (the order of
-# Setup/Materials.xml, counting from 1). Checked against the disc's own tracks:
-# sand 11, mud 14, snow 17 and water 21 are what their textures are under; the
-# others follow the same order.
-SURFACES = {"Tarmac": 3, "Dirt": 6, "Gravel": 9, "Grass": 10, "Sand": 11, "Mud": 14,
-            "Snow": 17, "Ice": 20}
+# Setup/Materials.xml, counting from 0: None is 0, Invisible 1, Tarmac 2 ... Checked
+# against the disc's own tracks: Glacier is mostly 16 (snow), 17 (loose snow), 19 (ice)
+# and 23 (metal walls); Dunes 10 (sand), 11 (loose sand), 20 (water), 24 (wood) and
+# 25 (steep rock, no friction); Swamp 13 (mud), 9 (grass) and 21 (boardwalk wood).
+# Loose snow, snow banks, wet tarmac and water throw up water spray; plain snow and
+# ice do not.
+SURFACES = {"Tarmac": 2, "Dirt": 5, "Loose dirt": 6, "Gravel": 8, "Grass": 9, "Sand": 10,
+            "Loose sand": 11, "Sand bank": 12, "Mud": 13, "Loose mud": 14, "Snow": 16,
+            "Loose snow": 17, "Ice": 19, "Water": 20, "Wood": 21}
 
 
 def texture_files(spec, disc):

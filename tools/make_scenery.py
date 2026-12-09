@@ -21,7 +21,7 @@ import track_view
 
 ROOT = Path(__file__).resolve().parent.parent
 LEVELS = ROOT / "recomp" / "game" / "ATV" / "Levels"
-WATER = {20, 21, 22}    # surface types drawn blue by the viewer; taken to be water
+WATER = {20, 26, 27}    # water, deep water, shallow water
 
 
 def number(name):
