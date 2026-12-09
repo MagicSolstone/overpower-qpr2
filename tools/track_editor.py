@@ -252,7 +252,8 @@ def mesh_groups(parts, names):
             if max(t) < len(verts):
                 for i in t:
                     p, uv = verts[i]
-                    out.extend((round(p[0], 3), round(p[1], 3), round(p[2], 3), round(uv[0], 4), round(uv[1], 4)))
+                    # a few vertices on the disc hold "not a number" picture coordinates
+                    out.extend(round(v, 4) if math.isfinite(v) else 0.0 for v in (*p, *uv))
     return groups
 
 

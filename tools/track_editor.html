@@ -28,6 +28,8 @@
   #palette button{display:flex;flex-direction:column;align-items:center;padding:3px;font-size:11px;overflow:hidden}
   #palette canvas{width:90px;height:64px}
   #palette span{max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .problem{padding:3px 6px;margin:2px 0;border-left:3px solid #e0b040;background:#2a2a2a}
+  .problem.error{border-color:#e05050}
   .swatches{display:flex;flex-wrap:wrap;gap:4px}
   .swatches button{padding:2px;width:58px;height:58px;position:relative}
   .swatches img,.swatches i{width:100%;height:100%;display:block;object-fit:cover}
@@ -133,6 +135,10 @@
   </section>
 
   <section id="settings">
+    <h2>Check this track</h2>
+    <div>Looks for things that would stop it playing: missing start slots, a broken race route or driving line, things off the ground.</div>
+    <p><button id="check">Check my track</button></p>
+    <div id="problems"></div>
     <h2>Make a new track</h2>
     <label>Name <input id="newname" maxlength="32"></label>
     <label>Mode <select id="newmode"><option value="race">Race</option><option value="freestyle">Freestyle</option><option value="challenge">Challenge</option></select></label>
@@ -912,7 +918,92 @@ function showSources(){
   for(const n of allowed) from.add(new Option(n,n));
   from.value=mode==="freestyle"?"Stadium1":mode==="challenge"?"Stadium2":allowed[0];
 }
+// ---- is the track fit to play ---------------------------------------------------
+// [{level:"error"|"warning", text, things:[boxes to select]}]
+function groundAt(x,z){
+  const t=track.terrain; if(!t) return null;
+  const step=t.size/128, gx=(x-t.x)/step, gz=(z-t.z)/step;
+  if(gx<0||gz<0||gx>128||gz>128) return undefined;           // off the map
+  const i=Math.min(127,Math.floor(gx)), k=Math.min(127,Math.floor(gz)), fx=gx-i, fz=gz-k, h=(a,b)=>t.heights[(k+b)*129+i+a];
+  return (h(0,0)*(1-fx)+h(1,0)*fx)*(1-fz)+(h(0,1)*(1-fx)+h(1,1)*fx)*fz;
+}
+function checkTrack(){
+  const out=[], add=(level,text,things)=>out.push({level,text,things:things||[]});
+  const of=kind=>track.boxes.filter(b=>b.kind===kind), s=track.settings;
+  const grid=of("grid"), checkpoints=of("checkpoint"), line=linePoints();
+  // freestyle and challenge maps (the stadiums) have no race route, arch or computer riders
+  const race=track.custom?track.custom.mode==="race":!/^stadium/i.test(track.name);
+  if(race) checkRace(out,add,of,grid,checkpoints,line);
+  checkWorld(out,add,of);
+  return out;
+}
+function checkRace(out,add,of,grid,checkpoints,line){
+  const s=track.settings;
+  if(of("start line").length!==1) add("error",`The track needs one start line; it has ${of("start line").length}.`,of("start line"));
+  if(of("arch").length<1) add("error","The track has no start arch.");
+  if(grid.length<8) add("error",`The game needs 8 start slots; there are ${grid.length}. Copy one with Ctrl+D.`,grid);
+  // the race route
+  const wanted=order();
+  const numbers=new Set(checkpoints.map(b=>+(/^checkpoint (\d+)/i.exec(b.name)||[])[1]).filter(Boolean));
+  if(!wanted.length) add("error","The race route is empty (Route tool).");
+  else{
+    if(wanted[wanted.length-1]!==1) add("error","The race route must end back at checkpoint 1, the arch.");
+    for(const n of wanted) if(n!==1&&!numbers.has(n)) add("error",`The route goes through checkpoint ${n}, but there is no such checkpoint.`);
+    for(const n of numbers) if(!wanted.includes(n)) add("warning",`Checkpoint ${n} exists but the route skips it.`,checkpoints.filter(b=>new RegExp(`^checkpoint ${n}\b`,"i").test(b.name)));
+    const seen=new Set(); for(const n of wanted.slice(0,-1)){ if(seen.has(n)) add("warning",`The route visits checkpoint ${n} twice.`); seen.add(n)}
+  }
+  for(let i=0;i<checkpoints.length;i++) for(let j=i+1;j<checkpoints.length;j++)
+    if(Math.hypot(...checkpoints[i].position.map((v,k)=>v-checkpoints[j].position[k]))<2)
+      add("warning","Two checkpoints are on top of each other.",[checkpoints[i],checkpoints[j]]);
+  // the computer riders' line
+  if(line.length<4) add("error",`The driving line has ${line.length} points; computer riders need one (AI line tool).`);
+  else{
+    const ids=new Set(line.map(b=>b.id));
+    for(const b of line){
+      if(!b.next.length) add("error",`Driving line point ${b.id} leads nowhere.`,[b]);
+      for(const n of b.next) if(!ids.has(n)) add("error",`Driving line point ${b.id} leads to point ${n}, which does not exist.`,[b]);
+    }
+    const reach=new Set(); let front=[line[0].id];
+    while(front.length){const id=front.pop(); if(reach.has(id)) continue; reach.add(id); const b=line.find(p=>p.id===id); if(b) front.push(...b.next)}
+    if(reach.size<line.length) add("warning",`${line.length-reach.size} driving line points cannot be reached from the first one.`,line.filter(b=>!reach.has(b.id)));
+  }
+}
+function checkWorld(out,add,of){
+  const s=track.settings;
+  const nothing=track.boxes.filter(b=>b.position.some(v=>!isFinite(v)));
+  if(nothing.length) add("error","Some things have an impossible position.",nothing);
+  if(track.terrain){
+    for(const b of track.boxes.filter(b=>["grid","checkpoint","respawn","start line","arch"].includes(b.kind))){
+      const y=groundAt(b.position[0],b.position[2]);
+      if(y===undefined) add("error",`${b.name} is outside your ground.`,[b]);
+      else if(y!==null&&b.position[1]<y-3) add("warning",`${b.name} is ${Math.round(y-b.position[1])} m under the ground.`,[b]);
+    }
+  }
+  const far=track.boxes.filter(b=>b.kind==="object"&&(Math.abs(b.position[0])>3000||Math.abs(b.position[2])>3000||b.position[1]<-800||b.position[1]>2000));
+  if(far.length) add("warning",`${far.length} objects are very far away or very deep.`,far);
+  // settings
+  const num=k=>parseFloat(s[k]);
+  if(!(num("mDrawDistance")>0)) add("error","The draw distance must be more than 0.");
+  if(num("mFogStartDistance")>=num("mFogEndDistance")) add("warning","The fog starts after it ends, so there is no fog.");
+  if(s.mSkyFilename===""||s.mSkyFilename===undefined) add("warning","No sky is chosen.");
+}
+function showProblems(list){
+  const el=$("#problems"); el.textContent="";
+  if(!list.length){el.textContent="Nothing found. It should play."; return}
+  for(const p of list){
+    const d=document.createElement("div"); d.className="problem "+p.level;
+    d.textContent=(p.level==="error"?"Problem: ":"Check: ")+p.text;
+    if(p.things.length){d.style.cursor="pointer"; d.title="Select these";
+      d.onclick=()=>{View3D.choose(p.things); picked=p.things[0]; showBox(); View3D.frame(); redraw()}}
+    el.append(d);
+  }
+}
+$("#check").onclick=()=>{const list=checkTrack(); showProblems(list); say(list.length?`${list.length} thing(s) to look at on the Track tab.`:"No problems found.")};
 async function save(){
+  const found=checkTrack(), errors=found.filter(p=>p.level==="error");
+  showProblems(found);
+  const NL=String.fromCharCode(10);
+  if(errors.length&&!confirm(`${errors.length} problem(s) would stop this track playing:`+NL+NL+errors.slice(0,6).map(p=>"- "+p.text).join(NL)+NL+NL+"Save anyway?")) return;
   const original=new Map(JSON.parse(track.original).map(b=>[b.kind+":"+b.at,JSON.stringify(b)]));
   const boxes=track.boxes.filter(b=>b.at!==undefined&&JSON.stringify(b)!==original.get(b.kind+":"+b.at));
   const added=track.boxes.filter(b=>b.at===undefined&&b.kind!=="AI line");

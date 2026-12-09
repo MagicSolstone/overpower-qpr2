@@ -83,3 +83,14 @@ Wishlist, roughly in order of how achievable it looks:
 3. Placeable ramps, rings and trial towers with the right game rules.
 4. Importing your own sky, textures and models (the game only loads what the disc
    has today).
+
+## Editor: track checker (2026-12-09)
+
+**Check my track** (Track tab) and every Save look for what would stop a track
+playing: start line, arch, 8 start slots, a race route that ends at the arch and uses
+only checkpoints that exist, a driving line with no dead ends or broken links, start
+things outside or far under new ground, impossible positions, bad draw distance. Click a
+finding to select the things. Race tracks only for the route, arch and line; the
+stadium maps skip them. All 19 original tracks check clean. Found on the way: the
+Stadium tracks would not open in the editor because the disc has "not a number" picture
+coordinates in their scenery; the server now writes zeros there.
