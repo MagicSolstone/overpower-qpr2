@@ -1,9 +1,15 @@
-# Pushing a version tag (v0.1.0) makes a GitHub release with the Windows
-# installer and zip.
+# Run by hand from the Actions tab: makes a release of the build-it-yourself
+# kind (installer and zip with no program in them). The ready-built download
+# cannot be made here, because it needs a disc image: it is made on a PC with
+# tools\make_prebuilt.py and uploaded to the release by hand. Pushing a tag does
+# nothing, so the two kinds cannot clash.
 name: release
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, for example v0.4.0"
+        required: true
 permissions:
   contents: write
 jobs:
@@ -12,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-      - run: python tools/make_release.py $env:GITHUB_REF_NAME
-      - run: gh release create $env:GITHUB_REF_NAME (Get-Item dist/*.exe, dist/*.zip).FullName --title $env:GITHUB_REF_NAME --notes-file START-HERE.txt --prerelease
+      - run: python tools/make_release.py ${{ inputs.version }}
+      - run: gh release create ${{ inputs.version }} (Get-Item dist/*.exe, dist/*.zip).FullName --title "${{ inputs.version }} (build on your PC)" --notes-file START-HERE.txt --prerelease
         env:
           GH_TOKEN: ${{ github.token }}
