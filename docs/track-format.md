@@ -38,7 +38,7 @@ updating the project.
 ## Custom tracks
 
 **Make a new track** in the editor copies a track into `mods\tracks\<name>\`.
-In the game, press **LB / RB** (L1 / R1; keyboard E / Q) to switch between the
+In the game, press **LB / RB** (L1 / R1; keyboard E / Q; **Y** or V opens a list) to switch between the
 original and your own. The game's track card (and loading screen) shows your
 track's name and picture; the orange banner at the top says which of yours it
 is. There is room for 64 custom tracks.
