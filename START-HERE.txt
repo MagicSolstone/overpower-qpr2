@@ -1,4 +1,4 @@
-ATV Quad Power Racing 2 on PC - early release
+ATV Quad Power Racing 2 on PC - early release (unofficial fan project)
 
 This download holds no game. You need your own disc image (ISO) of the North
 American Xbox release. The game is built on your PC from it. What gets built is
@@ -7,19 +7,24 @@ made from your disc, so do not pass it on.
 You need: Windows 10 or 11, about 5 GB of free space (more if the build tools
 are not installed yet) and an internet connection for setup.
 
-1. Unpack this zip somewhere with a short path, for example C:\Games\qpr2
-2. Double-click install-tools.cmd (once; installs the free build tools)
-3. Double-click start.cmd
-4. Under GAME FILES, choose your disc image and press Set up (several minutes)
-5. Press PLAY. The first start can stutter for a little while.
+With the installer (qpr2-...-setup.exe)
 
-MAP EDITOR in the launcher opens the track editor in your web browser. It runs
-only on your PC. Save in the editor, then start the game.
+1. Run it. Windows may warn about an unknown publisher: the file is not signed.
+2. Open QPR2 from the Start menu.
+3. Under GAME FILES, choose your disc image and press Set up. If free build
+   tools are missing, it offers to install them; then press Set up again.
+4. Press PLAY. The first start can stutter for a little while.
 
-Split screen: plug in every controller before pressing PLAY.
+With the zip instead
 
-Linux (experimental, never tried yet): set up on Windows as above, copy the
-whole folder to the Linux PC, and run "sh play-linux.sh" there. It needs
-umu-launcher (Proton) or wine, and a Vulkan graphics driver.
+Unpack it somewhere with a short path, for example C:\Games\QPR2, double-click
+start.cmd, then follow steps 3 and 4.
 
-This is early. Expect rough edges. More in README.md and docs\.
+Good to know
+
+- MAP EDITOR in the launcher opens the track editor in your web browser. It runs
+  only on your PC. Save in the editor, then start the game.
+- Split screen: plug in every controller before pressing PLAY.
+- After installing a newer version, press Set up once more.
+
+This is early. Expect rough edges.

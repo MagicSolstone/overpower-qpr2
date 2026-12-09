@@ -25,5 +25,5 @@ where py >nul 2>nul || set PY="%LOCALAPPDATA%\Programs\Python\Python312\python.e
 %PY% -m pip install capstone
 if errorlevel 1 echo Capstone did not install. Restart the PC and run this again.
 echo.
-echo Done. Now double-click start.cmd.
+echo Done. Now go back to the QPR2 launcher and press Set up (or open it with start.cmd).
 pause

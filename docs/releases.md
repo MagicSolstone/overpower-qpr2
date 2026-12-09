@@ -21,6 +21,19 @@ folder over and run `sh play-linux.sh`. **Never run on Linux.** On Windows only
 its settings were checked (`sh play-linux.sh --check`); it has not started the
 game even there. There is no Linux download of its own until it has.
 
+## Linux package check (2026-12-08)
+
+The release zip, unpacked on Ubuntu 24.04, fetched the recomp, applied the five
+patches, unpacked the disc, translated it with Capstone 5 and built, and
+`play-linux.sh` started the game.
+
+## v0.1.0 (2026-12-08)
+
+Tagged and pushed to the private repo, which starts the release workflow. Whether
+that run succeeded has not been checked. Before tagging, the same zip was set up
+from an empty folder (about 5 minutes) and played into a training lesson from its
+launcher at 120, picture seen.
+
 ## Second package test (2026-12-08)
 
 A zip of the working tree, unpacked into an empty folder: setup finished in
