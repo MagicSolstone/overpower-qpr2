@@ -1,0 +1,111 @@
+# The game's menus: first map (2026-12-09)
+
+Goal: put our own options pages inside the game's menus, so they look native and
+follow whatever controller is in use. This is the first pass: what the menu
+system is made of and where to cut in. Addresses are in the original program
+(`default.xbe`), as the recomp names them. Nothing here is game data; the page
+names and numbers were read from the program and the unpacked disc.
+
+## What is in the game's files
+
+- `ATV\Setup\Frontend.xml` gives each screen only a title string, a watermark
+  string and a background picture (`back_A` to `back_K`). It holds **no layout**:
+  where buttons and text go is in the program.
+- `ATV\Strings\Strings_USA.txt` (and the other languages) holds the text. A new
+  line of text means a new string key, which the file overlay can add.
+- `ATV\FrontEnd\*.bed` describe pictures cut from a `.bog` image (name, position,
+  size). They include **`Buttons_Xbox`, `Buttons_PS2` and `Buttons_GC`**, and big
+  pad overlays for the same three. The game already has PlayStation and
+  GameCube button pictures; it picks them by controller type. That answers the
+  "native-looking buttons for any pad" question without making new art.
+- `ATV\Fonts\*.bed` describe the four bitmap fonts (`Font32`, `Mgramme*`), one
+  record per character.
+
+## How a page is made
+
+Every menu page is an object of a class chosen by number:
+
+- `0x00037010` is the page factory; `0x00037920` is a tail jump to it. Its
+  arguments are the page number, the page name text (`ID_...`) and a third value.
+- It looks the number up in a 64-byte table at `0x000376FC` (page number to
+  class), then allocates an object of that class's size and runs that class's
+  constructor with the object, the page number, the name and the third value.
+- There are 34 such classes (constructors at `0x00036040` to `0x00036C30`,
+  `0x0003A760`, `0x0003DC10`, `0x0003E260`, `0x0005FAF0` and `0x0005FB30`), and
+  three more classes (34 to 36, for pages `0x3C`, `0x3E` and `0x3F`) whose
+  code the factory reaches a different way. Page numbers with class 37 make
+  nothing.
+- The page name text is what `custom_tracks.c` already watches
+  (`ID_TRACK_SELECT_PAGE`), through a hook on the factory.
+
+Page numbers found so far (class number from the table; classes shared between
+pages are the same screen type with different content):
+
+| Page | Name | Class | Constructor | Object size |
+|---|---|---|---|---|
+| 0x0A | ID_ATVSELECTPAGE (arcade) | 3 | 0x00036110 | 0x348 |
+| 0x0B | ID_ARCSTATUSPAGE | 6 | 0x000362E0 | 0x1B8 |
+| 0x0D | ID_NEWGAMEPAGE | 8 | 0x000362B0 | 0x140 |
+| 0x0E | ID_NEWCHAMPSELECT | 9 | 0x00036170 | 0x164 |
+| 0x14 | ID_CHAMP_COMPLETE_PAGE | 12 | 0x00036730 | 0x214 |
+| 0x16 | ID_CC_TRACKS_PAGE | 13 | 0x00036760 | 0x20C |
+| 0x17 | ID_CC_POINTS_DIST_PAGE | 14 | 0x00036220 | 0x144 |
+| 0x19, 0x28 | ID_ATV_SELECT | 3 | 0x00036110 | 0x348 |
+| 0x1A | ID_RIDER_PROG | 15 | 0x00036C30 | 0x140 |
+| 0x1B | ID_MULTIPLAYER_MODE_PAGE | 16 | 0x0003A760 | 0x738 |
+| 0x25 | ID_MULTI_PAGE | 18 | 0x0003DC10 | 0x680 |
+| 0x29 | ID_RIDER_SELECT_PAGE | 2 | 0x000360B0 | 0x238 |
+| 0x2A | ID_FREESTYLE_CH_SELECT | 20 | 0x00036040 | 0x490 |
+| 0x2D | ID_TRICK_BOOK_PAGE | 21 | 0x00036080 | 0x248 |
+| 0x2E | ID_PROFILE_SELECTION_PAGE | 22 | 0x00036450 | 0x54C |
+| 0x2F | ID_CREATEPROFILE_PAGE | 23 | 0x00036490 | 0x208 |
+| 0x30 | ID_NAMEPROFILE_PAGE | 24 | 0x000364F0 | 0x8D8 |
+| **0x31** | **ID_OPTIONSPAGE** | 25 | 0x00036520 | 0x25C |
+| 0x36 | ID_OPTIONS_CONTROLLER | 30 | 0x00036610 | 0x140 |
+| 0x37 | ID_OPTIONS_ACCLAIM_EXTRAS | 31 | 0x00036640 | 0x140 |
+| 0x39 | ID_LANGUAGE_SELECT | 33 | 0x0005FB30 | 0x66C |
+
+Page numbers `0x32` to `0x35` map to classes 26 to 29 (constructors
+`0x00036550`, `0x00036580`, `0x000365B0`, `0x000365E0`; sizes 0x140, 0x140,
+0x180, 0x140). Those are very likely the options sub-pages (audio, camera and
+the others), created from `ID_OPTIONS_SUBPAGE`; **not yet confirmed**.
+
+## The options screens that exist
+
+`Options` (the list), `Options_Sound`, `Options_Camera`, `Options_Controller`
+(and a sub-menu), `Options_Language`, `Options_Replays`, `Options_Credits`,
+`Options_Acclaim_Extras`, `Playlist` (music) and `TV_Settings`. Pieces named in
+the program: `ID_OPTIONSPAGE`, `ID_OPTIONS_SUBPAGE`, `ID_OPTIONS_AUDIO`,
+`ID_SOUND_MINIPAGE`, `ID_SOUNDCONTROL_BTN`, `ID_CAMERA_MINIPAGE`,
+`ID_CONTROLLER_MINIPAGE`, `ID_MUSIC`, `ID_STRING_MUSIC_TRACK`, and in the race
+pause menu `ID_RACEMENU_SOUND`, `ID_RACEMENU_CAMERA`, `ID_RACEMENU_CONTROL`.
+There is no graphics page; that is the page we would add.
+
+## What this suggests
+
+1. **A new "Graphics" page is a copy of an existing sub-page**, for example the
+   audio one: a new page number, a class entry (reusing that class's
+   constructor), a line in the options list, and string keys added through the
+   overlay. Its sliders would call our code (resolution, frame rate, view
+   distance) instead of the game's sound settings.
+2. **The game's own sound page** can keep its sliders and be pointed at our
+   mixer's levels; the reverb choice becomes one more slider.
+3. **Controller pictures** need no new art: use the existing `Buttons_PS2` and
+   `Buttons_GC` sets, chosen by the pad in use.
+4. The page factory is small and already hooked; extending its table is the
+   likely cut-in point.
+
+## Not yet known
+
+- Which class and constructor is the audio sub-page, and how its sliders store
+  values (`SoundBar.bed` is the slider picture).
+- How a page lists its buttons and how it reads the pad (the next functions to
+  read are the constructor of class 25, the options list, and the one of
+  class 26 to 29).
+- Whether the options list can take one more entry without changing its layout
+  code (button positions may be fixed in the constructor).
+- How the pause menu pages are built; they look like a separate family
+  (`ID_PAUSE_SUBPAGE`, `ID_RACEMENU_*`).
+
+Next step: read the constructor of the options list (`0x00036520`) and the audio
+sub-page, then a test that adds a page entry and shows a blank page.
