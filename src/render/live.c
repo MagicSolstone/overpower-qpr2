@@ -633,6 +633,8 @@ static DWORD WINAPI draw_thread(LPVOID unused)
         fprintf(stderr, "[LIVE] smooth motion up to %u pictures a second\n", output);
     since = now_ms();
     for (;;) {
+        if (output && Rates_Output())
+            output = (unsigned)Rates_Output();     /* the options screen can change it */
         if (output && (s_moving || frame_waiting()))
             wait_until(s_due);
 #ifdef _WIN32
@@ -703,8 +705,6 @@ CaptureFrame *Live_Acquire(void)
         thread = CreateThread(NULL, 0, draw_thread, NULL, 0, NULL);
         if (thread)
             CloseHandle(thread);
-        if (output && Rates_Output())
-            output = (unsigned)Rates_Output();     /* the options screen can change it */
         else
             s_gone = 1;
     }
