@@ -132,6 +132,45 @@ Static facts that stand regardless:
   (keyboard included), through the filter in `custom_tracks.c`. A menu page of
   ours, or the overlay, therefore follows any input device with no extra work.
 
+## Run-time check (2026-12-09)
+
+Done in a separate copy of the recomp (`qpr2-menu-probe`, outside the repository)
+with a hook on every page constructor and a log line in the factory. The game
+was driven through the menus. Pairs seen, page number to the constructor that
+actually ran:
+
+| Page | Name | Constructor |
+|---|---|---|
+| 0x01 | ID_MAINMENUPAGE | 0x000366A0 |
+| 0x2E | ID_PROFILE_SELECTION_PAGE | 0x000363D0 |
+| 0x2F | ID_CREATEPROFILE_PAGE | 0x000362E0 |
+| 0x30 | ID_NAMEPROFILE_PAGE | 0x00036370 |
+| **0x31** | **ID_OPTIONSPAGE (the options list)** | **0x000362B0** |
+| 0x32 | ID_OPTIONS_SUBPAGE (first entry) | 0x00036170 |
+| 0x34 | ID_OPTIONS_SUBPAGE (third entry) | 0x000361B0 |
+| 0x35 | ID_OPTIONS_SUBPAGE (second entry) | 0x00036730 |
+
+What this settles:
+
+- Every table above that gave a constructor from the byte table at `0x000376FC`
+  was wrong: the real constructor is not the one that table and the factory's
+  listed order suggest, so **the earlier constructor column is replaced by this
+  one and must not be used**. The page-number and name pairs in the earlier
+  table are still correct (they come from the callers).
+- The options list is built by `0x000362B0`, the sub-pages by `0x00036170`,
+  `0x00036730` and `0x000361B0`. Their constructors take the name and the
+  page number as their two arguments, the other way round from the first
+  group.
+- The factory is called once per page opened, so a page has no state before it
+  is made; going back to the list makes a new list page each time.
+- Which of the three sub-pages is Audio is not yet known: the pictures taken
+  of the screen showed another window, so the order of the entries could not
+  be read. The first, second and third entries are most likely Audio, Camera
+  and Controller, as in the game's string file, but that is a guess.
+
+The probe copy is a few hundred megabytes and can be deleted when it is not
+needed; the hooks live only there.
+
 ## Not yet known
 
 - Which class and constructor is the audio sub-page, and how its sliders store
