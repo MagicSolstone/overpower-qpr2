@@ -133,3 +133,18 @@ smoothed), Linux.
   rate if they are called once per frame.
 - Functions that count frames (timer `+0x18`) instead of reading the time.
 - Replays, ghosts and lap records at a different step rate.
+
+## Things that are not blended keep up with the camera (2026-12-09)
+
+Above 60 fps the ground and scenery move with the camera of the moment, but a draw
+that is not blended (no partner in the last frame, a jump, a shape whose vertices
+moved too far, or `QPR2_SMOOTH_OBJECTS=0`) used to keep the game's own
+model-view-projection rows, which contain the camera of the game's frame. It then
+moved against the ground by the camera's step, sixty times a second: the jitter and
+popping seen above 60 fps, with Smooth moving things on or off.
+
+Those draws now stay where the game put them but are seen from the interpolated
+camera: `camera(t) * inverse(camera) * rows` (`rebase_rows` in `render/smooth.c`),
+using the camera of the draw's own pass. Checked only that a scripted race still
+draws the rider and quad in place on Linux (llvmpipe); the judgement of the
+motion is by eye, in play.

@@ -50,7 +50,11 @@ typedef struct {
 enum { WHOLE, SPINNING };       /* how a constants blob is blended */
 #define NOT_PAIRED 0xFFFFFFFFu  /* `from`: only the camera is blended */
 
-typedef struct { uint32_t at, from, how; const float *camera, *was; } Constants;
+/* `rebase`: this draw is not blended. It stays where the game put it, but is seen
+ * from the camera of the moment (`camera` is the pass's camera now, `was` the one
+ * before). Without that, everything not blended is drawn as seen from the game's
+ * own frame, and moves against the smoothly moving ground sixty times a second. */
+typedef struct { uint32_t at, from, how; const float *camera, *was; int rebase; } Constants;
 typedef struct { uint32_t at, from, vertices, stride; } Positions;
 
 static Held s_held[2];
@@ -532,9 +536,22 @@ static int steady_objects(void)
     return on;
 }
 
+static void add_rebase(uint32_t at, uint32_t from, const float *camera, const float *was)
+{
+    Constants *c = &s_constants[s_constants_count++];
+
+    c->at = at;
+    c->from = from;
+    c->how = WHOLE;
+    c->camera = camera;
+    c->was = was;
+    c->rebase = 1;
+}
+
 static void pair_up(const Held *held, const Held *before)
 {
     static uint8_t done[BLOB_IDS / 8];
+    static int made[BLOB_IDS / 8];      /* 1 + where its constants went in s_constants */
     static int nth[MOST_DRAWS];
     int i, j, jumped = 0, alone = 0;
 
@@ -542,6 +559,7 @@ static void pair_up(const Held *held, const Held *before)
     if (before->reset || held->reset)
         return;                         /* model data ids mean other things now */
     memset(done, 0, sizeof done);
+    memset(made, 0, sizeof made);
     memset(s_notes, 0, sizeof s_notes);
     for (i = 0; i < held->count; i++) {
         const Seen *s = &held->draws[i];
@@ -554,6 +572,7 @@ static void pair_up(const Held *held, const Held *before)
         int found;
         uint32_t at, from, how, blob = d->constants_blob & ~BLOB_PASSING;
         uint32_t stride = d->stream_stride[0];
+        const float *pass_now = NULL, *pass_was = NULL;     /* this pass's camera, now and before */
 
         /* The display over the race (and name markers) is left as the game
          * drew it: its pieces look alike, and a wrong pair stretches them. */
@@ -570,9 +589,13 @@ static void pair_up(const Held *held, const Held *before)
                 tally(d, NO_CAMERA);
                 continue;
             }
-            if (mine && old && !memcmp(rows, mine->rows, 64) && judge(mine->rows, old->rows, &how)) {
-                camera = mine->rows;            /* stands still on the track */
-                old_camera = old->rows;
+            if (mine && old && judge(mine->rows, old->rows, &how)) {
+                pass_now = mine->rows;
+                pass_was = old->rows;
+                if (!memcmp(rows, mine->rows, 64)) {
+                    camera = mine->rows;        /* stands still on the track */
+                    old_camera = old->rows;
+                }
             }
             found = partner(before, held, &held->draws[i], nth[i]);
             if (!camera && !steady_objects())
@@ -587,6 +610,10 @@ static void pair_up(const Held *held, const Held *before)
                 if (!judge(rows, rows_of(before, was), &how)) {
                     jumped++;
                     tally(d, JUMPED);
+                    if (pass_now && !done[blob]) {
+                        done[blob] = 1;
+                        add_rebase(at, NOT_PAIRED, pass_now, pass_was);
+                    }
                     continue;
                 }
                 tally(d, PAIRED);
@@ -598,6 +625,9 @@ static void pair_up(const Held *held, const Held *before)
                     a->at = at;
                     a->camera = camera;
                     a->old_camera = old_camera;
+                } else if (!camera && pass_now && !done[blob]) {
+                    done[blob] = 1;
+                    add_rebase(at, NOT_PAIRED, pass_now, pass_was);
                 }
                 continue;
             }
@@ -615,6 +645,8 @@ static void pair_up(const Held *held, const Held *before)
                 c->how = how;
                 c->camera = camera;
                 c->was = old_camera;
+                c->rebase = 0;
+                made[blob] = s_constants_count;
             }
         }
         if (stride >= 12 && !(stride & 3) && was->stream_stride[0] == stride) {
@@ -633,6 +665,14 @@ static void pair_up(const Held *held, const Held *before)
                 s_shapes[at && from ? 1 : 2]++;
                 if (at && from)
                     far_report(held->copy.data + at, before->copy.data + from, d->vertices, stride);
+                /* The shape stays as the game drew it, so its placing must not
+                 * move on without it. */
+                if (at && from && pass_now && made[blob] && !s_constants[made[blob] - 1].camera) {
+                    Constants *k = &s_constants[made[blob] - 1];
+                    k->rebase = 1;
+                    k->camera = pass_now;
+                    k->was = pass_was;
+                }
             }
         }
     }
@@ -643,6 +683,7 @@ static void pair_up(const Held *held, const Held *before)
         c->how = WHOLE;
         c->camera = s_alone[i].camera;
         c->was = s_alone[i].old_camera;
+        c->rebase = 0;
     }
     if (jumped * 3 > held->count)       /* the view changed: blend nothing */
         s_constants_count = s_positions_count = 0;
@@ -671,6 +712,77 @@ void Smooth_Take(const CaptureFrame *frame)
     s_first = 1;
 }
 
+/* The inverse of a 4x4 matrix (rows of four floats); 0 if there is none. */
+static int invert(const float *m, double *out)
+{
+    double a[4][8];
+    int i, j, k;
+
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 4; j++) {
+            a[i][j] = m[i * 4 + j];
+            a[i][j + 4] = i == j;
+        }
+    for (i = 0; i < 4; i++) {
+        int best = i;
+        double pivot;
+
+        for (k = i + 1; k < 4; k++)
+            if (fabs(a[k][i]) > fabs(a[best][i]))
+                best = k;
+        if (fabs(a[best][i]) < 1e-12)
+            return 0;
+        if (best != i)
+            for (j = 0; j < 8; j++) {
+                double t = a[i][j];
+                a[i][j] = a[best][j];
+                a[best][j] = t;
+            }
+        pivot = a[i][i];
+        for (j = 0; j < 8; j++)
+            a[i][j] /= pivot;
+        for (k = 0; k < 4; k++)
+            if (k != i) {
+                double f = a[k][i];
+                for (j = 0; j < 8; j++)
+                    a[k][j] -= f * a[i][j];
+            }
+    }
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 4; j++)
+            out[i * 4 + j] = a[i][j + 4];
+    return 1;
+}
+
+/* A model's place on the screen is its place on the track times the camera. This
+ * keeps the first and swaps the camera the game used for the one of the moment:
+ * camera(part) * inverse(camera) * rows. */
+static void rebase_rows(float *out, const float *rows, const float *camera, const float *was, float part)
+{
+    double inverse[16], now[16], step[16];
+    int i, j, k;
+
+    if (!invert(camera, inverse))
+        return;
+    for (i = 0; i < 16; i++)
+        now[i] = was[i] + (camera[i] - was[i]) * (double)part;
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 4; j++) {
+            step[i * 4 + j] = 0;
+            for (k = 0; k < 4; k++)
+                step[i * 4 + j] += now[i * 4 + k] * inverse[k * 4 + j];
+        }
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 4; j++) {
+            double sum = 0;
+
+            for (k = 0; k < 4; k++)
+                sum += step[i * 4 + k] * rows[k * 4 + j];
+            if (isfinite(sum))
+                out[i * 4 + j] = (float)sum;
+        }
+}
+
 const CaptureFrame *Smooth_Picture(float part)
 {
     const Held *held, *before;
@@ -691,8 +803,14 @@ const CaptureFrame *Smooth_Picture(float part)
         const float *was = c->from == NOT_PAIRED ? now : (const float *)(before->copy.data + c->from);
         float *out = (float *)(s_picture.data + c->at);
 
+        if (c->rebase && c->from == NOT_PAIRED) {
+            rebase_rows(out + MOVE_REGISTER * 4, now + MOVE_REGISTER * 4, c->camera, c->was, part);
+            continue;
+        }
         for (k = 0; k < CAPTURE_CONSTANTS / 4; k++) {
             if (memcmp(&now[k], &was[k], 4) == 0)
+                continue;
+            if (c->rebase && k >= MOVE_REGISTER * 4 && k < MOVE_REGISTER * 4 + 16)
                 continue;
             if (c->how == SPINNING && k >= MOVE_REGISTER * 4 && k < MOVE_REGISTER * 4 + 16 && (k & 3) != 3)
                 continue;
@@ -707,7 +825,9 @@ const CaptureFrame *Smooth_Picture(float part)
                     for (j = 0; j < 4; j++)
                         out[k * 4 + j] = n->was[j] + (now[k * 4 + j] - n->was[j]) * part;
             }
-        if (c->camera)                  /* exactly the camera, whatever it was paired with */
+        if (c->rebase)
+            rebase_rows(out + MOVE_REGISTER * 4, now + MOVE_REGISTER * 4, c->camera, c->was, part);
+        else if (c->camera)             /* exactly the camera, whatever it was paired with */
             for (k = 0; k < 16; k++)
                 out[MOVE_REGISTER * 4 + k] = c->was[k] + (c->camera[k] - c->was[k]) * part;
     }
