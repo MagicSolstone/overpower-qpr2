@@ -69,9 +69,9 @@ def simple(name, *pairs):
     return [(text, value, {name: value}) for text, value in pairs]
 
 
-def rate(value):
+def rate(value, note=""):
     # The race steps once per frame, so both move together to keep its speed.
-    return (value + " fps", value, {"QPR2_FRAME_RATE": value, "QPR2_PHYSICS_RATE": value})
+    return (value + " fps" + note, value, {"QPR2_FRAME_RATE": value, "QPR2_PHYSICS_RATE": value})
 
 
 def sound(text, value, dsp, crosstalk):
@@ -97,8 +97,10 @@ PAGES = (
                "5× 3200×2400.",
                *simple("RECOMP_RENDER_SCALE", ("Auto", "auto"), ("Original", "1"),
                        ("2×", "2"), ("3×", "3"), ("4×", "4"), ("5×", "5"))),
-        choice("rate", "Frame rate", "120", "Frames per second. The original "
-               "console ran races at 60.", rate("60"), rate("120"), rate("144")),
+        choice("rate", "Frame rate", "60", "Frames per second. The original "
+               "console ran races at 60, and 60 is solid. 120 and 144 are experimental: "
+               "they can flicker or jump on some cards.",
+               rate("60"), rate("120", " (experimental)"), rate("144", " (experimental)")),
         choice("view", "View distance", "1", "How far the track is drawn. Original is "
                "what the game made for the console; higher shows more of big maps "
                "and costs speed.",
