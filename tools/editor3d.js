@@ -21,16 +21,16 @@ const View3D = (() => {
   void main(){ vec4 p=model*vec4(pos,1.); w=p.xyz; t=uv; gl_Position=view*p; }`;
   const FS = `#version 300 es
   precision highp float; in vec2 t; in vec3 w; out vec4 colour;
-  uniform sampler2D image; uniform vec4 tint; uniform float flatness; uniform vec3 eye, haze;
+  uniform sampler2D image; uniform vec4 tint; uniform float flatness; uniform vec3 eye, haze, fog;
   void main(){
     vec4 c = flatness>0.5 ? tint : texture(image,t)*tint;
-    if(c.a<0.35) discard;
+    if(c.a<0.2) discard;
     if(flatness<0.5){
       vec3 n=normalize(cross(dFdx(w),dFdy(w)));
       c.rgb*=0.62+0.5*abs(dot(n,normalize(vec3(0.35,0.85,0.4))));
     }
-    float far=clamp((length(w-eye)-250.)/1400.,0.,0.75);
-    colour=vec4(mix(c.rgb,haze,far),1.);
+    float far=fog.z*clamp((length(w-eye)-fog.x)/max(fog.y-fog.x,1.),0.,1.);
+    colour=vec4(mix(c.rgb,haze,far),flatness>0.5?c.a:1.);
   }`;
 
   function shader(kind, source) {
@@ -267,7 +267,9 @@ const View3D = (() => {
       cv.width = Math.round(w * ratio); cv.height = Math.round(h * ratio);
     }
     over.width = w; over.height = h;
-    const a = axes(), sky = [0.55, 0.68, 0.82];
+    const a = axes(), env = atmosphere();
+    let sky = [0.55, 0.68, 0.82];
+    if (env) sky = env.haze;
     gl.viewport(0, 0, cv.width, cv.height);
     gl.clearColor(sky[0], sky[1], sky[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -275,7 +277,9 @@ const View3D = (() => {
     gl.useProgram(program);
     gl.uniformMatrix4fv(loc.view, false, viewMatrix(a, w / h));
     gl.uniform3fv(loc.eye, a.eye); gl.uniform3fv(loc.haze, sky);
+    gl.uniform3fv(loc.fog, env ? env.fog : [250, 1650, 0.75]);
     const identity = modelMatrix([0, 0, 0], UPRIGHT, ONE), white = [1, 1, 1, 1];
+    if (env) drawSky(a, env);
     // new ground replaces the original scenery, also before it is saved
     if (!track.terrain) for (const part of world) paint(part, identity, white);
     for (const part of ground) paint(part, identity, white);
@@ -286,6 +290,7 @@ const View3D = (() => {
       const tint = chosen.has(b) && !plain ? [1.5, 1.35, 0.7, 1] : white;
       for (const part of m.parts) paint(part, modelMatrix(b.position, b.rotation, b.size), part.image ? tint : [0.7, 0.6, 0.45, 1]);
     }
+    if (env) drawWater(env);
     if (plain) return;
     if (tool === "place" && placing && held === null) {
       const at = groundHit(...mouse);
@@ -301,6 +306,56 @@ const View3D = (() => {
     }
     if (tool === "sculpt" || tool === "paint") drawBrush(identity);
     labels();
+  }
+  // ---- sky, fog and water, as the track's settings describe them ----------------
+  let sheet = null, atmoOn = true, skyFile = null, skyParts = [];
+  const colourOf = name => {
+    const c = track.colours && track.colours[name];
+    return c ? [+c.R, +c.G, +c.B] : null;
+  };
+  function atmosphere() {
+    if (!atmoOn || plain || !track.settings) return null;
+    const s = track.settings, distance = Math.max(50, +s.mDrawDistance || 600);
+    const start = Math.max(0, +s.mFogStartDistance || 0) * distance;
+    const end = Math.max(start + 1, (+s.mFogEndDistance || 1) * distance);
+    const file = s.mSkyFilename || "";
+    if (file !== skyFile) {
+      skyFile = file; drop(skyParts); skyParts = [];
+      const mine = generation;
+      fetch("/api/sky/" + encodeURIComponent(file)).then(r => r.ok ? r.json() : null).then(j => {
+        if (!j || mine !== generation || file !== skyFile) return;
+        const stem = file.replace(/^.*[\\/]/, "").replace(/\.rom$/i, "");
+        for (const [name, data] of Object.entries(j.groups))
+          if (data.length) skyParts.push({...buffer(data), image: texture("/api/png/sky/" + encodeURIComponent(name || stem))});
+        redraw();
+      });
+    }
+    return {haze: colourOf("mFogColour") || [0.6, 0.6, 0.6], fog: [start, end, 0.85],
+            water: colourOf("mWaterColour") || [0.3, 0.5, 0.7], waterAlpha: +(track.colours.mWaterColour || {}).A || 0.6,
+            offset: +s.mSkyYOffset || 0};
+  }
+  function drawSky(a, env) {
+    if (!skyParts.length) return;
+    gl.uniform3fv(loc.fog, [1e9, 2e9, 0]);              // the sky is not behind fog
+    gl.disable(gl.DEPTH_TEST);
+    const matrix = modelMatrix([a.eye[0], a.eye[1] + 0.3 * 2500 + env.offset * 0.2, a.eye[2]], UPRIGHT, [2500, 2500, 2500]);
+    for (const part of skyParts) paint(part, matrix, [1, 1, 1, 1]);
+    gl.enable(gl.DEPTH_TEST);
+    gl.uniform3fv(loc.fog, env.fog);
+  }
+  // the game's "waterbox" volumes: a see-through sheet at their top
+  function drawWater(env) {
+    const boxes = track.boxes.filter(b => /water/i.test(b.name) && b.kind !== "object");
+    if (!boxes.length) return;
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+    const colour = [...env.water, Math.min(0.75, Math.max(0.35, env.waterAlpha * 0.8))];
+    for (const b of boxes) {
+      const top = b.position.map((v, i) => v + b.rotation[3 + i] * b.size[1] / 2);
+      const m = modelMatrix(top, b.rotation, [b.size[0], 0.05, b.size[2]]);
+      sheet = sheet || buffer([-.5, 0, -.5, 0, 0, .5, 0, -.5, 0, 0, .5, 0, .5, 0, 0, -.5, 0, -.5, 0, 0, .5, 0, .5, 0, 0, -.5, 0, .5, 0, 0]);
+      paint(sheet, m, colour, true);
+    }
+    gl.depthMask(true); gl.disable(gl.BLEND);
   }
   let spare = null;
   function line(p, q) {
@@ -811,7 +866,7 @@ const View3D = (() => {
       gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FS));
       gl.linkProgram(program);
       loc = {};
-      for (const n of ["view", "model", "tint", "flatness", "eye", "haze"]) loc[n] = gl.getUniformLocation(program, n);
+      for (const n of ["view", "model", "tint", "flatness", "eye", "haze", "fog"]) loc[n] = gl.getUniformLocation(program, n);
       const corner = i => [i & 1 ? 0.5 : -0.5, i & 2 ? 0.5 : -0.5, i & 4 ? 0.5 : -0.5];
       const edges = [];
       for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) edges.push(...corner(i), 0, 0, ...corner(i | bit), 0, 0);
@@ -830,9 +885,10 @@ const View3D = (() => {
       return true;
     },
     // a track has been opened: fetch its scenery and look at the start
+    setAtmosphere(on) { atmoOn = on; redraw() },
     async load(keepCamera) {
       const mine = ++generation;
-      drop(world); world = [];
+      drop(world); world = []; skyFile = null;
       for (const m of meshes.values()) drop(m.parts);
       meshes.clear(); groundStale = true; redraw();
       if (!keepCamera) {

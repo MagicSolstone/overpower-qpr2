@@ -70,6 +70,7 @@
     <div class="row"><input id="findthing" placeholder="search" size="20"></div>
     <div id="things"></div>
     <h2>Show</h2><div id="kinds"></div>
+    <label><input type="checkbox" id="atmo" checked> Sky, fog and water as the game draws them</label>
     <h2>Add an object</h2>
     <div class="row"><select id="group"></select><input id="find" placeholder="search" size="12"></div>
     <div>Click one, then click the ground. Shift keeps placing; Esc stops.</div>
@@ -860,6 +861,7 @@ function settingField(el,k,v){
   i.onchange=()=>{remember(); set(i.value); dirty=true; redraw()};
   el.append(l); return i;
 }
+document.getElementById("atmo").onchange=e=>View3D.setAtmosphere(e.target.checked);
 function showSettings(){
   const el=$("#trackfields"); el.textContent="";
   for(const [k,v] of Object.entries(track.settings)){

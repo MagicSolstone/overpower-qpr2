@@ -147,6 +147,26 @@ def decode_texture(data):
     (DXT1, 3 or 5); some are plain BGRA pixels straight after the header."""
     dds = data[40:]
     if dds[:4] != b"DDS ":
+        width, height = struct.unpack_from("<2I", data, 16)
+        if 0 < width * height <= 2048 * 2048 and len(data) == 40 + 1024 + width * height:
+            palette, index = data[40:1064], data[1064:]       # 256 colours, then a byte a pixel
+            def place(x, y):                # the console stores pixels in a Z-curve
+                n, bit, mask = 0, 1, 1
+                while mask < width or mask < height:
+                    if mask < width:
+                        n |= bit if x & mask else 0
+                        bit <<= 1
+                    if mask < height:
+                        n |= bit if y & mask else 0
+                        bit <<= 1
+                    mask <<= 1
+                return n
+            out = bytearray(width * height * 4)
+            for y in range(height):
+                for x in range(width):
+                    at, to = index[place(x, y)] * 4, (y * width + x) * 4
+                    out[to:to + 4] = bytes((palette[at + 2], palette[at + 1], palette[at], palette[at + 3]))
+            return width, height, bytes(out)
         bits, width, height = struct.unpack_from("<3I", data, 12)
         size = width * height * 4
         if bits != 32 or not 0 < size <= len(dds) or width > 2048 or height > 2048:
@@ -203,6 +223,11 @@ def find_texture(env, name, key=None):
     """A texture file by name, looked for where the game would, then anywhere."""
     if not re.fullmatch(r"[A-Za-z0-9_ \-\.]{1,60}", name) or not re.fullmatch(r"[A-Za-z0-9_]{1,20}", env):
         raise ValueError("no such texture")
+    if env == "sky":                # the sky domes keep their pictures in SkyDomes
+        for path in (DISC / "SkyDomes").glob("*.bog"):
+            if path.stem.lower() == name.lower():
+                return path
+        raise ValueError(f"no sky picture {name}")
     places = [MODELS.glob(f"*/{name}.bog")]
     if key:
         places.append(iter([Target(key).folder / "Levels" / env / "Textures" / f"{name}.bog"]))
@@ -236,6 +261,17 @@ def model_mesh(name):
     low, high = models.bounds(data)
     return {"low": low, "high": high,
             "groups": mesh_groups(models.read_parts(data), models.texture_names(data))}
+
+
+def sky_mesh(name):
+    """A sky dome (SkyDomes/<name>.rom) as {texture name: [x, y, z, u, v, ...]}."""
+    stem = re.sub(r"^.*[\\/]", "", name)
+    stem = re.sub(r"\.rom$", "", stem, flags=re.I)
+    for path in (DISC / "SkyDomes").glob("*.rom"):
+        if path.stem.lower() == stem.lower():
+            data = path.read_bytes()
+            return {"groups": mesh_groups(models.read_parts(data), models.texture_names(data))}
+    raise ValueError(f"no sky {name}")
 
 
 def world_mesh(key):
@@ -761,6 +797,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(png(*decode_texture(path.read_bytes())), "image/png")
             if self.path.startswith("/api/mesh/"):
                 return self.reply(model_mesh(unquote(self.path[len("/api/mesh/"):])))
+            if self.path.startswith("/api/sky/"):
+                return self.reply(sky_mesh(unquote(self.path[len("/api/sky/"):])))
             if self.path.startswith("/api/world/"):
                 name = unquote(self.path[len("/api/world/"):])
                 return self.reply(world_mesh(name))

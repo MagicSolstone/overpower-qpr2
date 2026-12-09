@@ -76,7 +76,7 @@ cloud layer, 0/1 flags) and suggestion lists with the originals' values elsewher
 hover a setting for what it does. Lists come from `/api/choices`, read off the disc.
 
 Wishlist, roughly in order of how achievable it looks:
-1. Sky, water and fog in the 3D view (the sky dome is a `.rom` model and the fog
+1. (Done) Sky, water and fog in the 3D view: sky dome, fog colour and range, and see-through water sheets, from the track settings; the checkbox under Show turns it off.
    values are in the settings, so this is drawing work in `editor3d.js`).
 2. Per-area ground textures and shapes (boulders against a sandy path): needs the
    terrain format's material layers understood, see `docs/track-format.md`.
