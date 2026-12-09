@@ -319,7 +319,46 @@ def _revolve(rings, sides):
 
 
 SHAPES = {"ramp": "Ramp", "kicker": "Curved kicker", "tabletop": "Tabletop jump", "block": "Block",
-          "wall": "Wall", "cylinder": "Pillar", "cone": "Cone / volcano", "hill": "Round hill"}
+          "wall": "Wall", "cylinder": "Pillar", "cone": "Cone / volcano", "hill": "Round hill",
+          "boulder": "Boulder", "boulders": "Pile of boulders"}
+
+
+def _rock(cx, cz, half_x, half_z, height, rng, rings=5, sides=11):
+    """One lumpy rock standing on y = 0: a dome whose points are pushed in and out."""
+    def lump():
+        return 0.8 + 0.4 * rng.random()
+    grid = [[[cx, height * (0.9 + 0.2 * rng.random()), cz]]]                 # the top
+    for k in range(1, rings + 1):
+        theta = math.pi / 2 * k / rings
+        grid.append([[cx + half_x * math.sin(theta) * lump() * math.cos(2 * math.pi * j / sides),
+                      0.0 if k == rings else height * math.cos(theta) * (0.85 + 0.3 * rng.random()),
+                      cz + half_z * math.sin(theta) * lump() * math.sin(2 * math.pi * j / sides)]
+                     for j in range(sides)])
+    faces, inside = [], [cx, height * 0.3, cz]
+    for k in range(rings):
+        for j in range(sides):
+            j2 = (j + 1) % sides
+            quad = ([grid[0][0], grid[1][j], grid[1][j2]] if k == 0
+                    else [grid[k][j], grid[k + 1][j], grid[k + 1][j2], grid[k][j2]])
+            centre = [sum(p[a] for p in quad) / len(quad) - inside[a] for a in range(3)]
+            faces.append(_face(quad, centre))
+    return faces
+
+
+def _boulders(w, l, h, count, seed):
+    import random
+    rng = random.Random(seed)
+    if count == 1:
+        return _rock(0, 0, w / 2, l / 2, h, rng)
+    faces = []
+    for i in range(count):
+        a = 2 * math.pi * i / count + rng.random()
+        spread = 0.28 + 0.12 * rng.random()
+        size = 0.34 + 0.2 * rng.random()
+        faces += _rock(math.cos(a) * w * spread, math.sin(a) * l * spread, w * size / 2 + 0.1, l * size / 2 + 0.1,
+                       h * (0.45 + 0.55 * rng.random()), rng)
+    faces += _rock(0, 0, w * 0.3, l * 0.3, h, rng)
+    return faces
 
 
 def shape(kind, width, length, height):
@@ -340,6 +379,8 @@ def shape(kind, width, length, height):
         return _revolve([(half, 0), (half * 0.62, h * 0.55), (half * 0.3, h), (half * 0.18, h * 0.82)], 24)
     if kind == "hill":
         return _revolve([(half * (1 - i / 8), h * math.sin(math.pi / 2 * i / 8) ** 2) for i in range(9)], 24)
+    if kind in ("boulder", "boulders"):
+        return _boulders(w, l, h, 1 if kind == "boulder" else 5, int(w * 100 + l * 10 + h))
     raise ValueError("unknown shape")
 
 

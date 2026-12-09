@@ -121,6 +121,8 @@
     <label>Height (m) <input type="number" id="sheight" value="2" step="0.5"></label>
     <label>or .obj file <input type="file" id="sobj" accept=".obj"></label>
     <label>.obj size factor <input type="number" id="sscale" value="1" step="0.1"></label>
+    <p><button id="qrock" title="Makes a boulder and a pile of boulders with this track's rock texture, then lets you place them">Quick boulders</button>
+    Ready-made rocks in one click; for your own sizes choose Boulder or Pile of boulders above.</p>
     <h2>Surface</h2>
     <label>Colour <input type="color" id="scolour" value="#b08050"></label>
     <label>or picture <input type="file" id="simage" accept="image/*"></label>
@@ -1003,6 +1005,21 @@ $("#smake").onclick=async()=>{
     await loadLibrary(); await View3D.load(true);
     placing=r.name; setTool("place"); setTab("build"); $("#group").value="My shapes"; showPalette();
     say("Made. Click the ground to place it.");
+  }catch(err){say("Not made: "+err.message)}
+};
+// boulders in one click, textured with the track's own rock where the game has one
+$("#qrock").onclick=async()=>{
+  try{
+    const names=[...$("#sgame").options].map(o=>o.value).filter(Boolean);
+    const rock=names.find(n=>n.startsWith(track.env+"/")&&/rock/i.test(n))||names.find(n=>/rock/i.test(n));
+    const texture=rock?{game:rock}:{colour:"#7a746c"};
+    say("Making boulders...");
+    let last;
+    for(const [name,shape,w,l,h] of [["Boulder","boulder",5,4.5,3.5],["Boulder pile","boulders",12,10,4.5]])
+      last=await api("/api/model",{name,shape,width:w,length:l,height:h,tile:4,solid:true,texture});
+    await loadLibrary(); await View3D.load(true);
+    placing=last.name; setTool("place"); setTab("build"); $("#group").value="My shapes"; showPalette();
+    say("Made Boulder and Boulder pile under My shapes"+(rock?` (${rock}). `:". ")+"Click the ground to place; Shift keeps placing.");
   }catch(err){say("Not made: "+err.message)}
 };
 $("#sdelete").onclick=async()=>{

@@ -379,7 +379,10 @@ What it cannot do, and why:
   file is on the disc and the game reads it by number, so this needs the same
   overlay mechanism as tracks; not tried.
 
-Suggested next steps for richer ground, in order: a boulder tool in the editor that
-drops a few rock-shaped lumps (a shape with a rock texture, solid) in one click;
-sculpt brushes that stamp a rock mound into the height map; the Materials.xml
-overlay for new surface types.
+Boulders (done): the **My shapes** tab has Boulder and Pile of boulders (lumpy solid
+rocks of any size) and a **Quick boulders** button that makes both with the track's own
+rock texture and starts placing. They are ordinary solid shapes, so the game treats them
+like any placed object. Checked in the editor only; not driven in the game yet.
+
+Still to do for richer ground: sculpt brushes that stamp a rock mound into the height
+map; the Materials.xml overlay for new surface types.
