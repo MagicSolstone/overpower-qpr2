@@ -144,6 +144,10 @@ PAGES = (
                "blended between the game's frames. Off leaves them as drawn (60 a "
                "second) while the camera and track stay smooth; try it if they look "
                "glitchy.", *simple("QPR2_SMOOTH_OBJECTS", ("On", "1"), ("Off", "0"))),
+        choice("pacelog", "Frame-pacing log", "0", "For testing: writes how evenly the "
+               "extra pictures are shown into the log (game.log, and the report). "
+               "Turn on, play a lap above 60 fps, then use Report.",
+               ("Off", "0", {}), ("On", "1", {"QPR2_SMOOTH_LOG": "1"})),
         choice("buttons", "Button pictures", "xbox", "Which console's button pictures the "
                "menus and lessons show. The lesson texts still name Xbox buttons.",
                *simple("QPR2_BUTTONS", ("Xbox", "xbox"), ("PlayStation", "playstation"),
