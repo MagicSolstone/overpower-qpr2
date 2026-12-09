@@ -12,6 +12,7 @@ the game with the switch on the menus. The disc files are never changed.
 Everything in mods\\ is made from game data: keep it out of the repo.
 """
 import base64
+import gzip
 import json
 import math
 import os
@@ -402,7 +403,7 @@ def apply_terrain(target, wanted):
     had = terrain_file(target).exists()
     old = [o["at"] for o in track_data.objects(bytes(data)) if o["name"].startswith(terrain.PREFIX)]
     folder = target.folder / "Levels" / environment(base)
-    for stale in list(folder.glob(f"Models/{terrain.PREFIX}*")) + list(folder.glob("Textures/mod_gr_*")):
+    for stale in list(folder.glob(f"Models/{terrain.PREFIX}*")) + list(folder.glob("Textures/mod_gr_*")) + list(folder.glob("Textures/mod_bk_*")):
         stale.unlink()
     if wanted is None:
         if had:
@@ -414,10 +415,22 @@ def apply_terrain(target, wanted):
             terrain_file(target).unlink()
         return
 
+    wanted = dict(wanted)
+    baked = wanted.pop("bakes", None) or {}
     spec = terrain.check(wanted)
     textures = terrain.texture_files(spec, DISC)
     template = models.material_template(DISC)
-    pieces = terrain.tiles(spec, template, textures)
+    bakes = {}
+    for key, text in baked.items():
+        tx, ty = (int(v) for v in key.split(","))
+        rgb = gzip.decompress(base64.b64decode(text))
+        if not (0 <= tx < 8 and 0 <= ty < 8) or len(rgb) != terrain.BAKE * terrain.BAKE * 3:
+            raise ValueError("a blended tile picture is the wrong size")
+        bakes[(tx, ty)] = rgb
+    if spec["blocky"]:
+        bakes = {}
+    spec_textures = len(textures)
+    pieces = terrain.tiles(spec, template, textures, bakes, textures)
     far = terrain.mountains(spec, template)
     if far:
         pieces.append(far[:3])
@@ -436,7 +449,7 @@ def apply_terrain(target, wanted):
               "size": [1, 1, 1], "rotation": [1, 0, 0, 0, 1, 0, 0, 0, 1]} for name, (x, z), _ in pieces]
     track_data.restructure(data, added, old)
     target.write(row_path(base), data)
-    target.write(kdt_path(base), terrain.collision(spec, textures[:len(spec["textures"])]))
+    target.write(kdt_path(base), terrain.collision(spec, textures[:spec_textures]))
     terrain_file(target).write_text(json.dumps(spec), "utf-8")
 
 

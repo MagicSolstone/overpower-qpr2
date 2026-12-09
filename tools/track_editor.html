@@ -119,6 +119,7 @@
       <label>Add picture <input type="file" id="addimage" accept="image/*"></label>
       <h2>Style</h2>
       <label>Blocky (like bricks) <input type="checkbox" id="blocky"></label>
+      <label title="Where two textures meet they fade into each other with a ragged edge, instead of a hard line. Makes the saved ground bigger and saving slower.">Blend textures <input type="checkbox" id="blend"></label>
       <label>Distant mountains <input type="checkbox" id="mountains"></label>
       <label>Mountain colour <input type="color" id="mcolour" value="#6a6f80"></label>
       <label>Mountain height <input type="number" id="mheight" value="90" min="5" max="400"></label>
@@ -837,6 +838,7 @@ function showGround(){
   const t=track.terrain;
   $("#noground").style.display=t?"none":"block"; $("#hasground").style.display=t?"block":"none";
   if(!t) return;
+  $("#blend").checked=!!t.blend; $("#blend").disabled=!!t.blocky;
   $("#blocky").checked=!!t.blocky; $("#mountains").checked=!!t.mountains;
   if(t.mountains){$("#mcolour").value=t.mountains.colour; $("#mheight").value=t.mountains.height}
   const sel=$("#surface"); sel.textContent="";
@@ -858,6 +860,74 @@ function showGround(){
     b.onclick=()=>{brush.texture=n; setTool("paint"); showGround()};
     el.append(b);
   });
+}
+// ---- blending: tiles where textures meet are painted into one picture each ------
+// pictures with see-through parts (grass tufts, decals): show their average colour behind them
+function withBase(f){
+  let r=0,g=0,b=0,n=0;
+  for(let i=0;i<f.d.length;i+=4) if(f.d[i+3]>200){r+=f.d[i]; g+=f.d[i+1]; b+=f.d[i+2]; n++}
+  f.base=n?[r/n,g/n,b/n]:[128,128,128]; return f;
+}
+async function texturePixels(choice){
+  if(choice.game){
+    const [env,name]=choice.game.split("/"), r=await fetch(`/api/png/${env}/${encodeURIComponent(name)}`);
+    const bmp=await createImageBitmap(await r.blob()), c=document.createElement("canvas");
+    c.width=bmp.width; c.height=bmp.height; const g=c.getContext("2d"); g.drawImage(bmp,0,0);
+    return withBase({w:c.width,h:c.height,d:g.getImageData(0,0,c.width,c.height).data});
+  }
+  if(choice.image){
+    const rgb=atob(choice.image), w=choice.width, h=choice.height, d=new Uint8ClampedArray(w*h*4);
+    for(let i=0,k=0;i<rgb.length;i+=3,k+=4){d[k]=rgb.charCodeAt(i); d[k+1]=rgb.charCodeAt(i+1); d[k+2]=rgb.charCodeAt(i+2); d[k+3]=255}
+    return withBase({w,h,d});
+  }
+  const hex=(choice.colour||"#8a7a50").slice(1), d=new Uint8ClampedArray(4);
+  for(let j=0;j<3;j++) d[j]=parseInt(hex.slice(2*j,2*j+2),16); d[3]=255;
+  return {w:1,h:1,d,base:[d[0],d[1],d[2]]};
+}
+const noiseAt=(x,y)=>{               // smooth random 0..1, from a hash of the grid corners
+  const h=(i,j)=>{let n=(i*374761393+j*668265263)|0; n=Math.imul(n^(n>>>13),1274126177); return ((n^(n>>>16))>>>0)/4294967296};
+  const i=Math.floor(x), j=Math.floor(y), fx=x-i, fy=y-j, sx=fx*fx*(3-2*fx), sy=fy*fy*(3-2*fy);
+  return (h(i,j)*(1-sx)+h(i+1,j)*sx)*(1-sy)+(h(i,j+1)*(1-sx)+h(i+1,j+1)*sx)*sy;
+};
+async function bakeTiles(t){
+  const N=128,T=16,S=512,step=t.size/N,tileM=T*step, tex=await Promise.all(t.textures.map(texturePixels)), out={};
+  const kinds=t.textures.length;
+  for(let ty=0;ty<N/T;ty++) for(let tx=0;tx<N/T;tx++){
+    const seen=new Set();
+    for(let k=Math.max(0,ty*T-1);k<=Math.min(N-1,ty*T+T);k++) for(let i=Math.max(0,tx*T-1);i<=Math.min(N-1,tx*T+T);i++) seen.add(t.paint[k*N+i]);
+    if(seen.size<2) continue;
+    const m=tileM/(S-2), span=tileM+2*m;       // one spare pixel round the tile, so edges do not wrap
+    const x0=t.x+tx*tileM-m, z1=t.z+(ty+1)*tileM+m, rgb=new Uint8Array(S*S*3), w=new Float32Array(kinds);
+    for(let py=0;py<S;py++){
+      const z=z1-(py+.5)/S*span;
+      for(let px=0;px<S;px++){
+        const x=x0+(px+.5)/S*span;
+        const gx=(x-t.x)/step-.5+(noiseAt(x*.9,z*.9)-.5)*1.1, gz=(z-t.z)/step-.5+(noiseAt(x*.9+50,z*.9+50)-.5)*1.1;
+        const i0=Math.floor(gx), k0=Math.floor(gz), fx=gx-i0, fz=gz-k0;
+        w.fill(0);
+        for(let dk=0;dk<2;dk++) for(let di=0;di<2;di++){
+          const ci=Math.min(N-1,Math.max(0,i0+di)), ck=Math.min(N-1,Math.max(0,k0+dk));
+          w[t.paint[ck*N+ci]]+=(di?fx:1-fx)*(dk?fz:1-fz);
+        }
+        let sum=0; for(let n=0;n<kinds;n++){const v=w[n]; w[n]=v*v*(3-2*v); sum+=w[n]}
+        let r=0,g=0,b=0;
+        for(let n=0;n<kinds;n++){
+          if(w[n]<=0) continue;
+          const f=tex[n], u=x/8, v=-z/8;
+          const sx=Math.floor((u-Math.floor(u))*f.w), sy=Math.floor((v-Math.floor(v))*f.h), a=(sy*f.w+sx)*4, q=w[n]/(sum||1);
+          const al=f.d[a+3]/255;
+          r+=(f.d[a]*al+(f.base?f.base[0]:0)*(1-al))*q; g+=(f.d[a+1]*al+(f.base?f.base[1]:0)*(1-al))*q; b+=(f.d[a+2]*al+(f.base?f.base[2]:0)*(1-al))*q;
+        }
+        const o=(py*S+px)*3; rgb[o]=r; rgb[o+1]=g; rgb[o+2]=b;
+      }
+    }
+    const zipped=await new Response(new Blob([rgb]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+    let text=""; const bytes=new Uint8Array(zipped);
+    for(let i=0;i<bytes.length;i+=8192) text+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    out[tx+","+ty]=btoa(text);
+    say(`Blending the ground: ${Object.keys(out).length} tiles...`); await new Promise(r=>setTimeout(r));
+  }
+  return out;
 }
 function addTexture(choice){
   const t=track.terrain;
@@ -1136,7 +1206,10 @@ async function save(){
   const added=track.boxes.filter(b=>b.at===undefined&&b.kind!=="AI line");
   const changes={boxes,added,removed:track.removed,settings:track.settings,colours:track.colours};
   if(track.lightingChanged) changes.lighting=track.lighting;
-  if(track.terrainChanged) changes.terrain=track.terrain;
+  if(track.terrainChanged){
+    changes.terrain=track.terrain;
+    if(track.terrain&&track.terrain.blend&&!track.terrain.blocky) changes.terrain={...track.terrain,bakes:await bakeTiles(track.terrain)};
+  }
   if(lineState()!==track.lineWas) changes.line=lineForSaving();
   try{
     say("Saving...");
@@ -1215,6 +1288,7 @@ $("#gremove").onclick=()=>{
   remember(); track.terrain=null; track.terrainChanged=true; dirty=true;
   showGround(); View3D.groundChanged(); say("Save to get the original ground back.");
 };
+$("#blend").onchange=e=>{remember(); track.terrain.blend=e.target.checked; groundEdited()};
 $("#blocky").onchange=e=>{remember(); track.terrain.blocky=e.target.checked; groundEdited()};
 const mountains=()=>{remember(); track.terrain.mountains=$("#mountains").checked?{colour:$("#mcolour").value,height:+$("#mheight").value}:null; groundEdited()};
 $("#mountains").onchange=$("#mcolour").onchange=$("#mheight").onchange=mountains;

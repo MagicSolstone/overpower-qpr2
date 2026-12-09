@@ -158,3 +158,7 @@ the .row). Leaving the race (Pause, Quit) and choosing the track again DOES re-r
 swapped track file the second pick showed the new objects and no old tint, and the log shows a second read. So
 the working flow is Save in the editor, then Pause, Quit, pick the track again (no game restart). Still open: a real
 in-game reload key would need the level loader decompiled.
+
+Texture blending (done, v0.5.11): the Ground tab has a Blend textures box. At Save the page paints each tile where
+textures meet into one 512 px picture, with a ragged soft edge; tiles of one texture keep the sharp tiling texture.
+Saving a fully mixed 512 m ground takes about 20 s. Seen working in game on Linux.

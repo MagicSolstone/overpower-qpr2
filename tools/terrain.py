@@ -49,6 +49,7 @@ def check(spec):
                      "height": max(5.0, min(400.0, float(mountains.get("height", 90))))}
     return {"size": size, "x": float(spec["x"]), "z": float(spec["z"]), "heights": heights,
             "paint": paint, "textures": textures, "blocky": bool(spec.get("blocky")),
+            "blend": bool(spec.get("blend")),
             "mountains": mountains}
 
 
@@ -171,11 +172,21 @@ def surface_type(disc, env, texture):
                     if kind is not None:
                         counts[kind] = counts.get(kind, 0) + 1
         _types[env] = {name: max(c, key=c.get) for name, c in found.items() if c}
-    return _types[env].get(texture.lower(), GROUND_TYPE)
+    kind = _types[env].get(texture.lower(), GROUND_TYPE)
+    # a texture the disc uses mostly under ponds would turn all your ground into water (spray, a
+    # mirror sheet over everything); water has to be chosen on purpose
+    return GROUND_TYPE if kind in (20, 26, 27) else kind
 
 
-def tiles(spec, template, textures):
-    """[(model name, (x, z) where it stands, .rom bytes)]"""
+BAKE = 512                  # pixels along a blended tile's picture
+
+
+def tiles(spec, template, textures, bakes=None, extra=None):
+    """[(model name, (x, z) where it stands, .rom bytes)]
+
+    bakes: {(tx, ty): rgb bytes} pictures for tiles where textures blend; each such tile
+    then has one texture, mapped once over the whole tile. Their .bog files are appended to extra."""
+    bakes = bakes or {}
     step, normals, row = spec["size"] / CELLS, vertex_normals(spec), CELLS + 1
     repeat = 8.0                        # metres per copy of a texture
     out = []
@@ -183,12 +194,13 @@ def tiles(spec, template, textures):
         for tx in range(CELLS // TILE):
             cx = spec["x"] + (tx + 0.5) * TILE * step
             cz = spec["z"] + (ty + 0.5) * TILE * step
+            baked = bakes.get((tx, ty))
             groups = {}
             for k in range(ty * TILE, (ty + 1) * TILE):
                 for i in range(tx * TILE, (tx + 1) * TILE):
                     for points, wall in cell_faces(spec, i, k):
                         flat = models.normal(*points)
-                        verts = groups.setdefault(spec["paint"][k * CELLS + i], [])
+                        verts = groups.setdefault(0 if baked else spec["paint"][k * CELLS + i], [])
                         for p in points:
                             if spec["blocky"]:
                                 n = flat
@@ -196,14 +208,24 @@ def tiles(spec, template, textures):
                                 gi = int(round((p[0] - spec["x"]) / step))
                                 gk = int(round((p[2] - spec["z"]) / step))
                                 n = normals[gk * row + gi]
-                            if wall:
+                            if baked:
+                                span = TILE * step
+                                m = span / (BAKE - 2)          # the picture has a spare pixel round the tile
+                                uv = ((p[0] - cx + span / 2 + m) / (span + 2 * m),
+                                      (cz + span / 2 + m - p[2]) / (span + 2 * m))
+                            elif wall:
                                 uv = ((p[0] + p[2]) / repeat, -p[1] / repeat)
                             else:
                                 uv = (p[0] / repeat, -p[2] / repeat)
                             verts.append(([p[0] - cx, p[1], p[2] - cz], list(n), uv, models.shade(n)))
             used = sorted(groups)
-            rom = models.write_rom(template, [textures[t][0] for t in used],
-                                   [(number, groups[t]) for number, t in enumerate(used)])
+            if baked:
+                name = f"mod_bk_{tx}{ty}"
+                extra.append((name, models.write_bog(baked, BAKE, BAKE), GROUND_TYPE))
+                rom = models.write_rom(template, [name], [(0, groups[0])])
+            else:
+                rom = models.write_rom(template, [textures[t][0] for t in used],
+                                       [(number, groups[t]) for number, t in enumerate(used)])
             out.append((f"{PREFIX}{tx}{ty}", (cx, cz), rom))
     return out
 
