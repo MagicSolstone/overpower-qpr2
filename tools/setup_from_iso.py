@@ -36,6 +36,7 @@ PATCHES = (
     (RUNTIME, "xboxrecomp-audio-volume.patch"),
     (RUNTIME, "xboxrecomp-sound.patch"),
     (RUNTIME, "xboxrecomp-audio-pthread-stack.patch"),
+    (RUNTIME, "xboxrecomp-window-title.patch"),
 )
 
 
