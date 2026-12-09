@@ -416,6 +416,13 @@ static void submit(void)
     info.pCommandBuffers = &now->cb;
     CHECK(vkQueueSubmit(queue, 1, &info, now->fence));
     now->submitted = 1;
+    {   /* QPR2_VK_SYNC=1 (a test): the card finishes each picture before the next begins */
+        static int wait = -1;
+        if (wait < 0)
+            wait = getenv("QPR2_VK_SYNC") != NULL;
+        if (wait)
+            CHECK(vkQueueWaitIdle(queue));
+    }
 }
 
 static void wait_frame(Frame *f)
@@ -2052,6 +2059,15 @@ void VkRenderer_OpenWindow(void *window, int vsync)
     /* With vsync: the newest frame at each refresh, never making us wait. */
     window_mode = !vsync && immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR
                 : mailbox ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
+    {   /* QPR2_VK_PRESENT=fifo|immediate|mailbox (a test) */
+        const char *want = getenv("QPR2_VK_PRESENT");
+        if (want && !strcmp(want, "fifo"))
+            window_mode = VK_PRESENT_MODE_FIFO_KHR;
+        else if (want && !strcmp(want, "immediate") && immediate)
+            window_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+        else if (want && !strcmp(want, "mailbox") && mailbox)
+            window_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+    }
     pool.queueFamilyIndex = family;
     CHECK(vkCreateCommandPool(device, &pool, NULL, &show_pool));
     cb.commandPool = show_pool;
