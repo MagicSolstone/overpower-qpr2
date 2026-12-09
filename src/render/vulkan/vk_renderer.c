@@ -1949,6 +1949,8 @@ void VkRenderer_Close(void)
 
 #ifndef _WIN32
 static SDL_Window *sdl_window;
+#else
+static HWND win_window;
 #endif
 
 /* The window's size in pixels. Wayland leaves it to the program to say. */
@@ -2025,6 +2027,7 @@ void VkRenderer_OpenWindow(void *window, int vsync)
         VkWin32SurfaceCreateInfoKHR info = { VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
         info.hinstance = GetModuleHandleA(NULL);
         info.hwnd = (HWND)window;
+        win_window = info.hwnd;
         CHECK(vkCreateWin32SurfaceKHR(instance, &info, NULL, &surface));
         CHECK(vkGetPhysicalDeviceSurfaceSupportKHR(physical, family, surface, &shows));
     }
@@ -2084,8 +2087,13 @@ void VkRenderer_OpenWindow(void *window, int vsync)
 
 void VkRenderer_SetTitle(const char *title)
 {
+#ifdef _WIN32
+    if (win_window)
+        SetWindowTextA(win_window, title);
+#else
     if (sdl_window)
         SDL_SetWindowTitle(sdl_window, title);
+#endif
 }
 
 void VkRenderer_CloseWindow(void)
