@@ -33,8 +33,7 @@ On Linux, in a built copy of the project:
 python3 tools/make_linux_release.py v0.4.0 /path/to/built-copy
 ```
 
-It writes `dist/qpr2-v0.4.0-linux-x86_64.tar.gz`, and an AppImage as well when
-`appimagetool` is installed.
+It writes `dist/qpr2-v0.4.0-linux-x86_64.tar.gz` and, when `appimagetool` is on the PATH, the AppImage too. Get the tool from https://github.com/AppImage/appimagetool/releases (the `continuous` x86_64 AppImage); where FUSE is missing, wrap it: `exec appimagetool.AppImage --appimage-extract-and-run "$@"`.
 
 ## Testing without a window
 
