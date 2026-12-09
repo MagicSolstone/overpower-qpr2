@@ -428,6 +428,52 @@ static void clip_copy(char *out, size_t size, const char *from, size_t most)
     out[n] = 0;
 }
 
+/* Where the banner window does not exist (everything but Windows) a strip over the
+ * top of the picture says that your own tracks are there and how to reach them. */
+static int hint_panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t *height, float *place)
+{
+#ifdef _WIN32
+    (void)pixels; (void)room; (void)width; (void)height; (void)place;
+    return 0;
+#else
+    const uint32_t BACK = 0xE0101822, TEXT = 0xFFEAF0F6, PICK = 0xFFFFC040;
+    char first[64], second[64], name[24];
+    int m = mode, c, i, total = 0, place_no = 0;
+
+    if (!showing || m == NONE || room < PANEL_W * 34)
+        return 0;
+    c = chosen[m];
+    for (i = 0; i < track_count; i++) {
+        if (tracks[i].mode != m)
+            continue;
+        total++;
+        if (i == c)
+            place_no = total;
+    }
+    if (!total)
+        return 0;
+    for (i = 0; i < PANEL_W * 34; i++)
+        pixels[i] = BACK;
+    Overlay_Rect(pixels, PANEL_W, 34, 0, 0, PANEL_W, 2, PICK);
+    if (c == NONE) {
+        snprintf(first, sizeof first, "YOUR OWN %s: %d", m == RACE ? "TRACKS" : "MAPS", total);
+    } else {
+        clip_copy(name, sizeof name, tracks[c].name, 18);
+        snprintf(first, sizeof first, "CUSTOM: %s (%d/%d)", name, place_no, total);
+    }
+    snprintf(second, sizeof second, "E / Q SWITCH     V LIST");
+    Overlay_Text(pixels, PANEL_W, 34, 8, 6, first, c == NONE ? TEXT : PICK, 1);
+    Overlay_Text(pixels, PANEL_W, 34, 8, 20, second, TEXT, 1);
+    *width = PANEL_W;
+    *height = 34;
+    place[0] = 0.18f;
+    place[1] = 0.0f;
+    place[2] = 0.64f;
+    place[3] = 0.64f * (4.0f / 3.0f) * 34.0f / (float)PANEL_W;
+    return 1;
+#endif
+}
+
 int CustomTracks_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t *height,
                        float *place)
 {
@@ -436,7 +482,9 @@ int CustomTracks_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_
     int at = picker_at, top = picker_top;
     char line[40];
 
-    if (!picker_open || room < PANEL_W * PANEL_H || m == NONE || !track_count)
+    if (!picker_open)
+        return hint_panel(pixels, room, width, height, place);
+    if (room < PANEL_W * PANEL_H || m == NONE || !track_count)
         return 0;
     count = picker_list(m, list);
     if (at >= count)
