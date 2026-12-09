@@ -38,6 +38,18 @@
   #things div{padding:2px 6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #things div:hover{background:#2c3038}
   #things div.on{background:#f08020;color:#111}
+  #library{position:fixed;inset:0;background:#000c;z-index:50;display:flex;align-items:center;justify-content:center}
+  #libpanel{background:#1c1e22;border:1px solid #444;border-radius:6px;width:min(1000px,94vw);max-height:90vh;display:flex;flex-direction:column}
+  #libhead{display:flex;justify-content:space-between;align-items:center;padding:6px 14px;border-bottom:1px solid #333}
+  #libbody{overflow:auto;padding:6px 14px 14px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+  .card{background:#15171b;border:1px solid #333;border-radius:5px;padding:8px;display:flex;flex-direction:column;gap:4px}
+  .card.here{border-color:#f08020}
+  .card img{width:100%;height:110px;object-fit:cover;border-radius:3px;background:#222}
+  .card .nope{height:110px;border-radius:3px;background:#222;display:flex;align-items:center;justify-content:center;color:#666}
+  .card b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .card small{color:#999}
+  .card .row button{padding:2px 6px;font-size:12px}
 </style>
 <main>
   <canvas id="view"></canvas><canvas id="over"></canvas><canvas id="map" style="display:none"></canvas>
@@ -52,6 +64,7 @@
 <aside>
   <div id="top">
     <label>Track <select id="track"></select></label>
+    <p><button id="maps" title="All your maps and the originals: open, copy to another mode, rename, delete">Map library</button></p>
     <p><button id="save">Save</button> <button id="testgame" title="Saves, then starts the game with this track chosen">Test in game</button> <button id="undo" title="Ctrl+Z">Undo</button>
     <button id="redo" title="Ctrl+Y">Redo</button> <button id="revert">Remove my changes</button></p>
     <div id="status"></div>
@@ -161,6 +174,12 @@
     <h2>Track settings</h2><div id="trackfields"></div>
   </section>
 </aside>
+<div id="library" style="display:none">
+  <div id="libpanel">
+    <div id="libhead"><h2>Map library</h2><button id="libclose">Close</button></div>
+    <div id="libbody"></div>
+  </div>
+</div>
 <script>
 const COLOURS={checkpoint:"#ff4040","start line":"#ffffff",grid:"#40ff60",respawn:"#40d0ff",
   "trick box":"#ff60ff",arch:"#e05050",object:"#ff9020",other:"#ffd040","AI line":"#40f0e0"};
@@ -1171,6 +1190,53 @@ $("#revert").onclick=async()=>{
     await api("/api/revert/"+track.name,{}); await openTrack(track.name); say("Back to the original.");
   }
 };
+// ---- the map library -----------------------------------------------------------
+const MODE_WORDS={race:"Race",freestyle:"Freestyle",challenge:"Challenge"};
+async function libraryAction(fn){
+  try{await fn(); await refreshList(); if(track) $("#track").value=track.name; renderLibrary()}catch(err){say("Not done: "+err.message)}
+}
+function renderLibrary(){
+  const body=$("#libbody"); body.textContent="";
+  const section=(title,items,mine)=>{
+    const h=document.createElement("h3"); h.textContent=title; body.append(h);
+    if(!items.length){const p=document.createElement("p"); p.textContent="None yet. Copy an original below, or use Make a new track in the Track tab."; body.append(p); return}
+    const grid=document.createElement("div"); grid.className="cards"; body.append(grid);
+    for(const t of items){
+      const card=document.createElement("div"); card.className="card"+(track&&track.name===t.key?" here":"");
+      if(mine&&t.picture){const im=document.createElement("img"); im.src=`/api/picture/${t.key}?${t.picture}`; im.onerror=()=>im.remove(); card.append(im)}
+      else{const n=document.createElement("div"); n.className="nope"; n.textContent=mine?"no picture yet":t.name; card.append(n)}
+      const name=document.createElement("b"); name.textContent=t.name; card.append(name);
+      const info=document.createElement("small"); info.textContent=mine?`${MODE_WORDS[t.mode]}, built on ${t.base}`:"Original"; card.append(info);
+      const row=document.createElement("div"); row.className="row"; card.append(row);
+      const button=(text,tip,fn)=>{const b=document.createElement("button"); b.textContent=text; b.title=tip; b.onclick=fn; row.append(b)};
+      button("Open","Edit this track",async()=>{
+        if(dirty&&!confirm("Discard unsaved changes?")) return;
+        $("#library").style.display="none"; $("#track").value=t.key; await openTrack(t.key)});
+      for(const mode of Object.keys(MODE_WORDS)){
+        if(!list.modes[mode].includes(t.base)) continue;
+        button("Copy as "+MODE_WORDS[mode],`Makes your own ${mode} track from this one`,()=>libraryAction(async()=>{
+          const name=prompt("Name for the copy",mine?t.name+" copy":t.name+" mine"); if(!name) return;
+          const r=await api("/api/new",{name,mode,from:t.key}); say("Made "+name+".")}));
+      }
+      if(mine){
+        button("Rename","Change its name in the game's list",()=>libraryAction(async()=>{
+          const name=prompt("New name",t.name); if(!name||name===t.name) return;
+          await api("/api/rename/"+t.key,{name});
+          if(track&&track.name===t.key) track.custom.name=name}));
+        button("Delete","Removes it for good",()=>libraryAction(async()=>{
+          if(!confirm(`Delete your track "${t.name}"? This cannot be undone.`)) return;
+          await api("/api/delete/"+t.key,{});
+          if(track&&track.name===t.key){await refreshList(); await openTrack(list.original[0])}}));
+      }
+      grid.append(card);
+    }
+  };
+  for(const mode of Object.keys(MODE_WORDS))
+    section(`Your ${MODE_WORDS[mode].toLowerCase()} tracks`,list.custom.filter(t=>t.mode===mode),true);
+  section("Original tracks (copy one to make it your own)",list.original.map(n=>({key:n,name:n,base:n})),false);
+}
+$("#maps").onclick=async()=>{await refreshList(); renderLibrary(); $("#library").style.display="flex"};
+$("#libclose").onclick=()=>{$("#library").style.display="none"};
 $("#newmode").onchange=showSources;
 $("#create").onclick=async()=>{
   if(dirty&&!confirm("Discard unsaved changes?")) return;

@@ -687,8 +687,11 @@ def new_track(name, mode, source):
         text = put_block(text, slot, body)
 
     folder.mkdir(parents=True)
-    (folder / "track.json").write_text(
-        json.dumps({"name": name, "mode": mode, "base": origin.base}, indent=1) + "\n", "utf-8")
+    info = {"name": name, "mode": mode, "base": origin.base}
+    for kept in ("lighting", "author", "about"):         # what describes the map goes with its copy
+        if origin.custom and origin.custom.get(kept):
+            info[kept] = origin.custom[kept]
+    (folder / "track.json").write_text(json.dumps(info, indent=1) + "\n", "utf-8")
     key = "@" + folder.name
     target = Target(key)
     target.write(row_path(origin.base), row)
@@ -767,6 +770,19 @@ def revert(key):
         else:
             modded.write_bytes(text.encode("latin-1"))
     tidy()
+
+
+def rename(key, name):
+    target = Target(key)
+    if not target.custom:
+        raise ValueError("only your own tracks can be renamed")
+    name = " ".join(str(name).split())
+    if not re.fullmatch(r"[A-Za-z0-9 '!&.,()\-]{1,32}", name):
+        raise ValueError("name: 1 to 32 letters, digits, spaces and ' ! & . , ( ) -")
+    path = target.folder.parent / "track.json"
+    info = json.loads(path.read_text("utf-8"))
+    info["name"] = name
+    path.write_text(json.dumps(info, indent=1) + "\n", "utf-8")
 
 
 def delete(key):
@@ -864,6 +880,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.key("/api/revert/"):
                 revert(self.key("/api/revert/"))
                 return self.reply({"reverted": True})
+            if self.key("/api/rename/"):
+                rename(self.key("/api/rename/"), changes.get("name"))
+                return self.reply({"ok": True})
             if self.key("/api/delete/"):
                 delete(self.key("/api/delete/"))
                 return self.reply({"deleted": True})
