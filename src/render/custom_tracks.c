@@ -467,7 +467,7 @@ static int hint_panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t
     *width = PANEL_W;
     *height = 34;
     place[0] = 0.18f;
-    place[1] = 0.0f;
+    place[1] = 0.10f;
     place[2] = 0.64f;
     place[3] = 0.64f * (4.0f / 3.0f) * 34.0f / (float)PANEL_W;
     return 1;
