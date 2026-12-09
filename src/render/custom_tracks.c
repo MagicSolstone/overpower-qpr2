@@ -56,6 +56,9 @@ static struct {
     uint32_t settings;          /* the game's own settings object for it */
     char art[40];               /* its picture's file name, or empty */
     uint32_t title, picture;    /* guest copy of the name, loaded texture */
+    char author[48], about[160];
+    uint32_t *thumb;            /* its picture as a small square, once read */
+    int thumb_tried;
 } tracks[MOST];
 static int track_count;
 
@@ -108,12 +111,12 @@ static void banner_text(char *out, size_t size)
     if (!total)
         return;
     if (c == NONE)
-        snprintf(out, size, "ORIGINAL %s\nLB / RB: switch to your own (%d)",
+        snprintf(out, size, "ORIGINAL %s\nLB / RB: switch to your own (%d).  Y: list",
                  m == RACE ? "TRACKS" : "MAP", total);
     else
         snprintf(out, size, "CUSTOM: %s  (%d of %d)\n%s", tracks[c].name, place, total,
-                 m == RACE ? "Any track you pick loads this one.  LB / RB: change"
-                           : "LB / RB: change");
+                 m == RACE ? "Any track you pick loads this one.  LB / RB: change.  Y: list"
+                           : "LB / RB: change.  Y: list");
 }
 
 /* Only Windows has the banner so far; elsewhere the track card names the track. */
@@ -228,6 +231,273 @@ static DWORD WINAPI banner_thread(void *unused)
 
 #endif
 
+/* ---- the track list ------------------------------------------------------ */
+
+/* Y on a screen with the switch opens a list of your tracks: names, a picture,
+ * author and a line about each. It is an overlay laid over the window (as the
+ * options screen is), so it looks the same on every system and follows any
+ * controller. Up and down move, A picks, B or Y close. */
+#ifndef PAD_DIGITAL
+#define PAD_DIGITAL 2
+#endif
+#define PAD_B 5
+#define PAD_Y 7
+#define DPAD_UP 0x01
+#define DPAD_DOWN 0x02
+#define PANEL_W 320
+#define PANEL_H 200
+#define THUMB 96
+#define ROWS 8
+
+static volatile LONG picker_open;
+static int picker_at, picker_top;
+
+/* A track's picture as a small square of B8G8R8A8, read from its card picture
+ * (a .bog: a 40-byte header and a DXT1 .dds). 0 if it has none we can read. */
+static const uint32_t *thumbnail(int t)
+{
+    uint8_t head[128], *data = NULL;
+    char name[1200];
+    FILE *file;
+    uint32_t w, h, x, y, size;
+    uint32_t *out;
+
+    if (tracks[t].thumb_tried)
+        return tracks[t].thumb;
+    tracks[t].thumb_tried = 1;                          /* only try once */
+    if (!tracks[t].art[0])
+        return NULL;
+#ifdef _WIN32
+    {
+        wchar_t wide[MAX_PATH + 80];
+        _snwprintf(wide, sizeof wide / sizeof wide[0], L"%ls\\FrontEnd\\%hs.bog", tracks[t].files,
+                   tracks[t].art);
+        file = _wfopen(wide, L"rb");
+    }
+#else
+    snprintf(name, sizeof name, "%s/FrontEnd/%s.bog", tracks[t].files, tracks[t].art);
+    file = fopen(name, "rb");
+#endif
+    if (!file)
+        return NULL;
+    if (fseek(file, 40, SEEK_SET) || fread(head, 1, 128, file) != 128 || memcmp(head, "DDS ", 4) ||
+        memcmp(head + 84, "DXT1", 4)) {
+        fclose(file);
+        return NULL;
+    }
+    h = head[12] | head[13] << 8 | head[14] << 16;
+    w = head[16] | head[17] << 8 | head[18] << 16;
+    if (w < 4 || h < 4 || w > 1024 || h > 1024 || (w & 3) || (h & 3)) {
+        fclose(file);
+        return NULL;
+    }
+    size = w * h / 2;
+    data = (uint8_t *)malloc(size);
+    out = (uint32_t *)malloc(THUMB * THUMB * sizeof *out);
+    if (!data || !out || fread(data, 1, size, file) != size) {
+        free(data);
+        free(out);
+        fclose(file);
+        return NULL;
+    }
+    fclose(file);
+    for (y = 0; y < THUMB; y++)
+        for (x = 0; x < THUMB; x++) {
+            uint32_t sx = x * w / THUMB, sy = y * h / THUMB;
+            const uint8_t *block = data + ((sy / 4) * (w / 4) + sx / 4) * 8;
+            uint32_t c0 = block[0] | block[1] << 8, c1 = block[2] | block[3] << 8;
+            uint32_t bits = block[4] | block[5] << 8 | block[6] << 16 | (uint32_t)block[7] << 24;
+            uint32_t pick = (bits >> (2 * ((sy & 3) * 4 + (sx & 3)))) & 3;
+            int r[4], g[4], b[4], k;
+
+            r[0] = (c0 >> 11 & 31) * 255 / 31; g[0] = (c0 >> 5 & 63) * 255 / 63; b[0] = (c0 & 31) * 255 / 31;
+            r[1] = (c1 >> 11 & 31) * 255 / 31; g[1] = (c1 >> 5 & 63) * 255 / 63; b[1] = (c1 & 31) * 255 / 31;
+            if (c0 > c1) {
+                r[2] = (2 * r[0] + r[1]) / 3; g[2] = (2 * g[0] + g[1]) / 3; b[2] = (2 * b[0] + b[1]) / 3;
+                r[3] = (r[0] + 2 * r[1]) / 3; g[3] = (g[0] + 2 * g[1]) / 3; b[3] = (b[0] + 2 * b[1]) / 3;
+            } else {
+                r[2] = (r[0] + r[1]) / 2; g[2] = (g[0] + g[1]) / 2; b[2] = (b[0] + b[1]) / 2;
+                r[3] = g[3] = b[3] = 0;
+            }
+            k = (int)pick;
+            out[y * THUMB + x] = 0xFF000000u | (uint32_t)r[k] << 16 | (uint32_t)g[k] << 8 | (uint32_t)b[k];
+        }
+    free(data);
+    tracks[t].thumb = out;
+    return out;
+}
+
+/* The list the picker shows for a mode: the originals, then yours. */
+static int picker_list(int m, int *list)
+{
+    int i, count = 0;
+
+    list[count++] = NONE;
+    for (i = 0; i < track_count; i++)
+        if (tracks[i].mode == m)
+            list[count++] = i;
+    return count;
+}
+
+static void picker_close(void)
+{
+    picker_open = 0;
+}
+
+static void picker_open_now(void)
+{
+    int list[MOST + 1], count, i, m = mode;
+
+    count = picker_list(m, list);
+    picker_at = 0;
+    for (i = 0; i < count; i++)
+        if (list[i] == chosen[m])
+            picker_at = i;
+    picker_top = 0;
+    picker_open = 1;
+}
+
+/* One frame of the pad while the list is open. Returns the track to switch to
+ * (or NONE for the originals) if A was pressed, else -2. */
+static int picker_pad(const uint8_t *report, uint8_t *dpad_before, uint8_t b_now, uint8_t y_now,
+                      uint8_t a_now, uint8_t b_was, uint8_t y_was, uint8_t a_was)
+{
+    int list[MOST + 1], count = picker_list(mode, list);
+    uint8_t edge = (uint8_t)(report[PAD_DIGITAL] & ~*dpad_before);
+
+    *dpad_before = report[PAD_DIGITAL];
+    if (edge & DPAD_UP)
+        picker_at = (picker_at + count - 1) % count;
+    if (edge & DPAD_DOWN)
+        picker_at = (picker_at + 1) % count;
+    if (picker_at < picker_top)
+        picker_top = picker_at;
+    if (picker_at >= picker_top + ROWS)
+        picker_top = picker_at - ROWS + 1;
+    if (picker_at >= count)
+        picker_at = 0;
+    if (a_now && !a_was) {
+        picker_close();
+        return list[picker_at];
+    }
+    if ((b_now && !b_was) || (y_now && !y_was))
+        picker_close();
+    return -2;
+}
+
+/* The next line of `text` for a column `width` wide, broken at a space where it can
+ * be; `*at` moves past it. Returns 0 when nothing is left. */
+static int wrap_line(const char *text, int width, int *at, char *out, size_t size)
+{
+    int start = *at, end, n = (int)strlen(text);
+
+    while (start < n && text[start] == ' ')
+        start++;
+    if (start >= n)
+        return 0;
+    end = start + width;
+    if (end >= n) {
+        end = n;
+    } else if (text[end] != ' ') {
+        int back = end;
+
+        while (back > start && text[back] != ' ')
+            back--;
+        if (back > start)
+            end = back;
+    }
+    if ((size_t)(end - start) + 1 > size)
+        end = start + (int)size - 1;
+    memcpy(out, text + start, (size_t)(end - start));
+    out[end - start] = 0;
+    *at = end;
+    return 1;
+}
+
+static void clip_copy(char *out, size_t size, const char *from, size_t most)
+{
+    size_t n = strlen(from);
+
+    if (n > most)
+        n = most;
+    if (n + 1 > size)
+        n = size - 1;
+    memcpy(out, from, n);
+    out[n] = 0;
+}
+
+int CustomTracks_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t *height,
+                       float *place)
+{
+    const uint32_t BACK = 0xE0101822, TEXT = 0xFFEAF0F6, PICK = 0xFFFFC040, DIM = 0xFF8A93A0;
+    int list[MOST + 1], count, m = mode, i;
+    int at = picker_at, top = picker_top;
+    char line[40];
+
+    if (!picker_open || room < PANEL_W * PANEL_H || m == NONE || !track_count)
+        return 0;
+    count = picker_list(m, list);
+    if (at >= count)
+        at = 0;
+    for (i = 0; i < PANEL_W * PANEL_H; i++)
+        pixels[i] = BACK;
+    Overlay_Rect(pixels, PANEL_W, PANEL_H, 0, 0, PANEL_W, 3, PICK);
+    snprintf(line, sizeof line, "YOUR %s", m == RACE ? "TRACKS" : m == FREESTYLE ? "FREESTYLE MAPS"
+                                                                                 : "CHALLENGES");
+    Overlay_Text(pixels, PANEL_W, PANEL_H, 10, 9, line, PICK, 2);
+    for (i = 0; i < ROWS && top + i < count; i++) {
+        int t = list[top + i], y = 30 + i * 19;
+        uint32_t color = top + i == at ? PICK : TEXT;
+
+        if (top + i == at)
+            Overlay_Text(pixels, PANEL_W, PANEL_H, 6, y, ">", PICK, 2);
+        clip_copy(line, sizeof line, t == NONE ? "ORIGINAL" : tracks[t].name, 14);
+        Overlay_Text(pixels, PANEL_W, PANEL_H, 20, y, line, color, 2);
+        if (t == chosen[m])
+            Overlay_Text(pixels, PANEL_W, PANEL_H, 192, y, "*", DIM, 2);
+    }
+    if (count > ROWS) {         /* where we are in a long list */
+        int bar = (PANEL_H - 70) * ROWS / count;
+        Overlay_Rect(pixels, PANEL_W, PANEL_H, 202, 30, 2, PANEL_H - 70, 0xFF2A3342);
+        Overlay_Rect(pixels, PANEL_W, PANEL_H, 202, 30 + (PANEL_H - 70 - bar) * top / (count - ROWS), 2,
+                     bar < 6 ? 6 : bar, PICK);
+    }
+    {
+        int t = list[at];
+        const uint32_t *thumb = t == NONE ? NULL : thumbnail(t);
+        int x, y;
+
+        Overlay_Rect(pixels, PANEL_W, PANEL_H, 211, 29, THUMB + 2, THUMB + 2, 0xFF2A3342);
+        for (y = 0; thumb && y < THUMB; y++)
+            for (x = 0; x < THUMB; x++)
+                pixels[(30 + y) * PANEL_W + 212 + x] = thumb[y * THUMB + x];
+        if (!thumb)
+            Overlay_Text(pixels, PANEL_W, PANEL_H, 224, 72, t == NONE ? "THE GAME'S" : "NO PICTURE", DIM, 1);
+        if (!thumb && t == NONE)
+            Overlay_Text(pixels, PANEL_W, PANEL_H, 224, 84, "OWN TRACKS", DIM, 1);
+        if (t != NONE) {
+            char about[160];
+            int row, where = 0;
+
+            if (tracks[t].author[0]) {
+                snprintf(line, sizeof line, "BY %.15s", tracks[t].author);
+                Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 130, line, PICK, 1);
+            }
+            clip_copy(about, sizeof about, tracks[t].about, 120);
+            for (row = 0; row < 4 && wrap_line(about, 17, &where, line, sizeof line); row++)
+                Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 142 + row * 9, line, TEXT, 1);
+        }
+    }
+    Overlay_Text(pixels, PANEL_W, PANEL_H, 10, PANEL_H - 12, "A PICK    B OR Y BACK    UP/DOWN MOVE", DIM, 1);
+    *width = PANEL_W;
+    *height = PANEL_H;
+    place[0] = 0.18f;
+    place[1] = 0.16f;
+    place[2] = 0.64f;
+    place[3] = 0.64f * (4.0f / 3.0f) * (float)PANEL_H / (float)PANEL_W;
+    return 1;
+}
+
 /* ---- the controller ------------------------------------------------------ */
 
 static void step(int direction)
@@ -253,12 +523,54 @@ static void step(int direction)
 
 static void watch_pad(int pad, uint8_t *report)
 {
-    static uint8_t before[4][3];
+    static uint8_t before[4][3], y_was[4], b_was[4], dpad_before[4], quiet[4];
     static DWORD switched[4];
     uint8_t lb, rb, a;
     if (pad < 0 || pad > 3)
         return;
     Options_WatchPad(pad, report);      /* may take the buttons (options_menu.c) */
+    if (picker_open && (!showing || mode == NONE))
+        picker_close();
+    {   /* the list of tracks: the pad is ours while it is open */
+        uint8_t y_now = report[PAD_Y] > 64, b_now = report[PAD_B] > 64, a_now = report[PAD_A] > 64;
+
+        if (quiet[pad]) {       /* the press that closed the list is not the game's */
+            if (y_now || b_now || a_now) {
+                report[PAD_A] = report[PAD_B] = report[PAD_Y] = 0;
+                y_now = b_now = a_now = 0;
+                y_was[pad] = b_was[pad] = 1;
+                before[pad][2] = 1;
+            } else {
+                quiet[pad] = 0;
+            }
+        }
+        if (picker_open) {
+            int pick = picker_pad(report, &dpad_before[pad], b_now, y_now, a_now, b_was[pad], y_was[pad],
+                                  before[pad][2]);
+            if (pick != -2 && mode != NONE) {
+                chosen[mode] = pick;
+                if (final_page && mode != FREESTYLE)
+                    switched[pad] = GetTickCount() | 1;
+            }
+            before[pad][2] = a_now;
+            y_was[pad] = y_now;
+            b_was[pad] = b_now;
+            if (!picker_open)
+                quiet[pad] = 1;
+            memset(report + PAD_DIGITAL, 0, 8);
+            return;
+        }
+        if (showing && mode != NONE && !quiet[pad] && y_now && !y_was[pad] && track_count)
+            picker_open_now();
+        y_was[pad] = y_now;
+        b_was[pad] = b_now;
+        dpad_before[pad] = report[PAD_DIGITAL];
+        if (picker_open) {
+            memset(report + PAD_DIGITAL, 0, 8);
+            before[pad][2] = a_now;
+            return;
+        }
+    }
     if (switched[pad]) {
         DWORD since = GetTickCount() - switched[pad];
         if (since >= 120 && since < 240)
@@ -554,7 +866,7 @@ static int json_value(const char *json, const char *key, char *out, size_t size)
 /* One folder under QPR2_TRACKS: a track if it has a track.json we understand. */
 static void add_track(const char *folder, const char *name)
 {
-    char path[1024], json[1024], kind[16];
+    char path[1024], json[4096], kind[16];
     FILE *file;
     size_t length;
     int m;
@@ -578,6 +890,10 @@ static void add_track(const char *folder, const char *name)
     tracks[track_count].mode = m;
     if (!json_value(json, "picture", tracks[track_count].art, sizeof tracks[0].art))
         tracks[track_count].art[0] = 0;
+    if (!json_value(json, "author", tracks[track_count].author, sizeof tracks[0].author))
+        tracks[track_count].author[0] = 0;
+    if (!json_value(json, "about", tracks[track_count].about, sizeof tracks[0].about))
+        tracks[track_count].about[0] = 0;
 #ifdef _WIN32
     snprintf(path, sizeof path, "%s\\%s\\files", folder, name);
     MultiByteToWideChar(CP_ACP, 0, path, -1, tracks[track_count].files, MAX_PATH);

@@ -19,4 +19,9 @@ int Options_RowCount(void);
 void Options_RowText(int row, char *out, size_t size);
 void Options_RowCycle(int row);
 
+/* The overlay font and boxes, for other overlays. */
+int Overlay_Text(uint32_t *pix, int w, int h, int x, int y, const char *s, uint32_t color,
+                 int scale);
+void Overlay_Rect(uint32_t *pix, int w, int h, int x, int y, int rw, int rh, uint32_t color);
+
 #endif

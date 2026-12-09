@@ -21,6 +21,7 @@
 #endif
 #include "live.h"
 #include "options_menu.h"
+#include "custom_tracks.h"
 #include "nv2a_gpu_raster.h"
 #include "renderer.h"
 #include "smooth.h"
@@ -394,6 +395,7 @@ static void show_vulkan(void)
     picture.sharp = s_window_filter != XBOX_PRESENT_LINEAR;
     /* The options screen (options_menu.c) first, then the F2 frame graph. */
     if (Options_Panel(panel, 320 * 200, &width, &height, picture.panel_place) ||
+        CustomTracks_Panel(panel, 320 * 200, &width, &height, picture.panel_place) ||
         xbox_FramebufferWindowPanel(panel, 320 * 200, &width, &height, picture.panel_place)) {
         picture.panel = panel;
         picture.panel_width = width;

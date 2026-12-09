@@ -2,11 +2,18 @@
 #ifndef QPR2_CUSTOM_TRACKS_H
 #define QPR2_CUSTOM_TRACKS_H
 
+#include <stdint.h>
+
 /* Reads the custom tracks in QPR2_TRACKS; does nothing if there are none. */
 void CustomTracks_Init(void);
 
 /* Once a game frame, on the game's thread. */
 void CustomTracks_Frame(void);
+
+/* The list of custom tracks, as a picture to lay over the window (the same way
+ * as the options screen). Returns 0 while it is closed. */
+int CustomTracks_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t *height,
+                       float *place);
 
 /* Entry hooks on game functions (see tools\gen_d3d_hooks.py). */
 void CustomTracks_Page(void);

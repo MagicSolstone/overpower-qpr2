@@ -66,6 +66,15 @@ static const uint8_t *glyph(char c)
     static const uint8_t LESS[7] = {0x02,0x04,0x08,0x10,0x08,0x04,0x02};
     static const uint8_t MORE[7] = {0x08,0x04,0x02,0x01,0x02,0x04,0x08};
     static const uint8_t SLASH[7] = {0x01,0x02,0x02,0x04,0x08,0x08,0x10};
+    static const uint8_t PERIOD[7] = {0,0,0,0,0,0x0C,0x0C};
+    static const uint8_t COMMA[7] = {0,0,0,0,0x0C,0x04,0x08};
+    static const uint8_t LPAREN[7] = {0x02,0x04,0x08,0x08,0x08,0x04,0x02};
+    static const uint8_t RPAREN[7] = {0x08,0x04,0x02,0x02,0x02,0x04,0x08};
+    static const uint8_t APOS[7] = {0x04,0x04,0x08,0,0,0,0};
+    static const uint8_t EXCL[7] = {0x04,0x04,0x04,0x04,0x04,0,0x04};
+    static const uint8_t QUEST[7] = {0x0E,0x11,0x01,0x02,0x04,0,0x04};
+    static const uint8_t UNDER[7] = {0,0,0,0,0,0,0x1F};
+    static const uint8_t PLUS[7] = {0,0x04,0x04,0x1F,0x04,0x04,0};
     if (c >= '0' && c <= '9') return DIGITS[c - '0'];
     if (c >= 'a' && c <= 'z') c = (char)(c - 32);
     if (c >= 'A' && c <= 'Z') return LETTERS[c - 'A'];
@@ -76,6 +85,15 @@ static const uint8_t *glyph(char c)
     case '<': return LESS;
     case '>': return MORE;
     case '/': return SLASH;
+    case '.': return PERIOD;
+    case ',': return COMMA;
+    case '(': return LPAREN;
+    case ')': return RPAREN;
+    case '\'': return APOS;
+    case '!': return EXCL;
+    case '?': return QUEST;
+    case '_': return UNDER;
+    case '+': return PLUS;
     }
     return NULL;
 }
@@ -303,4 +321,34 @@ void Options_RowCycle(int row)
         s_motion = MOTION[(at + 1) % 6];
     }
     apply();
+}
+
+/* The same font for other overlays (custom_tracks.c): draws `s` into a w x h
+ * picture of B8G8R8A8 at `scale` (pixels per dot) and returns the x after it. */
+int Overlay_Text(uint32_t *pix, int w, int h, int x, int y, const char *s, uint32_t color,
+                 int scale)
+{
+    for (; *s; s++, x += 6 * scale) {
+        const uint8_t *g = glyph(*s);
+        int row, col, i, j;
+        for (row = 0; g && row < 7; row++)
+            for (col = 0; col < 5; col++)
+                if (g[row] & (0x10 >> col))
+                    for (j = 0; j < scale; j++)
+                        for (i = 0; i < scale; i++) {
+                            int px = x + col * scale + i, py = y + row * scale + j;
+                            if (px >= 0 && py >= 0 && px < w && py < h)
+                                pix[py * w + px] = color;
+                        }
+    }
+    return x;
+}
+
+void Overlay_Rect(uint32_t *pix, int w, int h, int x, int y, int rw, int rh, uint32_t color)
+{
+    int i, j;
+    for (j = y; j < y + rh && j < h; j++)
+        for (i = x; i < x + rw && i < w; i++)
+            if (i >= 0 && j >= 0)
+                pix[j * w + i] = color;
 }
