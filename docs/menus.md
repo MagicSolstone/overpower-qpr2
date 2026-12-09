@@ -95,6 +95,43 @@ There is no graphics page; that is the page we would add.
 4. The page factory is small and already hooked; extending its table is the
    likely cut-in point.
 
+## Second pass (2026-12-09): a contradiction to settle
+
+Each page class is a small constructor: it calls a shared base constructor
+(`0x0004FAD0`, with a kind number and the page name), stores the class's
+**vtable** (`0x001B0F70` upward, 0x80 apart) and calls a **per-page init
+function** that builds the buttons, bars and text as child objects
+(`0x0010FAA0` adds a child). The vtable holds the page's behaviour (draw,
+input); the init holds its layout, in numbers inside the code.
+
+The table above does not hold up in one place. The constructor I matched to
+`ID_OPTIONSPAGE` (`0x00036520`, init `0x0004AC20`) builds a **points table**
+(`ID_POINTSHBAR`, `ID_HEADINGS`, `ID_POSITIONS`, `ID_POINTS`) and passes the
+literal `0x17` to the base constructor, which is the number of
+`ID_CC_POINTS_DIST_PAGE`. So either the factory's switch is listed in a
+different order than its table, or the number I read as a page number is not
+one. The page-number to class lookup (byte table at `0x000376FC`) is real, but
+the **class to constructor step cannot be trusted until it is checked at run
+time**. Treat the constructor column above as unverified.
+
+How to settle it: add entry hooks for the 34 constructors (the lifter reads them
+from `src/render/d3d_hooks.c`, as it does for the factory), play through the
+menus, and log page name, constructor and vtable together. That needs a
+re-lift, which changes the shared build, so it is best done in a separate copy of
+the recomp.
+
+Static facts that stand regardless:
+
+- The list that the options constructor-like pages fill is built from child
+  objects with fixed positions in the code, so a page cannot gain a row by data
+  alone; a new page needs its own init function, written by us in C and
+  called from a copy of a constructor.
+- The game owns three button sets (Xbox, PlayStation, GameCube) and four
+  bitmap fonts, all addressable through the `.bed` files.
+- Input already reaches us as an Xbox pad report whatever device is used
+  (keyboard included), through the filter in `custom_tracks.c`. A menu page of
+  ours, or the overlay, therefore follows any input device with no extra work.
+
 ## Not yet known
 
 - Which class and constructor is the audio sub-page, and how its sliders store
