@@ -147,3 +147,12 @@ Things the editor layout depends on come before the layout overhaul, so the over
 Trees, rocks, ramps and jump shapes (v0.5.10) and per-track lighting are done.
 Characters from other franchises (wizards, superheroes, a blocky miner and the like) are fine as
 private mods only; releases and the public repository use original look-alikes.
+
+Bigger maps made in the editor: ground sizes today are 256, 512 and 1024 m. Larger needs the game's
+memory layout enlarged (PC build), longer draw distance and culling, and computer-rider lines over
+more distance; to be worked out after the editor speed items.
+
+Hot reload, checked on Linux (December 2026): pausing and choosing Restart does NOT re-read the
+track's files (the race restarts with the old objects and colours; the log shows one read of
+the .row). Leaving the race and choosing the track again is the thing to test next; a real
+in-game reload key would need the level loader decompiled.
