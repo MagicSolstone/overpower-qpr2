@@ -132,3 +132,18 @@ In the game
 - New vehicles (different models and colours; wacky ones like a minecart, wagon, jeep, trike,
   motorcycle) (decomp, models).
 - New riders (wacky ones) (decomp, models).
+
+### Order agreed (December 2026)
+
+Things the editor layout depends on come before the layout overhaul, so the overhaul can arrange them:
+1. Editor speed: hot reload of a track in the running game, starter levels and lighting presets,
+   a catalogue of the object types the original levels use (with their settings as variations).
+2. Texture blending in the ground painter.
+3. Asset pipeline: import models from Blender (glTF or OBJ), texture replacement packs.
+4. Editor layout overhaul.
+5. Decompile vehicle physics and triggers (boost pads, gravity zones, mode toggles).
+6. Scale: more computer riders, big maps. Then high-fps clean-up, lighting, new modes, new vehicles.
+
+Trees, rocks, ramps and jump shapes (v0.5.10) and per-track lighting are done.
+Characters from other franchises (wizards, superheroes, a blocky miner and the like) are fine as
+private mods only; releases and the public repository use original look-alikes.
