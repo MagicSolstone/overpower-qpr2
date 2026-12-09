@@ -2056,9 +2056,9 @@ void VkRenderer_OpenWindow(void *window, int vsync)
         mailbox |= modes[i] == VK_PRESENT_MODE_MAILBOX_KHR;
         immediate |= modes[i] == VK_PRESENT_MODE_IMMEDIATE_KHR;
     }
-    /* With vsync: the newest frame at each refresh, never making us wait. */
-    window_mode = !vsync && immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR
-                : mailbox ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
+    /* With vsync: one picture at each refresh, in order. Mailbox (the newest picture
+     * at each refresh) showed flicker above 60 fps on a test PC that waiting does not. */
+    window_mode = !vsync && immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
     {   /* QPR2_VK_PRESENT=fifo|immediate|mailbox (a test) */
         const char *want = getenv("QPR2_VK_PRESENT");
         if (want && !strcmp(want, "fifo"))
@@ -2080,6 +2080,12 @@ void VkRenderer_OpenWindow(void *window, int vsync)
             window_size.width, window_size.height,
             window_mode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox"
             : window_mode == VK_PRESENT_MODE_FIFO_KHR ? "waiting for the screen" : "immediate");
+}
+
+void VkRenderer_SetTitle(const char *title)
+{
+    if (sdl_window)
+        SDL_SetWindowTitle(sdl_window, title);
 }
 
 void VkRenderer_CloseWindow(void)

@@ -151,11 +151,12 @@ PAGES = (
                "extra pictures are shown into the log (game.log, and the report). "
                "Turn on, play a lap above 60 fps, then use Report.",
                ("Off", "0", {}), ("On", "1", {"QPR2_SMOOTH_LOG": "1"})),
-        choice("sync", "Picture test", "0", "For finding flicker above 60 fps. Wait finishes "
-               "each picture on the card before the next. Steady, Fast and Newest change "
-               "how pictures reach the screen. Say which ones stop the flicker.",
+        choice("sync", "Picture test", "0", "For finding flicker above 60 fps. Off waits for "
+               "the screen, one picture at a time, which was steadiest in tests. Wait also "
+               "finishes each picture on the card before the next. Fast shows pictures at "
+               "once and Newest keeps only the latest; both flickered for some. Say which "
+               "one is best on your PC.",
                ("Off", "0", {}), ("Wait", "wait", {"QPR2_VK_SYNC": "1"}),
-               ("Steady", "fifo", {"QPR2_VK_PRESENT": "fifo"}),
                ("Fast", "immediate", {"QPR2_VK_PRESENT": "immediate"}),
                ("Newest", "mailbox", {"QPR2_VK_PRESENT": "mailbox"})),
         choice("buttons", "Button pictures", "xbox", "Which console's button pictures the "

@@ -764,6 +764,10 @@ static DWORD WINAPI draw_thread(LPVOID unused)
             snprintf(title, sizeof title, "ATV Quad Power Racing 2 | FPS: %.0f | game: %d",
                      title_shown * 1000.0 / (now_ms() - title_since),
                      Rates_Output() ? 60 : Rates_Frame() ? Rates_Frame() : 60);
+#ifdef QPR2_HAS_VULKAN
+            if (s_vulkan)
+                VkRenderer_SetTitle(title);
+#endif
 #ifdef _WIN32
             if (s_window)
                 SetWindowTextA(s_window, title);
