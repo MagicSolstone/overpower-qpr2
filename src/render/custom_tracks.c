@@ -28,6 +28,7 @@ typedef wchar_t HostPath;
 typedef char HostPath;
 #endif
 void xbox_set_file_overlay(const HostPath *folder);
+void VkRenderer_SetTrackLight(float red, float green, float blue);
 void usb_gamepad_set_filter(void (*filter)(int pad, uint8_t *report));
 
 /* The game's track settings: 19 records of 700 bytes after a 4-byte header. */
@@ -60,6 +61,7 @@ static struct {
     char author[48], about[160];
     uint32_t *thumb;            /* its picture as a small square, once read */
     int thumb_tried;
+    float light[3];             /* its lighting: red, green, blue multipliers of the picture */
 } tracks[MOST];
 static int track_count;
 
@@ -880,10 +882,12 @@ void CustomTracks_Frame(void)
     if (wanted == NONE) {
         xbox_set_file_overlay(NULL);
         put_records(live, original);
+        VkRenderer_SetTrackLight(1.0f, 1.0f, 1.0f);
         show_card(NONE);
         fprintf(stderr, "[CUSTOM] original tracks\n");
     } else {
         xbox_set_file_overlay(tracks[wanted].files);
+        VkRenderer_SetTrackLight(tracks[wanted].light[0], tracks[wanted].light[1], tracks[wanted].light[2]);
         if (!tracks[wanted].settings)
             tracks[wanted].settings = read_settings();
         if (tracks[wanted].settings)
@@ -899,6 +903,18 @@ void CustomTracks_Frame(void)
 /* ---- start ---------------------------------------------------------------- */
 
 /* The value of "key": "value" in the editor's small json file. */
+/* The number after "key": in the editor's small json file, or the fallback. */
+static float json_number(const char *json, const char *key, float fallback)
+{
+    char quoted[32];
+    const char *at;
+    snprintf(quoted, sizeof quoted, "\"%s\"", key);
+    at = strstr(json, quoted);
+    if (!at || !(at = strchr(at + strlen(quoted), ':')))
+        return fallback;
+    return (float)atof(at + 1);
+}
+
 static int json_value(const char *json, const char *key, char *out, size_t size)
 {
     char quoted[32];
@@ -946,6 +962,22 @@ static void add_track(const char *folder, const char *name)
         tracks[track_count].author[0] = 0;
     if (!json_value(json, "about", tracks[track_count].about, sizeof tracks[0].about))
         tracks[track_count].about[0] = 0;
+    tracks[track_count].light[0] = tracks[track_count].light[1] = tracks[track_count].light[2] = 1.0f;
+    {   /* "lighting": {"tint": "#rrggbb", "brightness": n} */
+        char tint[16];
+        unsigned rgb;
+
+        if (strstr(json, "\"lighting\"") && json_value(json, "tint", tint, sizeof tint) &&
+            tint[0] == '#' && sscanf(tint + 1, "%6x", &rgb) == 1) {
+            float bright = json_number(json, "brightness", 1.0f);
+
+            if (bright < 0.0f || bright > 3.0f)
+                bright = 1.0f;
+            tracks[track_count].light[0] = (float)((rgb >> 16) & 255) / 255.0f * bright;
+            tracks[track_count].light[1] = (float)((rgb >> 8) & 255) / 255.0f * bright;
+            tracks[track_count].light[2] = (float)(rgb & 255) / 255.0f * bright;
+        }
+    }
 #ifdef _WIN32
     snprintf(path, sizeof path, "%s\\%s\\files", folder, name);
     MultiByteToWideChar(CP_ACP, 0, path, -1, tracks[track_count].files, MAX_PATH);

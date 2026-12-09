@@ -281,8 +281,9 @@ const View3D = (() => {
     const identity = modelMatrix([0, 0, 0], UPRIGHT, ONE), white = [1, 1, 1, 1];
     if (env) drawSky(a, env);
     // new ground replaces the original scenery, also before it is saved
-    if (!track.terrain) for (const part of world) paint(part, identity, white);
-    for (const part of ground) paint(part, identity, white);
+    const lit = [...terrainLight, 1];                  // the track's lighting on its ground
+    if (!track.terrain) for (const part of world) paint(part, identity, lit);
+    for (const part of ground) paint(part, identity, lit);
     const chosen = new Set(selection());
     for (const b of track.boxes) {
       if (b.kind !== "object" || !shown.has("object")) continue;
@@ -308,6 +309,7 @@ const View3D = (() => {
     labels();
   }
   // ---- sky, fog and water, as the track's settings describe them ----------------
+  let terrainLight = [1, 1, 1];
   let sheet = null, atmoOn = true, skyFile = null, skyParts = [];
   const colourOf = name => {
     const c = track.colours && track.colours[name];
@@ -886,6 +888,7 @@ const View3D = (() => {
     },
     // a track has been opened: fetch its scenery and look at the start
     setAtmosphere(on) { atmoOn = on; redraw() },
+    setTerrainLight(factor) { terrainLight = factor; redraw() },
     async load(keepCamera) {
       const mine = ++generation;
       drop(world); world = []; skyFile = null;

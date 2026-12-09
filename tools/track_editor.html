@@ -135,6 +135,13 @@
   </section>
 
   <section id="settings">
+    <div id="lightbox">
+      <h2>Light on the ground</h2>
+      <div>Tints and brightens or darkens all the ground of this track (everything the game draws gets this colour, including the sky, riders and objects). The editor view shows the ground only. Applied when you Save.</div>
+      <label>Tint <input type="color" id="ltint" value="#ffffff"></label>
+      <label>Brightness <input type="range" id="lbright" min="0.3" max="2" step="0.05" value="1"></label>
+      <p><button id="lfromambient">Take the ambient colour</button> <button id="lreset">Back to normal</button></p>
+    </div>
     <h2>Check this track</h2>
     <div>Looks for things that would stop it playing: missing start slots, a broken race route or driving line, things off the ground.</div>
     <p><button id="check">Check my track</button></p>
@@ -418,13 +425,13 @@ function showBox(){
 
 // ---- undo -----------------------------------------------------------------
 // undo and redo keep whole copies of what can change
-const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked),track.terrain,!!track.terrainChanged]);
+const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked),track.terrain,!!track.terrainChanged,track.lighting||null,!!track.lightingChanged]);
 function remember(){past.push(snapshot()); if(past.length>60) past.shift(); future=[]}
 function restore(state){
-  const [boxes,removed,settings,colours,at,terrain,terrainChanged]=JSON.parse(state);
+  const [boxes,removed,settings,colours,at,terrain,terrainChanged,lighting,lightingChanged]=JSON.parse(state);
   const groundDiffers=JSON.stringify(terrain)!==JSON.stringify(track.terrain);
-  Object.assign(track,{boxes,removed,settings,colours,terrain,terrainChanged:terrainChanged||groundDiffers}); picked=boxes[at]||null; dirty=true;
-  showBox(); showSettings(); showGround(); View3D.groundChanged(); redraw();
+  Object.assign(track,{boxes,removed,settings,colours,terrain,terrainChanged:terrainChanged||groundDiffers,lighting:lighting||undefined,lightingChanged:!!lightingChanged}); picked=boxes[at]||null; dirty=true;
+  showBox(); showSettings(); showGround(); showLighting(); View3D.groundChanged(); redraw();
 }
 function undo(){if(past.length){future.push(snapshot()); restore(past.pop())}}
 function redo(){if(future.length){past.push(snapshot()); restore(future.pop())}}
@@ -878,6 +885,28 @@ function settingField(el,k,v){
   el.append(l); return i;
 }
 document.getElementById("atmo").onchange=e=>View3D.setAtmosphere(e.target.checked);
+// ---- the light on the ground -------------------------------------------------
+function lightFactor(l){
+  const c=(l&&l.tint||"#ffffff").slice(1), b=l&&l.brightness!==undefined?+l.brightness:1;
+  return [0,2,4].map(i=>parseInt(c.slice(i,i+2),16)/255*b);
+}
+function showLighting(){
+  $("#lightbox").style.display=track.custom?"block":"none";
+  const l=track.lighting||{tint:"#ffffff",brightness:1};
+  $("#ltint").value=l.tint; $("#lbright").value=l.brightness;
+  View3D.setTerrainLight(lightFactor(l));
+}
+function lightingEdited(){
+  remember(); track.lighting={tint:$("#ltint").value,brightness:+$("#lbright").value};
+  track.lightingChanged=true; dirty=true; View3D.setTerrainLight(lightFactor(track.lighting)); redraw();
+}
+$("#ltint").onchange=$("#lbright").oninput=lightingEdited;
+$("#lreset").onclick=()=>{$("#ltint").value="#ffffff"; $("#lbright").value=1; lightingEdited()};
+$("#lfromambient").onclick=()=>{
+  const c=track.colours.mAmbientColour; if(!c) return say("This track has no ambient colour.");
+  const hex=["R","G","B"].map(k=>Math.round(Math.min(1,Math.max(0,+c[k]))*255).toString(16).padStart(2,"0")).join("");
+  $("#ltint").value="#"+hex; lightingEdited();
+};
 function showSettings(){
   const el=$("#trackfields"); el.textContent="";
   for(const [k,v] of Object.entries(track.settings)){
@@ -889,13 +918,13 @@ function showSettings(){
 async function openTrack(name,keepView){
   say("Loading..."); picked=null; dirty=false; past=[]; future=[]; listed="";
   track=await api("/api/track/"+name);
-  track.name=name; track.removed=[]; track.terrainChanged=false;
+  track.name=name; track.removed=[]; track.terrainChanged=false; track.lighting=track.custom&&track.custom.lighting; track.lightingChanged=false;
   track.boxes.push(...(track.line||[]).map((p,i)=>linePoint(i+1,p.slice(0,3),p[3].map(n=>n+1),p[4])));
   delete track.line;
   track.lineWas=lineState();
   track.original=JSON.stringify(track.boxes);
   const was=view; paintGround(); if(keepView) view=was;
-  showBox(); showSettings(); showGround(); showCard();
+  showBox(); showSettings(); showGround(); showCard(); showLighting();
   $("#track").value=name;
   $("#revert").textContent=track.custom?"Delete this track":"Remove my changes";
   say(track.custom?`Custom ${track.custom.mode} track, built on ${track.base}.`:track.modded?"Showing your changed version.":"An original track. Make your own copy on the Track tab.");
@@ -1008,6 +1037,7 @@ async function save(){
   const boxes=track.boxes.filter(b=>b.at!==undefined&&JSON.stringify(b)!==original.get(b.kind+":"+b.at));
   const added=track.boxes.filter(b=>b.at===undefined&&b.kind!=="AI line");
   const changes={boxes,added,removed:track.removed,settings:track.settings,colours:track.colours};
+  if(track.lightingChanged) changes.lighting=track.lighting;
   if(track.terrainChanged) changes.terrain=track.terrain;
   if(lineState()!==track.lineWas) changes.line=lineForSaving();
   try{

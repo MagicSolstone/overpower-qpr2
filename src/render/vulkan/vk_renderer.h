@@ -32,6 +32,7 @@ void VkRenderer_OpenWindow(void *window, int vsync);
 
 /* Lets go of the window, so that something else can present to it. */
 void VkRenderer_CloseWindow(void);
+void VkRenderer_SetTrackLight(float red, float green, float blue);   /* a custom track's lighting; 1,1,1 is none */
 void VkRenderer_SetTitle(const char *title);       /* the window's title, from any thread */
 
 typedef struct {

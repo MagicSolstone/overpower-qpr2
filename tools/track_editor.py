@@ -375,6 +375,17 @@ def load_terrain(target):
     return json.loads(terrain_file(target).read_text("utf-8"))
 
 
+def set_lighting(target, light):
+    """Keep a track's lighting in its track.json."""
+    path = target.folder.parent / "track.json"
+    info = json.loads(path.read_text("utf-8"))
+    tint = str(light.get("tint", "#ffffff"))
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", tint):
+        raise ValueError("lighting tint must look like #ff8040")
+    info["lighting"] = {"tint": tint, "brightness": max(0.0, min(3.0, float(light.get("brightness", 1.0))))}
+    path.write_text(json.dumps(info, indent=1), "utf-8")
+
+
 def apply_terrain(target, wanted):
     """wanted: a terrain description, or None to go back to the original ground."""
     if not target.custom:
@@ -592,6 +603,12 @@ def save(key, changes):
     target = Target(key)
     base, done = target.base, []
     driving = None
+    light = changes.get("lighting")
+    if light is not None:
+        if not target.custom:
+            raise ValueError("make your own track first: only your own tracks can be relit")
+        set_lighting(target, light)
+        done.append("lighting")
     if "line" in changes:
         driving = track_data.make_driving_line(
             [([float(v) for v in p[:3]], [int(n) for n in p[3]], [float(v) for v in p[4]])

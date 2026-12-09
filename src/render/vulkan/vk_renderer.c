@@ -2085,6 +2085,11 @@ void VkRenderer_OpenWindow(void *window, int vsync)
             : window_mode == VK_PRESENT_MODE_FIFO_KHR ? "waiting for the screen" : "immediate");
 }
 
+void VkRenderer_SetTrackLight(float red, float green, float blue)
+{
+    track_light[0] = red; track_light[1] = green; track_light[2] = blue;
+}
+
 void VkRenderer_SetTitle(const char *title)
 {
 #ifdef _WIN32
