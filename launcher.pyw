@@ -47,6 +47,7 @@ GAME_LOG = os.path.join(DATA, "logs", "game.log")
 # The ready-built download has the program already: no build, no tools.
 PREBUILT = os.path.exists(os.path.join(ROOT, "prebuilt.txt")) or not WINDOWS
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+TRACKS_DIR = os.path.join(DATA, "mods", "tracks")      # where installed tracks live
 
 BACK, PANEL, FIELD = "#101218", "#171a22", "#232834"
 TEXT, DIM, FAINT = "#eef0f5", "#9aa3b6", "#5b6374"
@@ -437,7 +438,7 @@ class Launcher:
         self.hint.pack(fill="x", padx=px(20), pady=(px(6), 0))
 
         self.pages, self.tabs = {}, {}
-        for name in [name for name, _ in PAGES] + ["Game files"]:
+        for name in [name for name, _ in PAGES] + ["Mods", "Game files"]:
             tab = tk.Frame(tabs, bg=BACK)
             tab.pack(side="left", padx=(0, px(4)))
             button = self.flat(tab, name.upper(), lambda n=name: self.show(n),
@@ -448,6 +449,7 @@ class Launcher:
             self.tabs[name] = (button, line)
             self.pages[name] = tk.Frame(body, bg=PANEL)
         self.files_page(self.pages["Game files"])
+        self.mods_page(self.pages["Mods"])
         for name, settings in PAGES:
             self.pages[name].columnconfigure(1, weight=1)
             for row, setting in enumerate(settings):
@@ -663,6 +665,99 @@ class Launcher:
                            padx=px(8), pady=px(6))
         self.log.pack(fill="both", expand=True, padx=px(16), pady=(0, px(16)))
 
+    def mods_page(self, page):
+        px = self.px
+        tk.Label(page, bg=PANEL, fg=TEXT, font=("Segoe UI", 10), justify="left", anchor="w",
+                 wraplength=px(484),
+                 text="Tracks made in the map editor. Share one as a single file, or install "
+                      "one someone sent you. In the game, press LB / RB on the track screen "
+                      "to switch to yours.").pack(fill="x", padx=px(16), pady=(px(14), px(8)))
+        row = tk.Frame(page, bg=PANEL)
+        row.pack(fill="both", expand=True, padx=px(16))
+        side = tk.Frame(row, bg=PANEL)
+        side.pack(side="right", fill="y", padx=(px(10), 0))
+        for text, command in (("Install...", self.mod_install), ("Share...", self.mod_share),
+                              ("Remove", self.mod_remove), ("Open folder", self.mod_folder)):
+            self.flat(side, text, command, bg=FIELD, fg=TEXT, hover="#2e3443",
+                      font=("Segoe UI", 9), padx=px(12), pady=px(3)).pack(fill="x", pady=(0, px(6)))
+        self.mod_list = tk.Listbox(row, bg=FIELD, fg=TEXT, bd=0, highlightthickness=0,
+                                   selectbackground=ACCENT, selectforeground="#160a00",
+                                   font=("Segoe UI", 10), activestyle="none", height=10)
+        self.mod_list.pack(side="left", fill="both", expand=True)
+        self.mod_note = tk.Label(page, bg=PANEL, fg=DIM, font=("Segoe UI", 9), anchor="w")
+        self.mod_note.pack(fill="x", padx=px(16), pady=(px(8), px(12)))
+        self.mod_rows = []
+        self.mod_refresh()
+
+    def mod_refresh(self):
+        import modpack
+        self.mod_rows = modpack.listing(TRACKS_DIR)
+        self.mod_list.delete(0, "end")
+        for t in self.mod_rows:
+            who = "  by " + t["author"] if t["author"] else ""
+            self.mod_list.insert("end", "%s   (%s, %.1f MB)%s" % (t["name"], t["mode"], t["megabytes"], who))
+        self.mod_note["text"] = ("" if self.mod_rows else
+                                 "No custom tracks yet. Make one in the map editor, or press Install.")
+
+    def mod_chosen(self):
+        picked = self.mod_list.curselection()
+        return self.mod_rows[picked[0]] if picked else None
+
+    def mod_install(self):
+        import modpack
+        path = filedialog.askopenfilename(title="Install a track",
+                                          filetypes=[("Track pack", "*.qpr2mod"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            name = modpack.install(path, TRACKS_DIR)
+        except modpack.PackError as e:
+            if "already installed" in str(e) and messagebox.askyesno("QPR2", str(e) + "\n\nReplace it?"):
+                try:
+                    name = modpack.install(path, TRACKS_DIR, replace=True)
+                except modpack.PackError as e2:
+                    messagebox.showerror("QPR2", str(e2))
+                    return
+            else:
+                if "already installed" not in str(e):
+                    messagebox.showerror("QPR2", str(e))
+                return
+        self.mod_refresh()
+        self.status["text"] = "Installed \"%s\". Restart the game to see it." % name
+
+    def mod_share(self):
+        import modpack
+        t = self.mod_chosen()
+        if not t:
+            self.status["text"] = "Pick a track in the list first."
+            return
+        path = filedialog.asksaveasfilename(title="Save the track pack", defaultextension=".qpr2mod",
+                                            initialfile=t["folder"] + ".qpr2mod",
+                                            filetypes=[("Track pack", "*.qpr2mod")])
+        if path:
+            try:
+                modpack.pack(os.path.join(TRACKS_DIR, t["folder"]), path)
+                self.status["text"] = "Saved " + os.path.normpath(path)
+            except (modpack.PackError, OSError) as e:
+                messagebox.showerror("QPR2", str(e))
+
+    def mod_remove(self):
+        import modpack
+        t = self.mod_chosen()
+        if t and messagebox.askyesno("QPR2", "Remove \"%s\"? This deletes its folder." % t["name"]):
+            try:
+                modpack.remove(TRACKS_DIR, t["folder"])
+            except (modpack.PackError, OSError) as e:
+                messagebox.showerror("QPR2", str(e))
+            self.mod_refresh()
+
+    def mod_folder(self):
+        os.makedirs(TRACKS_DIR, exist_ok=True)
+        if WINDOWS:
+            os.startfile(TRACKS_DIR)
+        else:
+            subprocess.Popen(["xdg-open", TRACKS_DIR], stderr=subprocess.DEVNULL)
+
     def show(self, name):
         for other, page in self.pages.items():
             page.pack_forget()
@@ -794,7 +889,8 @@ class Launcher:
             process = subprocess.Popen(
                 [python(), "-u", os.path.join(ROOT, "tools", "track_editor.py")],
                 stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                cwd=ROOT, env=dict(os.environ, PORT=str(port)), creationflags=HIDDEN)
+                cwd=ROOT, env=dict(os.environ, PORT=str(port),
+                         QPR2_MODS_HOME=os.path.join(DATA, "mods")), creationflags=HIDDEN)
         self.editor = (process, port)
         self.status["text"] = "Opening the map editor in your web browser..."
         self.await_editor(50)

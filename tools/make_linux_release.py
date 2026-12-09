@@ -100,6 +100,7 @@ def main():
     shutil.copy2(os.path.join(ROOT, "launcher.pyw"), os.path.join(stage, "launcher.pyw"))
     shutil.copy2(os.path.join(ROOT, "tools", "linux_support.py"), os.path.join(stage, "linux_support.py"))
     shutil.copy2(os.path.join(ROOT, "tools", "xiso.py"), os.path.join(stage, "xiso.py"))
+    shutil.copy2(os.path.join(ROOT, "tools", "modpack.py"), os.path.join(stage, "modpack.py"))
     shutil.copy2(os.path.join(ROOT, "LICENSE"), os.path.join(stage, "LICENSE"))
     for extra in ("ATTRIBUTION.md",):
         source = os.path.join(built, "recomp", extra)

@@ -32,9 +32,10 @@ import track_view
 ROOT = Path(__file__).resolve().parent.parent
 GAME = ROOT / "recomp" / "game"
 DISC = GAME / "ATV"                 # loose copy of what the game's archive holds
-MODS = ROOT / "mods" / "files"
-TRACKS = ROOT / "mods" / "tracks"
-MODELS = ROOT / "mods" / "models"        # your own shapes
+MODS_HOME = Path(os.environ.get("QPR2_MODS_HOME") or ROOT / "mods")   # the launcher says where
+MODS = MODS_HOME / "files"
+TRACKS = MODS_HOME / "tracks"
+MODELS = MODS_HOME / "models"        # your own shapes
 PAGE = Path(__file__).with_name("track_editor.html")
 SCRIPT = Path(__file__).with_name("editor3d.js")
 PORT = int(os.environ.get("PORT") or 8137)

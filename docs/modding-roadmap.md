@@ -1,0 +1,54 @@
+# Map making and modding: roadmap (2026-12-09)
+
+Aim: making a track or a mod is easy, the tools are rich, and the result is easy to
+pass to someone else and to play in the real game.
+
+## What exists
+
+- A 3D map editor (`tools/track_editor.py`): objects, route, AI line, own shapes, new
+  ground, track card picture (`docs/track-format.md`).
+- Custom tracks in the game's own menus: LB / RB on the track, freestyle and
+  challenge screens switches to yours (`src/render/custom_tracks.c`), up to 64.
+- Our Graphics page inside the Options menu (`src/render/menu_gfx.c`), which also
+  shows how to add pages and rows to the game's menus.
+- **Mod packs (new, `tools/modpack.py`, Mods tab of the launcher):** a track is one
+  `.qpr2mod` file. Install, Share, Remove, Open folder. Packs are checked before
+  unpacking (no paths outside the folder, no links, size limits); tests in
+  `tools/test_modpack.py`.
+
+## Next, in this order
+
+1. **Track picker in the game.** Today LB / RB steps through tracks one at a time with
+   a banner. Wanted: a list or grid of custom tracks with name, picture, author and
+   mode, reached from the track screen, with the card picture shown large. Needs
+   a new menu page (the Graphics page is the pattern). Reads `track.json`
+   (`name`, `author`, `about`, `picture`), which the packs already carry.
+2. **Editor round trip.** Make the editor read and write the launcher's mods folder
+   (done: `QPR2_MODS_HOME`), add "Share" and "Test in game" buttons, and a
+   problem checker (no start grid, no checkpoints, AI line missing, ground too
+   big) before saving.
+3. **Richer objects.** What a track can hold is limited by what we can place:
+   ramps, jumps, rings and trial start / finish towers. Find which of these are
+   existing models and boxes (placeable today), which need new triggers (rings,
+   challenge begin and end), and which need game code (new animation).
+4. **Mod kinds beyond tracks.** Textures, models, sounds and rider / quad skins
+   as packs (`kind` in `mod.json`; unknown kinds are refused today).
+5. **The real game.** See below.
+
+## "Carry into the real game": two readings, to settle
+
+- *Our native build*: packs install on Windows and Linux alike (done for tracks).
+- *The original console game (or an emulator)*: the game reads loose files
+  when `user.xml` says `mUseArchive="0"`, so a pack could become files patched into
+  a copy of the disc image. The LB / RB switch and our menus are our code and
+  would not exist there, so a track would replace one of the original slots. This is
+  a separate exporter and has not been tried; it should wait until tracks are rich
+  enough to be worth carrying.
+
+## Known gaps
+
+- The map editor needs the game's unpacked files next to the program, so it does not
+  run from an AppImage yet.
+- Packs hold only what the track changes. A track that needs another mod's models
+  has no way to say so yet.
+- Nothing is signed or scanned: a pack is only checked to be a well-formed track.
