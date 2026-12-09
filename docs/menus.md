@@ -171,15 +171,69 @@ What this settles:
 The probe copy is a few hundred megabytes and can be deleted when it is not
 needed; the hooks live only there.
 
+## How the options screens work (2026-12-09, read from the code)
+
+Checked against the run-time log above.
+
+**The list** (`0x000362B0`, init `0x00055AD0`, 690 bytes, short enough to
+rewrite). For each of six buttons it allocates a 0x7C-byte widget, looks up the
+label with `0x000E0830(strings, id)`, builds the button with `0x00035E90`
+(rectangle, button name, label), adds it to the page with `0x0010FAA0` and moves
+down by a fixed step. The six, in order, with string numbers:
+
+| Button name | Label string | Opens page |
+|---|---|---|
+| ID_OPTIONS_AUDIO | 0x1F "Audio" | 0x32 |
+| ID_OPTIONS_CONTROLLER | 0xA2 "Controller" | 0x35 |
+| ID_OPTIONS_CAMERA | 0x4B "Camera" | 0x34 |
+| ID_OPTIONS_PROFILES | 0x2C2 "Profiles" | 0x2E |
+| ID_OPTIONS_ACCLAIM_EXTRAS | 0x02 "Acclaim Extras" | 0x37 |
+| ID_OPTIONS_CREDITS | 0xB2 "Credits" | (a separate state) |
+
+String numbers are line numbers (counting from 0) in
+`ATV\Strings\Strings_<LANG>.txt`, six files, one per language. The page list
+confirms that the audio page is 0x32, with controller 0x35 and camera 0x34.
+
+**Choosing a button** (`0x000BA860`, 544 bytes): compares the pressed button's
+name with each of those names and, on a match, makes a small transition object
+(`0x000BA050` takes the page number) and hands it to the page stack
+(`0x000BCA10`). The object, when it runs (`0x000BA1C0`), makes the page with the
+page factory and pushes it. Going back runs `0x000BA130`, which makes a fresh
+options list.
+
+**The audio page** (class with constructor `0x00036170`, init `0x00055D90`):
+builds a row of slider widgets (picture `FrontEnd\Soundbar`, `BAR_OFF` and
+`BAR_ON`) whose values it reads from game settings, then the button rows
+(`ID_SOUNDCONTROL_BTN`, `ID_PLAYLIST_BTN`) and a Back button. Slider labels come
+from a table of string numbers at `0x001CA288`.
+
+### What adding a "Graphics" entry takes
+
+1. Text: append lines to the six string files with the overlay (the game reads
+   strings by line number, so new lines at the end do not shift anything).
+2. The list: a new C version of the list builder (`0x00055AD0`) that makes
+   seven buttons instead of six, written with the game's own widget functions.
+   This is a decompiled function in the project's sense, listed in
+   `src/decomp/functions.def`.
+3. The button handler (`0x000BA860`): a new C version that also matches the new
+   button name and opens a new page number.
+4. A new page: a copy of the audio constructor with its own init, in C, that
+   builds sliders and buttons the same way but reads and writes **our**
+   settings. Its sliders would call into the options code in
+   `src/render/options_menu.c`.
+5. The page factory (`0x00037010`) must send the new page number to the new
+   constructor; a C version of the factory is the clean way.
+
+Everything the page needs (widgets, fonts, slider pictures, button pictures)
+already exists in the game. The pieces to learn next are the slider widget
+(`0x0004D310`, how a value is stored and read back) and the text button
+(`0x00054360`).
+
 ## Not yet known
 
-- Which class and constructor is the audio sub-page, and how its sliders store
-  values (`SoundBar.bed` is the slider picture).
-- How a page lists its buttons and how it reads the pad (the next functions to
-  read are the constructor of class 25, the options list, and the one of
-  class 26 to 29).
-- Whether the options list can take one more entry without changing its layout
-  code (button positions may be fixed in the constructor).
+- How the audio sliders store and read back their values (`0x0004D310`).
+- How a page reads the pad and moves the highlight between buttons.
+- Whether the list's button spacing leaves room for a seventh row on screen.
 - How the pause menu pages are built; they look like a separate family
   (`ID_PAUSE_SUBPAGE`, `ID_RACEMENU_*`).
 
