@@ -67,3 +67,19 @@ back from the game until released, so picking does not also confirm the track.
 LB / RB still step one at a time. Checked headless on Linux with three race tracks;
 not yet checked on Windows, in freestyle or challenge, or with more than eight tracks
 (it scrolls, untried).
+
+## Editor: copy/paste, setting dropdowns, and the big-editor wishlist
+
+Done: Ctrl+C / Ctrl+V on objects (the clipboard survives switching tracks); track
+settings use dropdowns where the game has a closed list (sky, dirt texture, tyre type,
+cloud layer, 0/1 flags) and suggestion lists with the originals' values elsewhere;
+hover a setting for what it does. Lists come from `/api/choices`, read off the disc.
+
+Wishlist, roughly in order of how achievable it looks:
+1. Sky, water and fog in the 3D view (the sky dome is a `.rom` model and the fog
+   values are in the settings, so this is drawing work in `editor3d.js`).
+2. Per-area ground textures and shapes (boulders against a sandy path): needs the
+   terrain format's material layers understood, see `docs/track-format.md`.
+3. Placeable ramps, rings and trial towers with the right game rules.
+4. Importing your own sky, textures and models (the game only loads what the disc
+   has today).

@@ -537,6 +537,23 @@ function copyPicked(){
   if(!chosen.length) return say(picked?"The game expects exactly the ones it has of these.":"Select something first.");
   remember(); View3D.choose(chosen.map(copyOf)); dirty=true; showBox(); redraw();
 }
+// Ctrl+C keeps a copy of the selection; Ctrl+V puts it back, then you move it.
+// The copy lives across tracks, so things can be carried from one map to another.
+let clipboard=[];
+function copyToClipboard(){
+  const chosen=View3D.selection().filter(b=>!FIXED.includes(b.kind)&&b.kind!=="AI line");
+  if(!chosen.length) return say(picked?"The game expects exactly the ones it has of these.":"Select something first.");
+  clipboard=chosen.map(b=>{const c=structuredClone(b); delete c.at; return c});
+  say(`Copied ${clipboard.length}. Ctrl+V pastes.`);
+}
+function pasteClipboard(){
+  if(!clipboard.length) return say("Nothing copied yet: select something and press Ctrl+C.");
+  remember();
+  const added=clipboard.map(b=>{const c=structuredClone(b); delete c.copy; track.boxes.push(c); return c});
+  View3D.choose(added); dirty=true; showBox(); redraw();
+  if(View3D.visible()){setTool("select"); View3D.start("move")}
+  say(`Pasted ${added.length}. Move them and click to put them down.`);
+}
 function forget(b){
   if(b.at!==undefined) track.removed.push(b.at);
   track.boxes.splice(track.boxes.indexOf(b),1);
@@ -795,10 +812,58 @@ async function setCard(source){
     track.custom=(await api("/api/track/"+track.name)).custom; showCard();
   }catch(err){say("Picture not set: "+err.message)}
 }
+let CHOICES={pick:{},hint:{}};
+api("/api/choices").then(c=>{CHOICES=c; if(track) showSettings()}).catch(()=>{});
+const SETTING_HELP={
+  mSkyFilename:"The sky dome drawn behind the track. Only the ones the game has; your own can't be added yet.",
+  mSkyYOffset:"How far the sky sits below the camera, in metres.",
+  mDrawDistance:"How far the track is drawn, in metres. Bigger shows more and costs speed.",
+  mFogStartDistance:"Where the fog begins, as a fraction of the draw distance (0.5 is halfway).",
+  mFogEndDistance:"Where the fog is thickest, as a fraction of the draw distance (1 is the far edge).",
+  mTyreType:"The surface sound and tracks the tyres make: Sand, Road or Snow.",
+  mVehicleDirtTexture:"The dirt picture that builds up on the quad and rider: sand, mud or snow.",
+  mMovingCloudsFilename:"A layer of clouds that drifts across the sky; empty for none.",
+  mMovingCloudsSpeed:"How fast the cloud layer drifts.",
+  mMovingCloudsBrightness:"How bright the cloud layer is.",
+  mSunOn:"1 draws the sun, 0 leaves it out.",
+  mSunTexture:"The sun's picture.",
+  mWetness:"How wet the ground looks, 0 to 1.",
+  mEnvBrightness:"How bright the shiny reflections on riders and quads are.",
+  mMaxPlayers:"How many riders can be on the track.",
+  mBigAirRating:"How big a jump counts as big air, 2 to 5.",
+  mLength:"The track's length shown on its card, in metres.",
+  mArcadeStartTime:"Seconds on the clock at the start in arcade mode.",
+  mArcadeSecondLapTime:"Seconds added at the start of the second lap in arcade mode.",
+  mAllowsForcedRespots:"1 lets the game put a rider back on the track when stuck.",
+  mUseNinjaOcclusion:"1 hides what can't be seen (needs the .nin file).",
+  mAvailable:"1 when the track is unlocked from the start.",
+  mAvailableForDemo:"1 when the track is in the demo.",
+  Checkpoints:"The order of the checkpoints; use the Route tool to change it.",
+  mTrackName:"Which track's files this one uses. Fixed.",
+};
+function settingField(el,k,v){
+  const set=x=>track.settings[k]=x, pick=CHOICES.pick[k], hint=CHOICES.hint[k];
+  const l=document.createElement("label");
+  let i;
+  if(pick&&k!=="mTrackName"){
+    i=document.createElement("select");
+    const values=pick.includes(v)?pick:[...pick,v];
+    for(const x of values) i.append(new Option(x===""?"(none)":x,x));
+    i.value=v;
+  }else{
+    i=document.createElement("input"); i.type="text"; i.value=v;
+    if(hint){const id="hint_"+k; let d=document.getElementById(id);
+      if(!d){d=document.createElement("datalist"); d.id=id; document.body.append(d)}
+      d.textContent=""; for(const x of hint) d.append(new Option(x)); i.setAttribute("list",id)}
+  }
+  l.append(k,i); l.title=(SETTING_HELP[k]||k)+(hint?"  Used by the original tracks: "+hint.join(", "):"");
+  i.onchange=()=>{remember(); set(i.value); dirty=true; redraw()};
+  el.append(l); return i;
+}
 function showSettings(){
   const el=$("#trackfields"); el.textContent="";
   for(const [k,v] of Object.entries(track.settings)){
-    const i=field(el,k,v,x=>track.settings[k]=x); if(k==="mTrackName") i.disabled=true}
+    const i=settingField(el,k,v); if(k==="mTrackName") i.disabled=true}
   const hex=c=>"#"+["R","G","B"].map(k=>Math.round(Math.min(1,Math.max(0,+c[k]))*255).toString(16).padStart(2,"0")).join("");
   for(const [name,c] of Object.entries(track.colours))
     field(el,name,hex(c),v=>["R","G","B"].forEach((k,i)=>c[k]=(parseInt(v.slice(1+2*i,3+2*i),16)/255).toFixed(3)),"color");
@@ -863,6 +928,8 @@ onkeydown=e=>{
   if(e.ctrlKey&&key==="z"){e.preventDefault(); return undo()}
   if(e.ctrlKey&&key==="y"){e.preventDefault(); return redo()}
   if(e.ctrlKey&&key==="d"){e.preventDefault(); return copyPicked()}
+  if(e.ctrlKey&&key==="c"){e.preventDefault(); return copyToClipboard()}
+  if(e.ctrlKey&&key==="v"){e.preventDefault(); return pasteClipboard()}
   if(e.ctrlKey&&key==="s"){e.preventDefault(); return save()}
   if(View3D.flying()) return;                       // the letters are steering
   if(key==="delete"||(key==="x"&&!e.ctrlKey)) return removePicked();

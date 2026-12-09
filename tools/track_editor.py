@@ -380,6 +380,54 @@ def block(text, track):
     return match
 
 
+def setting_choices():
+    """What each track setting can be, found from the 19 original tracks and the
+    disc's files: {"pick": {key: [values]}, "hint": {key: [values seen]}}. "pick" is
+    a closed list (files the game has, or the few words it uses); "hint" is the
+    numbers the originals use, offered as suggestions."""
+    text = (DISC / SETTINGS).read_text("latin-1")
+    seen = {}
+    for head in re.findall(r"<\w+ (mAvailable[^>]*)>", text):
+        for key, value in re.findall(r'(\w+)="([^"]*)"', head):
+            seen.setdefault(key, [])
+            if value not in seen[key]:
+                seen[key].append(value)
+
+    def files(folder, pattern, strip, join=""):
+        return sorted({join + p.stem if strip else join + p.name for p in (DISC / folder).glob(pattern)},
+                      key=str.lower)
+
+    pick = {}
+    pick["mSkyFilename"] = ["SkyDomes" + chr(92) + n for n in files("SkyDomes", "*.rom", False)
+                            if "cloud" not in n.lower()]
+    pick["mMovingCloudsFilename"] = [""] + ["SkyDomes" + chr(92) + n for n in files("SkyDomes", "*.rom", False)]
+    pick["mVehicleDirtTexture"] = files("Cars/Generic", "GEN_quad*.bog", True)
+    for key in ("mTyreType", "mSunTexture"):
+        pick[key] = seen.get(key, [])
+    hint = {}
+    for key, values in seen.items():
+        if key in pick or key in ("mTrackName", "Checkpoints"):
+            continue
+        if set(values) <= {"0", "1"}:
+            pick[key] = ["0", "1"]
+        else:
+            hint[key] = sorted(values, key=lambda v: (not v.replace(".", "", 1).lstrip("-").isdigit(),
+                                                      float(v) if v.replace(".", "", 1).lstrip("-").isdigit() else 0, v))
+    for key, values in pick.items():                # keep what a track already uses selectable
+        for value in seen.get(key, []):
+            if value.lower() not in [v.lower() for v in values]:
+                values.append(value)
+    for key, values in hint.items():                # 0 and 0.0 are one suggestion
+        kept = {}
+        for value in values:
+            try:
+                kept.setdefault(float(value), value)
+            except ValueError:
+                kept.setdefault(value, value)
+        hint[key] = list(kept.values())
+    return {"pick": pick, "hint": hint}
+
+
 def read_settings(text, track):
     body = block(text, track).group(0)
     head = body[:body.index(">")]
@@ -696,6 +744,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(PAGE.read_bytes(), "text/html; charset=utf-8")
         if self.path == "/editor3d.js":
             return self.reply(SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/api/choices":
+            return self.reply(setting_choices())
         if self.path == "/api/tracks":
             return self.reply({"original": track_names(), "custom": custom_tracks(),
                                "modes": {mode: rules["from"] for mode, rules in MODES.items()}})
