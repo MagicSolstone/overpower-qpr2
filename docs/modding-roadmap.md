@@ -106,3 +106,29 @@ editor was opened from the launcher; the launcher says so if the game is already
 running. Checked on Linux headless (request consumed, game started, track chosen) and
 the editor's side with a request file; the Windows build of the game change has not
 been compiled yet.
+
+## Wishlist (December 2026, from the project owner)
+
+Not planned in any order; things to pick from. Items marked (decomp) probably need more of the
+game's code understood first.
+
+Editor
+- Edit and save a track while the game runs, then reload the track in the game to pick up the new
+  files (no restart).
+- Better texture creation, and blending textures where they meet.
+- Better object spawning and creation, with many kinds and variations (trees, ramps, rocks done
+  as a start).
+- Easy ways to start a level: default levels, and default values for lighting and level types.
+- Special items such as boost pads and low-gravity zones (decomp).
+- Layout overhaul for a streamlined project flow (agreed to follow texture blending).
+
+In the game
+- Steady frame rates above 60; physics staying at 60 (decomp for frame-counting code).
+- More computer riders in a race.
+- Really big maps for races, freestyle and challenges.
+- Upgraded light and textures.
+- Mode toggles: super jump, fast speed, anti-gravity, in races, freestyle and multiplayer (decomp).
+- Multiplayer battle mode: points, or king of the hill (decomp).
+- New vehicles (different models and colours; wacky ones like a minecart, wagon, jeep, trike,
+  motorcycle) (decomp, models).
+- New riders (wacky ones) (decomp, models).
