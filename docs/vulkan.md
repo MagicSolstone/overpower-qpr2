@@ -296,3 +296,18 @@ shafts, no horizon, only distance haze. A clear of the screen starts a new view.
 Replayed on 17 recordings: every race view, split screen included, and the
 sky-less rainy demo frames get the pass; menus do not. Still unseen: a real night,
 snow or custom-track race, and a snow sky.
+
+## Effects and the on-screen display (2026-12-09)
+
+The effects (atmosphere, glow, sky, sharpen, edge smoothing, contrast) used to run
+over the finished frame, display included. The display over the sky was then
+treated as sky and its edges sharpened, which drew halos round it. Now the scene is
+copied just before the game's first display draw (one that blends and ignores
+depth), the effects are made from that copy, and the display is added back exactly
+as drawn (`over` in the shader). If no such draw is seen the effects work on the
+whole frame as before (split screen: only the first view is protected).
+
+Tamed after play: Sky uses wide rings only (the narrow ring turned the sky's own
+dither into grain); Glow adds at most 0.2 and starts brighter; light shafts add at
+most 0.25. Checked on Linux in a scripted race with all three at their highest:
+the display is clean over sky and ground. Not measured: the cost of each effect.

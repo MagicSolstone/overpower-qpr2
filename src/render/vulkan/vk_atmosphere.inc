@@ -47,9 +47,10 @@ static struct {
     VkDescriptorPool pool;
     VkDescriptorSet set[IN_FLIGHT];
     VkSampler sampler;
-    Image out[IN_FLIGHT], sun;
+    Image out[IN_FLIGHT], scene[IN_FLIGHT], sun;
     VkFramebuffer out_fb[IN_FLIGHT], sun_fb;
     uint32_t out_width, out_height;
+    int snapped;                        /* the scene was copied before the display was drawn */
     const Target *shown;                /* whose picture the latest frame's copy is */
     int shown_slot;
 } atmo = { .level = -1 };
@@ -69,6 +70,7 @@ static const char atmo_pixels[] =
 "Texture2D<float4> colour : register(t0);\n"
 "Texture2D<float> depth : register(t1);\n"
 "Texture2D<float4> sun : register(t2);\n"
+"Texture2D<float4> shown : register(t3);\n"
 "SamplerState linear_clamp : register(s0);\n"
 "[[vk::push_constant]] cbuffer P { float4 p0; float4 rect; float4 fogc; float4 fogr;\n"
 "                                   float4 r0; float4 r1; float4 r3; float4 p7; };\n"
@@ -133,12 +135,13 @@ static const char atmo_pixels[] =
 "  if (r3.w > 0 && sky && c.b > c.r * 0.85 && c.b - c.r < 0.45 && luma(c) > 0.45) {     /* the sky: cloud contrast, colour, deeper blue upward */\n"
 "    float g = r3.w > 1 ? 1.0 : 0.5, k = size.x / 640.0;\n"
 "    float3 blur = 0;\n"
-"    for (int i = 0; i < 8; i++) {\n"
-"      float a = i * 0.7854;\n"
-"      float2 tq = px + float2(cos(a), sin(a)) * 6.0 * k;\n"
+"    /* Wide rings only: the sky's own fine dither is left alone (a narrow ring made it grainy). */\n"
+"    for (int j = 0; j < 2; j++) for (int i = 0; i < 8; i++) {\n"
+"      float a = i * 0.7854 + j * 0.39;\n"
+"      float2 tq = px + float2(cos(a), sin(a)) * (j ? 26.0 : 13.0) * k;\n"
 "      blur += is_sky(tq) ? colour.SampleLevel(linear_clamp, tq / size, 0).rgb : c;   /* no halo at the skyline */\n"
 "    }\n"
-"    c += clamp(c - blur / 8.0, -0.15, 0.15) * 1.0 * g;\n"
+"    c += clamp(c - blur / 16.0, -0.07, 0.07) * 0.8 * g;\n"
 "    float l = luma(c);\n"
 "    c = lerp(float3(l, l, l), c, 1 + 0.3 * g);\n"
 "    float up = saturate(1.0 - (px.y - rect.y) / (rect.w * 0.5));\n"
@@ -173,7 +176,7 @@ static const char atmo_pixels[] =
 "    float2 q = px; float acc = 0, wt = 1;\n"
 "    for (int i = 0; i < 24; i++) { q += stride; acc += glow(q) * wt; wt *= 0.955; }\n"
 "    float close = saturate(1.0 - length(sun_px - px) / (rect.z * 0.9));\n"
-"    c += sun_tint * (acc / 24.0) * p0.w * strength * (0.35 + 0.65 * close) * 1.4;\n"
+"    c += min(sun_tint * (acc / 24.0) * p0.w * strength * (0.35 + 0.65 * close) * 0.8, 0.25);\n"
 "  }\n"
 "  if (p7.z > 0) {                                /* bloom: bright parts glow */\n"
 "    float k = size.x / 640.0, wsum = 0;\n"
@@ -182,10 +185,10 @@ static const char atmo_pixels[] =
 "      float a = i * 2.39996, r = (2.0 + 11.0 * sqrt((i + 0.5) / 20.0)) * k;\n"
 "      float2 tq = px + float2(cos(a), sin(a)) * r;\n"
 "      float3 tap = colour.SampleLevel(linear_clamp, tq / size, 0).rgb;\n"
-"      float b = is_sky(tq) ? 0 : saturate((luma(tap) - 0.72) * 3.5);   /* the sky and HUD do not glow */\n"
+"      float b = is_sky(tq) ? 0 : saturate((luma(tap) - 0.80) * 2.5);   /* the sky does not glow */\n"
 "      glow_sum += tap * b; wsum += 1;\n"
 "    }\n"
-"    c += glow_sum / wsum * (p7.z > 1 ? 0.75 : 0.4);\n"
+"    c += min(glow_sum / wsum * (p7.z > 1 ? 0.45 : 0.25), 0.2);      /* never blows out */\n"
 "  }\n"
 "  if (p7.w > 0) {                                /* grade: contrast, colour, vignette */\n"
 "    float g = p7.w > 1 ? 1.0 : 0.5;\n"
@@ -195,7 +198,9 @@ static const char atmo_pixels[] =
 "    float2 off = (px - (rect.xy + rect.zw * 0.5)) / (rect.zw * 0.5);\n"
 "    c *= 1.0 - 0.22 * g * saturate(dot(off, off) - 0.35);\n"
 "  }\n"
-"  return float4(saturate(c), 1);\n"
+"  /* what the game drew over the scene (the display) is added back as it was */\n"
+"  float3 over = shown.Load(int3(px, 0)).rgb - colour.Load(int3(px, 0)).rgb;\n"
+"  return float4(saturate(saturate(c) + over), 1);\n"
 "}\n";
 
 static int atmo_option(const char *name, int most)
@@ -229,7 +234,7 @@ static void atmo_level(void)
 static void atmo_begin(void)
 {
     atmo_level();
-    atmo.count = atmo.sky = atmo.open = atmo.shown_log = 0;
+    atmo.count = atmo.sky = atmo.open = atmo.shown_log = atmo.snapped = 0;
     atmo.target = NULL;
 }
 
@@ -266,6 +271,29 @@ static void atmo_clear(void)
     atmo.sky = atmo.open = 0;
 }
 
+static void atmo_images(uint32_t width, uint32_t height);
+
+/* Copies the screen target as it is now. Ends the game's render pass; the next draw
+ * begins it again. */
+static void atmo_snapshot(Target *r)
+{
+    VkImageCopy copy;
+
+    atmo_images(r->width, r->height);
+    end_pass();
+    wait_for_earlier();
+    memset(&copy, 0, sizeof copy);
+    copy.srcSubresource.aspectMask = copy.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    copy.srcSubresource.layerCount = copy.dstSubresource.layerCount = 1;
+    copy.extent.width = r->width;
+    copy.extent.height = r->height;
+    copy.extent.depth = 1;
+    vkCmdCopyImage(now->cb, r->color.image, VK_IMAGE_LAYOUT_GENERAL, atmo.scene[frame_slot].image,
+                   VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+    wait_for_earlier();
+    atmo.snapped = 1;
+}
+
 /* Before each of the game's draws to the screen (as scenery_before does): finds
  * each view's camera. Normally that is the first ground draw after the sky. A
  * view with no sky (a cave, say) gets the first unit-matrix depth-writing draw
@@ -275,6 +303,13 @@ static void atmo_note(const CaptureDraw *d, Target *target, const float (*consta
     const float *w = constants[99];
     float length = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
 
+    /* The first draw of the on-screen display (it ignores depth and blends): the scene
+     * is finished. It is copied now so the effects are made from the scene alone and
+     * the display, drawn after, is added back unchanged. */
+    if (atmo.active && !atmo.failed && atmo.count && !atmo.snapped && target == atmo.target
+        && d->target.width == 640 && d->target.height == 480 && d->blend && !d->depth_write
+        && (!d->depth_test || d->depth_func == 0x207))
+        atmo_snapshot(target);
     if (atmo.log && atmo.active && atmo.logged < 50 && d->target.width == 640 && d->target.height == 480) {
         atmo.logged++;
         fprintf(stderr, "[ATMO] draw %d world %d test %u write %u blend %u wlen %.2f open %d count %d\n",
@@ -320,11 +355,11 @@ static void atmo_make(void)
     VkAttachmentReference colour = { 0, VK_IMAGE_LAYOUT_GENERAL };
     VkSubpassDescription subpass;
     VkRenderPassCreateInfo pass = { VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO };
-    VkDescriptorSetLayoutBinding slots[4];
+    VkDescriptorSetLayoutBinding slots[5];
     VkDescriptorSetLayoutCreateInfo set = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
     VkPushConstantRange push = { VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128 };
-    VkDescriptorPoolSize sizes[2] = { { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3 * IN_FLIGHT },
+    VkDescriptorPoolSize sizes[2] = { { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4 * IN_FLIGHT },
                                       { VK_DESCRIPTOR_TYPE_SAMPLER, IN_FLIGHT } };
     VkDescriptorPoolCreateInfo pool = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     VkDescriptorSetAllocateInfo sets_of = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
@@ -362,17 +397,17 @@ static void atmo_make(void)
     CHECK(vkCreateRenderPass(device, &pass, NULL, &atmo.pass));
 
     memset(slots, 0, sizeof slots);
-    for (i = 0; i < 3; i++) {           /* the shader's t0, t1, t2 */
+    for (i = 0; i < 4; i++) {           /* the shader's t0 to t3 */
         slots[i].binding = SLOT_TEXTURES + i;
         slots[i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         slots[i].descriptorCount = 1;
         slots[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
-    slots[3].binding = SLOT_SAMPLERS;
-    slots[3].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
-    slots[3].descriptorCount = 1;
-    slots[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-    set.bindingCount = 4;
+    slots[4].binding = SLOT_SAMPLERS;
+    slots[4].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+    slots[4].descriptorCount = 1;
+    slots[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    set.bindingCount = 5;
     set.pBindings = slots;
     CHECK(vkCreateDescriptorSetLayout(device, &set, NULL, &atmo.slots));
     layout.setLayoutCount = 1;
@@ -460,6 +495,7 @@ static void atmo_images(uint32_t width, uint32_t height)
         for (i = 0; i < IN_FLIGHT; i++) {
             vkDestroyFramebuffer(device, atmo.out_fb[i], NULL);
             free_image(&atmo.out[i]);
+            free_image(&atmo.scene[i]);
         }
         vkDestroyFramebuffer(device, atmo.sun_fb, NULL);
         free_image(&atmo.sun);
@@ -470,6 +506,10 @@ static void atmo_images(uint32_t width, uint32_t height)
         change_layout(atmo.out[i].image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_IMAGE_LAYOUT_GENERAL);
         atmo.out_fb[i] = atmo_framebuffer(&atmo.out[i], width, height);
+        make_image(&atmo.scene[i], width, height, 1, VK_FORMAT_R8G8B8A8_UNORM, usage,
+                   VK_IMAGE_ASPECT_COLOR_BIT);
+        change_layout(atmo.scene[i].image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_IMAGE_LAYOUT_GENERAL);
     }
     make_image(&atmo.sun, 3 * ATMO_VIEWS, 1, 1, VK_FORMAT_R8G8B8A8_UNORM, usage, VK_IMAGE_ASPECT_COLOR_BIT);
     change_layout(atmo.sun.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED,
@@ -511,8 +551,8 @@ static void atmo_draw(float whole_w, float whole_h, float x, float y, float w, f
 static void atmo_apply(void)
 {
     Target *r = atmo.target;
-    VkWriteDescriptorSet write[4];
-    VkDescriptorImageInfo images[4];
+    VkWriteDescriptorSet write[5];
+    VkDescriptorImageInfo images[5];
     VkRenderPassBeginInfo begin = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
     VkImageCopy copy;
     float push[8][4], scale_x, scale_y;
@@ -545,22 +585,26 @@ static void atmo_apply(void)
 
     memset(images, 0, sizeof images);
     memset(write, 0, sizeof write);
-    images[0].imageView = r->color.view;
+    /* t0: the scene (as it was before the display was drawn, when we saw that moment);
+     * t3: the finished frame. The display is added back at the end, as drawn. */
+    images[0].imageView = atmo.snapped ? atmo.scene[slot].view : r->color.view;
     images[0].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    images[3].imageView = r->color.view;
+    images[3].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
     images[1].imageView = r->depth.view;
     images[1].imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
     images[2].imageView = atmo.sun.view;
     images[2].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-    images[3].sampler = atmo.sampler;
-    for (i = 0; i < 4; i++) {
+    images[4].sampler = atmo.sampler;
+    for (i = 0; i < 5; i++) {
         write[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         write[i].dstSet = atmo.set[slot];
-        write[i].dstBinding = i < 3 ? SLOT_TEXTURES + i : SLOT_SAMPLERS;
+        write[i].dstBinding = i < 4 ? SLOT_TEXTURES + i : SLOT_SAMPLERS;
         write[i].descriptorCount = 1;
-        write[i].descriptorType = i < 3 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
+        write[i].descriptorType = i < 4 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
         write[i].pImageInfo = &images[i];
     }
-    vkUpdateDescriptorSets(device, 4, write, 0, NULL);
+    vkUpdateDescriptorSets(device, 5, write, 0, NULL);
 
     /* where the sun is, in each view */
     begin.renderPass = atmo.pass;
