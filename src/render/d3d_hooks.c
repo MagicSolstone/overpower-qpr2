@@ -138,3 +138,25 @@ void sub_001A0C30_enter(void) { D3DTrace_Call(63); }
 #include "custom_tracks.h"
 void sub_00037010_enter(void) { CustomTracks_Page(); }
 void sub_0011E860_enter(void) { CustomTracks_Mode(); }
+
+/* the game's sound calls, for the project's mixer */
+#include "audio_game.h"
+void sub_0013EDD5_enter(void) { AudioGame_SetFormat(); }
+void sub_0013F5A5_enter(void) { AudioGame_SetData(); }
+void sub_0013EEE7_enter(void) { AudioGame_SetPlayRegion(); }
+void sub_0013E2C9_enter(void) { AudioGame_SetLoopRegion(); }
+void sub_0013E24D_enter(void) { AudioGame_Play(); }
+void sub_0013E271_enter(void) { AudioGame_Stop(); }
+void sub_0013E289_enter(void) { AudioGame_Stop(); }
+void sub_0013E2AD_enter(void) { AudioGame_Pause(); }
+void sub_0013E1F9_enter(void) { AudioGame_SetVolume(); }
+void sub_0013E215_enter(void) { AudioGame_SetPitch(); }
+void sub_0013E231_enter(void) { AudioGame_SetHeadroom(); }
+void sub_0013EE39_enter(void) { AudioGame_SetMode(); }
+void sub_0013EE15_enter(void) { AudioGame_SetMinDistance(); }
+void sub_0013EDF1_enter(void) { AudioGame_SetMaxDistance(); }
+void sub_0013EE59_enter(void) { AudioGame_SetPosition(); }
+void sub_0013FAFF_enter(void) { AudioGame_StreamCreate(); }
+void sub_000897C0_enter(void) { AudioGame_StreamPump(); }
+void sub_000895C0_enter(void) { AudioGame_StreamPacket(); }
+void sub_00089130_enter(void) { AudioGame_StreamDestroy(); }

@@ -1,0 +1,24 @@
+diff --git a/src/apu/apu_core.c b/src/apu/apu_core.c
+index 00e13c5..37f8c88 100644
+--- a/src/apu/apu_core.c
++++ b/src/apu/apu_core.c
+@@ -50,6 +50,10 @@ uint64_t g_dbg_muted_voices[4] = { 0 };
+ /* Global audio mute — disables all AWD/mixer sound playback */
+ volatile int g_audio_muted = 0;  /* 0 = audio enabled */
+ 
++/* A mixer the title may add to the output: called with each period's buffer
++ * (stereo float in 16-bit units) before the limiter. */
++void (*g_apu_game_mix)(float (*mix)[2], int frames) = 0;
++
+ /* ============================================================
+  * Debug frame markers (minimal stubs)
+  * ============================================================ */
+@@ -943,6 +947,8 @@ void mcpx_apu_monitor_frame(MCPXAPUState *d)
+             }
+         }
+         mixer_render(mix, MIXER_FRAME_SAMPLES);
++        if (g_apu_game_mix)
++            g_apu_game_mix(mix, MIXER_FRAME_SAMPLES);
+     }
+     apu_output_limit(&d->monitor.limiter, mix, period, MIXER_FRAME_SAMPLES,
+                      d->monitor.limit_enabled);

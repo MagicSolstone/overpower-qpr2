@@ -30,6 +30,24 @@ out += ["",
         "void sub_00037010_enter(void) { CustomTracks_Page(); }",
         "void sub_0011E860_enter(void) { CustomTracks_Mode(); }"]
 
+# The DirectSound calls the project's sound mixer listens to (audio_game.c).
+out += ["",
+        "/* the game's sound calls, for the project's mixer */",
+        '#include "audio_game.h"']
+for address, name in (("0013EDD5", "SetFormat"), ("0013F5A5", "SetData"),
+                      ("0013EEE7", "SetPlayRegion"), ("0013E2C9", "SetLoopRegion"),
+                      ("0013E24D", "Play"), ("0013E271", "Stop"),
+                      ("0013E289", "Stop"), ("0013E2AD", "Pause"),
+                      ("0013E1F9", "SetVolume"), ("0013E215", "SetPitch"),
+                      ("0013E231", "SetHeadroom"), ("0013EE39", "SetMode"),
+                      ("0013EE15", "SetMinDistance"), ("0013EDF1", "SetMaxDistance"),
+                      ("0013EE59", "SetPosition"),
+                      # music: stream creation, then the game's own pump,
+                      # packet hand-over and destructor
+                      ("0013FAFF", "StreamCreate"), ("000897C0", "StreamPump"),
+                      ("000895C0", "StreamPacket"), ("00089130", "StreamDestroy")):
+    out.append(f"void sub_{address}_enter(void) {{ AudioGame_{name}(); }}")
+
 target = root / "src/render/d3d_hooks.c"
 target.parent.mkdir(parents=True, exist_ok=True)
 target.write_text("\n".join(out) + "\n", encoding="utf-8")
