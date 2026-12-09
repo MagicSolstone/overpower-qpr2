@@ -54,6 +54,27 @@ Terminal=false
 """
 
 
+# Libraries that go in the download because a player's system may lack them or have
+# older ones: SDL2 and its image loaders, and the C++ runtime. Everything else the
+# program needs (the C library, Vulkan, X11/Wayland, sound) belongs to the system.
+BUNDLE = ("libSDL2", "libpng", "libjpeg", "libtiff", "libwebp", "libsharpyuv", "libLerc",
+          "libjbig", "libdeflate", "libsamplerate", "libstdc++", "libgcc_s")
+
+
+def bundle_libraries(program, folder):
+    """Copies the BUNDLE libraries the program (and, through them, its libraries) uses."""
+    os.makedirs(folder, exist_ok=True)
+    text = subprocess.check_output(["ldd", program], text=True)
+    for line in text.splitlines():
+        parts = line.split("=>")
+        if len(parts) != 2:
+            continue
+        name = parts[0].strip()
+        path = parts[1].split("(")[0].strip()
+        if path and os.path.exists(path) and name.startswith(BUNDLE):
+            shutil.copy2(os.path.realpath(path), os.path.join(folder, name))
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
@@ -71,6 +92,7 @@ def main():
     shutil.copy2(program, os.path.join(stage, "bin", "qpr2_recomp"))
     if shutil.which("strip"):
         subprocess.call(["strip", os.path.join(stage, "bin", "qpr2_recomp")])
+    bundle_libraries(program, os.path.join(stage, "lib"))
     shutil.copy2(profile, os.path.join(stage, "runtime.psd1"))
     shutil.copy2(os.path.join(ROOT, "tools", "linux_launcher.py"), os.path.join(stage, "qpr2.py"))
     shutil.copy2(os.path.join(ROOT, "tools", "xiso.py"), os.path.join(stage, "xiso.py"))

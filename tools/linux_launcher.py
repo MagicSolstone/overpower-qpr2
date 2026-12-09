@@ -137,6 +137,32 @@ def setup(disc):
     return 0
 
 
+def missing_pieces(program, env):
+    """Asks the system's loader what the program lacks, so the player is told in words."""
+    import shutil
+    import subprocess
+    lib = HERE / "lib"
+    if lib.is_dir():
+        env["LD_LIBRARY_PATH"] = str(lib) + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+    if not shutil.which("ldd"):
+        return None
+    try:
+        text = subprocess.run(["ldd", str(program)], env=env, capture_output=True, text=True,
+                              timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = text.stdout + text.stderr
+    lines = [l.strip() for l in text.splitlines() if "not found" in l]
+    if not lines:
+        return None
+    if any("GLIBC" in l for l in lines):
+        return ("This Linux is too old for this build (it needs a newer C library than it has).\n"
+                "Try Ubuntu 24.04 / Fedora 40 or newer.\n\n" + "\n".join(lines))
+    missing = sorted({l.split()[0] for l in lines})
+    return ("QPR2 needs these libraries, which this system does not have:\n  " + "\n  ".join(missing) +
+            "\n\nOn Debian/Ubuntu: sudo apt install libsdl2-2.0-0 libvulkan1")
+
+
 def play(extra):
     home = data_folder()
     if not (home / "game" / "default.xbe").exists():
@@ -169,6 +195,10 @@ def play(extra):
             if (base / folder).is_dir():
                 env.setdefault(variable, str(base / folder))
                 break
+    problem = missing_pieces(program, env)
+    if problem:
+        tell(problem, True)
+        return 1
     if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
         env.setdefault("RECOMP_HEADLESS", "1")
         env.setdefault("SDL_AUDIODRIVER", "dummy")
