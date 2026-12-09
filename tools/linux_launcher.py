@@ -33,6 +33,56 @@ DEFAULTS = {
 }
 
 
+def tell(message, error=False):
+    """Says something where the player will see it: the terminal if there is one,
+    else a small window (zenity or Tk), and always in the launcher log."""
+    print(message, flush=True)
+    try:
+        log = data_folder() / "logs"
+        log.mkdir(parents=True, exist_ok=True)
+        with open(log / "launcher.log", "a", encoding="utf-8") as made:
+            made.write(message + "\n")
+    except OSError:
+        pass
+    if sys.stdout.isatty():
+        return
+    import shutil
+    import subprocess
+    if shutil.which("zenity"):
+        subprocess.call(["zenity", "--error" if error else "--info", "--no-markup",
+                         "--title=QPR2", "--text=" + message])
+        return
+    try:
+        import tkinter
+        from tkinter import messagebox
+        root = tkinter.Tk()
+        root.withdraw()
+        (messagebox.showerror if error else messagebox.showinfo)("QPR2", message)
+        root.destroy()
+    except Exception:
+        pass
+
+
+def choose_disc():
+    """A file picker for the disc image, for a player who did not use a terminal."""
+    import shutil
+    import subprocess
+    if shutil.which("zenity"):
+        done = subprocess.run(["zenity", "--file-selection", "--title=Choose your game disc image (.iso)",
+                               "--file-filter=*.iso *.ISO *.xiso"], capture_output=True, text=True)
+        return done.stdout.strip() or None
+    try:
+        import tkinter
+        from tkinter import filedialog
+        root = tkinter.Tk()
+        root.withdraw()
+        path = filedialog.askopenfilename(title="Choose your game disc image (.iso)")
+        root.destroy()
+        return path or None
+    except Exception:
+        return None
+
+
 def data_folder():
     return Path(os.environ.get("QPR2_HOME") or
                 Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "qpr2")
@@ -72,11 +122,11 @@ def setup(disc):
     try:
         image = xiso.Disc(disc)
     except (OSError, ValueError) as error:
-        print(error)
+        tell(str(error), True)
         return 1
     program = image.contents("default.xbe")
     if program is None or hashlib.sha256(program).hexdigest() != XBE_SHA256:
-        print("This is not the North American Xbox disc of ATV Quad Power Racing 2.")
+        tell("This is not the North American Xbox disc of ATV Quad Power Racing 2.", True)
         return 1
     image.unpack(str(partial), progress)
     game.mkdir(parents=True, exist_ok=True)
@@ -90,9 +140,21 @@ def setup(disc):
 def play(extra):
     home = data_folder()
     if not (home / "game" / "default.xbe").exists():
-        print("No game yet. Run: qpr2 setup /path/to/your-game.iso")
-        return 1
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            print("No game yet. Run: qpr2 setup /path/to/your-game.iso")
+            return 1
+        disc = choose_disc()
+        if not disc:
+            tell("No game yet. Start QPR2 from a terminal with:\n  qpr2 setup /path/to/your-game.iso", True)
+            return 1
+        tell("Unpacking your disc (a few minutes). QPR2 starts when it is done.")
+        if setup(disc):
+            tell("Setup did not finish. See " + str(home / "logs" / "launcher.log"), True)
+            return 1
     program = HERE / "bin" / "qpr2_recomp"
+    if not program.exists():
+        tell("The program file is missing: " + str(program), True)
+        return 1
     env = dict(os.environ)
     settings = dict(DEFAULTS)
     settings.update(runtime_profile())
@@ -112,6 +174,11 @@ def play(extra):
         env.setdefault("SDL_AUDIODRIVER", "dummy")
     (home / "logs").mkdir(parents=True, exist_ok=True)
     os.chdir(home)
+    if not sys.stdout.isatty():
+        # started from a menu or file manager: keep the game's output in a file
+        out = os.open(str(home / "logs" / "game.log"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        os.dup2(out, 1)
+        os.dup2(out, 2)
     os.execve(str(program), [str(program)] + extra, env)
 
 
