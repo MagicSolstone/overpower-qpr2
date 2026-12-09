@@ -877,7 +877,10 @@ class Launcher:
 
     def play(self):
         if game_running():
-            messagebox.showinfo("QPR2", "The game is already running.")
+            messagebox.showinfo(
+                "QPR2",
+                "The game is already running.\n\nA track you saved in the editor is read again when you "
+                "leave the race (Pause, Quit) and choose the track again. Restart alone keeps the old one.")
             return
         self.save()
         if not WINDOWS:

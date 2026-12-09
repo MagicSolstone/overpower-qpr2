@@ -154,5 +154,7 @@ more distance; to be worked out after the editor speed items.
 
 Hot reload, checked on Linux (December 2026): pausing and choosing Restart does NOT re-read the
 track's files (the race restarts with the old objects and colours; the log shows one read of
-the .row). Leaving the race and choosing the track again is the thing to test next; a real
+the .row). Leaving the race (Pause, Quit) and choosing the track again DOES re-read it: tested the same way, with a
+swapped track file the second pick showed the new objects and no old tint, and the log shows a second read. So
+the working flow is Save in the editor, then Pause, Quit, pick the track again (no game restart). Still open: a real
 in-game reload key would need the level loader decompiled.
