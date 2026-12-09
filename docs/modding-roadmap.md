@@ -94,3 +94,15 @@ finding to select the things. Race tracks only for the route, arch and line; the
 stadium maps skip them. All 19 original tracks check clean. Found on the way: the
 Stadium tracks would not open in the editor because the disc has "not a number" picture
 coordinates in their scenery; the server now writes zeros there.
+
+## Editor: Test in game (2026-12-09)
+
+On one of your own tracks the editor's **Test in game** button saves (with the check),
+then leaves `play-request.json` in the data folder. The launcher, which started the
+editor, sees it within a second, and starts the game with `QPR2_TRACK_PICK=<folder>`
+set; `custom_tracks.c` then starts with that track chosen for its mode. In the game
+pick that mode and the track select screen already shows yours. Only works when the
+editor was opened from the launcher; the launcher says so if the game is already
+running. Checked on Linux headless (request consumed, game started, track chosen) and
+the editor's side with a request file; the Windows build of the game change has not
+been compiled yet.
