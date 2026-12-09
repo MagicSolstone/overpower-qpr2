@@ -706,16 +706,26 @@ function thumbnail(canvas,model){
 }
 const seen=new IntersectionObserver(entries=>{for(const e of entries) if(e.isIntersecting){
   seen.unobserve(e.target); thumbnail(e.target,library.get(e.target.dataset.model))}});
+// what an object is, from its name: the game files carry no category
+const KINDS=[
+  ["Ramps and jumps",/ramp|jump|platform|hill|kicker|slab|loop/i],
+  ["Trees and plants",/tree|palm|bush|shrub|fern|yucca|reed|plant|redwood|mangrove|cypus|cyprus|stump|root|pine|log(?!cabin)/i],
+  ["Rocks and ice",/rock|boulder|stalac|snowcone|pingoo|skull|snow_station/i],
+  ["Buildings",/hut|cabin|tower|lighthouse|portacabin|building|gasometer|shiphut|station|crane|pipe/i],
+  ["Signs, flags and gates",/sign|flag|arrow|gate|bolard|inzone|finish|start|ballon|totem|light_rays/i],
+  ["Barriers and tyres",/barrier|fence|tyre|wheels|haybale|crate|cone|oildrum|pallet|plank|flare|deckchair|umbrella|surfboard/i],
+  ["Vehicles",/van|bulldozer|dumptruck|chinook|airboat|mig|pickup/i],
+];
+const kindOf=m=>{for(const [k,re] of KINDS) if(re.test(m.label)) return k; return m.groups.includes("My shapes")?"My shapes":"Other"};
 function showPalette(){
   const group=$("#group").value, wanted=$("#find").value.trim().toLowerCase(), el=$("#palette");
   el.textContent=""; seen.disconnect();
   for(const [key,m] of library){
-    const ramp=/ramp|jump|platform|hill|kicker/i.test(m.label);
-    if(group==="Ramps and jumps"?!ramp:group!=="All"&&!m.groups.includes(group)) continue;
+    if(group!=="All"&&kindOf(m)!==group&&!m.groups.includes(group)) continue;
     if(wanted&&!m.label.toLowerCase().includes(wanted)) continue;
     const b=document.createElement("button"), c=document.createElement("canvas"), s=document.createElement("span");
     c.width=180; c.height=128; c.dataset.model=key; s.textContent=m.label;
-    b.title=`${m.label}\n${m.groups.join(", ")}\n${m.solid?"solid":"scenery: you drive through it"}`;
+    b.title=`${m.label}\n${kindOf(m)}; used in ${m.groups.join(", ")}\n${m.solid?"solid":"scenery: you drive through it"}`;
     b.className=placing===m.name?"on":"";
     b.append(c,s); el.append(b); seen.observe(c);
     b.onclick=()=>{placing=m.name; setTool("place"); showPalette(); say(`Click the ground to place ${m.label}.`)};
@@ -726,7 +736,10 @@ async function loadLibrary(){
   library=new Map(j.models.map(m=>[m.name.toLowerCase(),m])); textureNames=j.textures;
   const group=$("#group"), was=group.value;
   group.textContent="";
-  for(const g of ["All","Ramps and jumps",...[...new Set(j.models.flatMap(m=>m.groups))].sort()]) group.add(new Option(g,g));
+  const count=g=>j.models.filter(m=>kindOf(m)===g).length;
+  for(const [g] of [["All"],...KINDS,["Other"]]) if(g==="All"||count(g)) group.add(new Option(g==="All"?g:`${g} (${count(g)})`,g));
+  const sep=new Option("— by landscape —",""); sep.disabled=true; group.add(sep);
+  for(const g of [...new Set(j.models.flatMap(m=>m.groups))].sort()) group.add(new Option(g,g));
   if(was) group.value=was;
   const shape=$("#sshape"); if(!shape.options.length) for(const [k,v] of Object.entries(j.shapes)) shape.add(new Option(v,k));
   for(const select of [$("#sgame"),$("#addtexture")]){
