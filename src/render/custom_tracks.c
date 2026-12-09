@@ -257,7 +257,9 @@ static int picker_at, picker_top;
 static const uint32_t *thumbnail(int t)
 {
     uint8_t head[128], *data = NULL;
+#ifndef _WIN32
     char name[1200];
+#endif
     FILE *file;
     uint32_t w, h, x, y, size;
     uint32_t *out;
