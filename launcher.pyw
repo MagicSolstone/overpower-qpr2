@@ -192,6 +192,10 @@ PAGES = (
                "Part of the added light: draws that use the picture's own transparency "
                "(one minus destination alpha), such as flat lit patches.",
                "QPR2_VK_SKIP_ADDOTHER"),
+        choice("scenery", "Scenery detail distance (testing)", "1", "How far trees, barrels and "
+               "other scenery keep their detail and stay drawn, as a multiple of the game's own "
+               "distances. Higher shows fuller scenery further away and costs speed.",
+               *simple("QPR2_SCENERY_DETAIL", ("1×", "1"), ("2×", "2"), ("3×", "3"), ("4×", "4"))),
         choice("fullalpha", "Solid draws write full alpha (testing)", "0", "For the white cover on "
                "trees: some added light is masked by the picture's alpha, and a mismatch lets it "
                "leak over leaves. Leaves: only solid draws with cut-out edges (leaves, fences). "
@@ -199,6 +203,11 @@ PAGES = (
                "makes the cover go away.",
                ("Off", "0", {}), ("Leaves", "1", {"QPR2_FULL_ALPHA": "1"}),
                ("All solid", "2", {"QPR2_FULL_ALPHA": "2"})),
+        switch("depthlog", "List models by distance (testing)", False,
+               "For riders and parts that look simpler or vanish far away. Writes, every few "
+               "seconds into the log, each kind of model drawn with how near and how far it "
+               "was drawn. Play a lap watching a rider or quad drop away, then Save a report.",
+               "QPR2_VK_DEPTHLOG"),
         switch("addlog", "List the kinds of added light drawn (testing)", False,
                "Writes the kinds of added-light draw and how many, every few seconds, into "
                "the log (game.log, and Save a report). Turn on, go to the spot, then send "

@@ -208,6 +208,112 @@ static float view_times(void)
     return times;
 }
 
+/* Calls a game function that takes up to two stack arguments and returns in eax. */
+static uint32_t call2(void (*fn)(void), uint32_t a, uint32_t b)
+{
+    g_esp -= 12;                /* two arguments, placeholder return address */
+    MEM32(g_esp + 8) = b;
+    MEM32(g_esp + 4) = a;
+    MEM32(g_esp) = 0;
+    fn();
+    g_esp += 8;
+    return g_eax;
+}
+
+static float scenery_times(void)
+{
+    static float times = -1;
+
+    if (times < 0) {
+        const char *asked = getenv("QPR2_SCENERY_DETAIL");
+        times = asked ? (float)atof(asked) : 1.0f;
+        if (times < 1.0f || times > 10.0f)
+            times = 1.0f;
+    }
+    return times;
+}
+
+/* 0x000957A0: reads InstanceInfo.txt (the path is at 0x001CCBB4) into a list of
+ * 0x68 byte entries, newest first, one per INSTANCE: +0x00 name, +0x40 name
+ * length + 4, +0x44 LODMIN, +0x48 LODMAX, +0x4C one over LODRANGE, +0x50
+ * ENVLODMIN, +0x54 ENVLODMAX, +0x58 OFFDIST, +0x5C BLENDOFFDIST, +0x60 flags,
+ * +0x64 next. Arguments: where the list head goes, and where the count goes.
+ * Written out in C so the distances can be stretched (QPR2_SCENERY_DETAIL: how
+ * far each level of detail reaches and where an object stops being drawn). */
+void decomp_000957A0(void)
+{
+    uint32_t head = ARG(0), count = ARG(1), path = G32(0x001CCBB4);
+    uint32_t buf, end, cursor, token, node, len;
+    float times = scenery_times();
+    FIRST_CALL("InstanceInfo_Load");
+
+    MEM32(count) = 0;
+    MEM32(head) = 0;
+    if (!call2(sub_000F67C0, path, 0)) {
+        RETURN(0);
+        return;
+    }
+    buf = call2(sub_000F7090, path, 1);
+    end = buf + MEM32(0x001DEFB8);
+    g_esp -= 8;                 /* the reading position and the current word */
+    cursor = g_esp;
+    token = g_esp + 4;
+    MEM32(cursor) = buf;
+    while (MEM32(cursor) < end) {
+        const char *word;
+        call2(sub_000DC7E0, cursor, token);
+        word = GUEST(const char, MEM32(token));
+#define IS(string_address) (call2(sub_000E1270, MEM32(token), (string_address)) == 0)
+        if (IS(0x001BD928)) {                           /* INSTANCE */
+            node = call2(sub_0012B267, 0x68, 0);   /* the game's own allocator: it frees them */
+            MEM8(node) = 0;
+            MEM32(node + 0x48) = 4;
+            MEM32(node + 0x54) = 2;
+            MEMF(node + 0x4C) = 0.05f;
+            MEM32(node + 0x58) = 0;
+            MEM32(node + 0x5C) = 0;
+            MEM32(node + 0x60) = 0;
+            MEM32(node + 0x44) = 1;
+            MEM32(node + 0x50) = 1;
+            MEM32(node + 0x64) = MEM32(head);
+            MEM32(head) = node;
+            MEM32(count) += 1;
+            call2(sub_000DC7E0, cursor, token);
+            len = call2(sub_001025F0, MEM32(token), 0);
+            snprintf(GUEST(char, node), 0x40, "%s", GUEST(const char, MEM32(token)));
+            MEM32(node + 0x40) = len + 4;
+        } else if (IS(0x001BD918)) {                    /* LODMIN */
+            call2(sub_000DC8E0, cursor, MEM32(head) + 0x44);
+        } else if (IS(0x001BD910)) {                    /* LODMAX */
+            call2(sub_000DC8E0, cursor, MEM32(head) + 0x48);
+        } else if (IS(0x001BD904)) {                    /* ENVLODMIN */
+            call2(sub_000DC8E0, cursor, MEM32(head) + 0x50);
+        } else if (IS(0x001BD8F8)) {                    /* ENVLODMAX */
+            call2(sub_000DC8E0, cursor, MEM32(head) + 0x54);
+        } else if (IS(0x001BD8EC)) {                    /* LODRANGE */
+            call2(sub_000DC8A0, cursor, MEM32(head) + 0x4C);
+            MEMF(MEM32(head) + 0x4C) = 1.0f / MEMF(MEM32(head) + 0x4C) / times;
+        } else if (IS(0x001BD8E4)) {                    /* OFFDIST */
+            call2(sub_000DC8A0, cursor, MEM32(head) + 0x58);
+            MEMF(MEM32(head) + 0x58) *= times;
+        } else if (IS(0x001BD8D4)) {                    /* BLENDOFFDIST */
+            call2(sub_000DC8A0, cursor, MEM32(head) + 0x5C);
+            MEMF(MEM32(head) + 0x5C) *= times;
+        } else if (IS(0x001BD8C4)) {                    /* TESSELATE_HIGH */
+            MEM32(MEM32(head) + 0x60) |= 0x100;
+        } else if (IS(0x001BD8C0)) {                    /* END */
+            break;
+        }
+#undef IS
+        (void)word;
+    }
+    if (times > 1.0f)
+        fprintf(stderr, "[SCENERY] detail x%.1f: %u entries\n", times, MEM32(count));
+    g_esp += 8;
+    call2(sub_000F6CC0, buf, 0);
+    RETURN(0);
+}
+
 /* A scenery object's own distance (the loader gives 120 m), past which the game
  * stops drawing it; stretched with the view distance. */
 void decomp_000241A0(void)
