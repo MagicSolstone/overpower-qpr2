@@ -124,3 +124,11 @@ Consequence: a seated cart rider is a data-only job: write new poses for `leen_b
 (three files, N = 2 keys, the lean pair blend between them) with the legs and arms where they should be.
 Remaining work is a pose editor in the Vehicle Studio, and per-vehicle poses (the files are shared by all
 vehicles, so one vehicle's seating would change every vehicle unless the animation choice is patched).
+
+## Rider pose page in the Vehicle Studio
+
+`Rider pose` (left menu) edits the three riding files (`sit_up`, `leen_back`, `leen_forward`): a stick-figure
+preview (side or front), the bone list, and X/Y/Z sliders that turn the chosen bone on top of the game's pose, for
+one key or all keys. Save writes loose `Animations\Generic\*.cuban` (via `anim.build_cuban`); "Back to the game's
+poses" removes them. Server: GET/POST `/api/pose`. Tested: arms raised from the page showed in a race. Not yet:
+per-vehicle poses, and poses for the trick animations.

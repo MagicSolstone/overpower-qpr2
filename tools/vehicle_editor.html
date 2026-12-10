@@ -98,7 +98,10 @@ function drawNav(){
   m.onclick=async()=>{group=GROUPS.length+1; $("#find").value=""; await loadCard(); drawNav(); draw()}; nav.append(m);
   const pt=document.createElement("button"); pt.className=group===GROUPS.length+2?"on":"";
   pt.innerHTML=`Paint<small>${paint&&paint.changed?"changed":""}</small>`;
-  pt.onclick=async()=>{group=GROUPS.length+2; $("#find").value=""; await loadPaint(); drawNav(); draw()}; nav.append(pt)}
+  pt.onclick=async()=>{group=GROUPS.length+2; $("#find").value=""; await loadPaint(); drawNav(); draw()}; nav.append(pt);
+  const rp=document.createElement("button"); rp.className=group===GROUPS.length+3?"on":"";
+  rp.innerHTML=`Rider pose<small>${pose&&Object.values(pose.files).some(f=>f.changed)?"changed":""}</small>`;
+  rp.onclick=async()=>{group=GROUPS.length+3; $("#find").value=""; await loadPose(); drawNav(); draw()}; nav.append(rp)}
 
 function numberInput(item,idx,rows){
   const i=document.createElement("input"); i.type="number"; i.step="any";
@@ -153,6 +156,7 @@ function draw(){
   if(group===GROUPS.length&&!$("#find").value.trim()) return drawLayout(main);
   if(group===GROUPS.length+1&&!$("#find").value.trim()) return drawCard(main);
   if(group===GROUPS.length+2&&!$("#find").value.trim()) return drawPaint(main);
+  if(group===GROUPS.length+3&&!$("#find").value.trim()) return drawPose(main);
   const q=$("#find").value.trim().toLowerCase();
   if(q){
     const h=document.createElement("h2"); h.textContent="Settings matching \""+q+"\""; main.append(h);
@@ -262,6 +266,76 @@ function drawLayout(main){
 async function saveLayout(){
   try{await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))});
     await loadLayout(); drawNav(); draw(); say("Layout saved. In the game, quit to the menu and start a race to use it.")}catch(e){say("Not saved: "+e.message)}}
+// ---- rider pose: how the rider sits and leans (the same for every vehicle) -------------------
+let pose=null, poseSel={file:"sit_up",key:0,bone:4}, poseDelta={}, poseAll=true, poseView="side";
+const POSE_TITLE={sit_up:"Sitting up",leen_back:"Leaning back",leen_forward:"Leaning forward"};
+const BONE_NAME={0:"Pelvis",1:"Lower back",2:"Chest",3:"Neck base",4:"Head",5:"Helmet",6:"Helmet top",7:"Left shoulder",8:"Left upper arm",9:"Left elbow",10:"Left forearm",11:"Left wrist",12:"Left hand",13:"Left shoulder blade",14:"Left blade end",15:"Right shoulder",16:"Right upper arm",17:"Right elbow",18:"Right forearm",19:"Right wrist",20:"Right hand",21:"Right shoulder blade",22:"Right blade end",23:"Right hip",24:"Right knee",25:"Right ankle",26:"Right foot",27:"Left hip",28:"Left knee",29:"Left ankle",30:"Left foot"};
+const qmulP=(a,b)=>[a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1], a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0], a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3], a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
+const eulerQ=(x,y,z)=>{const h=d=>[Math.sin(d*Math.PI/360),Math.cos(d*Math.PI/360)]; const [sx,cx]=h(x),[sy,cy]=h(y),[sz,cz]=h(z);
+  return qmulP([0,0,sz,cz],qmulP([0,sy,0,cy],[sx,0,0,cx]))};
+const qrot=(q,v)=>{const [x,y,z,w]=q; const t=[2*(y*v[2]-z*v[1]),2*(z*v[0]-x*v[2]),2*(x*v[1]-y*v[0])];
+  return [v[0]+w*t[0]+(y*t[2]-z*t[1]), v[1]+w*t[1]+(z*t[0]-x*t[2]), v[2]+w*t[2]+(x*t[1]-y*t[0])]};
+async function loadPose(){
+  pose=await api("/api/pose"); poseDelta={};
+  for(const f in pose.files){const F=pose.files[f]; F.base=F.quaternions.map(r=>r.map(q=>[...q])); poseDelta[f]=F.quaternions.map(r=>r.map(()=>[0,0,0]))}}
+function poseApply(f,b,k){
+  const F=pose.files[f], d=poseDelta[f][b][k]; F.quaternions[b][k]=qmulP(eulerQ(d[0],d[1],d[2]),F.base[b][k])}
+function poseJoints(f,k){ // world position of every bone
+  const F=pose.files[f], n=F.quaternions.length, P=[], R=[];
+  for(let b=0;b<n;b++){const par=pose.parents[b], pos=F.positions[b][k], q=F.quaternions[b][k];
+    if(par<0){P[b]=pos; R[b]=q} else {const o=qrot(R[par],pos); P[b]=[P[par][0]+o[0],P[par][1]+o[1],P[par][2]+o[2]]; R[b]=qmulP(R[par],q)}}
+  return P}
+function drawFigure(cv){
+  const g=cv.getContext("2d"), W=cv.width, H=cv.height; g.clearRect(0,0,W,H); g.fillStyle="#1b1f24"; g.fillRect(0,0,W,H);
+  const P=poseJoints(poseSel.file,poseSel.key), side=poseView==="side";
+  const X=p=>side?p[2]:p[0], Y=p=>p[1];
+  const xs=P.map(X), ys=P.map(Y), cx=(Math.min(...xs)+Math.max(...xs))/2, cy=(Math.min(...ys)+Math.max(...ys))/2, s=Math.min(W,H)/1.6;
+  const sx=p=>W/2+(X(p)-cx)*s*(side?-1:1)*(side?1:1), sy=p=>H/2-(Y(p)-cy)*s;
+  g.strokeStyle="#3a4350"; g.beginPath(); g.moveTo(0,sy([0,-0.9,0])); g.lineTo(W,sy([0,-0.9,0])); g.stroke();
+  P.forEach((p,b)=>{const par=pose.parents[b]; if(par<0) return; g.strokeStyle=b===poseSel.bone?"#ffb020":(b>=23?"#6aa8ff":(b>=7&&b<=22?"#7be07b":"#cfd6dd")); g.lineWidth=b===poseSel.bone?4:2.5;
+    g.beginPath(); g.moveTo(sx(P[par]),sy(P[par])); g.lineTo(sx(p),sy(p)); g.stroke()});
+  P.forEach((p,b)=>{g.fillStyle=b===poseSel.bone?"#ffb020":"#fff"; g.beginPath(); g.arc(sx(p),sy(p),b===poseSel.bone?6:3,0,7); g.fill()});
+  g.fillStyle="#7d8791"; g.font="12px sans-serif"; g.fillText(side?"side view (front of the bike is to the left)":"view from the front",8,16)}
+function drawPose(main){
+  if(!pose){loadPose().then(draw); return}
+  const F=()=>pose.files[poseSel.file], n=pose.parents.length;
+  const h=document.createElement("h2"); h.textContent="Rider pose"; main.append(h);
+  const p=document.createElement("p"); p.className="note"; p.textContent="How the rider sits and leans on the bike. The game blends between three poses (sitting up, leaning back, leaning forward), so change all three to keep it smooth. This is the same for every vehicle. Pick a bone and turn it with the three sliders. Quit to the menu and start a race to see it.";
+  main.append(p);
+  const bar=document.createElement("div"); bar.style.cssText="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0";
+  const fs=document.createElement("select"); for(const f in pose.files){const o=document.createElement("option"); o.value=f; o.textContent=POSE_TITLE[f]+(pose.files[f].changed?" (changed)":""); if(f===poseSel.file)o.selected=true; fs.append(o)}
+  fs.onchange=()=>{poseSel.file=fs.value; poseSel.key=Math.min(poseSel.key,F().keys-1); draw()};
+  const ks=document.createElement("select"); for(let k=0;k<F().keys;k++){const o=document.createElement("option"); o.value=k; o.textContent=k<F().frames?"Key "+(k+1):"Base key"; if(k===poseSel.key)o.selected=true; ks.append(o)}
+  ks.onchange=()=>{poseSel.key=+ks.value; draw()};
+  const vs=document.createElement("select"); [["side","Side view"],["front","Front view"]].forEach(([v,t])=>{const o=document.createElement("option"); o.value=v; o.textContent=t; if(v===poseView)o.selected=true; vs.append(o)});
+  vs.onchange=()=>{poseView=vs.value; draw()};
+  const al=document.createElement("label"); const ck=document.createElement("input"); ck.type="checkbox"; ck.checked=poseAll; ck.onchange=()=>{poseAll=ck.checked}; al.append(ck," change every key of this pose");
+  bar.append(fs,ks,vs,al); main.append(bar);
+  const row=document.createElement("div"); row.style.cssText="display:flex;gap:16px;flex-wrap:wrap";
+  const cv=document.createElement("canvas"); cv.width=380; cv.height=460; cv.style.cssText="border:1px solid #444;border-radius:6px"; row.append(cv);
+  const list=document.createElement("div"); list.style.cssText="max-height:460px;overflow:auto;min-width:200px";
+  const depth=b=>pose.parents[b]<0?0:1+depth(pose.parents[b]);
+  for(let b=0;b<n;b++){const o=document.createElement("button"); o.style.cssText="display:block;width:100%;text-align:left;padding-left:"+(8+depth(b)*8)+"px"; o.className=b===poseSel.bone?"on":"";
+    const moved=F().quaternions[b].some((q,k)=>q.some((v,i)=>Math.abs(v-F().original[b][k][i])>1e-6)); o.textContent=(moved?"● ":"")+(BONE_NAME[b]||"Bone "+b); o.onclick=()=>{poseSel.bone=b; draw()}; list.append(o)}
+  row.append(list);
+  const side=document.createElement("div"); side.style.minWidth="260px";
+  const b=poseSel.bone, k=poseSel.key; side.innerHTML="<b>"+(BONE_NAME[b]||"Bone "+b)+"</b><div style='color:#7d8791;font-size:12px;margin-bottom:6px'>Turn this bone (degrees, on top of the game's pose)</div>";
+  ["X (tilt forward / back)","Y (twist)","Z (tilt sideways)"].forEach((lab,i)=>{
+    const l=document.createElement("div"); l.textContent=lab; const r=document.createElement("input"); r.type="range"; r.min=-180; r.max=180; r.step=1; r.style.width="100%";
+    const num=document.createElement("input"); num.type="number"; num.style.width="60px";
+    const val=poseDelta[poseSel.file][b][k][i]; r.value=val; num.value=val;
+    const set=v=>{const keys=poseAll?[...Array(F().keys).keys()]:[k]; keys.forEach(kk=>{poseDelta[poseSel.file][b][kk][i]=v; poseApply(poseSel.file,b,kk)}); r.value=v; num.value=v; F().changedNow=true; drawFigure(cv); say("Not saved yet")};
+    r.oninput=()=>set(+r.value); num.onchange=()=>set(+num.value); l.append(" ",num); side.append(l,r)});
+  const rb=document.createElement("button"); rb.textContent="↺ this bone"; rb.onclick=()=>{for(let kk=0;kk<F().keys;kk++){poseDelta[poseSel.file][b][kk]=[0,0,0]; poseApply(poseSel.file,b,kk)} draw()}; side.append(rb);
+  row.append(side); main.append(row); drawFigure(cv);
+  const act=document.createElement("div"); act.style.marginTop="12px";
+  const sv=document.createElement("button"); sv.className="primary"; sv.textContent="Save pose"; sv.onclick=savePose;
+  const rs=document.createElement("button"); rs.textContent="Back to the game's poses"; rs.onclick=async()=>{await api("/api/pose",{reset:true}); await loadPose(); say("The game's poses are back."); drawNav(); draw()};
+  act.append(sv," ",rs); main.append(act)}
+async function savePose(){
+  try{const files={}; for(const f in pose.files) files[f]=pose.files[f].quaternions;
+    await api("/api/pose",{files}); await loadPose(); drawNav(); draw(); say("Pose saved. Quit to the menu and start a race to see it.")}catch(e){say(e.message)}}
+
 // ---- paint: the vehicle's texture ------------------------------------------------------------
 let paint=null, paintHue=0, paintImg=null;
 async function loadPaint(){paint=await api("/api/paint/"+encodeURIComponent(current)); paintImg=null; paintHue=0}

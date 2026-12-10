@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
+import anim
 import meshio
 import models
 import terrain
@@ -650,6 +651,59 @@ def paint_info(name):
     original, own = paint_files(name)[0]
     width, height, _ = decode_texture(original.read_bytes())
     return {"file": original.name, "width": width, "height": height, "changed": own.is_file()}
+
+
+# ---- the rider's riding pose (Animations\\Generic\\leen_back, leen_forward, sit_up) ---------------
+POSE_FILES = ("sit_up", "leen_back", "leen_forward")
+
+
+def pose_path(name):
+    if name not in POSE_FILES:
+        raise ValueError("not a riding pose file")
+    return DISC / "Animations" / "Generic" / (name + ".cuban"), MODS / "Animations" / "Generic" / (name + ".cuban")
+
+
+def pose_info():
+    """The skeleton (parents, rest offsets) and, per riding file, the original and the current pose."""
+    bas = anim.read_bas((DISC / "Characters" / "Male1" / "MALE1.bas").read_bytes())
+    out = {"parents": anim.tree(bas), "files": {}}
+    for name in POSE_FILES:
+        original, own = pose_path(name)
+        o = anim.read_pose(original.read_bytes())
+        cur = anim.read_pose(own.read_bytes()) if own.is_file() else o
+        out["files"][name] = {"keys": o["keys"], "frames": o["frames"], "changed": own.is_file(),
+                              "positions": cur["positions"], "original": o["quaternions"], "quaternions": cur["quaternions"]}
+    return out
+
+
+def pose_save(sent):
+    for name, quats in sent.get("files", {}).items():
+        original, own = pose_path(name)
+        pose = anim.read_pose(original.read_bytes())
+        if len(quats) != pose["bones"] or any(len(q) != pose["keys"] for q in quats):
+            raise ValueError("wrong number of bones or keys")
+        norm = []
+        for row in quats:
+            fixed = []
+            for q in row:
+                n = math.sqrt(sum(v * v for v in q)) or 1.0
+                fixed.append(tuple(v / n for v in q))
+            norm.append(fixed)
+        if norm == pose["quaternions"] or all(all(max(abs(a - b) for a, b in zip(x, y)) < 1e-6 for x, y in zip(r1, r2))
+                                              for r1, r2 in zip(norm, pose["quaternions"])):
+            own.unlink(missing_ok=True)
+            continue
+        pose["quaternions"] = norm
+        own.parent.mkdir(parents=True, exist_ok=True)
+        own.write_bytes(anim.build_cuban(pose))
+    use_loose_files()
+    return {"saved": True}
+
+
+def pose_reset():
+    for name in POSE_FILES:
+        pose_path(name)[1].unlink(missing_ok=True)
+    return {"saved": True}
 
 
 # ---- the vehicle's menu card: its name and the five rating bars ----------------------------
@@ -1358,6 +1412,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(load_vehicle(unquote(self.path[len("/api/vehicle/"):])))
             if self.path.startswith("/api/layout/"):
                 return self.reply(vehicle_layout(unquote(self.path[len("/api/layout/"):])))
+            if self.path == "/api/pose":
+                return self.reply(pose_info())
             if self.path.startswith("/api/paint-png/"):
                 return self.reply(paint_png(unquote(self.path[len("/api/paint-png/"):].split("?")[0])), "image/png")
             if self.path.startswith("/api/paint/"):
@@ -1412,6 +1468,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(import_mesh(unquote(self.path[len("/api/import-mesh/"):]), changes["part"],
                                               changes["file"], base64.b64decode(changes["data"]),
                                               changes.get("scale", 1), changes.get("offset", [0, 0, 0])))
+            if self.path == "/api/pose":
+                return self.reply(pose_reset() if changes.get("reset") else pose_save(changes))
             if self.path.startswith("/api/rider/"):
                 return self.reply(set_rider(unquote(self.path[len("/api/rider/"):]), changes["offset"]))
             if self.path.startswith("/api/paint/"):
