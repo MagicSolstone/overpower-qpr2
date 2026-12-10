@@ -367,6 +367,28 @@ void decomp_00071ED0(void)
     RETURN(12);
 }
 
+/* 0x00020970: tells a racer how often to animate: 0 every frame, 1 every other
+ * frame, 3 not at all (2 is the step before 3). QPR2_ANIM_LOG=1 counts what the
+ * manager hands out, once every 1200 calls. */
+void decomp_00020970(void)
+{
+    uint32_t self = g_ecx, mode = ARG(0), current = MEM32(self + 0x4C);
+    static unsigned counts[4], calls;
+    FIRST_CALL("Character_SetAnimRate");
+
+    if (mode != current && mode != 3)
+        MEM32(self + 0x58) = 1;
+    MEM32(self + 0x4C) = (mode == 3 && current != 3) ? 2u : mode;
+    if (mode < 4)
+        counts[mode]++;
+    if (++calls % 1200 == 0 && getenv("QPR2_ANIM_LOG"))
+        fprintf(stderr, "[ANIM] last 1200 racer-frames: every frame %u, every other %u, none %u\n",
+                counts[0], counts[1], counts[3]);
+    if (calls % 1200 == 0)
+        memset(counts, 0, sizeof counts);
+    RETURN(4);
+}
+
 /* 0x00071F10: sets a list's size and animation budget. */
 void decomp_00071F10(void)
 {
