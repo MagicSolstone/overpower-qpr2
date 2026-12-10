@@ -548,6 +548,52 @@ def vehicle_layout(name):
     return {"points": points, "parts": parts, "changed": current != original, "rider": rider_offset(name)}
 
 
+def rom_textures(data):
+    """Texture names listed in a vehicle part .rom (140 bytes each after the 0x48 header)."""
+    n = struct.unpack_from("<I", data, 0x0C)[0]
+    return [data[0x48 + 140 * i:0x48 + 140 * i + 64].split(b"\0")[0].decode("latin-1") for i in range(n)]
+
+
+def vehicle_model(name):
+    """Everything the 3D view needs: per part its meshes (x y z u v per triangle corner, float32 base64) with the
+    texture each uses, the wheel sizes and which textures to fetch."""
+    vehicle_path(name)
+    parts = []
+    for part, point in vehicles.PART_POINT.items():
+        rom = MODS / "Cars" / name / (part + ".rom")
+        rom = rom if rom.is_file() else CARS / name / (part + ".rom")
+        if not rom.is_file():
+            continue
+        data = rom.read_bytes()
+        names = rom_textures(data)
+        meshes = []
+        for tex, tris, verts in vehicles.car_parts(data):
+            flat = []
+            for tri in tris:
+                for i in tri:
+                    flat += [*verts[i][0], *verts[i][1]]
+            meshes.append({"tex": names[tex] if 0 <= tex < len(names) else "",
+                           "data": base64.b64encode(struct.pack("<%df" % len(flat), *flat)).decode()})
+        parts.append({"part": part, "point": point, "meshes": meshes})
+    items = {i["id"]: i["values"] for i in load_vehicle(name)["items"]}
+    wheels = [{"offset": items.get("WHEELOFFSET#%d" % k, [0, 0, 0]), "radius": items.get("WHEELRADIUS#%d" % k, [0.25])[0],
+               "width": items.get("WHEELWIDTH#%d" % k, [0.3])[0]} for k in range(4)]
+    return {"parts": parts, "wheels": wheels}
+
+
+def vehicle_texture(name, tex):
+    """A texture of a vehicle (its own picture first, then the shared ones) as a PNG."""
+    vehicle_path(name)
+    if not re.fullmatch(r"[A-Za-z0-9_\-]+", tex):
+        raise ValueError("bad texture name")
+    for folder in (MODS / "Cars" / name, CARS / name, CARS / "Generic", MODS / "Cars" / "Generic"):
+        f = folder / (tex + ".bog")
+        if f.is_file():
+            width, height, rgba = decode_texture(f.read_bytes())
+            return png(width, height, rgba)
+    raise ValueError("no texture " + tex)
+
+
 def save_layout(name, sent):
     vehicle_path(name)
     original, current = layout_files(name)
@@ -1414,6 +1460,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(vehicle_layout(unquote(self.path[len("/api/layout/"):])))
             if self.path == "/api/pose":
                 return self.reply(pose_info())
+            if self.path.startswith("/api/model/"):
+                return self.reply(vehicle_model(unquote(self.path[len("/api/model/"):])))
+            if self.path.startswith("/api/tex/"):
+                n, _, t = unquote(self.path[len("/api/tex/"):].split("?")[0]).partition("/")
+                return self.reply(vehicle_texture(n, t), "image/png")
             if self.path.startswith("/api/paint-png/"):
                 return self.reply(paint_png(unquote(self.path[len("/api/paint-png/"):].split("?")[0])), "image/png")
             if self.path.startswith("/api/paint/"):

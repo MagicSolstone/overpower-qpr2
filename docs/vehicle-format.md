@@ -136,3 +136,13 @@ other, differently laid out blocks (not shown in the game as far as seen; the mu
 files) which are left as they are. Not done: the select-screen model (`FrontEnd\Cars\<Name>.rom` holds
 the whole vehicle in one file; for now use "3D model on the select screen" to borrow another vehicle's),
 mudguard and wheel files.
+
+## 3D view in the Studio
+
+`Parts and layout` shows a WebGL view of the whole vehicle: every readable mesh with its real textures (the
+vehicle's picture, `GEN_components`, ...), each part at its point, drag to turn, scroll to zoom. Endpoints:
+`/api/model/<vehicle>` (meshes as float32: x y z u v per triangle corner, plus wheel sizes from the params) and
+`/api/tex/<vehicle>/<texture>` (a PNG of any of its textures). Not drawn: the mudguards and the tyre/hub models
+(their files use another layout), so tyres are plain cylinders of the params' radius and width at the wheel points
+(front: `flwheelcentre`, `frwheelcentre`; rear: `rwheelcentre` plus and minus the rear WHEELOFFSET x). The game
+probably places wheels from the `WHEELOFFSET` params instead (front x is 0.5 there, 0.37 in the points).

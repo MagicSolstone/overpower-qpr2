@@ -198,6 +198,7 @@ function drawLayout(main){
   const ra=document.createElement("button"); ra.textContent="Move rider"; ra.onclick=async()=>{ if(layoutDirty){say("Save the layout first."); return} try{await api("/api/rider/"+encodeURIComponent(current),{offset:ro}); await loadLayout(); say("Rider moved. Quit to the menu and start a race."); draw()}catch(e){say("Not done: "+e.message)}};
   const rh=document.createElement("div"); rh.className="h"; rh.textContent="Metres from where the game puts the rider (0, 0, 0 = normal). The game cannot move the rider itself, so this moves the whole vehicle the other way: its model, points and wheel positions. The rider keeps the same pose, so far from the seat the arms and legs will stretch or float."; rv.append(ra,rh);
   rb.append(rn,rv); main.append(rb);
+  main.append(make3dBox());
   const row=document.createElement("div"); row.style.cssText="display:flex;flex-wrap:wrap;gap:10px"; main.append(row);
   const cvs=[];
   for(const [title,proj,setter] of VIEWS){
@@ -208,6 +209,7 @@ function drawLayout(main){
   const oyOf=proj=>proj===VIEWS[1][1]?150:250;
   const toPx=(proj,pt)=>{const [a,b]=proj(pt); return [ox+a*sc, oyOf(proj)-b*sc]};
   function paint(){
+    draw3d();
     for(const [c,proj] of cvs){
       const g=c.getContext("2d"); g.clearRect(0,0,c.width,c.height); g.fillStyle="#0a0c0e"; g.fillRect(0,0,c.width,c.height);
       g.strokeStyle="#1d2228"; g.lineWidth=1; g.beginPath(); g.moveTo(0,oyOf(proj)); g.lineTo(c.width,oyOf(proj)); g.moveTo(ox,0); g.lineTo(ox,c.height); g.stroke();
@@ -335,6 +337,86 @@ function drawPose(main){
 async function savePose(){
   try{const files={}; for(const f in pose.files) files[f]=pose.files[f].quaternions;
     await api("/api/pose",{files}); await loadPose(); drawNav(); draw(); say("Pose saved. Quit to the menu and start a race to see it.")}catch(e){say(e.message)}}
+
+// ---- 3D view of the whole vehicle (textured, parts at their points) ---------------------------
+const V3={yaw:2.6,pitch:0.3,dist:3.4,model:null,name:"",meshes:null,tex:{},gl:null,cv:null};
+const b64f32=s=>{const b=atob(s), u=new Uint8Array(b.length); for(let i=0;i<b.length;i++) u[i]=b.charCodeAt(i); return new Float32Array(u.buffer)};
+async function load3d(){
+  if(V3.model&&V3.name===current) return;
+  V3.name=current; V3.model=await api("/api/model/"+encodeURIComponent(current)); V3.meshes=null; V3.tex={}}
+function mat4mul(a,b){const o=new Float32Array(16); for(let i=0;i<4;i++)for(let j=0;j<4;j++){let s=0; for(let k=0;k<4;k++) s+=a[k*4+j]*b[i*4+k]; o[i*4+j]=s} return o}
+function build3d(){ // buffers: x y z u v nx ny nz per corner (the game's x is flipped so the picture is not mirrored)
+  const gl=V3.gl, mk=(arr,tex,part,color)=>{const n=arr.length/5, out=new Float32Array(n*8);
+    for(let t=0;t<n;t+=3){const P=[0,1,2].map(k=>[-arr[(t+k)*5],arr[(t+k)*5+1],arr[(t+k)*5+2]]);
+      const u=[P[1][0]-P[0][0],P[1][1]-P[0][1],P[1][2]-P[0][2]], v=[P[2][0]-P[0][0],P[2][1]-P[0][1],P[2][2]-P[0][2]];
+      let nx=u[1]*v[2]-u[2]*v[1], ny=u[2]*v[0]-u[0]*v[2], nz=u[0]*v[1]-u[1]*v[0]; const l=Math.hypot(nx,ny,nz)||1; nx/=l;ny/=l;nz/=l;
+      for(let k=0;k<3;k++){const o=(t+k)*8; out.set([P[k][0],P[k][1],P[k][2],arr[(t+k)*5+3],arr[(t+k)*5+4],nx,ny,nz],o)}}
+    const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,out,gl.STATIC_DRAW); return {buf,n,tex,part,color}};
+  const list=[];
+  for(const part of V3.model.parts) for(const m of part.meshes) if(m.tex) list.push(mk(b64f32(m.data),m.tex,part,null));
+  V3.meshes=list}
+function wheelGeo(r,w){ // a tyre: a cylinder along x, as x y z u v corners
+  const a=[], N=28, push=(x,y,z,u,v)=>a.push(x,y,z,u,v);
+  for(let i=0;i<N;i++){const t0=i/N*6.2832, t1=(i+1)/N*6.2832, y0=Math.cos(t0)*r, z0=Math.sin(t0)*r, y1=Math.cos(t1)*r, z1=Math.sin(t1)*r, h=w/2;
+    push(-h,y0,z0,0,0);push(h,y0,z0,0,0);push(h,y1,z1,0,0); push(-h,y0,z0,0,0);push(h,y1,z1,0,0);push(-h,y1,z1,0,0);
+    for(const s of [-h,h]){push(s,0,0,0,0);push(s,y0,z0,0,0);push(s,y1,z1,0,0)}}
+  return new Float32Array(a)}
+function draw3d(){
+  const cv=V3.cv; if(!cv||!V3.model) return;
+  if(!V3.gl){const gl=cv.getContext("webgl",{antialias:true}); if(!gl){cv.parentNode.textContent="3D view needs WebGL, which this browser does not have."; return} V3.gl=gl;
+    const sh=(t,s)=>{const o=gl.createShader(t); gl.shaderSource(o,s); gl.compileShader(o); return o};
+    const pr=gl.createProgram();
+    gl.attachShader(pr,sh(gl.VERTEX_SHADER,"attribute vec3 p;attribute vec2 t;attribute vec3 n;uniform mat4 m;uniform vec3 off;varying vec2 vt;varying vec3 vn;void main(){vt=t;vn=n;gl_Position=m*vec4(p+off,1.);}"));
+    gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,"precision mediump float;varying vec2 vt;varying vec3 vn;uniform sampler2D s;uniform float useTex;uniform vec3 col;void main(){vec4 c=useTex>.5?texture2D(s,vt):vec4(col,1.);if(c.a<.15)discard;float l=.45+.55*abs(dot(normalize(vn),normalize(vec3(.4,.8,.5))));gl_FragColor=vec4(c.rgb*l,1.);}"));
+    gl.linkProgram(pr); gl.useProgram(pr); V3.pr=pr; gl.enable(gl.DEPTH_TEST);
+    const wcol=new Uint8Array([40,40,44,255]), blank=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,blank); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,wcol); V3.blank=blank;
+    const mk=(r,w)=>{const arr=wheelGeo(r,w), n=arr.length/5, out=new Float32Array(n*8);
+      for(let t=0;t<n;t+=3){const P=[0,1,2].map(k=>[arr[(t+k)*5],arr[(t+k)*5+1],arr[(t+k)*5+2]]);
+        const u=[P[1][0]-P[0][0],P[1][1]-P[0][1],P[1][2]-P[0][2]], v=[P[2][0]-P[0][0],P[2][1]-P[0][1],P[2][2]-P[0][2]];
+        let nx=u[1]*v[2]-u[2]*v[1], ny=u[2]*v[0]-u[0]*v[2], nz=u[0]*v[1]-u[1]*v[0]; const l=Math.hypot(nx,ny,nz)||1;
+        for(let k=0;k<3;k++) out.set([P[k][0],P[k][1],P[k][2],0,0,nx/l,ny/l,nz/l],(t+k)*8)}
+      const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,out,gl.STATIC_DRAW); return {buf,n}};
+    V3.wheelGeo=[0,2].map(k=>mk(V3.model.wheels[k].radius,V3.model.wheels[k].width))}
+  const gl=V3.gl; if(!V3.meshes) build3d();
+  gl.viewport(0,0,cv.width,cv.height); gl.clearColor(.04,.05,.06,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  const at=Object.fromEntries(layout.points.map(q=>[q.name,q.position])), tgt=[0,.45,0];
+  const cy=Math.cos(V3.yaw), sy=Math.sin(V3.yaw), cp=Math.cos(V3.pitch), sp=Math.sin(V3.pitch);
+  const eye=[tgt[0]+V3.dist*sy*cp, tgt[1]+V3.dist*sp, tgt[2]+V3.dist*cy*cp];
+  let f=[tgt[0]-eye[0],tgt[1]-eye[1],tgt[2]-eye[2]]; const fl=Math.hypot(...f); f=f.map(v=>v/fl);
+  let s=[f[1]*0-f[2]*1,f[2]*0-f[0]*0,f[0]*1-f[1]*0]; s=[-f[2],0,f[0]]; const sl=Math.hypot(...s)||1; s=s.map(v=>v/sl);
+  const u=[s[1]*f[2]-s[2]*f[1],s[2]*f[0]-s[0]*f[2],s[0]*f[1]-s[1]*f[0]];
+  const V=new Float32Array([s[0],u[0],-f[0],0, s[1],u[1],-f[1],0, s[2],u[2],-f[2],0, -(s[0]*eye[0]+s[1]*eye[1]+s[2]*eye[2]),-(u[0]*eye[0]+u[1]*eye[1]+u[2]*eye[2]),(f[0]*eye[0]+f[1]*eye[1]+f[2]*eye[2]),1]);
+  const asp=cv.width/cv.height, fo=1/Math.tan(.4), n=.1, fa=50, Pm=new Float32Array([fo/asp,0,0,0, 0,fo,0,0, 0,0,(fa+n)/(n-fa),-1, 0,0,2*fa*n/(n-fa),0]);
+  const M=mat4mul(Pm,V), pr=V3.pr; gl.uniformMatrix4fv(gl.getUniformLocation(pr,"m"),false,M);
+  const loc={p:gl.getAttribLocation(pr,"p"),t:gl.getAttribLocation(pr,"t"),n:gl.getAttribLocation(pr,"n"),off:gl.getUniformLocation(pr,"off"),use:gl.getUniformLocation(pr,"useTex"),col:gl.getUniformLocation(pr,"col")};
+  const drawMesh=(m,off,useTex,col)=>{gl.bindBuffer(gl.ARRAY_BUFFER,m.buf);
+    gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p,3,gl.FLOAT,false,32,0);
+    gl.enableVertexAttribArray(loc.t); gl.vertexAttribPointer(loc.t,2,gl.FLOAT,false,32,12);
+    gl.enableVertexAttribArray(loc.n); gl.vertexAttribPointer(loc.n,3,gl.FLOAT,false,32,20);
+    gl.uniform3f(loc.off,-off[0],off[1],off[2]); gl.uniform1f(loc.use,useTex?1:0); gl.uniform3f(loc.col,col[0],col[1],col[2]);
+    gl.drawArrays(gl.TRIANGLES,0,m.n)};
+  for(const m of V3.meshes){
+    let t=V3.tex[m.tex];
+    if(!t){t=V3.tex[m.tex]={gl:gl.createTexture(),ready:false}; gl.bindTexture(gl.TEXTURE_2D,t.gl); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([120,120,120,255]));
+      const img=new Image(); img.onload=()=>{gl.bindTexture(gl.TEXTURE_2D,t.gl); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);
+        const pot=(img.width&(img.width-1))===0&&(img.height&(img.height-1))===0;
+        if(pot){gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)} else {gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)}
+        t.ready=true; draw3d()}; img.src="/api/tex/"+encodeURIComponent(current)+"/"+encodeURIComponent(m.tex)+"?t="+Date.now()}
+    gl.bindTexture(gl.TEXTURE_2D,t.gl); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR); if(!t.ready) gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    const o=m.part.point&&at[m.part.point]?at[m.part.point]:[0,0,0]; drawMesh(m,o,true,[1,1,1])}
+  // tyres: front wheels at their points, the rear pair either side of the rear wheel point
+  gl.bindTexture(gl.TEXTURE_2D,V3.blank);
+  const rear=at.rwheelcentre||[0,.245,-.7], half=Math.abs(V3.model.wheels[2].offset[0]);
+  const spots=[[at.flwheelcentre,0],[at.frwheelcentre,0],[[rear[0]-half,rear[1],rear[2]],1],[[rear[0]+half,rear[1],rear[2]],1]];
+  for(const [pos,g] of spots) if(pos) drawMesh(V3.wheelGeo[g],pos,false,[.16,.16,.18])}
+function make3dBox(){
+  const box=document.createElement("div"); box.style.cssText="margin:8px 0 14px";
+  const t=document.createElement("div"); t.style.color="#8d96a0"; t.textContent="3D view: drag to turn, scroll to zoom. Tyres are drawn as plain cylinders of the game's wheel size at the wheel points (their own models can't be read yet)."; box.append(t);
+  const cv=document.createElement("canvas"); cv.width=820; cv.height=430; cv.style.cssText="cursor:grab;max-width:100%"; box.append(cv); V3.cv=cv; V3.gl=null; V3.meshes=null; V3.tex={};
+  let down=null; cv.onpointerdown=e=>{down=[e.clientX,e.clientY]; cv.setPointerCapture(e.pointerId)}; cv.onpointerup=()=>down=null;
+  cv.onpointermove=e=>{if(!down) return; V3.yaw-=(e.clientX-down[0])*.01; V3.pitch=Math.max(-1.2,Math.min(1.4,V3.pitch+(e.clientY-down[1])*.01)); down=[e.clientX,e.clientY]; draw3d()};
+  cv.onwheel=e=>{e.preventDefault(); V3.dist=Math.max(1.2,Math.min(10,V3.dist*(e.deltaY>0?1.1:.9))); draw3d()};
+  load3d().then(()=>draw3d()); return box}
 
 // ---- paint: the vehicle's texture ------------------------------------------------------------
 let paint=null, paintHue=0, paintImg=null;
