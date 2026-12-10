@@ -296,7 +296,22 @@ def pad_map(control, label):
                        "pad Cross is A, Circle B, Square X, Triangle Y. Every player's pad." % label, *options), cycle=True)
 
 
-PAGES += (("Buttons", tuple(pad_map(c, n) for c, n in PAD_CONTROLS)),)
+def pad_port(port):
+    """Which controller player `port` + 1 uses: by its number in the list the system gives."""
+    options = [("Controller %d" % n, str(n), {} if n == port + 1 else {"QPR2_PAD_PORT%d" % port: str(n)})
+               for n in range(1, 5)]
+    options.append(("No controller", "0", {"QPR2_PAD_PORT%d" % port: "0"}))
+    return dict(choice("port%d" % port, "Player %d uses" % (port + 1), str(port + 1),
+                       "Which controller plays as player %d. Controllers are counted in the "
+                       "order your system lists them (Windows: the light on a pad; Linux: the "
+                       "order they were plugged in). Click for the next one, right-click for "
+                       "the last. If two players swap pads, swap their numbers here. Only "
+                       "pads plugged in before you press Play are used." % (port + 1), *options),
+                cycle=True)
+
+
+PAGES += (("Pads", tuple(pad_port(p) for p in range(4)) +
+           tuple(pad_map(c, n) for c, n in PAD_CONTROLS)),)
 if not WINDOWS:
     PAGES += (("System", (
         choice("video", "Window system", "auto",

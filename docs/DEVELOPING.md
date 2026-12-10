@@ -272,8 +272,16 @@ are in [docs/feasibility.md](docs/feasibility.md).
 
 The recomp's input layer (`recomp\src\qpr2_input_config.c`) remaps buttons with
 `QPR2_PAD_MAP_<CONTROL>=<source|none>`, applied to every pad's published block.
-The launcher's Buttons page sets these (one cycling button per game control).
+The launcher's Pads page sets these (one cycling button per game control).
 Long launcher pages now scroll (mouse wheel). Checked by the input diagnostic
 (`RECOMP_INPUT_DIAG=1`): game A mapped to nothing, a scripted A press reads 0.
 Not done: choosing which controller is player 1 to 4 (on Linux ports fill in the
 order SDL lists the pads), and a live pad test view.
+
+Controller order: `patches\xboxrecomp-pad-order.patch` adds `QPR2_PAD_PORT0` to
+`QPR2_PAD_PORT3` to the XboxRecomp input layer (`src\input\xinput_device.c`): the
+host controller each Xbox port reads, counted from 1 (Windows: the XInput slot;
+Linux: the order SDL lists game controllers), 0 for none. Unset ports read their
+own number; with none set the old behaviour stays. The launcher's Pads page sets
+them ("Player N uses"). Checked: the setting reaches the layer and logs
+`[INPUT] pad order`. Not tried with real pads, on either system.

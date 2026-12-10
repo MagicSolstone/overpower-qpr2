@@ -1,0 +1,111 @@
+diff --git a/src/input/xinput_device.c b/src/input/xinput_device.c
+index 0b81665..0b43dc2 100644
+--- a/src/input/xinput_device.c
++++ b/src/input/xinput_device.c
+@@ -49,6 +49,38 @@ static void keyboard_merge(XBOX_INPUT_STATE *pState)
+     pState->dwPacketNumber = kb.dwPacketNumber;
+ }
+ 
++/* QPR2_PAD_PORT0 .. QPR2_PAD_PORT3: which host controller each Xbox port reads,
++ * as the controller's number counted from 1 in the order the system lists them
++ * (on Windows the XInput slot), or 0 for none. A port that is not named reads
++ * the controller of its own number. With none of them set the usual order
++ * stays. A port named here is fixed: it does not move to another controller. */
++static int g_order_set;
++static int g_order[XBOX_MAX_CONTROLLERS];       /* host number 1.., 0 = none */
++
++static void pad_order_init(void)
++{
++    static int done;
++    int port;
++
++    if (done)
++        return;
++    done = 1;
++    for (port = 0; port < XBOX_MAX_CONTROLLERS; port++) {
++        char name[24];
++        const char *text;
++        g_order[port] = port + 1;
++        snprintf(name, sizeof name, "QPR2_PAD_PORT%d", port);
++        text = getenv(name);
++        if (text && *text >= '0' && *text <= '0' + XBOX_MAX_CONTROLLERS && !text[1]) {
++            g_order[port] = *text - '0';
++            g_order_set = 1;
++        }
++    }
++    if (g_order_set)
++        fprintf(stderr, "  [INPUT] pad order: port 0 reads controller %d, 1: %d, 2: %d, 3: %d (0 = none)\n",
++                g_order[0], g_order[1], g_order[2], g_order[3]);
++}
++
+ /* ======================================================================== */
+ #if defined(_WIN32)
+ /* ====================  XInput backend  ================================== */
+@@ -72,7 +104,13 @@ static DWORD g_rescan_ms[XBOX_MAX_CONTROLLERS];
+ 
+ static DWORD xinput_port_state(DWORD port, XINPUT_STATE *state)
+ {
+-    int index = g_host_index[port];
++    int index;
++    pad_order_init();
++    if (g_order_set) {                  /* chosen in the launcher: no moving about */
++        index = g_order[port] - 1;
++        return index >= 0 ? XInputGetState((DWORD)index, state) : ERROR_DEVICE_NOT_CONNECTED;
++    }
++    index = g_host_index[port];
+     DWORD result = index >= 0 ? XInputGetState((DWORD)index, state) : ERROR_DEVICE_NOT_CONNECTED;
+     if (result == ERROR_SUCCESS)
+         return result;
+@@ -118,9 +156,12 @@ static BOOL virtual_pad_enabled(void)
+ 
+ void xbox_InputInit(void)
+ {
++    pad_order_init();
+     for (DWORD i = 0; i < XBOX_MAX_CONTROLLERS; i++) {
+         XINPUT_STATE state;
+-        DWORD result = XInputGetState(i, &state);
++        DWORD result = g_order_set ? (g_order[i] ? XInputGetState((DWORD)(g_order[i] - 1), &state)
++                                                : ERROR_DEVICE_NOT_CONNECTED)
++                                   : XInputGetState(i, &state);
+         g_controller_connected[i] = (result == ERROR_SUCCESS)
+             || (i == 0 && virtual_pad_enabled());
+     }
+@@ -311,7 +352,9 @@ static int controller_is_open_locked(SDL_JoystickID instance_id)
+ 
+ static void refresh_controllers_locked(void)
+ {
+-    int count;
++    int count, ordinal = 0;
++
++    pad_order_init();
+ 
+     for (int slot = 0; slot < XBOX_MAX_CONTROLLERS; slot++) {
+         if (g_pads[slot] && !SDL_GameControllerGetAttached(g_pads[slot])) {
+@@ -329,14 +372,23 @@ static void refresh_controllers_locked(void)
+ 
+         if (!SDL_IsGameController(i))
+             continue;
++        ordinal++;
+         instance_id = SDL_JoystickGetDeviceInstanceID(i);
+         if (instance_id < 0 || controller_is_open_locked(instance_id))
+             continue;
+-        for (slot = 0; slot < XBOX_MAX_CONTROLLERS; slot++)
+-            if (!g_pads[slot])
++        if (g_order_set) {              /* the launcher names the port of each controller */
++            for (slot = 0; slot < XBOX_MAX_CONTROLLERS; slot++)
++                if (g_order[slot] == ordinal && !g_pads[slot])
++                    break;
++            if (slot == XBOX_MAX_CONTROLLERS)
++                continue;               /* not wanted on any port, or the port is taken */
++        } else {
++            for (slot = 0; slot < XBOX_MAX_CONTROLLERS; slot++)
++                if (!g_pads[slot])
++                    break;
++            if (slot == XBOX_MAX_CONTROLLERS)
+                 break;
+-        if (slot == XBOX_MAX_CONTROLLERS)
+-            break;
++        }
+         controller = SDL_GameControllerOpen(i);
+         if (controller) {
+             g_pads[slot] = controller;
