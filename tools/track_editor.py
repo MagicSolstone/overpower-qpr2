@@ -451,8 +451,67 @@ def save_vehicle(name, sent):
     return {"saved": True}
 
 
+def layout_files(name):
+    """(the game's .pts, the one in use)."""
+    original = CARS / name / (name + ".pts")
+    mine = MODS / "Cars" / name / (name + ".pts")
+    return original, (mine if mine.is_file() else original)
+
+
+def vehicle_layout(name):
+    vehicle_path(name)                                  # checks the name
+    original, current = layout_files(name)
+    points = vehicles.read_points(current.read_bytes())
+    base = vehicles.read_points(original.read_bytes())
+    for p, b in zip(points, base):
+        p["original"] = b["position"]
+    parts = []
+    for part, point in vehicles.PART_POINT.items():
+        rom = MODS / "Cars" / name / (part + ".rom")
+        rom = rom if rom.is_file() else CARS / name / (part + ".rom")
+        if rom.is_file():
+            parts.append({"part": part, "point": point, "meshes": vehicles.mesh_flat(rom.read_bytes()),
+                          "own": (MODS / "Cars" / name / (part + ".rom")).is_file()})
+    return {"points": points, "parts": parts, "changed": current != original}
+
+
+def save_layout(name, sent):
+    vehicle_path(name)
+    original, current = layout_files(name)
+    data = vehicles.write_points(original.read_bytes(), sent)
+    target = MODS / "Cars" / name / (name + ".pts")
+    if data == original.read_bytes():
+        target.unlink(missing_ok=True)
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        use_loose_files()
+    return {"saved": True}
+
+
+def swap_part(name, part, source):
+    """Use another vehicle's model for one part (and its shape file), or put the own back."""
+    vehicle_path(name)
+    if part not in vehicles.PART_POINT:
+        raise ValueError("no such part")
+    folder = MODS / "Cars" / name
+    for ext in (".rom", ".shm"):
+        (folder / (part + ext)).unlink(missing_ok=True)
+    if source and source != name:
+        vehicle_path(source)
+        for ext in (".rom", ".shm"):
+            if (CARS / source / (part + ext)).is_file():
+                folder.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(CARS / source / (part + ext), folder / (part + ext))
+        use_loose_files()
+    return {"done": True}
+
+
 def reset_vehicle(name):
     vehicle_path(name).unlink(missing_ok=True)
+    folder = MODS / "Cars" / name
+    for path in (list(folder.glob("*.rom")) + list(folder.glob("*.shm")) + [folder / (name + ".pts")]) if folder.is_dir() else []:
+        path.unlink(missing_ok=True)
 
 
 def delete_model(name):
@@ -967,6 +1026,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"vehicles": list_vehicles()})
             if self.path.startswith("/api/vehicle/"):
                 return self.reply(load_vehicle(unquote(self.path[len("/api/vehicle/"):])))
+            if self.path.startswith("/api/layout/"):
+                return self.reply(vehicle_layout(unquote(self.path[len("/api/layout/"):])))
             if self.path == "/api/models":
                 return self.reply({"models": library(), "shapes": models.SHAPES,
                                    "textures": list(game_textures())})
@@ -1009,6 +1070,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(request_play(str(changes["key"])))
             if self.path.startswith("/api/vehicle/"):
                 return self.reply(save_vehicle(unquote(self.path[len("/api/vehicle/"):]), changes["items"]))
+            if self.path.startswith("/api/layout/"):
+                return self.reply(save_layout(unquote(self.path[len("/api/layout/"):]), changes["points"]))
+            if self.path == "/api/swap-part":
+                return self.reply(swap_part(str(changes["name"]), str(changes["part"]), str(changes.get("source") or "")))
             if self.path.startswith("/api/vehicle-reset/"):
                 reset_vehicle(unquote(self.path[len("/api/vehicle-reset/"):]))
                 return self.reply({"reset": True})

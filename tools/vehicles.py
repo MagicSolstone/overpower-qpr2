@@ -145,3 +145,64 @@ def write(name, items):
 def vehicles(cars):
     return sorted(p.name for p in Path(cars).iterdir()
                   if p.is_dir() and p.name != "Generic" and (p / (p.name + ".params")).is_file())
+
+
+# ---- parts and layout ---------------------------------------------------------
+import struct
+
+# a part's model, and the point in <Name>.pts it is placed at (the body sits at the origin)
+PART_POINT = {"Body": None, "Handlebars": "handlebarscentre", "Exhaust": "exhaustcentre",
+              "FLWishbone": "flsuspcentre", "FRWishbone": "frsuspcentre", "RearTrailArm": "rsuspcentre",
+              "RearShock": "rshockpivot", "FLMudguard": "flmudguardcentre", "FRMudguard": "frmudguardcentre",
+              "RLMudguard": "rlmudguardcentre", "RRMudguard": "rrmudguardcentre"}
+
+
+def car_parts(data):
+    """The meshes of a vehicle part .rom as [(texture number, [triangles], [(position, uv)])].
+    These files hold other data between the meshes, so the headers are searched for;
+    a few small parts (the mudguards) are laid out differently and come back empty."""
+    out, n = [], len(data)
+    at = 0x48 + 140 * struct.unpack_from("<I", data, 0x0C)[0]
+    while at < n - 48:
+        h = struct.unpack_from("<12i", data, at)
+        if h[9] == -1 and 0 < h[5] < 30000 and 0 < h[8] < 30000 and h[1] >= -1 \
+                and at + 48 + 12 * h[5] + 56 * h[8] <= n:
+            tris = [struct.unpack_from("<3I", data, at + 48 + 12 * i) for i in range(h[5])]
+            if all(max(t) < h[8] for t in tris):
+                s = at + 48 + 12 * h[5]
+                verts = [(struct.unpack_from("<3f", data, s + 56 * i), struct.unpack_from("<2f", data, s + 56 * i + 24))
+                         for i in range(h[8])]
+                out.append((h[1], tris, verts))
+                at = s + 56 * h[8]
+                continue
+        at += 4
+    return out
+
+
+def read_points(data):
+    """The points of a .pts file: [{name, position, rotation}]."""
+    if data[:5] != b"POINT":
+        raise ValueError("not a points file")
+    count = struct.unpack_from("<I", data, 16)[0]
+    out = []
+    for i in range(count):
+        rec = data[20 + 80 * i:100 + 80 * i]
+        floats = struct.unpack_from("<12f", rec, 32)
+        out.append({"name": rec[:32].split(b"\0")[0].decode("latin-1"),
+                    "position": list(floats[:3]), "rotation": list(floats[3:])})
+    return out
+
+
+def write_points(data, points):
+    """The same file with the positions replaced; the order and the rest are kept."""
+    out = bytearray(data)
+    if len(points) != struct.unpack_from("<I", data, 16)[0]:
+        raise ValueError("the number of points cannot change")
+    for i, p in enumerate(points):
+        struct.pack_into("<3f", out, 20 + 80 * i + 32, *[float(v) for v in p["position"]])
+    return bytes(out)
+
+
+def mesh_flat(data):
+    """Triangles as one list of x,y,z numbers per mesh part, for drawing."""
+    return [[c for tri in tris for i in tri for c in verts[i][0]] for _, tris, verts in car_parts(data)]

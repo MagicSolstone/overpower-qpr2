@@ -44,3 +44,18 @@ speedometer from 32 to 9 at the same moment of the same race (Linux harness).
 2. Parts and layout: `.pts` points and swapping the part models (reuse `models.py`).
 3. A new vehicle name (a twelfth slot) needs the game's lists extended: `VehicleSetup.xml` plus the front-end vehicle picker, the `FrontEnd\Cars` picture model and the code that builds the picker. Not yet looked at.
 4. New body shapes need the Blender import from the roadmap.
+
+## Parts and layout (tested)
+
+- A car part `.rom` holds, after its texture list, the vehicle's 29 points and other data, then
+  its meshes (header 48 bytes with `-1` at word 9, triangles of 12 bytes, vertices of 56 bytes, uv at +24).
+  Other data lies between the meshes, so `tools\vehicles.py car_parts` searches for the headers.
+  Body, handlebars, exhaust, wishbones, trail arm and shock read fine; the mudguards and some
+  small meshes are laid out differently and are not read yet (they are not drawn in the Studio).
+- Part meshes are local to a point: handlebars to `handlebarscentre`, exhaust to `exhaustcentre`,
+  wishbones to `flsuspcentre` / `frsuspcentre`, trail arm to `rsuspcentre`, shock to `rshockpivot`,
+  mudguards to their `...mudguardcentre`. The body sits at the origin.
+- `.pts` records: name 32 bytes, position x y z, rotation 3x3 (80 bytes each).
+- Tested in the game (Linux): moving `handlebarscentre` up 0.3 m raised the handlebars and the
+  rider's hands; putting Storm's `Body.rom` and `.shm` on Bandit showed Storm's body with its
+  textures. Both go through `mods\files\Cars\<Name>\`.

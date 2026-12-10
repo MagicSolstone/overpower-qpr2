@@ -33,7 +33,7 @@ canvas{background:#0a0c0e;border:1px solid #2a2f36;border-radius:4px;cursor:ns-r
   <label>Vehicle <select id="car"></select></label>
   <label>Copy numbers from <select id="from"><option value="">choose...</option></select></label>
   <button id="save" class="primary" title="Ctrl+S">Save</button>
-  <button id="revert" title="Put back the game's own numbers for this vehicle">Back to the game's numbers</button>
+  <button id="revert" title="Put back the game's own numbers for this vehicle">Back to the game's vehicle</button>
   <input id="find" placeholder="search settings" size="18">
   <a href="/">Track Studio</a>
   <span id="status"></span>
@@ -81,7 +81,7 @@ const isChanged=i=>!same(i.values,i.original);
 function mark(){dirty=true; say("Not saved yet")}
 
 async function load(name){
-  const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false;
+  const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false; layout=null; layoutDirty=false;
   say(v.changed?"This vehicle has your changes.":"As the game has it."); drawNav(); draw()}
 function drawNav(){
   const nav=$("#nav"); nav.textContent="";
@@ -89,7 +89,10 @@ function drawNav(){
     const n=items.filter(s=>groupOf(s)===i&&isChanged(s)).length;
     const b=document.createElement("button"); b.className=i===group?"on":"";
     b.innerHTML=`${g[0]}<small>${n?n+" changed":items.filter(s=>groupOf(s)===i).length}</small>`;
-    b.onclick=()=>{group=i; $("#find").value=""; drawNav(); draw()}; nav.append(b)})}
+    b.onclick=()=>{group=i; $("#find").value=""; drawNav(); draw()}; nav.append(b)});
+  const l=document.createElement("button"); l.className=group===GROUPS.length?"on":""; l.style.marginTop="10px";
+  l.innerHTML=`Parts and layout<small>${layout&&layout.points.some(p=>moved(p))?"changed":""}</small>`;
+  l.onclick=async()=>{group=GROUPS.length; $("#find").value=""; await loadLayout(); drawNav(); draw()}; nav.append(l)}
 
 function numberInput(item,idx,rows){
   const i=document.createElement("input"); i.type="number"; i.step="any";
@@ -141,6 +144,7 @@ function field(item,showWheel){
 
 function draw(){
   const main=$("#main"); main.textContent="";
+  if(group===GROUPS.length&&!$("#find").value.trim()) return drawLayout(main);
   const q=$("#find").value.trim().toLowerCase();
   if(q){
     const h=document.createElement("h2"); h.textContent="Settings matching \""+q+"\""; main.append(h);
@@ -156,12 +160,89 @@ function draw(){
     list.filter(s=>s.wheel===null).forEach(s=>main.append(field(s)))}
   else list.forEach(s=>main.append(field(s)))}
 
+// ---- parts and layout: three views of the vehicle, its points draggable ----------------------
+let layout=null, pick=0;
+const moved=p=>p.position.some((v,k)=>Math.abs(v-p.original[k])>1e-6);
+async function loadLayout(){layout=await api("/api/layout/"+encodeURIComponent(current)); layoutDirty=false; if(pick>=layout.points.length) pick=0}
+let layoutDirty=false;
+const VIEWS=[["Side (front is right)",p=>[p[2],p[1]],(q,a,b)=>{q[2]=a;q[1]=b}],["From above (front is up)",p=>[p[0],-p[2]],(q,a,b)=>{q[0]=a;q[2]=-b}],["From the front",p=>[p[0],p[1]],(q,a,b)=>{q[0]=a;q[1]=b}]];
+function drawLayout(main){
+  if(!layout){loadLayout().then(draw); return}
+  const h=document.createElement("h2"); h.textContent="Parts and layout"; main.append(h);
+  const p=document.createElement("p"); p.className="note";
+  p.textContent="The dots are the vehicle's points: wheels, handlebars, seat, foot pegs, lights, suspension. Drag one in any view or type its numbers. The parts are drawn where the points put them (a few small parts, like mudguards, are not drawn). Save, then quit to the menu in the game and start a race.";
+  main.append(p);
+  const bar=document.createElement("div"); bar.style.cssText="display:flex;gap:8px;margin:6px 0 10px";
+  const s=document.createElement("button"); s.className="primary"; s.textContent="Save layout"; s.onclick=saveLayout;
+  const r=document.createElement("button"); r.textContent="Back to the game's layout"; r.onclick=()=>{layout.points.forEach(q=>q.position=[...q.original]); layoutDirty=true; say("Not saved yet"); draw()};
+  bar.append(s,r); main.append(bar);
+  const row=document.createElement("div"); row.style.cssText="display:flex;flex-wrap:wrap;gap:10px"; main.append(row);
+  const cvs=[];
+  for(const [title,proj,setter] of VIEWS){
+    const box=document.createElement("div"), t=document.createElement("div"); t.textContent=title; t.style.color="#8d96a0";
+    const c=document.createElement("canvas"); c.width=400; c.height=290; c.style.cursor="crosshair"; box.append(t,c); row.append(box); cvs.push([c,proj,setter]);
+    c.dataset.n=cvs.length-1}
+  const sc=165, ox=200;                                  // pixels per metre, and where the origin sits
+  const oyOf=proj=>proj===VIEWS[1][1]?150:250;
+  const toPx=(proj,pt)=>{const [a,b]=proj(pt); return [ox+a*sc, oyOf(proj)-b*sc]};
+  function paint(){
+    for(const [c,proj] of cvs){
+      const g=c.getContext("2d"); g.clearRect(0,0,c.width,c.height); g.fillStyle="#0a0c0e"; g.fillRect(0,0,c.width,c.height);
+      g.strokeStyle="#1d2228"; g.lineWidth=1; g.beginPath(); g.moveTo(0,oyOf(proj)); g.lineTo(c.width,oyOf(proj)); g.moveTo(ox,0); g.lineTo(ox,c.height); g.stroke();
+      const at=Object.fromEntries(layout.points.map(q=>[q.name,q.position]));
+      g.strokeStyle="rgba(240,128,32,.35)"; g.lineWidth=.6;
+      for(const part of layout.parts){
+        const o=part.point&&at[part.point]?at[part.point]:[0,0,0];
+        for(const m of part.meshes){
+          g.beginPath();
+          for(let i=0;i<m.length;i+=9){
+            const a=toPx(proj,[m[i]+o[0],m[i+1]+o[1],m[i+2]+o[2]]), b=toPx(proj,[m[i+3]+o[0],m[i+4]+o[1],m[i+5]+o[2]]), d=toPx(proj,[m[i+6]+o[0],m[i+7]+o[1],m[i+8]+o[2]]);
+            g.moveTo(a[0],a[1]); g.lineTo(b[0],b[1]); g.lineTo(d[0],d[1]); g.closePath()}
+          g.stroke()}}
+      layout.points.forEach((q,k)=>{const [x,y]=toPx(proj,q.position);
+        g.fillStyle=k===pick?"#f08020":(moved(q)?"#ffd060":"#7fb4ff"); g.beginPath(); g.arc(x,y,k===pick?5:3.5,0,7); g.fill();
+        if(k===pick){g.fillStyle="#fff"; g.font="11px sans-serif"; g.fillText(q.name,x+8,y-6)}})}}
+  cvs.forEach(([c,proj,setter])=>{
+    let down=false;
+    const hit=e=>{const b=c.getBoundingClientRect(), mx=(e.clientX-b.left)*c.width/b.width, my=(e.clientY-b.top)*c.height/b.height;
+      let best=-1, bd=12*12; layout.points.forEach((q,k)=>{const [x,y]=toPx(proj,q.position), d=(x-mx)**2+(y-my)**2; if(d<bd){bd=d; best=k}}); return [best,mx,my]};
+    c.onpointerdown=e=>{const [k]=hit(e); if(k>=0){pick=k; down=true; c.setPointerCapture(e.pointerId); paint(); fill()}};
+    c.onpointermove=e=>{if(!down) return; const b=c.getBoundingClientRect(), mx=(e.clientX-b.left)*c.width/b.width, my=(e.clientY-b.top)*c.height/b.height;
+      setter(layout.points[pick].position,+((mx-ox)/sc).toFixed(2),+((oyOf(proj)-my)/sc).toFixed(2));
+      layoutDirty=true; say("Not saved yet"); paint(); fill()};
+    c.onpointerup=()=>{down=false; drawNav()}});
+  // the numbers of the chosen point, and the list
+  const side=document.createElement("div"); side.style.cssText="margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:900px"; main.append(side);
+  const list=document.createElement("div"); list.style.cssText="max-height:260px;overflow:auto;border:1px solid #23272d;border-radius:4px"; side.append(list);
+  const nums=document.createElement("div"); side.append(nums);
+  function fill(){
+    list.textContent="";
+    layout.points.forEach((q,k)=>{const b=document.createElement("button"); b.style.cssText="display:block;width:100%;text-align:left;border:0;border-radius:0"+(k===pick?";background:#f08020;color:#111":"");
+      b.textContent=(moved(q)?"● ":"")+q.name; b.onclick=()=>{pick=k; paint(); fill()}; list.append(b)});
+    nums.textContent=""; const q=layout.points[pick]; const t=document.createElement("div"); t.innerHTML=`<b>${q.name}</b> (metres: side, up, forward)`; nums.append(t);
+    const rowx=document.createElement("div"); rowx.style.cssText="display:flex;gap:6px;margin:6px 0";
+    q.position.forEach((v,k)=>{const i=document.createElement("input"); i.type="number"; i.step="0.01"; i.style.width="90px"; i.value=(+v).toFixed(3);
+      i.oninput=()=>{const n=parseFloat(i.value); if(!Number.isNaN(n)){q.position[k]=n; layoutDirty=true; say("Not saved yet"); paint()}}; rowx.append(i)});
+    nums.append(rowx);
+    const rb=document.createElement("button"); rb.textContent="↺ this point"; rb.onclick=()=>{q.position=[...q.original]; layoutDirty=true; paint(); fill()}; nums.append(rb);
+    // part models
+    const ph=document.createElement("div"); ph.style.cssText="margin-top:16px"; ph.innerHTML="<b>Part models</b><div class='h' style='color:#7d8791;font-size:12px'>Use another vehicle's model for a part.</div>"; nums.append(ph);
+    for(const part of layout.parts){
+      const l=document.createElement("label"); l.style.cssText="display:flex;justify-content:space-between;margin:4px 0"; l.textContent=part.part+(part.own?" (changed)":"");
+      const sel=document.createElement("select"); sel.innerHTML="<option value=''>"+(part.own?"back to this vehicle's own":"its own")+"</option>"+vehicleNames.filter(n=>n!==current).map(n=>`<option>${n}</option>`).join("");
+      sel.onchange=async()=>{try{await api("/api/swap-part",{name:current,part:part.part,source:sel.value}); await loadLayout(); draw(); say("Part model changed. Save is not needed for parts.")}catch(e){say(e.message)}};
+      l.append(sel); ph.append(l)}}
+  paint(); fill()}
+async function saveLayout(){
+  try{await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))});
+    await loadLayout(); drawNav(); draw(); say("Layout saved. In the game, quit to the menu and start a race to use it.")}catch(e){say("Not saved: "+e.message)}}
+let vehicleNames=[];
 async function save(){
   try{await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))});
     await load(current); say("Saved. In the game, quit to the menu and start a race to use it.")}
   catch(e){say("Not saved: "+e.message)}}
 $("#save").onclick=save;
-$("#revert").onclick=async()=>{ if(!confirm("Put back the game's own numbers for "+current+"?")) return;
+$("#revert").onclick=async()=>{ if(!confirm("Put back everything of the game's own for "+current+": numbers, layout and parts?")) return;
   try{await api("/api/vehicle-reset/"+encodeURIComponent(current),{}); await load(current); say("Back to the game's numbers.")}catch(e){say(e.message)}};
 $("#car").onchange=async()=>{ if(dirty&&!confirm("Discard unsaved changes?")){$("#car").value=current; return} await load($("#car").value)};
 $("#find").oninput=draw;
@@ -175,5 +256,5 @@ onbeforeunload=e=>{if(dirty){e.preventDefault(); e.returnValue=""}};
 (async()=>{
   const v=(await api("/api/vehicles")).vehicles;
   for(const x of v){for(const id of ["#car","#from"]){const o=document.createElement("option"); o.value=x.name; o.textContent=x.name+(x.changed&&id==="#car"?" (changed)":""); $(id).append(o)}}
-  await load(v[0].name)})().catch(e=>say(e.message));
+  vehicleNames=v.map(x=>x.name); await load(v[0].name)})().catch(e=>say(e.message));
 </script></body></html>
