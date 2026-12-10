@@ -175,3 +175,13 @@ one's 0.01..0.49, both pointing inward), y and z are around the axle. In the rea
 tyre rubber is in the block data. A cylinder of radius 0.26 and width 0.30 centred on the origin of both rear
 files (block data removed) gave a correctly placed pair of wheels in a race. `tools/wheel_probe.py` builds such
 test files. Front wheels use one file (`*_wheel_front_left.rom`) for both sides; not tested yet.
+
+## Wheels page in the Studio
+
+`Wheels` (left menu) replaces the tyres of every vehicle (the game has one wheel set per surface, in
+`Cars\Generic`, plus ATC's own front wheel): a plain tyre of a chosen radius and width, or a model from Blender
+built around the wheel centre with the axle along X. Server: GET/POST `/api/wheels` (`track_editor.import_wheel`).
+Each wheel .rom is rewritten with its block data removed and the mesh using the tyre texture (`GEN_Tyre`) replaced.
+Tested in a race with a large thin wagon-wheel OBJ: all four wheels changed. The radius the game uses for ground
+contact is the vehicle's WHEELRADIUS setting, which the page does not change (set it to match). Per-vehicle
+wheels need a game patch since the files are shared.

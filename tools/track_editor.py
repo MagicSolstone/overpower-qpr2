@@ -28,6 +28,7 @@ from urllib.parse import unquote
 import anim
 import meshio
 import models
+import romwalk
 import terrain
 import track_data
 import track_view
@@ -635,6 +636,83 @@ def import_mesh(name, part, filename, data, scale, offset):
             shutil.copy2(CARS / name / (part + ext), folder / (part + ext))
     use_loose_files()
     return {"saved": True, "triangles": len(mesh[3]), "vertices": len(mesh[0])}
+
+
+# ---- wheels (shared by every vehicle: Cars\\Generic\\<surface>_wheel_*.rom) ----------------------------
+def wheel_files():
+    generic = DISC / "Cars" / "Generic"
+    return sorted(f for f in generic.glob("*wheel*.rom") if f.name.split("_")[-1] != "dummy.rom")
+
+
+def cylinder_mesh(radius, width, segments=28):
+    """A tyre: axis along x, centred on the origin. (positions, normals, uvs, triangles)"""
+    P, N, U, T = [], [], [], []
+
+    def vert(p, n, uv):
+        P.append(p); N.append(n); U.append(uv)
+        return len(P) - 1
+    h = width / 2
+    for i in range(segments):
+        a0, a1 = i / segments * 2 * math.pi, (i + 1) / segments * 2 * math.pi
+        y0, z0, y1, z1 = math.cos(a0) * radius, math.sin(a0) * radius, math.cos(a1) * radius, math.sin(a1) * radius
+        a = vert((-h, y0, z0), (0, y0 / radius, z0 / radius), (i / segments, 0))
+        b = vert((h, y0, z0), (0, y0 / radius, z0 / radius), (i / segments, 1))
+        c = vert((h, y1, z1), (0, y1 / radius, z1 / radius), ((i + 1) / segments, 1))
+        d = vert((-h, y1, z1), (0, y1 / radius, z1 / radius), ((i + 1) / segments, 0))
+        T += [(a, b, c), (a, c, d)]
+        for x, sign in ((-h, -1), (h, 1)):
+            o = vert((x, 0, 0), (sign, 0, 0), (.5, .5))
+            p = vert((x, y0, z0), (sign, 0, 0), (.5 + .5 * math.cos(a0), .5 + .5 * math.sin(a0)))
+            q = vert((x, y1, z1), (sign, 0, 0), (.5 + .5 * math.cos(a1), .5 + .5 * math.sin(a1)))
+            T.append((o, p, q) if sign > 0 else (o, q, p))
+    return P, N, U, T
+
+
+def wheel_rom(original, mesh):
+    """The wheel .rom with its tyre rubber (block data) removed and the tyre mesh replaced by `mesh`."""
+    meshes, end, ok = romwalk.walk(original)
+    if not ok:
+        raise ValueError("cannot read this wheel file")
+    out = bytearray(original[:meshes[0][0]])
+    for at, h, _ in meshes:
+        keep = 48 + 12 * h[5] + 56 * h[8] + 4 * h[7]
+        head = bytearray(original[at:at + 48])
+        struct.pack_into("<i", head, 24, 0)
+        out += head + original[at + 48:at + keep]
+    out = bytes(out)
+    spans = vehicles.part_spans(out)
+    tyre = [i for i, s in enumerate(spans) if struct.unpack_from("<i", out, s[0] + 4)[0] == 1]
+    pick = max(tyre or range(len(spans)), key=lambda i: spans[i][1])
+    return vehicles.replace_mesh(out, pick, *mesh)
+
+
+def wheels_info():
+    own = [f.name for f in wheel_files() if (MODS / "Cars" / "Generic" / f.name).is_file()]
+    return {"changed": bool(own), "files": own}
+
+
+def import_wheel(sent):
+    folder = MODS / "Cars" / "Generic"
+    if sent.get("reset"):
+        for f in wheel_files():
+            for ext in (".rom", ".shm"):
+                (folder / (f.stem + ext)).unlink(missing_ok=True)
+        return wheels_info()
+    if sent.get("file"):
+        mesh = meshio.transform(meshio.read_any(sent["file"], base64.b64decode(sent["data"])), float(sent.get("scale", 1)), [0, 0, 0])
+    else:
+        radius, width = float(sent.get("radius", 0.26)), float(sent.get("width", 0.3))
+        if not (0.05 <= radius <= 1.5 and 0.02 <= width <= 1.5):
+            raise ValueError("radius 0.05 to 1.5 and width 0.02 to 1.5 metres")
+        mesh = cylinder_mesh(radius, width)
+    folder.mkdir(parents=True, exist_ok=True)
+    for f in wheel_files():
+        (folder / f.name).write_bytes(wheel_rom(f.read_bytes(), mesh))
+        shm = f.with_suffix(".shm")
+        if shm.is_file():
+            shutil.copy2(shm, folder / shm.name)
+    use_loose_files()
+    return wheels_info()
 
 
 def swap_part(name, part, source):
@@ -1460,6 +1538,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(vehicle_layout(unquote(self.path[len("/api/layout/"):])))
             if self.path == "/api/pose":
                 return self.reply(pose_info())
+            if self.path == "/api/wheels":
+                return self.reply(wheels_info())
             if self.path.startswith("/api/model/"):
                 return self.reply(vehicle_model(unquote(self.path[len("/api/model/"):])))
             if self.path.startswith("/api/tex/"):
@@ -1519,6 +1599,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(import_mesh(unquote(self.path[len("/api/import-mesh/"):]), changes["part"],
                                               changes["file"], base64.b64decode(changes["data"]),
                                               changes.get("scale", 1), changes.get("offset", [0, 0, 0])))
+            if self.path == "/api/wheels":
+                return self.reply(import_wheel(changes))
             if self.path == "/api/pose":
                 return self.reply(pose_reset() if changes.get("reset") else pose_save(changes))
             if self.path.startswith("/api/rider/"):
