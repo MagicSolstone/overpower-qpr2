@@ -841,6 +841,8 @@ const View3D = (() => {
 
   return {
     heading: () => [Math.sin(cam.yaw), Math.cos(cam.yaw)],
+    // where the view's camera is, and the point it looks at (for placing the flyover camera)
+    viewPoint() { return {eye: axes().eye, target: [cam.x, cam.y, cam.z]} },
     redraw,
     visible,
     selection,

@@ -392,3 +392,17 @@ like any placed object. Checked in the editor only; not driven in the game yet.
 
 Still to do for richer ground: sculpt brushes that stamp a rock mound into the height
 map; the Materials.xml overlay for new surface types.
+
+## The flyover before the race (found December 2026)
+
+The shots shown on the "Track : Custom track ... A continue" screen are camera objects of
+`CameraType="4"` in the level. The game reads them from the binary `World\<Track>BIN.xml`, not
+from the readable `<Track>.xml` (the `.cam` file is not opened at all). Each shot is one camera
+object (its position is where the shot starts), the Path Node named by its `NextGUID` (where the
+camera moves to) and the Camera Focus Point whose `mIndex` equals its `FocusIndex` (what it looks at).
+Every position is three float32 values stored once in the binary, so they are patched in place.
+Tested: a track's own `Levels\Dunes1\World\Dunes1BIN.xml` in its overlay changes both shots.
+`track_editor.py intro_shots` finds them (most tracks have two; where a value occurs more than
+once in the binary the shot is skipped). The editor's Track tab edits them and stores
+them in `track.json` as `intro`.
+The track card picture is the "small menu picture" list (`FrontEnd\Track_<name>_SMALL`, 15 entries), so there is no separate selector icon.

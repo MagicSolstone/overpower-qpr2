@@ -241,6 +241,12 @@
       <p><button id="cardshot">Use the 3D view</button></p>
       <label>Or a picture file <input type="file" id="cardfile" accept="image/*"></label>
     </div>
+    <div id="introbox">
+      <h2>Flyover camera</h2>
+      <div>The camera that shows the track before the race. Each shot starts at its first point, moves to the second and looks toward the third. Type metres, or put the point where the 3D view is.</div>
+      <div id="introshots"></div>
+      <p><button id="introreset">Back to the original flyover</button></p>
+    </div>
     <h2>Track settings</h2><div id="trackfields"></div>
   </section>
 </aside>
@@ -1098,6 +1104,23 @@ function settingField(el,k,v){
   el.append(l); return i;
 }
 document.getElementById("atmo").onchange=e=>View3D.setAtmosphere(e.target.checked);
+// ---- the flyover camera ----------------------------------------------------------------
+const INTRO_NAMES=[["camera","Camera starts at"],["node","Camera moves to"],["focus","Looks toward"]];
+function showIntro(){
+  const el=$("#introshots"); el.textContent=""; const shots=track.intro||[];
+  $("#introbox").style.display=track.custom&&shots.length?"":"none";
+  shots.forEach((s,n)=>{
+    const h=document.createElement("div"); h.style.cssText="margin:8px 0 2px;color:#f0a050;font-weight:600"; h.textContent="Shot "+(n+1); el.append(h);
+    for(const [key,label] of INTRO_NAMES){
+      const row=document.createElement("div"); row.style.cssText="display:flex;gap:4px;align-items:center;margin:3px 0;flex-wrap:wrap";
+      const l=document.createElement("span"); l.textContent=label; l.style.cssText="width:104px"; row.append(l);
+      s[key].forEach((v,k)=>{const i=document.createElement("input"); i.type="number"; i.step="1"; i.style.width="62px"; i.value=(+v).toFixed(1);
+        i.onchange=()=>{const x=parseFloat(i.value); if(!Number.isNaN(x)){s[key][k]=x; track.introChanged=true; dirty=true}}; row.append(i)});
+      const b=document.createElement("button"); b.textContent="Here"; b.title="Put it where the 3D view is (the camera's place, or the spot it looks at)";
+      b.onclick=()=>{const p=View3D.viewPoint(); s[key]=(key==="focus"?p.target:p.eye).map(v=>+v.toFixed(1)); track.introChanged=true; dirty=true; showIntro()};
+      row.append(b); el.append(row)}});
+}
+$("#introreset").onclick=()=>{track.intro=JSON.parse(JSON.stringify(track.introOriginal||[])); track.introChanged=true; dirty=true; showIntro()};
 // ---- weather: the game reads one box named like "GlobalWeather snow 0.34 mist 0.1" -------
 const weatherBox=()=>track.boxes.find(b=>/^globalweather/i.test(b.name));
 function showWeather(){
@@ -1202,7 +1225,7 @@ async function openTrack(name,keepView){
   track.lineWas=lineState();
   track.original=JSON.stringify(track.boxes);
   const was=view; paintGround(); if(keepView) view=was;
-  showBox(); showSettings(); showGround(); showCard(); showLighting(); showLooks(); fillNewLooks(); showWeather();
+  showBox(); showSettings(); showGround(); showCard(); showLighting(); showLooks(); fillNewLooks(); showWeather(); showIntro();
   $("#track").value=name;
   $("#revert").textContent=track.custom?"Delete this track":"Remove my changes";
   say(track.custom?`Custom ${track.custom.mode} track, built on ${track.base}.`:track.modded?"Showing your changed version.":"An original track. Make your own copy on the Track tab.");
@@ -1316,6 +1339,7 @@ async function save(){
   const added=track.boxes.filter(b=>b.at===undefined&&b.kind!=="AI line");
   const changes={boxes,added,removed:track.removed,settings:track.settings,colours:track.colours};
   if(track.lightingChanged) changes.lighting=track.lighting;
+  if(track.introChanged) changes.intro=track.intro;
   if(track.terrainChanged){
     changes.terrain=track.terrain;
     if(track.terrain&&track.terrain.blend&&!track.terrain.blocky) changes.terrain={...track.terrain,bakes:await bakeTiles(track.terrain)};

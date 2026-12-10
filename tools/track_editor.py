@@ -71,6 +71,14 @@ def row_path(track):
     return Path("Levels") / track / "World" / f"{track}.row"
 
 
+def bin_path(track):
+    return Path("Levels") / track / "World" / f"{track}BIN.xml"
+
+
+def xml_path(track):
+    return Path("Levels") / track / "World" / f"{track}.xml"
+
+
 def kdt_path(track):
     return Path("Levels") / track / "Kdt" / f"{track}.kdt"
 
@@ -550,6 +558,75 @@ def load_terrain(target):
     return json.loads(terrain_file(target).read_text("utf-8"))
 
 
+# ---- the camera that flies over the track before the race -------------------------------
+# The level's binary file (<Track>BIN.xml) holds camera objects of type 4: each starts
+# at its position, moves to a path node and looks at a focus point. The same objects are in
+# the readable <Track>.xml, which is how they are found; the numbers are then changed in the binary.
+def intro_shots(base):
+    """[{camera, node, focus, offsets}]: positions, and where each x, y, z sits in the binary."""
+    text = (DISC / xml_path(base)).read_text("latin-1")
+    binary = (DISC / bin_path(base)).read_bytes()
+    objects = []
+    for m in re.finditer(r"<Object(\d+) ([^>]*)>(.*?)</Object\1>", text, re.S):
+        at = re.search(r'<Position X="([-\d.e+]+)" Y="([-\d.e+]+)" Z="([-\d.e+]+)"', m.group(3))
+        if at:
+            objects.append((dict(re.findall(r'(\w+)="([^"]*)"', m.group(2))), [float(v) for v in at.groups()]))
+    nodes = {a["GUID"]: p for a, p in objects if a.get("ManipulatorType") == "Path Node"}
+    focus = {a["mIndex"]: p for a, p in objects if a.get("ManipulatorType") == "Camera Focus Point"}
+
+    def where(position):
+        found = []
+        for v in position:
+            raw = struct.pack("<f", v)
+            if binary.count(raw) != 1:
+                return None
+            found.append(binary.find(raw))
+        return found
+    shots = []
+    for a, p in objects:
+        if a.get("ManipulatorType") == "Camera" and a.get("CameraType") == "4":
+            node, look = nodes.get(a.get("NextGUID")), focus.get(a.get("FocusIndex"))
+            if node and look:
+                spots = [where(p), where(node), where(look)]
+                if all(spots):
+                    shots.append({"camera": p, "node": node, "focus": look, "offsets": spots})
+    return shots
+
+
+def intro_state(target):
+    """(the shots as they are now, as the game has them), or ([], []) where a track has none."""
+    shots = intro_shots(target.base)
+    original = [{k: s[k] for k in ("camera", "node", "focus")} for s in shots]
+    kept = (target.custom or {}).get("intro")
+    return (kept if kept and len(kept) == len(original) else original), original
+
+
+def apply_intro(target, wanted):
+    shots = intro_shots(target.base)
+    if len(wanted) != len(shots):
+        raise ValueError("this track has " + str(len(shots)) + " flyover shots")
+    original = [{k: s[k] for k in ("camera", "node", "focus")} for s in shots]
+    path = target.folder.parent / "track.json"
+    info = json.loads(path.read_text("utf-8"))
+    clean = [{k: [float(v) for v in w[k]] for k in ("camera", "node", "focus")} for w in wanted]
+    for c in clean:
+        if any(len(c[k]) != 3 for k in c) or any(abs(v) > 20000 for k in c for v in c[k]):
+            raise ValueError("a flyover point needs three sensible numbers")
+    binary = bytearray((DISC / bin_path(target.base)).read_bytes())
+    target_file = target.folder / bin_path(target.base)
+    if clean == original:
+        info.pop("intro", None)
+        target_file.unlink(missing_ok=True)
+    else:
+        for shot, new in zip(shots, clean):
+            for key, spots in zip(("camera", "node", "focus"), shot["offsets"]):
+                for at, v in zip(spots, new[key]):
+                    binary[at:at + 4] = struct.pack("<f", v)
+        target.write(bin_path(target.base), bytes(binary))
+        info["intro"] = clean
+    path.write_text(json.dumps(info, indent=1), "utf-8")
+
+
 def set_lighting(target, light):
     """Keep a track's lighting in its track.json."""
     path = target.folder.parent / "track.json"
@@ -770,8 +847,12 @@ def load(key):
               if not item["name"].startswith(terrain.PREFIX)
               and item["position"][1] > -4000]          # the one kept out of sight
     boxes += arches
-    return {"boxes": boxes, "settings": settings, "colours": colours,
-            "custom": target.custom, "base": target.base, "modded": target.edited(),
+    try:
+        intro, intro_original = intro_state(target)
+    except (OSError, ValueError, KeyError):
+        intro, intro_original = [], []
+    return {"boxes": boxes, "settings": settings, "colours": colours, "intro": intro,
+            "introOriginal": intro_original, "custom": target.custom, "base": target.base, "modded": target.edited(),
             "env": environment(target.base), "terrain": ground, "line": ai_line(target),
             "triangles": [[round(v, 1) for p in corners for v in p] for corners, _, _ in mesh],
             "shades": ["#" + track_view.shade(normal, kind).hex() for _, normal, kind in mesh]}
@@ -796,6 +877,11 @@ def save(key, changes):
             raise ValueError("make your own track first: only your own tracks can be relit")
         set_lighting(target, light)
         done.append("lighting")
+    if "intro" in changes:
+        if not target.custom:
+            raise ValueError("make your own track first: only your own tracks have their own flyover")
+        apply_intro(target, changes["intro"])
+        done.append("intro")
     if "line" in changes:
         driving = track_data.make_driving_line(
             [([float(v) for v in p[:3]], [int(n) for n in p[3]], [float(v) for v in p[4]])
@@ -881,6 +967,11 @@ def new_track(name, mode, source):
     (folder / "track.json").write_text(json.dumps(info, indent=1) + "\n", "utf-8")
     key = "@" + folder.name
     target = Target(key)
+    if origin.custom and origin.custom.get("intro"):
+        try:
+            apply_intro(target, origin.custom["intro"])
+        except (OSError, ValueError, KeyError):
+            pass
     target.write(row_path(origin.base), row)
     target.write(kdt_path(origin.base), kdt)
     target.write(SETTINGS, text.encode("latin-1"))
