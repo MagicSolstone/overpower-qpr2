@@ -1,267 +1,62 @@
-# qpr2-decomp
+# ATV Quad Power Racing 2 on PC
 
-A functionally equivalent (not byte-matching) decompilation of the original Xbox
-release of ATV: Quad Power Racing 2, using a static recompilation as scaffolding:
-replace one generated function at a time with readable C inside a game that runs.
+An unofficial fan project that lets you play the Xbox game **ATV: Quad Power Racing 2** natively on
+**Windows and Linux**, with a modern renderer, higher resolutions, widescreen, split screen and
+controller settings. It is early software: expect rough edges.
 
-## Rules
+**This project contains no game.** You need your own disc image (ISO) of the North American Xbox
+release. The game's art, sound, music and tracks come from your disc and never leave your PC. Please do
+not share what the setup builds from it.
 
-- No game files, `default.xbe`, assets, or recompiler-generated C in this repo.
-- One target build only (below). Function addresses differ between releases.
-- A function counts as done when the game behaves the same with it swapped in.
-- Decompiled code is derived from the original game, so a license on this repo
-  cannot grant rights to it. The [MIT license](LICENSE) covers our own code only,
-  not the game or other people's code (the patches contain lines of theirs, under
-  their licenses).
+## Play it
 
-## Target build
+1. Download the latest release for your system from the **Releases** page:
+   - **Windows:** `qpr2-…-setup.exe` (installer) or `qpr2-…-windows.zip` (unpack somewhere with a short
+     path, then run `start.cmd`). Windows may warn about an unknown publisher: the file is not signed.
+   - **Linux:** `qpr2-…-linux-x86_64.AppImage`, or the `.tar.gz` (unpack, then run `./qpr2`). You need
+     glibc 2.39 or newer (Ubuntu 24.04, Fedora 40 and similar), a Vulkan driver, and for the `.tar.gz`
+     `python3-tk` (`sudo apt install python3-tk`).
+2. Start **QPR2**. In the launcher, open **Game files**, choose your disc image and press **Set up**.
+3. Press **Play**.
 
-North American retail (USA disc image).
-[HawKDesigns/qpr2-recomp](https://github.com/HawKDesigns/qpr2-recomp/blob/main/docs/KNOWN_BUILD.md)
-documents a file with a different SHA-256
-(`5e9788296601bae4401e31ae1f5e25a8a732cb0bd0588576182d3aa69f859383`). Ours has
-the same size, title ID and entry point, and its bytes agree with all 70 of the
-recomp's hand-recovered functions. The cause of the hash difference is unknown.
-The local clone therefore needs the patch described under "Local changes".
+The first start can stutter for a short while. About 3 to 5 GB of free space is needed.
+Your game files, settings and saves live in your user folder (on Linux, `~/.local/share/qpr2`).
 
-| | |
-|---|---|
-| Title ID | `0x4143000A` |
-| `default.xbe` size | 1,904,640 bytes |
-| SHA-256 | `1e3c2fcebf62709f2f867da846942470ef3455da6c46a0f3eb2f18aec93bd22f` |
-| Image base / entry | `0x00010000` / `0x000CA76D` |
+For split screen, plug in every controller before pressing Play.
 
-## Setup
+## What you get
 
-**From your own disc image** (Windows, with the tools in step 1 below and
-Capstone installed): double-click `launcher.pyw`, choose your disc image under
-**Game files**, press **Set up**, then **Play**. The launcher also holds the
-graphics, sound and control settings; they are saved in `launcher.json` and
-override the recomp launcher's. The same setup as a command:
+- Runs at the console's 60 frames a second; 120 and 144 are available but experimental.
+- Resolution up to 5× the original, widescreen (16:9), and a longer view distance.
+- Texture sharpness (anisotropic filtering), edge smoothing (FXAA), sharpening and optional effects
+  (haze, glow, colour grading, richer sky). Each is explained in the launcher.
+- New sound mixer, volume sliders, button pictures for Xbox, PlayStation or Nintendo pads.
+- Controller deadzone, steering feel and trigger settings; keyboard play.
+- Optional **mods**: custom tracks, textures, and vehicle changes, made with the built-in
+  **Map editor** and **Vehicle Studio** (they open in your web browser and run only on your PC).
 
-```powershell
-py -3 tools\setup_from_iso.py "C:\path\to\your-game.iso"
-```
+## If something goes wrong
 
-It gets the recomp, applies our patches, unpacks the disc and builds.
-`play.cmd` then starts the game with our renderer (`play.cmd old` uses the
-recomp's). Running setup again skips what is done.
+- Use the launcher's **Report** (or `./qpr2 report` on Linux). It saves a file you can send with your
+  question. It lists your graphics card and the game's log, not your files.
+- Linux: if the window stays black, try **System → Window system → X11**.
+- If it will not start, try the Direct3D 11 renderer on Windows (Graphics → Renderer).
 
-The same steps by hand follow. Check what is missing:
+## Status
 
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\check_setup.ps1
-```
+Tested most on Linux and on one Windows PC. Not yet tested widely: several real controllers at once,
+other graphics cards, and the vehicle and animation editors, which still need work. Bug reports and
+test results are welcome.
 
-1. Install Git, Python 3.10+, CMake 3.20+, Visual Studio 2022 C++ build tools, and
-   the Vulkan SDK (without it the game draws with Direct3D only).
-2. Clone the recomp into `recomp\` (ignored by this repo):
-   `git clone --branch clean-v1-v017 --recurse-submodules https://github.com/HawKDesigns/qpr2-recomp.git recomp`
+## Credits and licence
 
-   Our patches were made against these versions. If a patch will not apply, go
-   back to them:
+This project builds on **HawKDesigns' qpr2-recomp** and the **XboxRecomp** runtime
+(sp00nz and contributors), and uses parts that come from the **xemu** project. See
+[ATTRIBUTION.md](ATTRIBUTION.md) in the download for every credit and licence.
+Our own code is under the [MIT licence](LICENSE); that licence does not cover the game or anyone
+else's code.
 
-   ```powershell
-   git -C recomp checkout a0257c39fe81182bbade1ba96da5edbea3a460fb
-   ```
+ATV: Quad Power Racing 2 was made by Climax Brighton and published by Acclaim Entertainment. This
+project is not affiliated with or endorsed by them, Microsoft, or any rights holder.
 
-   ```powershell
-   git -C recomp submodule update --init --recursive
-   ```
-
-3. Install Capstone: `py -3 -m pip install capstone`
-4. Extract your own disc image into `recomp\game\` with
-   [extract-xiso](https://github.com/XboxDev/extract-xiso), kept in `external\`:
-
-```powershell
-.\external\extract-xiso\bin\artifacts\extract-xiso.exe -d recomp\game "C:\path\to\your-game.iso"
-```
-
-5. Build and run (the first build also analyzes and lifts the XBE):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File recomp\rebuild-and-run.ps1
-```
-
-## Local changes to the recomp
-
-`recomp\` is not tracked here, so our changes to it are kept in `patches\`.
-After a fresh clone:
-
-```powershell
-git -C recomp apply ..\patches\qpr2-recomp.patch
-```
-
-```powershell
-git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-ntsc-factory-region.patch
-```
-
-```powershell
-git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-renderer.patch
-```
-
-```powershell
-git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-file-overlay.patch
-```
-
-- `qpr2-recomp.patch`: accepts our XBE hash **and applies every build-specific
-  fix to it** (the recomp keys splits, entry points, patches and overrides by
-  hash; changing only the launcher's check silently skips them all). It also
-  builds `src\decomp\` into the game in place of the recompiled functions.
-  It turns on "Release fences without waiting for the GPU" by default (faster in
-  crowded races; switch it off in the launcher if the picture glitches).
-- `xboxrecomp-ntsc-factory-region.patch`: answers the factory video region query,
-  without which the game picks PAL assets on a USA disc.
-- `xboxrecomp-file-overlay.patch`: files in `mods\files\` are read in place of
-  the disc's, a custom track's folder can be put in front while the game runs,
-  and the game can watch the controller for the custom track switch.
-- `xboxrecomp-renderer.patch`: texture replacement, a hook for drawing our own
-  objects into the scene (below), a fix for freezes when the model memory fills,
-  joining of short triangle strips into fewer draws
-  (see [docs/render-plan.md](docs/render-plan.md)), a switch that stops it
-  drawing while our own renderer draws the game and a way for the game window to
-  show our picture (see [docs/native-renderer.md](docs/native-renderer.md)), and
-  two picture fixes.
-  - Closes one-pixel holes along triangle edges: the pixel shader re-tested
-    coverage the graphics card had already decided, and rejected some pixels.
-  - Draws distant textures from smaller copies (mipmaps) when the game asks.
-    The graphics card makes the copies from the full-size texture; the game's
-    own copies are not read. Set `RECOMP_GPU_MIPMAPS=0` to compare without.
-    Covers the hardware-texture path only. Textures the game rewrites are
-    refilled rather than recreated.
-- The first launch after any renderer shader change compiles shaders for a
-  while, and menus can drop to about 10 fps until it finishes.
-- Frame rate: the launcher's **Frame rate** and **Race physics rate** settings
-  are described in [docs/frame-timing.md](docs/frame-timing.md). Choosing a
-  frame rate replaces the limit settings below.
-- Game speed: the recomp runs menus at 120 fps and relies on detecting races to
-  hold them at 60. Detection did not trigger in a launcher run here, so set the
-  launcher's **Menu frame rate limit** to 60 fps. This holds everything at 60.
-
-## Our own objects in a race (experiment)
-
-`src\render\scenery.c` supplies objects from PC memory that are drawn into the game's 3D
-scene. So far they are test trees, and only a picture: quads drive through them.
-Make 10,000 for Dunes Lagoon, then watch the demo race with them:
-
-```powershell
-py -3 tools\make_scenery.py Dunes1
-```
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\bench_race.ps1 -Demo -Scenery mods\scenery
-```
-
-Ground of our own can be ridden on: see the test hill under "How the game
-searches it" in [docs/track-format.md](docs/track-format.md).
-
-Both are off unless the `QPR2_SCENERY` environment variable names the folder, as
-the `-Scenery` switch does. Details and limits are in [docs/render-plan.md](docs/render-plan.md).
-
-## Decompiling a function
-
-1. Write readable C in `src\decomp\` and declare it in `game.h`.
-2. Add `DECOMP(address, name, category)` to `src\decomp\functions.def`.
-3. Add the adapter `decomp_<address>` to `src\decomp\recomp_glue.c`. It reads
-   the arguments from the emulated registers and stack.
-4. Add a comparison case and any new `.c` file to `tools\test_decomp.ps1`:
-   `tools\decomp_oracle.c` for functions that only touch their arguments,
-   `tools\gfx_oracle.c` for ones that use globals or call the graphics library
-   (declare library functions in `src\decomp\d3d.h`).
-5. Run the test. It runs the original machine code beside the C on random
-   inputs, then refreshes [PROGRESS.md](PROGRESS.md) and `progress.html`.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\test_decomp.ps1
-```
-
-6. Rebuild and play. Each function logs `[DECOMP] first call` the first time the
-   game uses it.
-
-Functions that cannot be tested this way (they need game state or hardware) need
-their own check in game.
-
-## Profiling
-
-To see where the time goes in a real race, run this, drive in the pack, then
-close the game window. It uses your launcher settings, aims for 120 fps and
-saves a report to `logs\`:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\measure_race.ps1
-```
-
-With a race running, this records where the graphics-emulation thread spends its
-time and writes a report to `logs\`. It slows the game while it runs.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\profile_game.ps1
-```
-
-With a race running, this shows the race speed against real time (see
-[docs/frame-timing.md](docs/frame-timing.md)):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\game_speed.ps1
-```
-
-For a race with nobody at the controller, to compare builds or settings (it
-opens the game window for a few minutes):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\bench_race.ps1 -Demo
-```
-
-`-Frozen` instead of `-Demo` stops the race at the countdown, so every run draws
-the same scene: use its "Steady scene" line to compare two builds. Add `-Light` to
-switch the extra profiling off, which is closer to a normal launch.
-
-### Faster build from a recorded race (optional)
-
-This rebuilds the renderer around what a race actually does (profile-guided
-optimisation), about 8% faster in a crowded scene here. It takes about 12
-minutes and the game runs demo races by itself. Run it again after the
-renderer's code changes; `-Off` goes back to the ordinary build. The record
-stays in `recomp\pgo\`.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\train_pgo.ps1
-```
-
-## Textures
-
-Any image the game loads can be replaced with your own, by putting it in
-`mods\textures\`. See [docs/textures.md](docs/textures.md), including how to
-get PlayStation button pictures.
-
-## Tracks
-
-To edit tracks or make your own, run this and open <http://127.0.0.1:8137>:
-
-```powershell
-py -3 tools\track_editor.py
-```
-
-The editor is 3D: place any of the game's objects, make your own ramps and
-shapes, replace the ground and sculpt and paint it, and give a track its menu
-picture. In the game, **LB / RB** switches between the original and your own
-race, freestyle and challenge tracks. How to use it, its limits and the file
-formats are in [docs/track-format.md](docs/track-format.md).
-
-## PC renderer
-
-The plan for our own renderer is in
-[docs/native-renderer.md](docs/native-renderer.md), measurements in
-[docs/render-plan.md](docs/render-plan.md) and the earlier attempt in
-[docs/renderer.md](docs/renderer.md). The hooks in
-`src\render\d3d_hooks.c` are written from `symbols\graphics.csv`; after changing
-that file, run:
-
-```powershell
-py -3 tools\gen_d3d_hooks.py
-```
-
-## Roadmap
-
-Project goals and milestones are in [ROADMAP.md](ROADMAP.md); effort estimates
-are in [docs/feasibility.md](docs/feasibility.md).
+Developers: see [docs/DEVELOPING.md](docs/DEVELOPING.md) and the other notes in [docs](docs).

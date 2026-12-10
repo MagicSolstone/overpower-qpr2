@@ -357,7 +357,7 @@ renderer work of several sessions with a real risk of picture faults.
 `src\render\world_layer.c` draws test trees into a running race. In screenshots
 of the Dunes Lagoon demo they stay put as the camera moves, hills, riders and
 fences hide them correctly, dust and sun glare draw over them, and menus have
-none. To see it, see "Our own objects in a race" in the [README](../README.md).
+none. To see it, see "Our own objects in a race" in the [developer notes](DEVELOPING.md).
 
 How it works:
 
