@@ -132,3 +132,14 @@ preview (side or front), the bone list, and X/Y/Z sliders that turn the chosen b
 one key or all keys. Save writes loose `Animations\Generic\*.cuban` (via `anim.build_cuban`); "Back to the game's
 poses" removes them. Server: GET/POST `/api/pose`. Tested: arms raised from the page showed in a race. Not yet:
 per-vehicle poses, and poses for the trick animations.
+
+## Per-vehicle poses: what is known (not built yet)
+
+The animation set is loaded by `sub_000F2190` -> `sub_000F1FD0` (the 59-entry table), called from the big loader
+`sub_00065140` (3.7 KB, reached indirectly, apparently once per race load). The loaded set is one global table
+shared by every rider in the race, so a vehicle-specific pose can only be chosen per race (the player's vehicle),
+not per opponent, unless the riding code is changed too. The runtime already has a file overlay
+(`patches/xboxrecomp-file-overlay.patch`: `xbox_set_file_overlay`, `RECOMP_FILE_OVERLAY`). A small hook could set a
+"current vehicle" name before the load and make the overlay look for `Animations\Generic\<Vehicle>\<name>.cuban`
+first. Missing pieces: where the player's chosen vehicle is stored, and a Windows and Linux rebuild with the new
+patch (the title and runtime patches are applied by `tools/setup_from_iso.py`).
