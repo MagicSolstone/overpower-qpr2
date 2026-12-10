@@ -367,3 +367,12 @@ clear flags and colour write masks ([WRITELOG]).
   the choppy-at-distance look is not a mesh swap; animation rate is the next thing to check.
 - A hook must not call the function it replaces: the original name now leads to the hook (it recursed and
   crashed). Reimplement the function instead.
+
+## Swamp1 white cover: solved by leaving out one quad (2026-12-10)
+
+The cover is the untextured quad drawn with source "one minus destination alpha", destination one, depth tested, no
+depth write. It adds light only where the picture's alpha is low. A screen with no alpha (every pixel reads 1) makes
+it add nothing, which fixed the cover, but writing no alpha to the picture also made riders beyond about 50 m
+disappear for a player (cause not found; the alpha log shows no other draw reads the picture's alpha). Leaving the quad
+out has neither problem, so it is now left out by default; `QPR2_VK_KEEP_ALPHA_LIGHT=1` (launcher: "Keep the light
+that depends on picture alpha (testing)") puts it back. `QPR2_VK_NOALPHA` is removed.

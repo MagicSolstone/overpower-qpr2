@@ -1354,16 +1354,6 @@ static VkPipeline pipeline_of(const CaptureDraw *d, int vs_index, int ps_index)
             | (d->color_write & 0x00000100 ? VK_COLOR_COMPONENT_G_BIT : 0)
             | (d->color_write & 0x00000001 ? VK_COLOR_COMPONENT_B_BIT : 0)
             | (d->color_write & 0x01000000 ? VK_COLOR_COMPONENT_A_BIT : 0);
-    {
-        /* QPR2_VK_NOALPHA=1 (test): the main picture never gets alpha written, so it stays at
-         * the clear's 1, as if the screen had no alpha channel (then "destination alpha" is
-         * always 1 and the added light that multiplies by one minus it adds nothing). */
-        static int noalpha = -1;
-        if (noalpha < 0)
-            noalpha = getenv("QPR2_VK_NOALPHA") && *getenv("QPR2_VK_NOALPHA") == '1';
-        if (noalpha && target_of(&d->target) == screen_target())
-            k.write &= ~VK_COLOR_COMPONENT_A_BIT;
-    }
     k.strip = d->primitive == 6 || d->primitive == 9;
     for (i = (uint32_t)hash_of(&k, sizeof k); ; i++) {
         i &= MAX_PIPELINES - 1;
@@ -1564,6 +1554,17 @@ static void draw(const CaptureDraw *d)
         goto skip;
     if (skip_kind(d))
         goto skip;
+    /* Light drawn as source "one minus destination alpha", added: it brightens only where the
+     * picture's alpha is low. The console's picture has no alpha to speak of (it reads as 1, so
+     * this adds nothing); ours does, and the light spread white over half of Swamp1. Left out
+     * unless QPR2_VK_KEEP_ALPHA_LIGHT=1. */
+    if (d->blend && d->blend_source == 0x305 && d->blend_dest == 1) {
+        static int keep = -1;
+        if (keep < 0)
+            keep = getenv("QPR2_VK_KEEP_ALPHA_LIGHT") && *getenv("QPR2_VK_KEEP_ALPHA_LIGHT") == '1';
+        if (!keep)
+            goto skip;
+    }
 
     memset(&key, 0, sizeof key);
     for (k = 0; k < 4; k++) {
