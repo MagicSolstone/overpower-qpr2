@@ -107,3 +107,7 @@ do this). A new trick or pose with a new name needs the table and the code that 
 patch to the recompiled game, not just data files. Ids 3 and 4 (the lean pair) are what the riding code blends
 between, which is why they carry the riding posture.
 Still unfound: the code that fits hands to the handlebars and feet to the pegs.
+
+Correction: the vehicle struct fields +0xC0..0xC8 (stored near 0xA4F39) are used at 0xA6880 as one axis of the
+vehicle's orientation frame (cross products, normalised), so they are not a hand offset as first guessed. The
+hands/feet fitting has not been found; it is probably in the rider's own skeleton code, not in the vehicle.
