@@ -206,3 +206,63 @@ def write_points(data, points):
 def mesh_flat(data):
     """Triangles as one list of x,y,z numbers per mesh part, for drawing."""
     return [[c for tri in tris for i in tri for c in verts[i][0]] for _, tris, verts in car_parts(data)]
+
+
+# ---- replacing a part's mesh ----------------------------------------------------------------
+def part_spans(data):
+    """Where each mesh of a vehicle part .rom lies: [(header offset, triangles, vertices, end)]."""
+    out, n = [], len(data)
+    at = 0x48 + 140 * struct.unpack_from("<I", data, 0x0C)[0]
+    while at < n - 48:
+        h = struct.unpack_from("<12i", data, at)
+        if h[9] == -1 and 0 < h[5] < 30000 and 0 < h[8] < 30000 and h[1] >= -1 \
+                and at + 48 + 12 * h[5] + 56 * h[8] <= n:
+            end = at + 48 + 12 * h[5] + 56 * h[8]
+            tris = struct.unpack_from("<%dI" % (3 * h[5]), data, at + 48)
+            if max(tris) < h[8]:
+                out.append((at, h[5], h[8], end))
+                at = end
+                continue
+        at += 4
+    return out
+
+
+def replace_mesh(data, index, positions, normals, uvs, triangles, colour=0xFF7F7F7F):
+    """The same .rom with mesh number `index` (of part_spans) swapped for a new mesh, keeping its
+    header (texture and the rest), the points and everything else in the file.
+    positions, normals: lists of (x, y, z); uvs: (u, v); triangles: (a, b, c) indices."""
+    at, tris, verts, end = part_spans(data)[index]
+    head = bytearray(data[at:at + 48])
+    struct.pack_into("<i", head, 20, len(triangles))
+    struct.pack_into("<i", head, 32, len(positions))
+    body = b"".join(struct.pack("<3I", *t) for t in triangles)
+    for p, n, uv in zip(positions, normals, uvs):
+        body += struct.pack("<8f4fIf", *p, *n, *uv, 0, 0, 0, 0, colour, 0)
+    out = bytearray(data[:at]) + head + body + data[end:]
+    if index == len(part_spans(data)) - 1 or True:      # the box in the header describes all the meshes
+        low = [min(p[i] for p in positions) for i in range(3)]
+        high = [max(p[i] for p in positions) for i in range(3)]
+        old = struct.unpack_from("<6f", data, 0x30)
+        struct.pack_into("<6f", out, 0x30, *[min(a, b) for a, b in zip(old[:3], low)],
+                         *[max(a, b) for a, b in zip(old[3:], high)])
+    return bytes(out)
+
+
+def box_mesh(half, centre=(0, 0, 0), uv=(0.25, 0.5)):
+    """A closed box as (positions, normals, uvs, triangles)."""
+    hx, hy, hz = half
+    faces = [((1, 0, 0), [(1, -1, -1), (1, 1, -1), (1, 1, 1), (1, -1, 1)]),
+             ((-1, 0, 0), [(-1, -1, 1), (-1, 1, 1), (-1, 1, -1), (-1, -1, -1)]),
+             ((0, 1, 0), [(-1, 1, -1), (-1, 1, 1), (1, 1, 1), (1, 1, -1)]),
+             ((0, -1, 0), [(-1, -1, 1), (-1, -1, -1), (1, -1, -1), (1, -1, 1)]),
+             ((0, 0, 1), [(-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)]),
+             ((0, 0, -1), [(1, -1, -1), (-1, -1, -1), (-1, 1, -1), (1, 1, -1)])]
+    pos, nor, uvs, tris = [], [], [], []
+    for normal, corners in faces:
+        base = len(pos)
+        for c in corners:
+            pos.append((centre[0] + c[0] * hx, centre[1] + c[1] * hy, centre[2] + c[2] * hz))
+            nor.append(normal)
+            uvs.append(uv)
+        tris += [(base, base + 1, base + 2), (base, base + 2, base + 3)]
+    return pos, nor, uvs, tris

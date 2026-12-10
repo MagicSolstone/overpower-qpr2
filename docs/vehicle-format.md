@@ -84,3 +84,12 @@ the loose files from them, so "Back to the game's vehicle" removes them again.
 
 The 3D model on the select screen is `FrontEnd\Cars\<Name>.rom` (a loose copy works). The Studio's
 Menu card page can show another vehicle's model there (tested: Storm's model on the Bandit entry).
+
+## Replacing a part's mesh (tested)
+
+A part `.rom` can have a mesh swapped for new geometry while keeping its header (texture), points and
+everything else: `vehicles.part_spans` finds each mesh, `vehicles.replace_mesh` writes new triangles
+(12 bytes each) and vertices (56 bytes: position, normal, uv, colour) and updates the counts and the
+bounding box. Test: Bandit's handlebar bar replaced by a flat box showed in the race. The select-screen
+model (`FrontEnd\Cars\<Name>.rom`) is a separate file and was not changed in this test. Not yet done:
+reading OBJ/glTF, fitting the shape to the part's point, and the mudguard/other-layout meshes.
