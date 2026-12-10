@@ -101,10 +101,7 @@ function drawNav(){
   pt.onclick=async()=>{group=GROUPS.length+2; $("#find").value=""; await loadPaint(); drawNav(); draw()}; nav.append(pt);
   const rp=document.createElement("button"); rp.className=group===GROUPS.length+3?"on":"";
   rp.innerHTML=`Rider pose<small>${pose&&Object.values(pose.files).some(f=>f.changed)?"changed":""}</small>`;
-  rp.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+3; $("#find").value=""; await loadPose(); drawNav(); draw()}; nav.append(rp);
-  const wb=document.createElement("button"); wb.className=group===GROUPS.length+4?"on":"";
-  wb.innerHTML=`Wheels<small>${wheels&&wheels.changed?"changed":""}</small>`;
-  wb.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+4; $("#find").value=""; wheels=await api("/api/wheels"); drawNav(); draw()}; nav.append(wb)}
+  rp.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+3; $("#find").value=""; await loadPose(); drawNav(); draw()}; nav.append(rp);}
 
 function numberInput(item,idx,rows){
   const i=document.createElement("input"); i.type="number"; i.step="any";
@@ -160,7 +157,6 @@ function draw(){
   if(group===GROUPS.length+1&&!$("#find").value.trim()) return drawCard(main);
   if(group===GROUPS.length+2&&!$("#find").value.trim()) return drawPaint(main);
   if(group===GROUPS.length+3&&!$("#find").value.trim()) return drawPose(main);
-  if(group===GROUPS.length+4&&!$("#find").value.trim()) return drawWheels(main);
   const q=$("#find").value.trim().toLowerCase();
   if(q){
     const h=document.createElement("h2"); h.textContent="Settings matching \""+q+"\""; main.append(h);
@@ -268,7 +264,8 @@ function drawLayout(main){
     ifile.onchange=async()=>{const f=ifile.files[0]; if(!f) return; try{const buf=new Uint8Array(await f.arrayBuffer()); let s=""; for(let i=0;i<buf.length;i+=8192) s+=String.fromCharCode.apply(null,buf.subarray(i,i+8192));
       const r=await api("/api/import-mesh/"+encodeURIComponent(current),{part:ipart.value,file:f.name,data:btoa(s),scale:parseFloat(iscale.value)||1}); await loadLayout(); drawNav(); draw(); say(`Imported: ${r.triangles} triangles. Quit to the menu and start a race.`)}catch(e){say("Not imported: "+e.message)}};
     const il=document.createElement("div"); il.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px"; il.append("Part",ipart,"Scale",iscale,ifile); ih.append(il); nums.append(ih)}
-  paint(); fill()}
+  paint(); fill();
+  const wbx=document.createElement("div"); wbx.style.cssText="margin-top:22px;border-top:1px solid #333;padding-top:8px"; main.append(wbx); drawWheels(wbx)}
 async function saveLayout(){
   try{await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))});
     await loadLayout(); drawNav(); draw(); say("Layout saved. In the game, quit to the menu and start a race to use it.")}catch(e){say("Not saved: "+e.message)}}
@@ -467,7 +464,7 @@ function make3dBox(){
 let wheels=null;
 function drawWheels(main){
   if(!wheels){api("/api/wheels").then(w=>{wheels=w; draw()}); return}
-  const h=document.createElement("h2"); h.textContent="Wheels"; main.append(h);
+  const h=document.createElement("h3"); h.textContent="Wheels (the same on every vehicle)"; main.append(h);
   const p=document.createElement("p"); p.className="note";
   p.textContent="Replace the tyres of every vehicle (the game keeps one set of wheel models for all of them, for road, sand and snow). Either a plain tyre of the size you choose, or a model from Blender (.obj, .glb, .gltf) built around the wheel's centre with its axle along X: a little minecart wheel, a big wagon wheel. The size set in the vehicle's Wheels and suspension settings (radius, width) is what the game uses for the ground, so set it to match. Quit to the menu and start a race to see it.";
   main.append(p);
