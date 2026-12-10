@@ -317,3 +317,23 @@ def encode_bog(template, rgba, width, height):
     if len(out) != head[7] - 128:
         raise ValueError("texture size mismatch")
     return template[:40 + 128] + bytes(out)
+
+
+def shift_part(data, d):
+    """The part .rom with every vertex of every mesh moved by d = (x, y, z)."""
+    out = bytearray(data)
+    for at, tris, verts, end in part_spans(data):
+        start = at + 48 + 12 * tris
+        for i in range(verts):
+            o = start + 56 * i
+            struct.pack_into("<3f", out, o, *[a + b for a, b in zip(struct.unpack_from("<3f", out, o), d)])
+    low = struct.unpack_from("<6f", out, 0x30)
+    struct.pack_into("<6f", out, 0x30, *[a + b for a, b in zip(low[:3], d)], *[a + b for a, b in zip(low[3:], d)])
+    return bytes(out)
+
+
+def shift_points(data, d):
+    points = read_points(data)
+    for p in points:
+        p["position"] = [a + b for a, b in zip(p["position"], d)]
+    return write_points(data, points)

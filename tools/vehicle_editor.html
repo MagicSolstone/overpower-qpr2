@@ -171,6 +171,10 @@ function draw(){
 // ---- parts and layout: three views of the vehicle, its points draggable ----------------------
 let layout=null, pick=0;
 const moved=p=>p.position.some((v,k)=>Math.abs(v-p.original[k])>1e-6);
+const UNUSED={saddlecentre:"The game does not read this point: the rider sits where its animation puts it. Changing it changes nothing in the game.",
+  lfootpegcentre:"The game does not read this point: the rider's feet are placed by animation. Changing it changes nothing in the game.",
+  rfootpegcentre:"The game does not read this point: the rider's feet are placed by animation. Changing it changes nothing in the game.",
+  rhandlecentre:"The game does not read this point. Move the Handlebars part instead: the hands follow the bars."};
 async function loadLayout(){layout=await api("/api/layout/"+encodeURIComponent(current)); layoutDirty=false; if(pick>=layout.points.length) pick=0}
 let layoutDirty=false;
 const VIEWS=[["Side (front is right)",p=>[p[2],p[1]],(q,a,b)=>{q[2]=a;q[1]=b}],["From above (front is up)",p=>[p[0],-p[2]],(q,a,b)=>{q[0]=a;q[2]=-b}],["From the front",p=>[p[0],p[1]],(q,a,b)=>{q[0]=a;q[1]=b}]];
@@ -184,6 +188,12 @@ function drawLayout(main){
   const s=document.createElement("button"); s.className="primary"; s.textContent="Save layout"; s.onclick=saveLayout;
   const r=document.createElement("button"); r.textContent="Back to the game's layout"; r.onclick=()=>{layout.points.forEach(q=>q.position=[...q.original]); layoutDirty=true; say("Not saved yet"); draw()};
   bar.append(s,r); main.append(bar);
+  const rb=document.createElement("div"); rb.className="f"; const rn=document.createElement("div"); rn.className="n"; rn.textContent="Rider position";
+  const rv=document.createElement("div"); const ro=[...(layout.rider||[0,0,0])]; const rin=[];
+  [["side (+ right)",0],["up",1],["forward",2]].forEach(([t,k])=>{const l=document.createElement("label"); l.style.marginRight="10px"; const i=document.createElement("input"); i.type="number"; i.step="0.05"; i.style.width="70px"; i.value=ro[k]; i.oninput=()=>{ro[k]=parseFloat(i.value)||0}; l.append(t+" ",i); rv.append(l); rin.push(i)});
+  const ra=document.createElement("button"); ra.textContent="Move rider"; ra.onclick=async()=>{ if(layoutDirty){say("Save the layout first."); return} try{await api("/api/rider/"+encodeURIComponent(current),{offset:ro}); await loadLayout(); say("Rider moved. Quit to the menu and start a race."); draw()}catch(e){say("Not done: "+e.message)}};
+  const rh=document.createElement("div"); rh.className="h"; rh.textContent="Metres from where the game puts the rider (0, 0, 0 = normal). The game cannot move the rider itself, so this moves the whole vehicle the other way: its model, points and wheel positions. The rider keeps the same pose, so far from the seat the arms and legs will stretch or float."; rv.append(ra,rh);
+  rb.append(rn,rv); main.append(rb);
   const row=document.createElement("div"); row.style.cssText="display:flex;flex-wrap:wrap;gap:10px"; main.append(row);
   const cvs=[];
   for(const [title,proj,setter] of VIEWS){
@@ -226,8 +236,9 @@ function drawLayout(main){
   function fill(){
     list.textContent="";
     layout.points.forEach((q,k)=>{const b=document.createElement("button"); b.style.cssText="display:block;width:100%;text-align:left;border:0;border-radius:0"+(k===pick?";background:#f08020;color:#111":"");
-      b.textContent=(moved(q)?"● ":"")+q.name; b.onclick=()=>{pick=k; paint(); fill()}; list.append(b)});
+      b.textContent=(moved(q)?"● ":"")+q.name+(UNUSED[q.name]?" (not used)":""); b.onclick=()=>{pick=k; paint(); fill()}; list.append(b)});
     nums.textContent=""; const q=layout.points[pick]; const t=document.createElement("div"); t.innerHTML=`<b>${q.name}</b> (metres: side, up, forward)`; nums.append(t);
+    if(UNUSED[q.name]){const u=document.createElement("div"); u.className="note"; u.textContent=UNUSED[q.name]; nums.append(u)}
     const rowx=document.createElement("div"); rowx.style.cssText="display:flex;gap:6px;margin:6px 0";
     q.position.forEach((v,k)=>{const i=document.createElement("input"); i.type="number"; i.step="0.01"; i.style.width="90px"; i.value=(+v).toFixed(3);
       i.oninput=()=>{const n=parseFloat(i.value); if(!Number.isNaN(n)){q.position[k]=n; layoutDirty=true; say("Not saved yet"); paint()}}; rowx.append(i)});

@@ -466,13 +466,76 @@ def layout_files(name):
     return original, (mine if mine.is_file() else original)
 
 
+# ---- where the rider sits on the vehicle -----------------------------------------------------
+# The game puts the rider at a fixed place; moving the rider is done by moving the vehicle's model,
+# points and wheels the opposite way. vehicle_riders.json keeps how far each rider has been moved.
+RIDER_FILE = MODS_HOME / "vehicle_riders.json"      # {vehicle: [side, up, forward]}
+
+
+def read_riders():
+    return json.loads(RIDER_FILE.read_text("utf-8")) if RIDER_FILE.is_file() else {}
+
+
+def rider_offset(name):
+    return read_riders().get(name, [0.0, 0.0, 0.0])
+
+
+def nearly_same(a, b):
+    if len(a) != len(b):
+        return False
+    if a == b:
+        return True
+    for i in range(0, len(a) - 3, 4):
+        if a[i:i + 4] != b[i:i + 4]:
+            x, y = struct.unpack_from("<f", a, i)[0], struct.unpack_from("<f", b, i)[0]
+            if not abs(x - y) < 1e-4:
+                return False
+    return a[len(a) - len(a) % 4:] == b[len(b) - len(b) % 4:]
+
+
+def set_rider(name, offset):
+    """Move the rider by `offset` (side, up, forward) from where the game puts it."""
+    vehicle_path(name)
+    offset = [round(float(v), 3) for v in offset]
+    if len(offset) != 3 or any(abs(v) > 3 for v in offset):
+        raise ValueError("the rider can be moved up to 3 metres each way")
+    delta = [-(a - b) for a, b in zip(offset, rider_offset(name))]      # the vehicle moves the other way
+    folder = MODS / "Cars" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    for original, target, make in (
+            (CARS / name / (name + ".pts"), folder / (name + ".pts"), vehicles.shift_points),
+            (CARS / name / "Body.rom", folder / "Body.rom", vehicles.shift_part)):
+        source = target if target.is_file() else original
+        data = make(source.read_bytes(), delta)
+        if nearly_same(data, original.read_bytes()) and not any(offset):
+            target.unlink(missing_ok=True)
+        else:
+            target.write_bytes(data)
+    now = load_vehicle(name)["items"]
+    moves = []
+    for item in now:
+        if item["key"] == "WHEELOFFSET":
+            moves.append({"id": item["id"], "values": [round(a + b, 4) for a, b in zip(item["values"], delta)]})
+    save_vehicle(name, moves)
+    riders = read_riders()
+    if any(offset):
+        riders[name] = offset
+    else:
+        riders.pop(name, None)
+    RIDER_FILE.parent.mkdir(parents=True, exist_ok=True)
+    RIDER_FILE.write_text(json.dumps(riders, indent=1), "utf-8")
+    use_loose_files()
+    return {"saved": True}
+
+
 def vehicle_layout(name):
     vehicle_path(name)                                  # checks the name
     original, current = layout_files(name)
     points = vehicles.read_points(current.read_bytes())
     base = vehicles.read_points(original.read_bytes())
+    shift = [-v for v in rider_offset(name)]
     for p, b in zip(points, base):
-        p["original"] = b["position"]
+        p["original"] = [a + s for a, s in zip(b["position"], shift)]
     parts = []
     for part, point in vehicles.PART_POINT.items():
         rom = MODS / "Cars" / name / (part + ".rom")
@@ -480,7 +543,7 @@ def vehicle_layout(name):
         if rom.is_file():
             parts.append({"part": part, "point": point, "meshes": vehicles.mesh_flat(rom.read_bytes()),
                           "own": (MODS / "Cars" / name / (part + ".rom")).is_file()})
-    return {"points": points, "parts": parts, "changed": current != original}
+    return {"points": points, "parts": parts, "changed": current != original, "rider": rider_offset(name)}
 
 
 def save_layout(name, sent):
@@ -511,6 +574,12 @@ def swap_part(name, part, source):
             if (CARS / source / (part + ext)).is_file():
                 folder.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(CARS / source / (part + ext), folder / (part + ext))
+        use_loose_files()
+    if part == "Body" and any(rider_offset(name)):      # keep the rider where it was put
+        target = folder / "Body.rom"
+        shift = [-v for v in rider_offset(name)]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(vehicles.shift_part((target if target.is_file() else CARS / name / "Body.rom").read_bytes(), shift))
         use_loose_files()
     return {"done": True}
 
@@ -654,6 +723,9 @@ def reset_vehicle(name):
         CARD_FILE.write_text(json.dumps(cards, indent=1), "utf-8")
         write_cards()
     vehicle_path(name).unlink(missing_ok=True)
+    riders = read_riders()
+    if riders.pop(name, None) is not None:
+        RIDER_FILE.write_text(json.dumps(riders, indent=1), "utf-8")
     folder = MODS / "Cars" / name
     for path in (list(folder.glob("*.rom")) + list(folder.glob("*.shm")) + [folder / (name + ".pts")]) if folder.is_dir() else []:
         path.unlink(missing_ok=True)
@@ -1306,6 +1378,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(save_vehicle(unquote(self.path[len("/api/vehicle/"):]), changes["items"]))
             if self.path.startswith("/api/layout/"):
                 return self.reply(save_layout(unquote(self.path[len("/api/layout/"):]), changes["points"]))
+            if self.path.startswith("/api/rider/"):
+                return self.reply(set_rider(unquote(self.path[len("/api/rider/"):]), changes["offset"]))
             if self.path.startswith("/api/paint/"):
                 return self.reply(paint_save(unquote(self.path[len("/api/paint/"):]), changes))
             if self.path.startswith("/api/card/"):

@@ -111,3 +111,14 @@ as before. The names `saddlecentre`, `rfootpegcentre`, `lfootpegcentre` and `rha
 appear in the game's strings; only `lhandlecentre` does (code near 0xA4EDA reads it and takes its
 difference from another point). So the rider is posed by baked animation, not by these points.
 Moving the handlebars part moves the hands because they are drawn glued to the bars.
+
+## Moving the rider (tested)
+
+The game has no setting for where the rider sits (see "Rider points"); the vehicle loader reads only a
+few points by name (lights, exhaust smoke, `lhandlecentre`, `handlebarscentre`). Moving the rider is done
+the other way round: the Studio's Rider position box moves the vehicle's points, the Body mesh and the four
+`WHEELOFFSET` values by the opposite amount (`vehicles.shift_points` / `shift_part`, `track_editor.set_rider`).
+Tested on Bandit: up 0.4 m and back 0.2 m left the bike on the ground with the rider sitting higher, and
+it raced normally. The rider keeps the same pose, so far from the seat the arms and legs will stretch or
+float. The amount is kept in `vehicle_riders.json` in the mods folder; swapping the Body part re-applies it.
+Changing the pose itself (a standing or lying rider) would need the animation files or code changes.
