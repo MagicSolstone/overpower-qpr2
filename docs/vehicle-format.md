@@ -146,3 +146,16 @@ vehicle's picture, `GEN_components`, ...), each part at its point, drag to turn,
 (their files use another layout), so tyres are plain cylinders of the params' radius and width at the wheel points
 (front: `flwheelcentre`, `frwheelcentre`; rear: `rwheelcentre` plus and minus the rear WHEELOFFSET x). The game
 probably places wheels from the `WHEELOFFSET` params instead (front x is 0.5 there, 0.37 in the points).
+
+## Part .rom layout, solved (all 129 vehicle roms walk to the exact end of file)
+
+From the game's loader (0x124840), header words: +0x0C textures (140 bytes each), +0x10 records of 0x7C,
++0x14 points (44 bytes each: name 32 + position 12), +0x18 records of 0x68, +0x1C records of 32, +0x20 number of
+meshes. Each mesh then has a 48-byte header (word 5 triangles, word 6 "blocks", word 7 extra words, word 8
+vertices) and takes `48 + 12*triangles + 56*(vertices + 12*blocks) + 4*extra` bytes. `tools/romwalk.py` walks them.
+Meshes with blocks (12 vertex-sized records of 56 bytes each, a layout not decoded yet) hold the tyre rubber,
+the body shell and the mudguards; the indexed meshes (triangles + vertices) are what the Studio reads.
+
+Tested: removing the block data from the rear wheel roms (all surfaces) made the rear tyres vanish in a race and
+left the hubs, so the rubber is in those blocks. A custom wheel is therefore possible two ways: replace the
+block meshes (needs the block format decoded), or drop them and supply an ordinary indexed mesh for the wheel.

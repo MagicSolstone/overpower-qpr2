@@ -712,7 +712,7 @@ def pose_path(name):
 def pose_info():
     """The skeleton (parents, rest offsets) and, per riding file, the original and the current pose."""
     bas = anim.read_bas((DISC / "Characters" / "Male1" / "MALE1.bas").read_bytes())
-    out = {"parents": anim.tree(bas), "files": {}}
+    out = {"parents": anim.tree(bas), "rest": [list(b[0]) for b in bas], "files": {}}
     for name in POSE_FILES:
         original, own = pose_path(name)
         o = anim.read_pose(original.read_bytes())
