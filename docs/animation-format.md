@@ -213,3 +213,10 @@ Not yet checked: what happens to a frozen racer's pose when it unfreezes, and th
 in a race every skeleton it sees is stepped about 60 times a second with dt 1/60, in both "Original" and "Everyone"
 rider animation distance. So the rider-rate gating is not applied here; the function that actually poses far riders
 is still to be found (the rider's pose is probably built by a different update, called from `0x2F3A0`).
+
+`0x000209B0` (rider animation update, hooked as Character_QueryAnimUpdate, `QPR2_ANIM_CATCHUP=0` restores the original):
+the original stores the latest dt (not a sum) in +0x50 while the rider is at rate 3 ("none"), so the time of skipped
+frames is lost and a rider that is stepped now and then plays slower than real time (measured: far racers advanced
+about 60% of the player's animation time over the same stretch). The hook sums the time (capped at 0.25 s) instead.
+Rates 0 and 1 already summed. Ring order of the skeleton step: `+0x50` time, `+0x60`, `+0x5C` handed to 0xEBA30.
+Riders still hold completely still while at rate 3.

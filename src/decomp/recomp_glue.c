@@ -409,8 +409,8 @@ void decomp_00020970(void)
             if (mode < 4)
                 racers[i].modes[mode]++;
             if (racers[i].calls % 600 == 0) {
-                fprintf(stderr, "[ANIM] racer %u at %.0f %.0f %.0f: moved on %u of the last 600 frames; "
-                        "rate 0:%u 1:%u 3:%u\n", i, now[0], now[1], now[2], racers[i].moved,
+                fprintf(stderr, "[ANIM] racer %u skeleton %x at %.0f %.0f %.0f: moved on %u of the last 600 frames; "
+                        "rate 0:%u 1:%u 3:%u\n", i, MEM32(self + 0x44), now[0], now[1], now[2], racers[i].moved,
                         racers[i].modes[0], racers[i].modes[1], racers[i].modes[3]);
                 racers[i].moved = 0;
                 memset(racers[i].modes, 0, sizeof racers[i].modes);
@@ -464,13 +464,64 @@ void decomp_000EBA30(void)
         if (++logged % 2400 == 0) {
             fprintf(stderr, "[ANIM] skeleton steps in the last %u: ", logged);
             for (i = 0; i < used; i++)
-                fprintf(stderr, " %u(%.1fs)", seen[i].steps, seen[i].time);
+                fprintf(stderr, " %x:%u(%.1fs)", seen[i].skeleton, seen[i].steps, seen[i].time);
             fprintf(stderr, "\n");
             memset(seen, 0, sizeof seen);
             used = 0;
         }
     }
     RETURN(12);
+}
+
+/* 0x000209B0: a rider's animation update (rider in ecx, the time since last call as the
+ * argument). Written out because the original forgets the time of frames it skips in
+ * "none" mode (it stores the latest time instead of adding to it), so far riders
+ * animated at about 60% of real speed and tricks were cut short. Here the time is kept
+ * (at most a quarter second) and played in the next step. QPR2_ANIM_CATCHUP=0 gives the
+ * original behaviour back. */
+void decomp_000209B0(void)
+{
+    uint32_t self = g_ecx, mode = MEM32(self + 0x4C), kept = g_esp;
+    float dt = MEMF(g_esp + 4), keep = MEMF(self + 0x50);
+    static int catchup = -1;
+    FIRST_CALL("Character_QueryAnimUpdate");
+
+    if (catchup < 0)
+        catchup = !(getenv("QPR2_ANIM_CATCHUP") && *getenv("QPR2_ANIM_CATCHUP") == '0');
+    if (mode == 3 && !catchup)
+        keep = dt;
+    else
+        keep += dt;
+    if (keep > 0.25f)
+        keep = 0.25f;
+    MEMF(self + 0x50) = keep;
+    if (MEM32(self + 0x27C) &&
+        (mode == 0 || ((mode == 1 || mode == 2) && MEM32(self + 0x58)))) {
+        uint32_t skeleton = MEM32(self + 0x44);
+
+        g_ecx = skeleton;
+        g_esp -= 16;
+        MEM32(g_esp + 12) = MEM32(self + 0x5C);
+        MEM32(g_esp + 8) = MEM32(self + 0x60);
+        MEM32(g_esp + 4) = MEM32(self + 0x50);
+        MEM32(g_esp) = 0;
+        sub_000EBA30();
+        g_esp = kept;
+        MEM32(self + 0x50) = 0;
+        if (MEM32(skeleton + 8) == 0)
+            MEM32(self + 0x4C) = 3;
+        {
+            uint32_t owner = MEM32(self + 0x2E0), obj = MEM32(owner + 0x108);
+
+            g_ecx = obj;
+            g_esp -= 4;
+            MEM32(g_esp) = 0;
+            recomp_lookup(MEM32(MEM32(obj) + 4))();
+            g_esp = kept;
+        }
+    }
+    MEM32(self + 0x58) = MEM32(self + 0x58) == 0;
+    RETURN(4);
 }
 
 /* 0x00071F10: sets a list's size and animation budget. */
