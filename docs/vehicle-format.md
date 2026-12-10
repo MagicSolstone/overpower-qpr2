@@ -1,0 +1,46 @@
+# Vehicle files (found December 2026)
+
+Everything for a vehicle lives in `ATV\Cars\<Name>\`; shared parts are in `ATV\Cars\Generic\`.
+Eleven vehicles: Bandit, Blaze, Bullet, Challenger, Charger, Dimension, Nitro, Rocket,
+Skyline, Storm, ATC. The menu picture model is `ATV\FrontEnd\Cars\<Name>.rom`.
+The game reads the files by these name patterns: `cars\%s\%s.params`,
+`cars\generic\%s_wheel_front_left.rom` (and rear left, rear right; ATC has its own front wheel),
+`cars\generic\generic.hsc`, `cars\generic\aerial.rom`.
+
+| File | What it is |
+|---|---|
+| `<Name>.params` | Plain text physics numbers for this vehicle (see below) |
+| `Generic\Generic.params` | The defaults, and the complete list of settings, with comments |
+| `<Name>.pts` | `POINT 1.00` file: 29 named points, 80 bytes each (name 32 bytes, position x y z, then a 3x3 rotation, plus a spare float). Names: `frwheelcentre`, `flwheelcentre`, `rwheelcentre`, `handlebarscentre`, `lhandlecentre`, `saddlecentre`, `lfootpegcentre`, `exhaustcentre`, `fllightcentre`, mudguard centres and pivots, `rsuspcentre`, `rshockpivot` and so on. They say where each part and the rider sit |
+| `Body.rom`, `Handlebars.rom`, `Exhaust.rom`, `FLWishbone.rom`, `FRWishbone.rom`, `RearTrailArm.rom`, `RearShock.rom`, mudguards | The visible parts, `ROM 1.26` models (same format the map tools read in `tools\models.py`). Each part is its own model so it can move: wishbones and the trail arm swing with the suspension |
+| matching `.shm` | The same part's collision or shadow shape, also `ROM 1.26` |
+| `TpageNN<Name>.bog` | The vehicle's texture sheet (ATC only here; the others share `GEN_*.bog`) |
+| `Generic\*_wheel_*.rom/.shm`, `GEN_*.bog`, `UNI_TyreOverlay*.bog` | Tyre models per surface (road, sand, snow) and tyre textures and dust/mud overlays |
+| `Setup\VehicleSetup.xml` | The five menu ratings per vehicle (top speed, acceleration, stability, handling, air) and whether it is unlocked |
+
+## `.params`
+
+Text, `//` comments, `NAME value [value]`. Curves are `NAME` with a bin count
+(`NENGINEBINS 13`) followed by one number per line. A vehicle file only names what it
+changes; `Generic.params` supplies the rest. 130 distinct settings. Groups:
+
+- Body: `MASS`, `AIRRESISTANCE`, `LENGTH/HEIGHT/WIDTH` (for inertia), `WHEELBASE`, `FORCEPOINT`
+- Engine and gears: `ENGINETORQUECURVE`, `ENGINETORQUEMAX`, `ENGINEMINREVS/MAXREVS`, `GEARRATIOS` (ratio, revs, shift point), `GEARMULTIPLIER` (what mostly separates top speeds), turbo start
+- Brakes, handling, slide: cornering, side force and angular damping curves, steering rates, `MAXSTEERANGLE`, slide scales
+- Wheels (`NWHEELS`, then `WHEEL n` blocks): `WHEELOFFSET` x y z, `WHEELRADIUS`, `WHEELWIDTH`, `WHEELMINPOS/MAXPOS` (suspension travel), `WHEELSTIFFNESS`, `WHEELDAMPING`, `WHEELMASS`. Per-vehicle files that carry wheels: ATC, Bullet, Storm
+- Between `ATV_BEGIN` and `ATV_END`: preload (jump charging), wheelie and endo torque and damping, bicycling, landing stabilisation, in-air gravity and steering and lean, wheel lock points
+
+What differs between vehicles: mass, torque max, `GEARMULTIPLIER` (34 to 46), air resistance, wheel radius (Bullet and Storm 0.22), and the ATV block values.
+
+## Tested
+
+A changed `.params` placed in the mods folder (`mods\files\Cars\<Name>\<Name>.params`,
+loose-file mode) takes effect: cutting `ENGINETORQUEMAX` to 0.01 on every vehicle dropped the
+speedometer from 32 to 9 at the same moment of the same race (Linux harness).
+
+## For the vehicle editor
+
+1. Parameters: a form for the groups above with curve editors, a copy of an existing vehicle as the starting point, written as `mods\files\Cars\<Name>\<Name>.params`. Needs no model work.
+2. Parts and layout: `.pts` points and swapping the part models (reuse `models.py`).
+3. A new vehicle name (a twelfth slot) needs the game's lists extended: `VehicleSetup.xml` plus the front-end vehicle picker, the `FrontEnd\Cars` picture model and the code that builds the picker. Not yet looked at.
+4. New body shapes need the Blender import from the roadmap.
