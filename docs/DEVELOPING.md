@@ -267,3 +267,13 @@ py -3 tools\gen_d3d_hooks.py
 
 Project goals and milestones are in [ROADMAP.md](ROADMAP.md); effort estimates
 are in [docs/feasibility.md](docs/feasibility.md).
+
+## Controller buttons (2026-12-10)
+
+The recomp's input layer (`recomp\src\qpr2_input_config.c`) remaps buttons with
+`QPR2_PAD_MAP_<CONTROL>=<source|none>`, applied to every pad's published block.
+The launcher's Buttons page sets these (one cycling button per game control).
+Long launcher pages now scroll (mouse wheel). Checked by the input diagnostic
+(`RECOMP_INPUT_DIAG=1`): game A mapped to nothing, a scripted A press reads 0.
+Not done: choosing which controller is player 1 to 4 (on Linux ports fill in the
+order SDL lists the pads), and a live pad test view.

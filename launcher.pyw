@@ -277,6 +277,26 @@ PAGES = (
                "stick.", "QPR2_PAD_INVERT_RY"),
     )),
 )
+
+PAD_CONTROLS = (("dpad_up", "D-pad up"), ("dpad_down", "D-pad down"), ("dpad_left", "D-pad left"),
+                ("dpad_right", "D-pad right"), ("start", "Start"), ("back", "Back"),
+                ("l3", "Left stick press"), ("r3", "Right stick press"), ("a", "A"), ("b", "B"),
+                ("x", "X"), ("y", "Y"), ("black", "Black"), ("white", "White"),
+                ("lt", "Left trigger"), ("rt", "Right trigger"))
+
+
+def pad_map(control, label):
+    """The game's `control` takes its press from any button of the pad, or from nothing."""
+    options = [(name, source, {} if source == control else {"QPR2_PAD_MAP_" + control.upper(): source})
+               for source, name in PAD_CONTROLS]
+    options.append(("Nothing", "none", {"QPR2_PAD_MAP_" + control.upper(): "none"}))
+    return dict(choice("map_" + control, "Game's %s" % label, control,
+                       "Which button of your controller the game reads as its %s. Click for "
+                       "the next button, right-click for the last. Xbox names; on a PlayStation "
+                       "pad Cross is A, Circle B, Square X, Triangle Y. Every player's pad." % label, *options), cycle=True)
+
+
+PAGES += (("Buttons", tuple(pad_map(c, n) for c, n in PAD_CONTROLS)),)
 if not WINDOWS:
     PAGES += (("System", (
         choice("video", "Window system", "auto",
@@ -514,9 +534,13 @@ class Launcher:
         self.files_page(self.pages["Game files"])
         self.mods_page(self.pages["Mods"])
         for name, settings in PAGES:
-            self.pages[name].columnconfigure(1, weight=1)
-            for row, setting in enumerate([s for s in settings if not s.get("hidden")]):
-                self.add_row(self.pages[name], row, setting)
+            shown = [s for s in settings if not s.get("hidden")]
+            inner = self.pages[name]
+            if len(shown) > 9:              # more rows than the page is tall: scroll
+                inner = self.scrolling(self.pages[name])
+            inner.columnconfigure(1, weight=1)
+            for row, setting in enumerate(shown):
+                self.add_row(inner, row, setting)
 
         self.status = tk.Label(window, bg=BACK, fg=TEXT, font=("Segoe UI", 10),
                                wraplength=px(516), anchor="w", justify="left")
@@ -596,6 +620,32 @@ class Launcher:
 
     def add_choice(self, holder, setting):
         key, buttons = setting["key"], {}
+        if setting.get("cycle"):            # one button that steps through a long list
+            values = [o[1] for o in setting["options"]]
+            names = {o[1]: o[0] for o in setting["options"]}
+            button = self.flat(holder, "", None, bg=FIELD, font=("Segoe UI Semibold", 9),
+                               padx=self.px(12), pady=self.px(2))
+            button.configure(width=16)
+
+            def paint_cycle():
+                changed = self.choices[key] != setting["default"]
+                button.configure(text=names[self.choices[key]], bg=ACCENT if changed else FIELD,
+                                 fg="#160a00" if changed else TEXT)
+
+            def step(by):
+                at = values.index(self.choices[key])
+                self.choices[key] = values[(at + by) % len(values)]
+                for repaint in self.repaints:
+                    repaint()
+                self.save()
+
+            button.configure(command=lambda: step(1))
+            button.bind("<Button-3>", lambda _: step(-1))
+            button.pack()
+            self.explain(button, setting["hint"])
+            self.repaints.append(paint_cycle)
+            paint_cycle()
+            return
 
         def paint():
             for value, button in buttons.items():
@@ -820,6 +870,37 @@ class Launcher:
             os.startfile(TRACKS_DIR)
         else:
             subprocess.Popen(["xdg-open", TRACKS_DIR], stderr=subprocess.DEVNULL)
+
+    def scrolling(self, page):
+        """A frame inside `page` that scrolls with the mouse wheel and a thin bar."""
+        canvas = tk.Canvas(page, bg=PANEL, highlightthickness=0, bd=0)
+        bar = tk.Scrollbar(page, orient="vertical", command=canvas.yview, width=self.px(8),
+                           bg=FIELD, troughcolor=PANEL, bd=0, highlightthickness=0,
+                           activebackground=ACCENT)
+        canvas.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        inner = tk.Frame(canvas, bg=PANEL)
+        window = canvas.create_window(0, 0, window=inner, anchor="nw")
+        inner.bind("<Configure>", lambda _: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window, width=e.width))
+
+        def wheel(event):
+            if event.num == 4 or getattr(event, "delta", 0) > 0:
+                canvas.yview_scroll(-2, "units")
+            else:
+                canvas.yview_scroll(2, "units")
+
+        def enter(_):
+            for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                canvas.bind_all(sequence, wheel)
+
+        def leave(_):
+            for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                canvas.unbind_all(sequence)
+        page.bind("<Enter>", enter)
+        page.bind("<Leave>", leave)
+        return inner
 
     def show(self, name):
         for other, page in self.pages.items():

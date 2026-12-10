@@ -31,7 +31,7 @@ For split screen, plug in every controller before pressing Play.
 - Texture sharpness (anisotropic filtering), edge smoothing (FXAA), sharpening and optional effects
   (haze, glow, colour grading, richer sky). Each is explained in the launcher.
 - New sound mixer, volume sliders, button pictures for Xbox, PlayStation or Nintendo pads.
-- Controller deadzone, steering feel and trigger settings; keyboard play.
+- Controller deadzone, steering feel and trigger settings; button remapping (Buttons page); keyboard play.
 - Optional **mods**: custom tracks, textures, and vehicle changes, made with the built-in
   **Map editor** and **Vehicle Studio** (the launcher's Map editor button opens them in your web
   browser; they run only on your PC).
