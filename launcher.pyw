@@ -192,6 +192,11 @@ PAGES = (
                "Part of the added light: draws that use the picture's own transparency "
                "(one minus destination alpha), such as flat lit patches.",
                "QPR2_VK_SKIP_ADDOTHER"),
+        choice("animdetail", "Rider animation distance (testing)", "1", "The game updates the riders' "
+               "animation every frame up to 50 m from a player, every other frame to 100 m and not at all "
+               "beyond (and keeps a total budget of animated riders). Wider makes far riders move smoothly "
+               "for longer; Everyone animates every rider every frame at any distance.",
+               *simple("QPR2_ANIM_DETAIL", ("Original", "1"), ("2× distance", "2"), ("4× distance", "4"), ("Everyone, always", "0"))),
         choice("scenery", "Scenery detail distance (testing)", "1", "How far trees, barrels and "
                "other scenery keep their detail and stay drawn, as a multiple of the game's own "
                "distances. Higher shows fuller scenery further away and costs speed.",

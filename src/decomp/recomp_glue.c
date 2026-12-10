@@ -314,6 +314,75 @@ void decomp_000957A0(void)
     RETURN(0);
 }
 
+/* Racer animation level of detail. The game's animation manager (global
+ * 0x001D7528, update at 0x00072450) gives each racer a rate every frame from
+ * its squared distance to the nearest player: nearer than "near" (50 m) it is
+ * updated every frame, up to "far" (100 m) every other frame (the time of both
+ * adding up), and beyond that not at all. On top of that the group has a
+ * budget (7.0, where a full rate racer costs 1.0, half 0.5): over it, the
+ * farthest racers are stepped down. QPR2_ANIM_DETAIL stretches those: a number
+ * from 1 to 20 multiplies both distances and the budget; 0 means everyone is
+ * updated every frame at any distance. */
+static float anim_times(void)
+{
+    static float times = -1;
+
+    if (times < 0) {
+        const char *asked = getenv("QPR2_ANIM_DETAIL");
+        times = asked ? (float)atof(asked) : 1.0f;
+        if (times != 0 && (times < 1.0f || times > 20.0f))
+            times = 1.0f;
+        if (times != 1.0f)
+            fprintf(stderr, "[ANIM] racer animation detail x%.1f%s\n", times, times == 0 ? " (all every frame)" : "");
+    }
+    return times;
+}
+
+static float argf(unsigned n)
+{
+    uint32_t bits = ARG(n);
+    float f;
+
+    memcpy(&f, &bits, sizeof f);
+    return f;
+}
+
+/* 0x00071ED0: sets a racer's near and far distance (the manager is in ecx). */
+void decomp_00071ED0(void)
+{
+    uint32_t slot = g_ecx + ARG(0) * 24u;
+    float times = anim_times(), near_m = argf(1), far_m = argf(2);
+    FIRST_CALL("AnimManager_SetRange");
+
+    if (times == 0) {
+        near_m = far_m = 1e18f;
+    } else {
+        near_m *= times;
+        far_m *= times;
+    }
+    MEM32(slot + 0x14) = 0x3F800000u;
+    MEMF(slot + 0x08) = near_m * near_m;
+    MEM32(slot + 0x18) = 0;
+    MEMF(slot + 0x0C) = far_m * far_m;
+    RETURN(12);
+}
+
+/* 0x00071F10: sets a list's size and animation budget. */
+void decomp_00071F10(void)
+{
+    uint32_t list = g_ecx + ARG(0) * 0x2Cu, i;
+    float times = anim_times(), budget = argf(2);
+    FIRST_CALL("AnimManager_SetBudget");
+
+    budget = times == 0 ? 1000.0f : budget * times;
+    MEMF(list + 0xE8) = budget;
+    *(volatile uint16_t *)XBOX_PTR(list + 0xEC) = 0;
+    *(volatile uint16_t *)XBOX_PTR(list + 0xE4) = (uint16_t)ARG(1);
+    for (i = 0; i < 8; i++)
+        MEM32(list + 0xC4 + 4 * i) = 0xFFFFFFFFu;
+    RETURN(12);
+}
+
 /* A scenery object's own distance (the loader gives 120 m), past which the game
  * stops drawing it; stretched with the view distance. */
 void decomp_000241A0(void)

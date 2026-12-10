@@ -173,3 +173,28 @@ on the vehicle's 3D view. The pelvis sits on the vehicle's `saddlecentre` point 
 sliders (up, forward) to nudge it. Orange marks show the handlebar grip and foot peg points so you can see whether the
 pose reaches them. It follows every slider and the lean loop. Where the game really puts the rider is not known, so
 the placement is a guess that looked right from the side on the ATC.
+
+## Animation update manager and distance detail (traced 2026-12-10)
+
+The game animates racers through `cAnimUpdateManager`, one global object at `0x001D7528` (strings "Can't register
+object with cAnimUpdateManager" at the register function). Addresses are Xbox virtual addresses.
+
+| Address | What |
+|---|---|
+| `0x00072080` | reset: 8 slots of 0x18 bytes from manager+4, each with object, near², far², nearest player distance², rate, flags |
+| `0x00071E50` | register(object, near, far) -> slot (8 slots; called with FLT_MAX twice for every character, so unlimited) |
+| `0x00071ED0` | set a slot's near and far (squares them). Racers get **50 m and 100 m** (`0x000290A0`) |
+| `0x00071F10` | set list size and budget. List 0 gets 1 and **7.0** (`0x00028D40`, value at `0x001AEF44`) |
+| `0x00071F50` | mark a slot as a player (flag bit 0): distances are measured to the nearest player |
+| `0x00072450` | update, once a frame (called at `0x0009F91D`): nearest-player distance² per slot; rate 1.0 if within near, 0.5 up to far, 0 beyond; then, if the rates of the listed racers add to more than the budget, the farthest are stepped down by 0.5 until it fits; then `0x00020970(mode)` per object: 0 full, 1 half, 3 none |
+| `0x000209B0` | `cObjectCharacter::QueryAnimUpdate(dt)`: adds dt to a time store (+0x50; not added in mode 3), then by mode (+0x4C): 0 updates every call; 1 and 2 every other call (+0x58 toggles each call); 3 not at all. An update advances the skeleton by the stored time (`0x000EBA30`) and clears the store. Mode 2 turns into 3 when the animation ends |
+
+So the "choppier with distance" is deliberate: every other frame (time-correct, since the store adds up) from 50 to
+100 m, frozen beyond 100 m, and with all eight racers at full rate (cost 8 against the budget 7) the two farthest
+are at half rate even when close. Updates are counted per call, so at a higher frame rate than the 60 steps a second
+they would run at the call rate.
+
+`QPR2_ANIM_DETAIL` (launcher, Advanced, "Rider animation distance (testing)") stretches near, far and the budget by
+1 to 20, or 0 for every racer every frame at any distance. Done by `decomp_00071ED0` / `decomp_00071F10`.
+Not yet checked: what happens to a frozen racer's pose when it unfreezes, and the other callers of
+`QueryAnimUpdate` (crashes, stunts).
