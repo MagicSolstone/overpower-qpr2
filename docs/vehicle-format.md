@@ -59,3 +59,17 @@ speedometer from 32 to 9 at the same moment of the same race (Linux harness).
 - Tested in the game (Linux): moving `handlebarscentre` up 0.3 m raised the handlebars and the
   rider's hands; putting Storm's `Body.rom` and `.shm` on Bandit showed Storm's body with its
   textures. Both go through `mods\files\Cars\<Name>\`.
+
+## More vehicles: what the game allows (found December 2026)
+
+- The menu ratings in `Setup\VehicleSetup.xml` take effect from a loose file: raising Bandit's
+  top speed and acceleration to 5 showed five bars on the ATV Select screen (Linux harness).
+- The game keeps vehicles in a fixed array: `sub_000A4AA0` builds 11 records of 0x478 bytes
+  (loops of `0xB`), and a name-to-number table (`0x1CE4B4`) maps vehicle numbers to names. The
+  same count is surely in the menu strips, profile saves (unlocks) and the model loaders, as with the 19 track
+  slots, so a twelfth vehicle means patching every place that counts to 11, which has not been looked at.
+- What already works for a vehicle that takes over one of the 11 slots: its name's string line,
+  ratings (`VehicleSetup.xml`), physics (`.params`), layout (`.pts`), part models and menu model
+  (`FrontEnd\Cars\<Name>.rom`).
+- Part models (`.rom`) for a new body shape need a writer for this layout (points, extra headers
+  between meshes, 56-byte vertices); only the world-model writer (`models.write_rom`) exists.
