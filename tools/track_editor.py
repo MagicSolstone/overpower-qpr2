@@ -29,6 +29,7 @@ import models
 import terrain
 import track_data
 import track_view
+import vehicles
 
 ROOT = Path(__file__).resolve().parent.parent
 GAME = Path(os.environ.get("QPR2_GAME") or ROOT / "recomp" / "game")   # the launcher says where
@@ -39,6 +40,7 @@ TRACKS = MODS_HOME / "tracks"
 MODELS = MODS_HOME / "models"        # your own shapes
 PREFABS = MODS_HOME / "prefabs"      # groups of objects kept for any map: one .json each
 PAGE = Path(__file__).with_name("track_editor.html")
+VEHICLE_PAGE = Path(__file__).with_name("vehicle_editor.html")
 SCRIPT = Path(__file__).with_name("editor3d.js")
 PORT = int(os.environ.get("PORT") or 8137)
 SETTINGS = Path("Setup/Tracks.xml")
@@ -386,6 +388,71 @@ def request_play(key):
     Path(where).parent.mkdir(parents=True, exist_ok=True)
     Path(where).write_text(json.dumps({"track": key}), "utf-8")
     return {"asked": True}
+
+
+# ---- vehicles: physics in Cars\\<Name>\\<Name>.params ---------------------------------
+CARS = DISC / "Cars"
+
+
+def vehicle_path(name):
+    if name not in vehicles.vehicles(CARS):
+        raise ValueError("no such vehicle")
+    return MODS / "Cars" / name / (name + ".params")
+
+
+def vehicle_files(name):
+    """(the game's text, the text in use: yours if you changed it)."""
+    original = (CARS / name / (name + ".params")).read_text("latin-1")
+    mine = vehicle_path(name)
+    return original, (mine.read_text("latin-1") if mine.is_file() else original)
+
+
+def list_vehicles():
+    return [{"name": n, "changed": vehicle_path(n).is_file()} for n in vehicles.vehicles(CARS)]
+
+
+def load_vehicle(name):
+    original, current = vehicle_files(name)
+    generic = (CARS / "Generic" / "Generic.params").read_text("latin-1")
+    now = vehicles.merged(generic, current)
+    base = {i["id"]: i["values"] for i in vehicles.merged(generic, original)}
+    for item in now:
+        item["original"] = base.get(item["id"], item["values"])
+    return {"name": name, "items": now, "changed": vehicle_path(name).is_file()}
+
+
+def save_vehicle(name, sent):
+    generic = (CARS / "Generic" / "Generic.params").read_text("latin-1")
+    _, current = vehicle_files(name)
+    items = vehicles.merged(generic, current)
+    byid = {i["id"]: i for i in items}
+    for entry in sent:
+        item = byid.get(entry["id"])
+        if not item:
+            raise ValueError(f"no setting {entry['id']}")
+        values = entry["values"]
+        if item["curve"]:
+            if not all(isinstance(r, list) and len(r) == len(item["default"][0]) for r in values) or not values:
+                raise ValueError(f"{item['key']} needs rows of {len(item['default'][0])} numbers")
+            values = [[float(v) for v in r] for r in values]
+        else:
+            values = [v if isinstance(v, str) else float(v) for v in values]
+            if len(values) != len(item["default"]):
+                raise ValueError(f"{item['key']} needs {len(item['default'])} numbers")
+        item["values"] = values
+    path = vehicle_path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = vehicles.write(name, items)
+    if text == vehicles.write(name, vehicles.merged(generic, (CARS / name / (name + ".params")).read_text("latin-1"))):
+        path.unlink(missing_ok=True)            # same as the game's own: nothing to keep
+    else:
+        path.write_text(text, "latin-1", newline="\n")
+        use_loose_files()
+    return {"saved": True}
+
+
+def reset_vehicle(name):
+    vehicle_path(name).unlink(missing_ok=True)
 
 
 def delete_model(name):
@@ -882,6 +949,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "refused"}, status=403)
         if self.path == "/":
             return self.reply(PAGE.read_bytes(), "text/html; charset=utf-8")
+        if self.path == "/vehicles":
+            return self.reply(VEHICLE_PAGE.read_bytes(), "text/html; charset=utf-8")
         if self.path == "/editor3d.js":
             return self.reply(SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/api/choices":
@@ -894,6 +963,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.path == "/api/prefabs":
                 return self.reply({"prefabs": list_prefabs()})
+            if self.path == "/api/vehicles":
+                return self.reply({"vehicles": list_vehicles()})
+            if self.path.startswith("/api/vehicle/"):
+                return self.reply(load_vehicle(unquote(self.path[len("/api/vehicle/"):])))
             if self.path == "/api/models":
                 return self.reply({"models": library(), "shapes": models.SHAPES,
                                    "textures": list(game_textures())})
@@ -934,6 +1007,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"deleted": True})
             if self.path == "/api/play":
                 return self.reply(request_play(str(changes["key"])))
+            if self.path.startswith("/api/vehicle/"):
+                return self.reply(save_vehicle(unquote(self.path[len("/api/vehicle/"):]), changes["items"]))
+            if self.path.startswith("/api/vehicle-reset/"):
+                reset_vehicle(unquote(self.path[len("/api/vehicle-reset/"):]))
+                return self.reply({"reset": True})
             if self.path == "/api/new":
                 return self.reply({"key": new_track(changes["name"], changes["mode"], changes["from"])})
             if self.key("/api/track/"):

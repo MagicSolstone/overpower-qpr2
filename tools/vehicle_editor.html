@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>QPR2 vehicle editor</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0d0f12;color:#d8dde3;font:13px/1.4 "Segoe UI",system-ui,sans-serif}
+body{display:grid;grid-template-columns:220px 1fr;grid-template-rows:46px 1fr}
+#head{grid-column:1/3;display:flex;align-items:center;gap:10px;padding:0 12px;background:#13161a;border-bottom:1px solid #23272d}
+#head b{font-size:15px}#head b span{color:#f08020}
+select,input,button{font:inherit;color:#d8dde3;background:#0a0c0e;border:1px solid #2a2f36;border-radius:4px;padding:4px 7px}
+button{cursor:pointer;background:#1b1f25}button:hover{border-color:#f08020}
+button.primary{background:#f08020;color:#111;border-color:#f08020;font-weight:600}
+#status{margin-left:auto;color:#f0a050}
+a{color:#7fb4ff;text-decoration:none}
+#nav{background:#13161a;border-right:1px solid #23272d;overflow:auto;padding:8px}
+#nav button{display:flex;justify-content:space-between;width:100%;margin:0 0 4px;text-align:left}
+#nav button.on{background:#f08020;color:#111;border-color:#f08020}
+#nav small{opacity:.8}
+#main{overflow:auto;padding:14px 20px 60px}
+h2{margin:6px 0 4px;font-size:16px}
+.note{color:#8d96a0;margin:0 0 12px;max-width:760px}
+.f{display:grid;grid-template-columns:230px 1fr;gap:8px;padding:7px 0;border-bottom:1px solid #1b1f25;align-items:start}
+.f .n{font-weight:600}.f .n small{display:block;font-weight:400;color:#7d8791;font-size:11px;word-break:break-word}
+.f.changed .n::before{content:"●";color:#f08020;margin-right:5px}
+.f input[type=number]{width:92px}
+.f .h{color:#7d8791;font-size:12px;margin-top:3px}
+.reset{padding:1px 6px;margin-left:6px;font-size:12px}
+canvas{background:#0a0c0e;border:1px solid #2a2f36;border-radius:4px;cursor:ns-resize;display:block}
+.wheelhead{margin:18px 0 2px;color:#f0a050;font-weight:600}
+#tip{color:#8d96a0;font-size:12px;margin-top:3px}
+</style></head><body>
+<div id="head">
+  <b>QPR2 <span>Vehicle Studio</span></b>
+  <label>Vehicle <select id="car"></select></label>
+  <label>Copy numbers from <select id="from"><option value="">choose...</option></select></label>
+  <button id="save" class="primary" title="Ctrl+S">Save</button>
+  <button id="revert" title="Put back the game's own numbers for this vehicle">Back to the game's numbers</button>
+  <input id="find" placeholder="search settings" size="18">
+  <a href="/">Track Studio</a>
+  <span id="status"></span>
+</div>
+<div id="nav"></div>
+<div id="main"></div>
+<script>
+const $=s=>document.querySelector(s);
+const say=t=>{$("#status").textContent=t};
+async function api(url,body){
+  const r=await fetch(url,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const j=await r.json(); if(!r.ok) throw new Error(j.error||r.status); return j}
+
+// where each setting goes, first match wins
+const GROUPS=[
+ ["Body","How heavy it is and how the air and ground hold it.",k=>/^(MASS|FRICTION|HARDNESS|RESISTANCE|ANGRESISTANCE|AIRRESISTANCE|LENGTH|HEIGHT|WIDTH|WHEELBASE|FORCEPOINT)$/.test(k)],
+ ["Engine","Power at each point of the rev range.",k=>/^ENGINE/.test(k)],
+ ["Gears and turbo","Gear ratios, shift speed and the launch boost. Gear multiplier mostly sets the top speed.",k=>/^(GEAR|MAXTURBO|MINTURBO|DRIVEFORCETURBO)/.test(k)],
+ ["Sliding","How the quad slides and how much grip you lose when it does.",k=>/(SLIDE|WHEELSPIN|OPTIMUMREV|DRIVEFORCESPIN|DRIVEFORCESLIDE)/.test(k)],
+ ["Brakes","",k=>/^(BRAKE|FRONTWHEELLOCK|REARWHEELLOCK|WHEELLOCK)/.test(k)],
+ ["Jumps and air","Jump charging, how it flies and how it lands.",k=>/^(INAIR|AIRALIGN|LANDING|PRELOAD)/.test(k)],
+ ["Wheelies and balance","Wheelie, nose dive and bicycling behaviour, and how the quad keeps itself up.",(k,s)=>s.atv],
+ ["Handling","Steering, cornering grip and turning rates.",(k,s)=>s.wheel===null],
+ ["Wheels and suspension","Where the four wheels sit and how the springs behave.",()=>true]];
+const groupOf=s=>{for(let i=0;i<GROUPS.length;i++){
+  if(i===GROUPS.length-1) return i;
+  if(s.wheel!==null) continue;
+  if(GROUPS[i][2](s.key,s)) return i}
+  return GROUPS.length-1};
+const LABEL={MASS:"Mass",FRICTION:"Friction",HARDNESS:"Hardness",AIRRESISTANCE:"Air resistance",
+ ENGINETORQUEMAX:"Engine power",ENGINETORQUECURVE:"Power by rev range (low to high revs)",ENGINEMINREVS:"Idle revs",ENGINEMAXREVS:"Rev limit",
+ GEARMULTIPLIER:"Gearing (higher is faster)",GEARRATIOS:"Gears (ratio, revs, shift-up revs)",GEARCHANGETIME:"Gear change time (s)",
+ BRAKEFORCEMAX:"Brake strength",MAXSTEERANGLE:"Steering angle",STEERRATE:"Steering speed",STEERRETURNRATE:"Steering return speed",
+ WHEELOFFSET:"Position (side, up, forward)",WHEELRADIUS:"Radius",WHEELWIDTH:"Width",WHEELMINPOS:"Spring travel, down",WHEELMAXPOS:"Spring travel, up",
+ WHEELSTIFFNESS:"Spring stiffness",WHEELDAMPING:"Spring damping",WHEELMASS:"Wheel mass",
+ CORNERINGFORCECURVE:"Cornering grip by speed",SIDEFORCECURVE:"Sideways grip by speed",ANGDAMPINGCURVE:"Spin damping by speed",
+ BRAKECURVE:"Brake by speed",SLIDESCALECURVE:"Slide by speed",STEERRATECURVE:"Steering by speed",
+ PRELOAD0MPH:"Jump charge at a stand",PRELOAD100MPH:"Jump charge at 100 mph",WHEELIETORQUE0MPH:"Wheelie power at a stand",WHEELIETORQUE100MPH:"Wheelie power at 100 mph",
+ INAIRGRAVUPSCALE:"Gravity going up",INAIRGRAVDOWNSCALE:"Gravity coming down",LANDINGSTABMAX:"Landing steadying"};
+const WHEELNAME=["Front left wheel","Front right wheel","Rear left wheel","Rear right wheel"];
+
+let items=[], current="", dirty=false, group=0;
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const isChanged=i=>!same(i.values,i.original);
+function mark(){dirty=true; say("Not saved yet")}
+
+async function load(name){
+  const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false;
+  say(v.changed?"This vehicle has your changes.":"As the game has it."); drawNav(); draw()}
+function drawNav(){
+  const nav=$("#nav"); nav.textContent="";
+  GROUPS.forEach((g,i)=>{
+    const n=items.filter(s=>groupOf(s)===i&&isChanged(s)).length;
+    const b=document.createElement("button"); b.className=i===group?"on":"";
+    b.innerHTML=`${g[0]}<small>${n?n+" changed":items.filter(s=>groupOf(s)===i).length}</small>`;
+    b.onclick=()=>{group=i; $("#find").value=""; drawNav(); draw()}; nav.append(b)})}
+
+function numberInput(item,idx,rows){
+  const i=document.createElement("input"); i.type="number"; i.step="any";
+  const get=()=>rows?item.values[idx[0]][idx[1]]:item.values[idx];
+  i.value=get(); i.oninput=()=>{const v=parseFloat(i.value); if(Number.isNaN(v)) return;
+    if(rows) item.values[idx[0]][idx[1]]=v; else item.values[idx]=v;
+    mark(); refreshMark(item)};
+  return i}
+function refreshMark(item){const f=document.getElementById("f_"+item.id.replace("#","_")); if(f) f.classList.toggle("changed",isChanged(item)); drawNav()}
+
+function curveBox(item){
+  const wrap=document.createElement("div");
+  const rows=item.values.length, cols=item.values[0].length;
+  if(cols>1){                      // the gears: a small table
+    const t=document.createElement("div"); t.style.cssText="display:grid;grid-template-columns:repeat("+cols+",92px);gap:4px";
+    item.values.forEach((r,y)=>r.forEach((_,x)=>t.append(numberInput(item,[y,x],true)))); wrap.append(t); return wrap}
+  const W=Math.max(300,rows*30), H=110, cv=document.createElement("canvas"); cv.width=W; cv.height=H; cv.style.width=W+"px";
+  const top=()=>Math.max(...item.values.map(r=>r[0]),...item.original.map(r=>r[0]),0.1)*1.25;
+  const tip=document.createElement("div"); tip.id="tip"; tip.textContent=" ";
+  function paint(){
+    const c=cv.getContext("2d"), m=top(), bw=W/rows; c.clearRect(0,0,W,H);
+    item.values.forEach((r,k)=>{const h=r[0]/m*(H-8); c.fillStyle="#f08020"; c.fillRect(k*bw+3,H-h,bw-6,h)});
+    c.strokeStyle="#7fb4ff"; c.lineWidth=2; c.beginPath();
+    item.original.forEach((r,k)=>{const y=H-r[0]/m*(H-8), x=k*bw+bw/2; k?c.lineTo(x,y):c.moveTo(x,y)}); c.stroke()}
+  function at(e){const b=cv.getBoundingClientRect(), k=Math.min(rows-1,Math.max(0,Math.floor((e.clientX-b.left)/b.width*rows)));
+    const m=top(), v=Math.max(0,(1-(e.clientY-b.top)/b.height)*m*(H/(H-8))); return [k,+v.toFixed(2)]}
+  let down=false;
+  const set=e=>{const [k,v]=at(e); item.values[k][0]=v; tip.textContent=`step ${k+1}: ${v}  (the game's: ${item.original[k][0]})`; paint(); mark(); refreshMark(item)};
+  cv.onpointerdown=e=>{down=true; cv.setPointerCapture(e.pointerId); set(e)};
+  cv.onpointermove=e=>{if(down) set(e); else{const [k]=at(e); tip.textContent=`step ${k+1}: ${item.values[k][0]}  (the game's: ${item.original[k][0]})`}};
+  cv.onpointerup=()=>{down=false};
+  wrap.append(cv,tip); paint(); return wrap}
+
+function field(item,showWheel){
+  const f=document.createElement("div"); f.className="f"+(isChanged(item)?" changed":""); f.id="f_"+item.id.replace("#","_");
+  const n=document.createElement("div"); n.className="n";
+  n.innerHTML=`${LABEL[item.key]||item.key}<small>${item.key}${item.wheel!==null?" #"+item.wheel:""}</small>`;
+  const reset=document.createElement("button"); reset.className="reset"; reset.textContent="↺"; reset.title="Back to the game's number";
+  reset.onclick=()=>{item.values=JSON.parse(JSON.stringify(item.original)); mark(); draw()}; n.append(reset);
+  const v=document.createElement("div");
+  if(item.curve) v.append(curveBox(item));
+  else{const row=document.createElement("div"); row.style.cssText="display:flex;gap:6px;flex-wrap:wrap";
+    item.values.forEach((x,k)=>{
+      if(typeof x==="string"){const t=document.createElement("input"); t.value=x; t.oninput=()=>{item.values[k]=t.value; mark(); refreshMark(item)}; row.append(t)}
+      else row.append(numberInput(item,k,false))});
+    v.append(row)}
+  if(item.comment){const h=document.createElement("div"); h.className="h"; h.textContent=item.comment; v.append(h)}
+  f.append(n,v); return f}
+
+function draw(){
+  const main=$("#main"); main.textContent="";
+  const q=$("#find").value.trim().toLowerCase();
+  if(q){
+    const h=document.createElement("h2"); h.textContent="Settings matching \""+q+"\""; main.append(h);
+    items.filter(s=>(s.key+" "+(LABEL[s.key]||"")+" "+s.comment).toLowerCase().includes(q)).forEach(s=>main.append(field(s)));
+    return}
+  const g=GROUPS[group], h=document.createElement("h2"); h.textContent=g[0]; main.append(h);
+  const p=document.createElement("p"); p.className="note"; p.textContent=(g[1]?g[1]+" ":"")+"Orange dot: changed from the game's. Blue line on a graph: the game's own curve. ↺ puts one setting back."; main.append(p);
+  const list=items.filter(s=>groupOf(s)===group);
+  if(group===GROUPS.length-1){
+    for(let w=0;w<4;w++){
+      const t=document.createElement("div"); t.className="wheelhead"; t.textContent=WHEELNAME[w]; main.append(t);
+      list.filter(s=>s.wheel===w).forEach(s=>main.append(field(s)))}
+    list.filter(s=>s.wheel===null).forEach(s=>main.append(field(s)))}
+  else list.forEach(s=>main.append(field(s)))}
+
+async function save(){
+  try{await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))});
+    await load(current); say("Saved. In the game, quit to the menu and start a race to use it.")}
+  catch(e){say("Not saved: "+e.message)}}
+$("#save").onclick=save;
+$("#revert").onclick=async()=>{ if(!confirm("Put back the game's own numbers for "+current+"?")) return;
+  try{await api("/api/vehicle-reset/"+encodeURIComponent(current),{}); await load(current); say("Back to the game's numbers.")}catch(e){say(e.message)}};
+$("#car").onchange=async()=>{ if(dirty&&!confirm("Discard unsaved changes?")){$("#car").value=current; return} await load($("#car").value)};
+$("#find").oninput=draw;
+$("#from").onchange=async()=>{const n=$("#from").value; if(!n) return;
+  try{const v=await api("/api/vehicle/"+encodeURIComponent(n)); const by=Object.fromEntries(v.items.map(i=>[i.id,i]));
+    for(const i of items){const o=by[i.id]; if(o&&i.key!=="NWHEELS") i.values=JSON.parse(JSON.stringify(o.values))}
+    mark(); drawNav(); draw(); say("Copied the numbers from "+n+". Save to keep them.")}catch(e){say(e.message)}
+  $("#from").value=""};
+onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==="s"){e.preventDefault(); save()}};
+onbeforeunload=e=>{if(dirty){e.preventDefault(); e.returnValue=""}};
+(async()=>{
+  const v=(await api("/api/vehicles")).vehicles;
+  for(const x of v){for(const id of ["#car","#from"]){const o=document.createElement("option"); o.value=x.name; o.textContent=x.name+(x.changed&&id==="#car"?" (changed)":""); $(id).append(o)}}
+  await load(v[0].name)})().catch(e=>say(e.message));
+</script></body></html>
