@@ -548,6 +548,36 @@ static void add_rebase(uint32_t at, uint32_t from, const float *camera, const fl
     c->rebase = 1;
 }
 
+/* QPR2_SMOOTH_LOG=3: how objects (not the camera's own ground) were handled, by how far from the
+ * camera: the w of the model origin (constants 96 to 99). Printed every 300 game frames. */
+static unsigned s_depth_count[6][6];
+static void depth_tally(const Held *held, uint32_t at, int what)   /* 3: paired, but did not move */
+{
+    static unsigned frames_seen;
+    float w = ((const float *)(held->copy.data + at))[99 * 4 + 3];
+    int bin = w < 10 ? 0 : w < 20 ? 1 : w < 40 ? 2 : w < 80 ? 3 : w < 160 ? 4 : 5;
+
+    (void)frames_seen;
+    if (w > 0)
+        s_depth_count[what][bin]++;
+}
+
+static void depth_report(void)
+{
+    static unsigned frames;
+    int k;
+
+    if (++frames % 300)
+        return;
+    fprintf(stderr, "[SMOOTH-DEPTH] per 300 frames, objects by distance (under 10, 20, 40, 80, 160, farther):\n");
+    for (k = 0; k < 6; k++) {
+        fprintf(stderr, "[SMOOTH-DEPTH]  %-6s %u %u %u %u %u %u\n", k == 0 ? "paired" : k == 1 ? "alone" : k == 2 ? "jumped" : k == 3 ? "still" : k == 4 ? "verts=" : "verts~",
+                s_depth_count[k][0], s_depth_count[k][1], s_depth_count[k][2], s_depth_count[k][3],
+                s_depth_count[k][4], s_depth_count[k][5]);
+    }
+    memset(s_depth_count, 0, sizeof s_depth_count);
+}
+
 static void pair_up(const Held *held, const Held *before)
 {
     static uint8_t done[BLOB_IDS / 8];
@@ -610,6 +640,8 @@ static void pair_up(const Held *held, const Held *before)
                 if (!judge(rows, rows_of(before, was), &how)) {
                     jumped++;
                     tally(d, JUMPED);
+                    if (!camera)
+                        depth_tally(held, at, 2);
                     if (pass_now && !done[blob]) {
                         done[blob] = 1;
                         add_rebase(at, NOT_PAIRED, pass_now, pass_was);
@@ -617,8 +649,15 @@ static void pair_up(const Held *held, const Held *before)
                     continue;
                 }
                 tally(d, PAIRED);
+                if (!camera) {
+                    depth_tally(held, at, 0);
+                    if (!memcmp(held->copy.data + at + 96 * 16, before->copy.data + from + 96 * 16, 64))
+                        depth_tally(held, at, 3);
+                }
             } else {
                 tally(d, ALONE);
+                if (!camera)
+                    depth_tally(held, at, 1);
                 if (camera && !done[blob]) {    /* once the notes are all taken */
                     Alone *a = &s_alone[alone++];
                     done[blob] = 1;
@@ -652,8 +691,12 @@ static void pair_up(const Held *held, const Held *before)
         if (stride >= 12 && !(stride & 3) && was->stream_stride[0] == stride) {
             at = data_of(held, d->stream_blob[0], d->vertices * stride);
             from = data_of(before, was->stream_blob[0], d->vertices * stride);
-            if (at && from && !memcmp(held->copy.data + at, before->copy.data + from, d->vertices * stride))
+            if (at && from && !memcmp(held->copy.data + at, before->copy.data + from, d->vertices * stride)) {
                 s_same++;
+                if (!pass_now || !pass_was || memcmp(rows_of(held, d), pass_now, 64))
+                    depth_tally(held, data_of(held, d->constants_blob, CAPTURE_CONSTANTS), 4);
+            } else if (at && from && (!pass_now || memcmp(rows_of(held, d), pass_now, 64)))
+                depth_tally(held, data_of(held, d->constants_blob, CAPTURE_CONSTANTS), 5);
             if (at && from && near_by(held->copy.data + at, before->copy.data + from, d->vertices, stride)) {
                 Positions *p = &s_positions[s_positions_count++];
                 p->at = at;
@@ -688,6 +731,8 @@ static void pair_up(const Held *held, const Held *before)
     if (jumped * 3 > held->count)       /* the view changed: blend nothing */
         s_constants_count = s_positions_count = 0;
     tally_report();
+    if (getenv("QPR2_SMOOTH_LOG") && !strcmp(getenv("QPR2_SMOOTH_LOG"), "3"))
+        depth_report();
     if (getenv("QPR2_SMOOTH_LOG") && !strcmp(getenv("QPR2_SMOOTH_LOG"), "2") && held->count > 300 && ++s_each[0] > 600 && s_each[0] < 720)
         fprintf(stderr, "[SHAPES] draws %d alone %d jumped %d | still %u moving %u | blended %u same %u far %u none %u\n", held->count, alone, jumped,
                 s_still, s_moving, s_shapes[0], s_same, s_shapes[1], s_shapes[2]);

@@ -198,3 +198,13 @@ they would run at the call rate.
 1 to 20, or 0 for every racer every frame at any distance. Done by `decomp_00071ED0` / `decomp_00071F10`.
 Not yet checked: what happens to a frozen racer's pose when it unfreezes, and the other callers of
 `QueryAnimUpdate` (crashes, stunts).
+
+### Measured in a race (2026-12-10, `QPR2_ANIM_LOG=1`)
+
+* Every racer's position changes on every one of 600 game frames, whatever its animation rate: movement is not thinned
+  out with distance.
+* Original rates: only the player is at full rate. The others are at rate 1 (every other frame) or 3 (none),
+  and not only far ones: racers 35-50 m away were frozen a third of the time, because of the group budget
+  (7.0 against 8 racers at 1.0 each). `QPR2_ANIM_DETAIL=0` gives all racers rate 0 at all times.
+* `QPR2_SMOOTH_LOG=3` (frame smoothing above 60 fps) shows objects paired with the frame before at every distance
+  (about 96%, the rest "alone"), none treated as jumped. So the smoothing is not what makes far racers choppy.

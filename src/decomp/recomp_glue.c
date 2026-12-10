@@ -381,6 +381,42 @@ void decomp_00020970(void)
     MEM32(self + 0x4C) = (mode == 3 && current != 3) ? 2u : mode;
     if (mode < 4)
         counts[mode]++;
+    if (getenv("QPR2_ANIM_LOG")) {
+        /* each racer's place (its method at +0x34 gives a pointer to it): how often it changes */
+        static struct { uint32_t object; float place[3]; unsigned calls, moved, modes[4]; } racers[12];
+        static unsigned used;
+        uint32_t method = G32(G32(self) + 0x34), where;
+        float now[3];
+        unsigned i;
+
+        for (i = 0; i < used && racers[i].object != self; i++)
+            ;
+        if (i == used && used < 12)
+            racers[used++].object = self;
+        if (i < used && method) {
+            g_ecx = self;
+            g_esp -= 4;
+            MEM32(g_esp) = 0;
+            recomp_lookup(method)();
+            where = g_eax;
+            now[0] = MEMF(where);
+            now[1] = MEMF(where + 4);
+            now[2] = MEMF(where + 8);
+            if (racers[i].calls && memcmp(now, racers[i].place, sizeof now))
+                racers[i].moved++;
+            memcpy(racers[i].place, now, sizeof now);
+            racers[i].calls++;
+            if (mode < 4)
+                racers[i].modes[mode]++;
+            if (racers[i].calls % 600 == 0) {
+                fprintf(stderr, "[ANIM] racer %u at %.0f %.0f %.0f: moved on %u of the last 600 frames; "
+                        "rate 0:%u 1:%u 3:%u\n", i, now[0], now[1], now[2], racers[i].moved,
+                        racers[i].modes[0], racers[i].modes[1], racers[i].modes[3]);
+                racers[i].moved = 0;
+                memset(racers[i].modes, 0, sizeof racers[i].modes);
+            }
+        }
+    }
     if (++calls % 1200 == 0 && getenv("QPR2_ANIM_LOG"))
         fprintf(stderr, "[ANIM] last 1200 racer-frames: every frame %u, every other %u, none %u\n",
                 counts[0], counts[1], counts[3]);
