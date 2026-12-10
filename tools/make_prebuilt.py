@@ -78,6 +78,8 @@ def stage(built, folder):
     copy(os.path.join(recomp, "tools", "vendor", "bahhhd_extract.py"),
          os.path.join(tools, "vendor"))
 
+    if os.path.exists(os.path.join(recomp, "ATTRIBUTION.md")):      # credits, as in the Linux package
+        copy(os.path.join(recomp, "ATTRIBUTION.md"), folder)
     licences = os.path.join(folder, "licenses")
     for source, name in (
             (os.path.join(recomp, "LICENSE"), "qpr2-recomp.txt"),
