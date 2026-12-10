@@ -1,0 +1,38 @@
+# Rider skeleton and animations (research, December 2026)
+
+What the game's rider is made of, as far as understood. `tools/anim.py` reads the parts marked (read).
+
+## Files
+
+| File | What it is |
+|---|---|
+| `Characters\Skeletons\atvrider.skel` (read) | text: `bones 31`, six body parts (head 4-6, torso 0-3, right arm 15-22, left arm 7-14, right leg 23-26, left leg 27-30), six joints (neck, solar plexus, both elbows and knees, each with a root, hinge and end bone: these are the bendable joints) and the left/right bone pairs (`mirror 7, 15` ...) |
+| `Characters\Skeletons\atvbike.skel` | text: `bones 1`, no body parts: the bike has one bone, so animations can move the bike too (the `*_bike` files in `Stunts`) |
+| `Characters\<Rider>\<RIDER>.bas` (read) | "BAS 1.02": the rest pose. 16 byte header (magic, a stamp, bone count 31) then 31 records of 32 bytes: position (3 floats, metres, +x right), rotation (quaternion x y z w, all identity here), number of children. Bones are stored depth-first, so the parents follow from the child counts: bone 0 is the pelvis (children 1 spine, 23 right leg, 27 left leg), 3 is the base of the neck (children 4 head, 7 left arm, 15 right arm). |
+| `Characters\<Rider>\<RIDER>.rom` / `.shm` | the rider's body mesh and shaders; one model for all riders' shapes |
+| `Animations\<set>\*.cuban` | "CUBAN 1.02": one animation each. Sets: `Generic` (24: look round, lean, kick start...), `Crashes` (30), `Celebrations`, `Defeats`, `selection_screen` (13) and `Stunts` (62: each trick has a rider file, a `_bike` file for the bike and `_TB` copies, 26 tricks) |
+
+## .cuban (partly understood)
+
+* Header (48 bytes): magic, 4 bytes of leftover memory, then 31 (bones), N (number of keys, 2 to 290), a flag,
+  8, 16 (or 8), two counts A and B (sit_up: 32 and 41), 0.
+* Body: float blocks, then two small tables of bone numbers (bytes, two per bone, with a bone number
+  06 and 0x1f used as "none"). In `sit_up` (2 keys): 2 root values, then a position (x, y, z) for each
+  bone from the second one on, then rotation quaternions (x y z w) for the keys. The bone rest positions
+  repeat in this block, so the file also holds a full copy of the skeleton's positions.
+* Not worked out: exactly which bones get a key in which frame, the time of each key, and how the two
+  tables map a bone to its position/rotation key. These must be understood before animations can be
+  written, and need a few more test files (change one number, see what moves in the game).
+
+## What this means for the goals
+
+* The rider is a normal 31 bone human. Where the hands, feet and body sit while riding is not in any
+  vehicle file (see vehicle-format.md "Rider points"); it is a pose in these animations plus code that
+  fits the hands to the handlebars (it reads `lhandlecentre` and `handlebarscentre`, vehicle struct
+  offsets 0xC0..0xC8) and probably the feet to the bike.
+* Custom tricks need three things: a rider animation (and a bike one), a registration in the trick
+  lists (`Setup\*.xml`, the trick names in the strings, the trick book pictures) and a way to trigger it. The
+  files are easy to add as loose files; the registration has not been looked at.
+* Next steps: (1) finish the .cuban format by editing one animation and watching the game (the menu
+  screen animations in `selection_screen` are the easiest to see), (2) find the riding pose and the code
+  that places hands and feet, (3) a pose editor in the Studio.
