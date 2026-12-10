@@ -196,7 +196,7 @@ PAGES = (
                "animation every frame up to 50 m from a player, every other frame to 100 m and not at all "
                "beyond (and keeps a total budget of animated riders). Wider makes far riders move smoothly "
                "for longer; Everyone animates every rider every frame at any distance.",
-               *simple("QPR2_ANIM_DETAIL", ("Original", "1"), ("2× distance", "2"), ("4× distance", "4"), ("Everyone, always", "0"))),
+               *simple("QPR2_ANIM_DETAIL", ("Original", "1"), ("2×", "2"), ("4×", "4"), ("Everyone", "0"))),
         choice("scenery", "Scenery detail distance (testing)", "1", "How far trees, barrels and "
                "other scenery keep their detail and stay drawn, as a multiple of the game's own "
                "distances. Higher shows fuller scenery further away and costs speed.",
@@ -528,7 +528,7 @@ class Launcher:
 
         window.title("QPR2")
         window.configure(bg=BACK)
-        window.resizable(False, False)
+        window.resizable(True, True)
         window.protocol("WM_DELETE_WINDOW", self.close)
         style = ttk.Style(window)
         style.theme_use("clam")
@@ -540,7 +540,7 @@ class Launcher:
         tabs = tk.Frame(window, bg=BACK)
         tabs.pack(fill="x", padx=px(20))
         body = tk.Frame(window, bg=PANEL, height=px(356), width=px(520))
-        body.pack(padx=px(20))
+        body.pack(padx=px(20), fill="both", expand=True)
         body.pack_propagate(False)
         self.hint = tk.Label(window, bg=BACK, fg=DIM, font=("Segoe UI", 9), height=2,
                              wraplength=px(516), justify="left", anchor="nw")
@@ -589,6 +589,8 @@ class Launcher:
 
         self.show(PAGES[0][0] if installed() else "Game files")
         self.refresh()
+        window.update_idletasks()           # the least it can shrink to: the size it opened at
+        window.minsize(window.winfo_reqwidth(), window.winfo_reqheight())
 
     def px(self, n):
         return int(round(n * self.scale))
