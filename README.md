@@ -33,11 +33,12 @@ For split screen, plug in every controller before pressing Play.
 - New sound mixer, volume sliders, button pictures for Xbox, PlayStation or Nintendo pads.
 - Controller deadzone, steering feel and trigger settings; keyboard play.
 - Optional **mods**: custom tracks, textures, and vehicle changes, made with the built-in
-  **Map editor** and **Vehicle Studio** (they open in your web browser and run only on your PC).
+  **Map editor** and **Vehicle Studio** (the launcher's Map editor button opens them in your web
+  browser; they run only on your PC).
 
 ## If something goes wrong
 
-- Use the launcher's **Report** (or `./qpr2 report` on Linux). It saves a file you can send with your
+- Use **Save a report** on the launcher's Game files page (or `./qpr2 report` on Linux). It saves a file you can send with your
   question. It lists your graphics card and the game's log, not your files.
 - Linux: if the window stays black, try **System → Window system → X11**.
 - If it will not start, try the Direct3D 11 renderer on Windows (Graphics → Renderer).
@@ -52,7 +53,7 @@ test results are welcome.
 
 This project builds on **HawKDesigns' qpr2-recomp** and the **XboxRecomp** runtime
 (sp00nz and contributors), and uses parts that come from the **xemu** project. See
-[ATTRIBUTION.md](ATTRIBUTION.md) in the download for every credit and licence.
+the `ATTRIBUTION.md` file in the download for every credit and licence.
 Our own code is under the [MIT licence](LICENSE); that licence does not cover the game or anyone
 else's code.
 
