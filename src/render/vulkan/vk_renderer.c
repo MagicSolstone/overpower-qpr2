@@ -522,40 +522,120 @@ static Target *target_of(const CaptureTarget *t)
 static struct { char line[4][160]; int draws, clears, missing, screens, count; uint32_t colour[4]; unsigned width[4]; } dbg;
 
 /* QPR2_VK_SKIP=<words>: leaves out one kind of draw, to find which one makes a
- * wrong-looking spot. Words, comma separated: add (blended on top, added to what
- * is there), blend (every blended draw), nodepth (drawn without a depth test),
- * nowrite (draws that do not write depth), reflect (draws using a cube or
- * environment texture, if any), alpha (the same as blend with source alpha). */
+ * wrong-looking spot. The launcher's Advanced page sets QPR2_VK_SKIP_<WORD>=1
+ * for each word, or list them comma separated in QPR2_VK_SKIP.
+ *   add       blended draws that add light to what is there
+ *   blend     every blended draw
+ *   nodepth   draws without a depth test
+ *   nowrite   draws that do not write depth
+ *   adddepth  added light that is depth tested (part of the world)
+ *   addflat   added light with no depth test (drawn over the picture)
+ *   addone    added light, source factor one (additive sprites, glow)
+ *   addalpha  added light, source factor alpha
+ *   addother  added light, any other source factor (for example one minus destination alpha)
+ * QPR2_VK_ADDLOG=1 lists, every 5 s, the kinds of added-light draw and how many. */
+static int is_added(const CaptureDraw *d)
+{
+    return d->blend && d->blend_dest != 0 && d->blend_dest != 0x303 && d->blend_dest != 0x301
+        && d->blend_dest != 0x305 && d->blend_dest != 0x307;
+}
+
+static void add_log(const CaptureDraw *d)
+{
+    static struct { uint32_t key[8]; unsigned draws, biggest; } kinds[48];
+    static int used;
+    static unsigned long long last;
+    uint32_t key[8] = { d->blend_source, d->blend_dest, d->depth_test, d->depth_write,
+                        d->pixel_shader, d->vertex_shader, d->texture[0], 0 };
+    int i;
+
+    if (is_added(d)) {
+        for (i = 0; i < used && memcmp(kinds[i].key, key, sizeof key); i++)
+            ;
+        if (i == used && used < 48) {
+            memcpy(kinds[used].key, key, sizeof key);
+            kinds[used++].draws = 0;
+        }
+        if (i < used) {
+            kinds[i].draws++;
+            if (d->count > kinds[i].biggest)
+                kinds[i].biggest = d->count;
+        }
+    }
+    if (++last % 3000 == 0 && used) {
+        fprintf(stderr, "[ADDLOG] kinds of added light drawn (per 3000 draws):\n");
+        for (i = 0; i < used; i++)
+            fprintf(stderr, "[ADDLOG]  src %X dst %X depth test %u write %u ps %u vs %u tex %u: %u draws, largest %u vertices\n",
+                    kinds[i].key[0], kinds[i].key[1], kinds[i].key[2], kinds[i].key[3],
+                    kinds[i].key[4], kinds[i].key[5], kinds[i].key[6], kinds[i].draws, kinds[i].biggest);
+        used = 0;
+    }
+}
+
+/* `word` as a whole comma separated item of `list` */
+static int has_word(const char *list, const char *word)
+{
+    size_t n = strlen(word);
+    while (list && *list) {
+        const char *end = strchr(list, ',');
+        size_t len = end ? (size_t)(end - list) : strlen(list);
+        if (len == n && !strncmp(list, word, n))
+            return 1;
+        list = end ? end + 1 : NULL;
+    }
+    return 0;
+}
+
 static int skip_kind(const CaptureDraw *d)
 {
-    static int words = -1;
-    enum { ADD = 1, BLEND = 2, NODEPTH = 4, NOWRITE = 8 };
+    static int words = -1, log = 0;
+    static const char *const each[] = { "ADD", "BLEND", "NODEPTH", "NOWRITE", "ADDDEPTH", "ADDFLAT",
+                                        "ADDONE", "ADDALPHA", "ADDOTHER" };
+    static const char *const word[] = { "add", "blend", "nodepth", "nowrite", "adddepth", "addflat",
+                                        "addone", "addalpha", "addother" };
+    enum { ADD = 1, BLEND = 2, NODEPTH = 4, NOWRITE = 8, ADDDEPTH = 16, ADDFLAT = 32, ADDONE = 64,
+           ADDALPHA = 128, ADDOTHER = 256 };
 
     if (words < 0) {
-        const char *text = getenv("QPR2_VK_SKIP");
-        static const char *const each[] = { "ADD", "BLEND", "NODEPTH", "NOWRITE" };
-        static const char *const word[] = { "add", "blend", "nodepth", "nowrite" };
+        const char *text = getenv("QPR2_VK_SKIP"), *l = getenv("QPR2_VK_ADDLOG");
         int i;
 
         words = 0;
-        for (i = 0; i < 4; i++) {       /* the launcher sets one variable a word */
+        log = l && *l == '1';
+        for (i = 0; i < 9; i++) {
             char name[32];
             const char *on;
             snprintf(name, sizeof name, "QPR2_VK_SKIP_%s", each[i]);
             on = getenv(name);
-            if ((on && *on == '1') || (text && strstr(text, word[i])))
+            if ((on && *on == '1') || has_word(text, word[i]))
                 words |= 1 << i;
         }
         if (words)
-            fprintf(stderr, "[VULKAN] leaving out draws: mask %d (add=1 blend=2 nodepth=4 nowrite=8)\n", words);
+            fprintf(stderr, "[VULKAN] leaving out draws: mask %d (add=1 blend=2 nodepth=4 nowrite=8 "
+                            "adddepth=16 addflat=32 addone=64 addalpha=128 addother=256)\n", words);
+        if (log)
+            fprintf(stderr, "[VULKAN] listing added-light draws (QPR2_VK_ADDLOG)\n");
     }
+    if (log)
+        add_log(d);
     if (!words)
         return 0;
     if (d->blend && (words & BLEND))
         return 1;
-    if (d->blend && (words & ADD) && d->blend_dest != 0 && d->blend_dest != 0x303
-        && d->blend_dest != 0x301 && d->blend_dest != 0x305 && d->blend_dest != 0x307)
-        return 1;
+    if (is_added(d)) {
+        if (words & ADD)
+            return 1;
+        if ((words & ADDDEPTH) && d->depth_test)
+            return 1;
+        if ((words & ADDFLAT) && !d->depth_test)
+            return 1;
+        if ((words & ADDONE) && (d->blend_source == 1 || d->blend_source == 0))
+            return 1;
+        if ((words & ADDALPHA) && d->blend_source == 0x302)
+            return 1;
+        if ((words & ADDOTHER) && d->blend_source != 0 && d->blend_source != 1 && d->blend_source != 0x302)
+            return 1;
+    }
     if (!d->depth_test && (words & NODEPTH))
         return 1;
     if (!d->depth_write && (words & NOWRITE))

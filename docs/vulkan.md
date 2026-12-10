@@ -336,3 +336,11 @@ The launcher has these as four switches on the Advanced page (testing), so they
 can be combined without typing: they set `QPR2_VK_SKIP_ADD`, `_BLEND`, `_NODEPTH`
 and `_NOWRITE` to 1. Rule for the future: a test setting that helps find a
 problem gets a switch or choice on the Advanced page, marked "(testing)".
+
+Narrowing the added light (2026-12-10): on Swamp1 the white cover goes away with
+"Leave out: added light". The Advanced page splits that group: depth tested or
+not, source factor one, alpha, or other, and "List the kinds of added light
+drawn" (`QPR2_VK_ADDLOG`) prints each kind with its draw count. On the test
+track one kind is an untextured 6 vertex quad blended with one minus destination
+alpha; if the picture's alpha is not what the game expects, such a quad would
+add far too much light. Not confirmed.

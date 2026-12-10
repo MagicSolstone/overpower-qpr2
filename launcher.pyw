@@ -176,6 +176,26 @@ PAGES = (
                "(a white cover, a shine). Leaves out every draw that adds light, glow or "
                "haze on top of the picture. Turn on, go to the spot and see if it is gone. "
                "Tell the developer which of these four made it go.", "QPR2_VK_SKIP_ADD"),
+        switch("skip_adddepth", "Leave out: added light that is part of the world (testing)", False,
+               "Part of the added light: draws that are depth tested, such as light shafts "
+               "and glowing things standing in the scene.", "QPR2_VK_SKIP_ADDDEPTH"),
+        switch("skip_addflat", "Leave out: added light drawn over the picture (testing)", False,
+               "Part of the added light: draws with no depth test, such as sun glow and "
+               "flares.", "QPR2_VK_SKIP_ADDFLAT"),
+        switch("skip_addone", "Leave out: added light, additive sprites (testing)", False,
+               "Part of the added light: sprites that are added at full strength (glow, "
+               "sparks).", "QPR2_VK_SKIP_ADDONE"),
+        switch("skip_addalpha", "Leave out: added light, faded by alpha (testing)", False,
+               "Part of the added light: draws added in proportion to their own "
+               "transparency (reflections, soft light).", "QPR2_VK_SKIP_ADDALPHA"),
+        switch("skip_addother", "Leave out: added light, other kinds (testing)", False,
+               "Part of the added light: draws that use the picture's own transparency "
+               "(one minus destination alpha), such as flat lit patches.",
+               "QPR2_VK_SKIP_ADDOTHER"),
+        switch("addlog", "List the kinds of added light drawn (testing)", False,
+               "Writes the kinds of added-light draw and how many, every few seconds, into "
+               "the log (game.log, and Save a report). Turn on, go to the spot, then send "
+               "the report.", "QPR2_VK_ADDLOG"),
         switch("skip_blend", "Leave out: all see-through draws (testing)", False, "Leaves out every "
                "blended draw: smoke, glass, water, light, shadows. A bigger cut than the one "
                "above.", "QPR2_VK_SKIP_BLEND"),
