@@ -344,3 +344,15 @@ drawn" (`QPR2_VK_ADDLOG`) prints each kind with its draw count. On the test
 track one kind is an untextured 6 vertex quad blended with one minus destination
 alpha; if the picture's alpha is not what the game expects, such a quad would
 add far too much light. Not confirmed.
+
+Swamp1 white cover, findings (2026-12-10, from a player's game.log): it goes away
+with "Leave out: other kinds of added light" and with the world group. In that
+group the log shows one kind: an untextured 6 vertex quad, source one minus
+destination alpha, destination one, depth tested, no depth write, drawn every
+frame in a race. It adds light only where the picture's alpha is low, so
+something leaves too little alpha under the leaves. The clear sets alpha to 1
+and every colour write mask includes alpha, and the texture decoder gives alpha
+255 for formats without it, so the cause is not found. `QPR2_FULL_ALPHA` (1: solid
+alpha tested draws, 2: all solid draws write alpha 1) is a test for it, in the
+launcher as "Solid draws write full alpha (testing)". `QPR2_VK_ADDLOG` also logs
+clear flags and colour write masks ([WRITELOG]).

@@ -540,6 +540,33 @@ static int is_added(const CaptureDraw *d)
         && d->blend_dest != 0x305 && d->blend_dest != 0x307;
 }
 
+/* QPR2_VK_ADDLOG also counts how draws set the colour write mask, for alpha. */
+static void write_log(const CaptureDraw *d)
+{
+    static struct { uint32_t mask, blend, test; unsigned n; } seen[24];
+    static int used;
+    static unsigned long long count;
+    int i;
+
+    for (i = 0; i < used && !(seen[i].mask == d->color_write && seen[i].blend == (uint32_t)!!d->blend
+                              && seen[i].test == (uint32_t)!!d->alpha_test); i++)
+        ;
+    if (i == used && used < 24) {
+        seen[used].mask = d->color_write;
+        seen[used].blend = !!d->blend;
+        seen[used].test = !!d->alpha_test;
+        seen[used++].n = 0;
+    }
+    if (i < used)
+        seen[i].n++;
+    if (++count % 6000 == 0) {
+        for (i = 0; i < used; i++)
+            fprintf(stderr, "[WRITELOG] colour write %08X blend %u alpha test %u: %u draws\n",
+                    seen[i].mask, seen[i].blend, seen[i].test, seen[i].n);
+        used = 0;
+    }
+}
+
 static void add_log(const CaptureDraw *d)
 {
     static struct { uint32_t key[8]; unsigned draws, biggest; } kinds[48];
@@ -564,10 +591,27 @@ static void add_log(const CaptureDraw *d)
     }
     if (++last % 3000 == 0 && used) {
         fprintf(stderr, "[ADDLOG] kinds of added light drawn (per 3000 draws):\n");
-        for (i = 0; i < used; i++)
-            fprintf(stderr, "[ADDLOG]  src %X dst %X depth test %u write %u ps %u vs %u tex %u: %u draws, largest %u vertices\n",
+        for (i = 0; i < used; i++) {
+            uint32_t id = kinds[i].key[6];
+            const Texture *tx = id && id < TEXTURE_IDS ? &textures[id] : NULL;
+            char about[120] = "no texture";
+            if (tx && tx->have) {
+                TextureInfo info = Texture_Describe(tx->format_word, tx->size_word);
+                int k, from_target = 0;
+                for (k = 0; k < target_count; k++)
+                    from_target |= targets[k].data == tx->data && targets[k].base_width == info.width
+                                   && targets[k].base_height == info.height;
+                snprintf(about, sizeof about, "%ux%u format %u%s%s%s", info.width, info.height, info.format,
+                         info.linear ? " linear" : "", from_target ? " IS A RENDER TARGET" : "",
+                         info.linear && previous.image.view && info.width == previous.base_width
+                             && info.height == previous.base_height ? " SAME SIZE AS SCREEN" : "");
+            } else if (tx) {
+                snprintf(about, sizeof about, "not loaded");
+            }
+            fprintf(stderr, "[ADDLOG]  src %X dst %X depth test %u write %u ps %u vs %u tex %u (%s): %u draws, largest %u vertices\n",
                     kinds[i].key[0], kinds[i].key[1], kinds[i].key[2], kinds[i].key[3],
-                    kinds[i].key[4], kinds[i].key[5], kinds[i].key[6], kinds[i].draws, kinds[i].biggest);
+                    kinds[i].key[4], kinds[i].key[5], id, about, kinds[i].draws, kinds[i].biggest);
+        }
         used = 0;
     }
 }
@@ -616,8 +660,10 @@ static int skip_kind(const CaptureDraw *d)
         if (log)
             fprintf(stderr, "[VULKAN] listing added-light draws (QPR2_VK_ADDLOG)\n");
     }
-    if (log)
+    if (log) {
         add_log(d);
+        write_log(d);
+    }
     if (!words)
         return 0;
     if (d->blend && (words & BLEND))
@@ -1332,6 +1378,13 @@ static void clear(const CaptureClear *c, int has_viewport)
 
     if (!target || !(c->flags & 0xF1))
         return;
+    if (c->target.width == 640 && c->target.height == 480) {
+        static int log_clears = -1;
+        if (log_clears < 0)
+            log_clears = getenv("QPR2_VK_ADDLOG") != NULL;
+        if (log_clears)
+            fprintf(stderr, "[WRITELOG] clear flags %02X colour %08X\n", c->flags, c->colour);
+    }
     if (c->target.width == 640 && c->target.height == 480)
         scenery_view_end();
     if (c->target.width == 640 && c->target.height == 480)

@@ -192,6 +192,13 @@ PAGES = (
                "Part of the added light: draws that use the picture's own transparency "
                "(one minus destination alpha), such as flat lit patches.",
                "QPR2_VK_SKIP_ADDOTHER"),
+        choice("fullalpha", "Solid draws write full alpha (testing)", "0", "For the white cover on "
+               "trees: some added light is masked by the picture's alpha, and a mismatch lets it "
+               "leak over leaves. Leaves: only solid draws with cut-out edges (leaves, fences). "
+               "All solid: every draw that is not see-through. Tell the developer if either "
+               "makes the cover go away.",
+               ("Off", "0", {}), ("Leaves", "1", {"QPR2_FULL_ALPHA": "1"}),
+               ("All solid", "2", {"QPR2_FULL_ALPHA": "2"})),
         switch("addlog", "List the kinds of added light drawn (testing)", False,
                "Writes the kinds of added-light draw and how many, every few seconds, into "
                "the log (game.log, and Save a report). Turn on, go to the spot, then send "
