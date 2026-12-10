@@ -69,3 +69,35 @@ if __name__ == "__main__":
     for i, (p, _, _) in enumerate(bones):
         print("  " * depth(i) + f"{i}  ({p[0]:+.3f} {p[1]:+.3f} {p[2]:+.3f})")
     print(read_skel((game / "Characters" / "Skeletons" / "atvrider.skel").read_text("latin-1")))
+
+
+# ---- .cuban animation files ---------------------------------------------------------------------
+def read_cuban(data):
+    """Header and the two palettes of a .cuban file.
+    positions: A vectors (x, y, z), quaternions: B rotations (x, y, z, w); `tables` is the rest of the file
+    (small bone/key index tables, not worked out yet)."""
+    if data[:5] != b"CUBAN":
+        raise ValueError("not a .cuban file")
+    junk, bones, keys, flag, p, q, a, b = struct.unpack_from("<8I", data, 12)
+    pos = [struct.unpack_from("<3f", data, 44 + 12 * i) for i in range(a)]
+    quats = [struct.unpack_from("<4f", data, 44 + 12 * a + 16 * i) for i in range(b)]
+    return {"bones": bones, "keys": keys, "flag": flag, "positions": pos, "quaternions": quats,
+            "tables": data[44 + 12 * a + 16 * b:]}
+
+
+def write_cuban(data, positions=None, quaternions=None):
+    """The same file with the position and/or rotation palettes replaced (same number of each)."""
+    info = read_cuban(data)
+    out = bytearray(data)
+    a, b = len(info["positions"]), len(info["quaternions"])
+    if positions is not None:
+        if len(positions) != a:
+            raise ValueError("the number of positions cannot change")
+        for i, v in enumerate(positions):
+            struct.pack_into("<3f", out, 44 + 12 * i, *v)
+    if quaternions is not None:
+        if len(quaternions) != b:
+            raise ValueError("the number of rotations cannot change")
+        for i, v in enumerate(quaternions):
+            struct.pack_into("<4f", out, 44 + 12 * a + 16 * i, *v)
+    return bytes(out)

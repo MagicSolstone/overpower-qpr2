@@ -36,3 +36,18 @@ What the game's rider is made of, as far as understood. `tools/anim.py` reads th
 * Next steps: (1) finish the .cuban format by editing one animation and watching the game (the menu
   screen animations in `selection_screen` are the easiest to see), (2) find the riding pose and the code
   that places hands and feet, (3) a pose editor in the Studio.
+
+## .cuban, corrected (tested in the game)
+
+The header is 44 bytes: magic (12), a stamp, 31 (bones), N (keys), a flag (0 or 1), 8, 8 or 16, **A** (number of
+position vectors) and **B** (number of rotations). Then A vectors of 3 floats, B quaternions (x y z w) of 4 floats,
+then small byte tables. (An earlier note started the floats 4 bytes too late.) In `sit_up`, A = 32, B = 41: palette
+entry 0 and 1 are the root's two key positions and entry k+1 is the rest position of bone k; the quaternion palette
+holds the rotations the keys use, and entry 6 is the identity. The tables (63 bytes per row, two rows for flag 0,
+three for flag 1) pick which palette entries each bone uses in each key; they are not worked out.
+
+Test: every rotation in the 13 `selection_screen` animations was turned by 30 degrees about z and shipped as loose
+files in `mods\files\Animations\selection_screen\`. The rider select screen then showed the rider twisted upside
+down. So loose animation files are loaded and the quaternion palette is the pose data. `tools/anim.py`
+(`read_cuban` / `write_cuban`) reads and rewrites the palettes without touching the tables, which is enough to
+re-pose an existing animation. Writing a new animation with a different number of keys needs the tables.
