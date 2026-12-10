@@ -266,3 +266,54 @@ def box_mesh(half, centre=(0, 0, 0), uv=(0.25, 0.5)):
             uvs.append(uv)
         tris += [(base, base + 1, base + 2), (base, base + 2, base + 3)]
     return pos, nor, uvs, tris
+
+
+# ---- paint: the vehicle's texture (.bog) -----------------------------------------------------
+def texture_name(cars, name):
+    """The vehicle's own texture file name, such as Tpage2WB.bog."""
+    found = sorted(p.name for p in (cars / name).glob("*.bog"))
+    return found[0] if found else None
+
+
+def _alpha_block(alphas):
+    high, low = max(alphas), min(alphas)
+    if high == low:
+        return bytes([high, low]) + bytes(6)
+    table = [high, low] + [((7 - i) * high + i * low) // 7 for i in range(1, 7)]
+    bits = 0
+    for i, a in enumerate(alphas):
+        bits |= min(range(8), key=lambda k: abs(table[k] - a)) << (3 * i)
+    return bytes([high, low]) + bits.to_bytes(6, "little")
+
+
+def encode_bog(template, rgba, width, height):
+    """A .bog like `template` (same size, mip levels and DXT kind) holding the picture rgba
+    (width*height*4 bytes, top row first, the same size as the template)."""
+    import models
+    head = struct.unpack_from("<8s8I", template, 0)
+    w, h, levels = head[3], head[4], head[5]
+    if (width, height) != (w, h):
+        raise ValueError("the picture must be %dx%d" % (w, h))
+    kind = template[40 + 84:40 + 88]
+    if kind not in (b"DXT1", b"DXT5"):
+        raise ValueError("unsupported texture kind")
+    pixels, out = bytes(rgba), bytearray()
+    for _ in range(levels):
+        for y in range(0, h, 4):
+            for x in range(0, w, 4):
+                block = [pixels[(min(y + j, h - 1) * w + min(x + i, w - 1)) * 4:
+                                (min(y + j, h - 1) * w + min(x + i, w - 1)) * 4 + 4]
+                         for j in range(4) for i in range(4)]
+                if kind == b"DXT5":
+                    out += _alpha_block([b[3] for b in block])
+                out += models._block([tuple(b[:3]) for b in block])
+        nw, nh = max(1, w // 2), max(1, h // 2)
+        half = bytearray()
+        for y in range(nh):
+            for x in range(nw):
+                at = [min(2 * y + j, h - 1) * w * 4 + min(2 * x + i, w - 1) * 4 for j in range(2) for i in range(2)]
+                half += bytes(sum(pixels[a + k] for a in at) // 4 for k in range(4))
+        pixels, w, h = bytes(half), nw, nh
+    if len(out) != head[7] - 128:
+        raise ValueError("texture size mismatch")
+    return template[:40 + 128] + bytes(out)

@@ -93,3 +93,12 @@ everything else: `vehicles.part_spans` finds each mesh, `vehicles.replace_mesh` 
 bounding box. Test: Bandit's handlebar bar replaced by a flat box showed in the race. The select-screen
 model (`FrontEnd\Cars\<Name>.rom`) is a separate file and was not changed in this test. Not yet done:
 reading OBJ/glTF, fitting the shape to the part's point, and the mudguard/other-layout meshes.
+
+## Paint (tested)
+
+Each vehicle has one 512x512 texture shared by all its parts: `Cars\<Name>\Tpage*.bog` for the race and
+`FrontEnd\Cars\<same name>.bog` for the select screen (DXT1 or DXT5, 10 mip levels down to 1x1). The
+Studio's Paint page saves it as PNG, takes a repainted picture back (or turns all colours by a hue
+slider) and writes both loose files with `vehicles.encode_bog`, which keeps the original's header, kind
+and size. Tested: Bandit turned from blue to red in the race. The mip chain must reach 1x1 or the game
+shows the part white.

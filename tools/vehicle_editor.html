@@ -81,7 +81,7 @@ const isChanged=i=>!same(i.values,i.original);
 function mark(){dirty=true; say("Not saved yet")}
 
 async function load(name){
-  const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false; layout=null; layoutDirty=false; card=null;
+  const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false; layout=null; layoutDirty=false; card=null; paint=null;
   say(v.changed?"This vehicle has your changes.":"As the game has it."); drawNav(); draw()}
 function drawNav(){
   const nav=$("#nav"); nav.textContent="";
@@ -95,7 +95,10 @@ function drawNav(){
   l.onclick=async()=>{group=GROUPS.length; $("#find").value=""; await loadLayout(); drawNav(); draw()}; nav.append(l);
   const m=document.createElement("button"); m.className=group===GROUPS.length+1?"on":"";
   m.innerHTML=`Menu card<small>${card&&(card.name!==card.nameOriginal||RATING_KEYS.some(k=>card.ratings[k]!==card.ratingsOriginal[k]))?"changed":""}</small>`;
-  m.onclick=async()=>{group=GROUPS.length+1; $("#find").value=""; await loadCard(); drawNav(); draw()}; nav.append(m)}
+  m.onclick=async()=>{group=GROUPS.length+1; $("#find").value=""; await loadCard(); drawNav(); draw()}; nav.append(m);
+  const pt=document.createElement("button"); pt.className=group===GROUPS.length+2?"on":"";
+  pt.innerHTML=`Paint<small>${paint&&paint.changed?"changed":""}</small>`;
+  pt.onclick=async()=>{group=GROUPS.length+2; $("#find").value=""; await loadPaint(); drawNav(); draw()}; nav.append(pt)}
 
 function numberInput(item,idx,rows){
   const i=document.createElement("input"); i.type="number"; i.step="any";
@@ -149,6 +152,7 @@ function draw(){
   const main=$("#main"); main.textContent="";
   if(group===GROUPS.length&&!$("#find").value.trim()) return drawLayout(main);
   if(group===GROUPS.length+1&&!$("#find").value.trim()) return drawCard(main);
+  if(group===GROUPS.length+2&&!$("#find").value.trim()) return drawPaint(main);
   const q=$("#find").value.trim().toLowerCase();
   if(q){
     const h=document.createElement("h2"); h.textContent="Settings matching \""+q+"\""; main.append(h);
@@ -240,6 +244,38 @@ function drawLayout(main){
 async function saveLayout(){
   try{await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))});
     await loadLayout(); drawNav(); draw(); say("Layout saved. In the game, quit to the menu and start a race to use it.")}catch(e){say("Not saved: "+e.message)}}
+// ---- paint: the vehicle's texture ------------------------------------------------------------
+let paint=null, paintHue=0, paintImg=null;
+async function loadPaint(){paint=await api("/api/paint/"+encodeURIComponent(current)); paintImg=null; paintHue=0}
+function paintPixels(hue){ // the picture (as shown now) with its colours turned by `hue` degrees
+  const c=document.createElement("canvas"); c.width=paint.width; c.height=paint.height; const g=c.getContext("2d"); g.drawImage(paintImg,0,0,paint.width,paint.height);
+  const d=g.getImageData(0,0,c.width,c.height), p=d.data, a=hue*Math.PI/180, co=Math.cos(a), si=Math.sin(a);
+  if(hue) for(let i=0;i<p.length;i+=4){const r=p[i],g2=p[i+1],b=p[i+2];
+    p[i]=Math.max(0,Math.min(255,r*(.213+co*.787-si*.213)+g2*(.715-co*.715-si*.715)+b*(.072-co*.072+si*.928)));
+    p[i+1]=Math.max(0,Math.min(255,r*(.213-co*.213+si*.143)+g2*(.715+co*.285+si*.140)+b*(.072-co*.072-si*.283)));
+    p[i+2]=Math.max(0,Math.min(255,r*(.213-co*.213-si*.787)+g2*(.715-co*.715+si*.715)+b*(.072+co*.928+si*.072)))}
+  g.putImageData(d,0,0); return {c,d}}
+function loadImage(src){return new Promise((ok,no)=>{const i=new Image(); i.onload=()=>ok(i); i.onerror=()=>no(new Error("could not read that picture")); i.src=src})}
+async function drawPaint(main){
+  if(!paint){loadPaint().then(draw); return}
+  if(!paintImg){paintImg=await loadImage("/api/paint-png/"+encodeURIComponent(current)+"?t="+Date.now()); return draw()}
+  const h=document.createElement("h2"); h.textContent="Paint"; main.append(h);
+  const p=document.createElement("p"); p.className="note"; p.textContent=`The picture every part of this vehicle is painted from (${paint.file}, ${paint.width}x${paint.height}). Save it as a PNG, repaint it in any picture editor, and choose it again here. Or turn all its colours with the slider. Keep the shapes where they are: the model's parts point at places in this picture.`;
+  main.append(p);
+  const {c}=paintPixels(paintHue); c.style.cssText="max-width:100%;width:512px;border:1px solid #444;background:#222;image-rendering:auto"; main.append(c);
+  const row=document.createElement("div"); row.style.cssText="margin:10px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap";
+  const dl=document.createElement("a"); dl.href="/api/paint-png/"+encodeURIComponent(current); dl.download=current+"_paint.png"; dl.textContent="Save as PNG"; dl.className="btn";
+  const up=document.createElement("input"); up.type="file"; up.accept="image/*"; up.onchange=async()=>{const f=up.files[0]; if(!f)return; try{paintImg=await loadImage(URL.createObjectURL(f)); paintHue=0; say("Picture loaded. Save it to use it in the game."); draw()}catch(e){say(e.message)}};
+  const hs=document.createElement("input"); hs.type="range"; hs.min=-180; hs.max=180; hs.value=paintHue; hs.oninput=()=>{paintHue=+hs.value; draw()};
+  const hl=document.createElement("label"); hl.append("Turn colours ",hs);
+  const sv=document.createElement("button"); sv.className="primary"; sv.textContent="Save paint"; sv.onclick=savePaint;
+  const rs=document.createElement("button"); rs.textContent="Back to the original paint"; rs.onclick=async()=>{await api("/api/paint/"+encodeURIComponent(current),{reset:true}); paint=null; say("Original paint is back."); drawNav(); draw()};
+  row.append(dl,up,hl,sv,rs); main.append(row)}
+async function savePaint(){
+  try{const {d}=paintPixels(paintHue); let s=""; const p=d.data; for(let i=0;i<p.length;i+=8192) s+=String.fromCharCode.apply(null,p.subarray(i,i+8192));
+    await api("/api/paint/"+encodeURIComponent(current),{width:paint.width,height:paint.height,rgba:btoa(s)});
+    paint=null; await loadPaint(); drawNav(); draw(); say("Paint saved. Quit to the menu and pick the vehicle again in the game.")}
+  catch(e){say("Not saved: "+e.message)}}
 // ---- the menu card: name and the five bars on the vehicle select screen ----------------------
 let card=null;
 const RATING_KEYS=["mTopSpeed","mAcceleration","mHandling","mStability","mAirRating"];

@@ -515,6 +515,44 @@ def swap_part(name, part, source):
     return {"done": True}
 
 
+# ---- paint: the vehicle's texture ----------------------------------------------------------
+def paint_files(name):
+    """[(path of the original, path of the loose copy)] for the race texture and the menu one."""
+    vehicle_path(name)
+    tex = vehicles.texture_name(CARS, name)
+    if not tex:
+        raise ValueError("no texture found")
+    return [(CARS / name / tex, MODS / "Cars" / name / tex),
+            (DISC / "FrontEnd" / "Cars" / tex, MODS / "FrontEnd" / "Cars" / tex)]
+
+
+def paint_png(name):
+    original, own = paint_files(name)[0]
+    width, height, rgba = decode_texture((own if own.is_file() else original).read_bytes())
+    return png(width, height, rgba)
+
+
+def paint_save(name, sent):
+    files = paint_files(name)
+    if sent.get("reset"):
+        for _, own in files:
+            own.unlink(missing_ok=True)
+        return {"saved": True}
+    rgba = base64.b64decode(sent["rgba"])
+    for original, own in files:
+        if original.is_file():
+            own.parent.mkdir(parents=True, exist_ok=True)
+            own.write_bytes(vehicles.encode_bog(original.read_bytes(), rgba, int(sent["width"]), int(sent["height"])))
+    use_loose_files()
+    return {"saved": True}
+
+
+def paint_info(name):
+    original, own = paint_files(name)[0]
+    width, height, _ = decode_texture(original.read_bytes())
+    return {"file": original.name, "width": width, "height": height, "changed": own.is_file()}
+
+
 # ---- the vehicle's menu card: its name and the five rating bars ----------------------------
 CARD_FILE = MODS_HOME / "vehicle_cards.json"      # {vehicle: {"name": text, "ratings": {...}}}
 RATINGS = ("mTopSpeed", "mAcceleration", "mStability", "mHandling", "mAirRating")
@@ -1218,6 +1256,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(load_vehicle(unquote(self.path[len("/api/vehicle/"):])))
             if self.path.startswith("/api/layout/"):
                 return self.reply(vehicle_layout(unquote(self.path[len("/api/layout/"):])))
+            if self.path.startswith("/api/paint-png/"):
+                return self.reply(paint_png(unquote(self.path[len("/api/paint-png/"):].split("?")[0])), "image/png")
+            if self.path.startswith("/api/paint/"):
+                return self.reply(paint_info(unquote(self.path[len("/api/paint/"):])))
             if self.path.startswith("/api/card/"):
                 return self.reply(vehicle_card(unquote(self.path[len("/api/card/"):])))
             if self.path == "/api/models":
@@ -1264,6 +1306,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(save_vehicle(unquote(self.path[len("/api/vehicle/"):]), changes["items"]))
             if self.path.startswith("/api/layout/"):
                 return self.reply(save_layout(unquote(self.path[len("/api/layout/"):]), changes["points"]))
+            if self.path.startswith("/api/paint/"):
+                return self.reply(paint_save(unquote(self.path[len("/api/paint/"):]), changes))
             if self.path.startswith("/api/card/"):
                 return self.reply(save_card(unquote(self.path[len("/api/card/"):]), changes))
             if self.path == "/api/swap-part":
