@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
+import meshio
 import models
 import terrain
 import track_data
@@ -558,6 +559,35 @@ def save_layout(name, sent):
         target.write_bytes(data)
         use_loose_files()
     return {"saved": True}
+
+
+def import_mesh(name, part, filename, data, scale, offset):
+    """Replace the shape of a part with a model from Blender (.obj / .glb / .gltf). Its texture is the
+    vehicle's own picture (see Paint), so UV-unwrap the model on that picture."""
+    vehicle_path(name)
+    if part not in vehicles.PART_POINT:
+        raise ValueError("no such part")
+    mesh = meshio.transform(meshio.read_any(filename, data), float(scale), [float(v) for v in offset])
+    if part == "Body" and any(rider_offset(name)):     # keep the rider where it was put
+        mesh = meshio.transform(mesh, 1.0, [-v for v in rider_offset(name)])
+    folder = MODS / "Cars" / name
+    target = folder / (part + ".rom")
+    source = target if target.is_file() else CARS / name / (part + ".rom")
+    rom = source.read_bytes()
+    spans = vehicles.part_spans(rom)
+    if not spans:
+        raise ValueError("this part's model cannot be replaced yet")
+    big = max(range(len(spans)), key=lambda i: spans[i][1])
+    flat = ([(0, 0, 0)] * 3, [(0, 1, 0)] * 3, [(0.25, 0.5)] * 3, [(0, 1, 2)])
+    for i in reversed(range(len(spans))):               # the other meshes of the part shrink to nothing
+        rom = vehicles.replace_mesh(rom, i, *(mesh if i == big else flat))
+    folder.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(rom)
+    for ext in (".shm",):                               # keep the part's shape file from the original
+        if not (folder / (part + ext)).is_file() and (CARS / name / (part + ext)).is_file():
+            shutil.copy2(CARS / name / (part + ext), folder / (part + ext))
+    use_loose_files()
+    return {"saved": True, "triangles": len(mesh[3]), "vertices": len(mesh[0])}
 
 
 def swap_part(name, part, source):
@@ -1378,6 +1408,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(save_vehicle(unquote(self.path[len("/api/vehicle/"):]), changes["items"]))
             if self.path.startswith("/api/layout/"):
                 return self.reply(save_layout(unquote(self.path[len("/api/layout/"):]), changes["points"]))
+            if self.path.startswith("/api/import-mesh/"):
+                return self.reply(import_mesh(unquote(self.path[len("/api/import-mesh/"):]), changes["part"],
+                                              changes["file"], base64.b64decode(changes["data"]),
+                                              changes.get("scale", 1), changes.get("offset", [0, 0, 0])))
             if self.path.startswith("/api/rider/"):
                 return self.reply(set_rider(unquote(self.path[len("/api/rider/"):]), changes["offset"]))
             if self.path.startswith("/api/paint/"):

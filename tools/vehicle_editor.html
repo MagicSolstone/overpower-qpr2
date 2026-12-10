@@ -250,7 +250,14 @@ function drawLayout(main){
       const l=document.createElement("label"); l.style.cssText="display:flex;justify-content:space-between;margin:4px 0"; l.textContent=part.part+(part.own?" (changed)":"");
       const sel=document.createElement("select"); sel.innerHTML="<option value=''>"+(part.own?"back to this vehicle's own":"its own")+"</option>"+vehicleNames.filter(n=>n!==current).map(n=>`<option>${n}</option>`).join("");
       sel.onchange=async()=>{try{await api("/api/swap-part",{name:current,part:part.part,source:sel.value}); await loadLayout(); draw(); say("Part model changed. Save is not needed for parts.")}catch(e){say(e.message)}};
-      l.append(sel); ph.append(l)}}
+      l.append(sel); ph.append(l)}
+    const ih=document.createElement("div"); ih.style.cssText="margin-top:14px"; ih.innerHTML="<b>Import a model</b><div class='h' style='color:#7d8791;font-size:12px'>Replace a part's shape with a model from Blender (.obj, .glb or .gltf). Export with Blender's defaults (Y up, -Z forward). The model is painted from this vehicle's picture (see Paint), so UV-unwrap it on that. A body is modelled around the middle of the vehicle, other parts around their own point.</div>";
+    const ipart=document.createElement("select"); ipart.innerHTML=layout.parts.map(p=>`<option>${p.part}</option>`).join("");
+    const iscale=document.createElement("input"); iscale.type="number"; iscale.step="0.1"; iscale.value="1"; iscale.style.width="60px";
+    const ifile=document.createElement("input"); ifile.type="file"; ifile.accept=".obj,.glb,.gltf";
+    ifile.onchange=async()=>{const f=ifile.files[0]; if(!f) return; try{const buf=new Uint8Array(await f.arrayBuffer()); let s=""; for(let i=0;i<buf.length;i+=8192) s+=String.fromCharCode.apply(null,buf.subarray(i,i+8192));
+      const r=await api("/api/import-mesh/"+encodeURIComponent(current),{part:ipart.value,file:f.name,data:btoa(s),scale:parseFloat(iscale.value)||1}); await loadLayout(); drawNav(); draw(); say(`Imported: ${r.triangles} triangles. Quit to the menu and start a race.`)}catch(e){say("Not imported: "+e.message)}};
+    const il=document.createElement("div"); il.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px"; il.append("Part",ipart,"Scale",iscale,ifile); ih.append(il); nums.append(ih)}
   paint(); fill()}
 async function saveLayout(){
   try{await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))});

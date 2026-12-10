@@ -122,3 +122,17 @@ Tested on Bandit: up 0.4 m and back 0.2 m left the bike on the ground with the r
 it raced normally. The rider keeps the same pose, so far from the seat the arms and legs will stretch or
 float. The amount is kept in `vehicle_riders.json` in the mods folder; swapping the Body part re-applies it.
 Changing the pose itself (a standing or lying rider) would need the animation files or code changes.
+
+## Importing a model from Blender (tested)
+
+`tools/meshio.py` reads .obj, .glb and .gltf (embedded data) as Blender writes them (Y up, -Z forward);
+the game has z forward and x to the right, so z is negated and the face order reversed. The Studio's
+"Import a model" (Parts and layout) replaces a part's biggest readable mesh with the new one and
+shrinks the part's other readable meshes to a single invisible triangle (`track_editor.import_mesh`);
+the part keeps its header, texture list, points and shape (.shm) file. The model is painted from the
+vehicle's own 512x512 picture, so UV-unwrap on the PNG from the Paint page. Limit: 29000 vertices and
+triangles per part. Tested: a box "wagon" body replaced Bandit's body in the race. A Body file holds
+other, differently laid out blocks (not shown in the game as far as seen; the mudguards are separate
+files) which are left as they are. Not done: the select-screen model (`FrontEnd\Cars\<Name>.rom` holds
+the whole vehicle in one file; for now use "3D model on the select screen" to borrow another vehicle's),
+mudguard and wheel files.
