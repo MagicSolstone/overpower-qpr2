@@ -533,14 +533,21 @@ static int skip_kind(const CaptureDraw *d)
 
     if (words < 0) {
         const char *text = getenv("QPR2_VK_SKIP");
+        static const char *const each[] = { "ADD", "BLEND", "NODEPTH", "NOWRITE" };
+        static const char *const word[] = { "add", "blend", "nodepth", "nowrite" };
+        int i;
+
         words = 0;
-        if (text) {
-            words |= strstr(text, "add") ? ADD : 0;
-            words |= strstr(text, "blend") ? BLEND : 0;
-            words |= strstr(text, "nodepth") ? NODEPTH : 0;
-            words |= strstr(text, "nowrite") ? NOWRITE : 0;
-            fprintf(stderr, "[VULKAN] QPR2_VK_SKIP=%s (mask %d)\n", text, words);
+        for (i = 0; i < 4; i++) {       /* the launcher sets one variable a word */
+            char name[32];
+            const char *on;
+            snprintf(name, sizeof name, "QPR2_VK_SKIP_%s", each[i]);
+            on = getenv(name);
+            if ((on && *on == '1') || (text && strstr(text, word[i])))
+                words |= 1 << i;
         }
+        if (words)
+            fprintf(stderr, "[VULKAN] leaving out draws: mask %d (add=1 blend=2 nodepth=4 nowrite=8)\n", words);
     }
     if (!words)
         return 0;

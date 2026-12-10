@@ -331,3 +331,8 @@ separated: `add` (blended draws that add to what is there: light, glow, haze),
 (draws that do not write depth). The log prints the setting at start. Try one
 word at a time at the spot. Found on 2026-12-10: a report of a white cover on
 half the screen in the second half of Swamp1 (not reproduced yet).
+
+The launcher has these as four switches on the Advanced page (testing), so they
+can be combined without typing: they set `QPR2_VK_SKIP_ADD`, `_BLEND`, `_NODEPTH`
+and `_NOWRITE` to 1. Rule for the future: a test setting that helps find a
+problem gets a switch or choice on the Advanced page, marked "(testing)".

@@ -172,6 +172,19 @@ PAGES = (
                "extra pictures are shown into the log (game.log, and the report). "
                "Turn on, play a lap above 60 fps, then use Report.",
                ("Off", "0", {}), ("On", "1", {"QPR2_SMOOTH_LOG": "1"})),
+        switch("skip_add", "Leave out: added light (testing)", False, "For finding a wrong-looking spot "
+               "(a white cover, a shine). Leaves out every draw that adds light, glow or "
+               "haze on top of the picture. Turn on, go to the spot and see if it is gone. "
+               "Tell the developer which of these four made it go.", "QPR2_VK_SKIP_ADD"),
+        switch("skip_blend", "Leave out: all see-through draws (testing)", False, "Leaves out every "
+               "blended draw: smoke, glass, water, light, shadows. A bigger cut than the one "
+               "above.", "QPR2_VK_SKIP_BLEND"),
+        switch("skip_nodepth", "Leave out: draws without depth (testing)", False, "Leaves out draws "
+               "made without a depth test, such as sky, flares and overlays drawn over the "
+               "scene.", "QPR2_VK_SKIP_NODEPTH"),
+        switch("skip_nowrite", "Leave out: draws that do not write depth (testing)", False, "Leaves "
+               "out draws that are drawn over the scene without blocking what is behind them "
+               "(most effects, water).", "QPR2_VK_SKIP_NOWRITE"),
         choice("sync", "Picture delivery (testing)", "0", "For finding flicker above 60 fps. Off waits for "
                "the screen, one picture at a time, which was steadiest in tests. Wait also "
                "finishes each picture on the card before the next. Fast shows pictures at "
