@@ -71,3 +71,22 @@ animations and rebuilt with `build_cuban`: the Rider Select screen showed the ri
 Bones: see the tree above; arms run along x (right arm +x), a rotation about z lifts an arm.
 Not yet known: key timing (how N keys are spread over the animation's time), the root bone's meaning of
 position, and which file the game plays for riding.
+
+## Correction for flag = 1 files, and the riding pose (tested)
+
+With the flag set, the index tables hold bone-by-bone entries for the N keys (N x 31), then **one more entry per
+bone** (31) for the extra key, not N+1 per bone. `read_pose` / `build_cuban` now do this (all 132 files still
+round-trip). In the lean animations (`Generic\leen_forward`, `leen_back`; N = 2, flag = 1) key 0 is the identity
+and key 1 is the lean, and the extra key (the same in both files) is a seated pose close to `sit_up`.
+
+Finding the riding pose: turning the head (bone 4) and spine (bone 1) in the animation files and racing:
+
+* edits to the `Stunts`, `Crashes`, `Celebrations` and `Defeats` sets alone were not needed to change the rider on
+  the bike; editing only `Generic` changed it; editing only `sit_up` did not; editing only `leen_forward` and
+  `leen_back` did. The race rider leaned forward with head down after a 22 degree turn of bones 1 and 4 in keys
+  0 and 1 of those two files (every rider, including the computer ones).
+* Turning an arm (bone 16) did nothing in the race: the hands are fitted to the handlebars by code, so arm and
+  probably leg poses while riding are overridden. Body, spine and head are the animation's.
+* Editing only the extra key of the lean files changed nothing visible in the frame checked.
+* These files are shared by every vehicle and rider, so this changes everyone's riding posture; a per-vehicle
+  pose needs a code change (which animation the rider plays is chosen in code).

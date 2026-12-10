@@ -113,7 +113,8 @@ def _padded(count, size=1):
 
 def read_pose(data):
     """positions[bone][key], quaternions[bone][key] of a .cuban file. Keys per bone are N, or N+1 when the
-    flag is set; the index tables hold bone 0's keys first, then bone 1's, and so on."""
+    flag is set. The index tables hold bone 0's N keys, then bone 1's, ...; with the flag set, one more entry per
+    bone follows at the end (the extra key: in the lean animations it is the base riding pose)."""
     info = read_cuban(data)
     junk, bones, n, flag, pbits, qbits, a, b = struct.unpack_from("<8I", data, 12)
     keys = n + (1 if flag & 1 else 0)
@@ -127,8 +128,9 @@ def read_pose(data):
         at += _padded(count, size)
     # the first table is padded, the second is not
     p_idx, q_idx = out
-    pos = [[info["positions"][p_idx[bone * keys + k]] for k in range(keys)] for bone in range(bones)]
-    quat = [[info["quaternions"][q_idx[bone * keys + k]] for k in range(keys)] for bone in range(bones)]
+    slot = lambda bone, k: bone * n + k if k < n else bones * n + bone   # the extra key comes last, one per bone
+    pos = [[info["positions"][p_idx[slot(bone, k)]] for k in range(keys)] for bone in range(bones)]
+    quat = [[info["quaternions"][q_idx[slot(bone, k)]] for k in range(keys)] for bone in range(bones)]
     return {"bones": bones, "frames": n, "flag": flag, "keys": keys, "positions": pos, "quaternions": quat,
             "pbits": pbits, "qbits": qbits}
 
@@ -147,8 +149,11 @@ def build_cuban(pose):
                     table.append(tuple(v))
                 out.append(index[key])
         return table, out
-    pos, p_idx = palette(pose["positions"])
-    quat, q_idx = palette(pose["quaternions"])
+    n = pose["frames"]
+    def ordered(rows):                                   # the extra key (if any) goes after all the others
+        return [r[:n] for r in rows] + ([[r[n] for r in rows]] if keys > n else [])
+    pos, p_idx = palette(ordered(pose["positions"]))
+    quat, q_idx = palette(ordered(pose["quaternions"]))
     bits = lambda n: 8 if n <= 256 else 16 if n <= 65536 else 32
     pbits, qbits = bits(len(pos)), bits(len(quat))
     count = bones * keys
