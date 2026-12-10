@@ -285,11 +285,48 @@ static void button_icons(void)
     fprintf(stderr, "[BUTTONS] %s button pictures\n", set);
 }
 
+/* QPR2_STEP_LOG=1: once a second in a race, how many race steps ran against the
+ * time that passed (60 steps a second is normal speed). For tracking down a race
+ * that runs fast or slow. */
+static void step_log(void)
+{
+    static DWORD last, frames, first;
+    static unsigned steps_then;
+    static int on = -1;
+    DWORD now;
+
+    if (on < 0)
+        on = getenv("QPR2_STEP_LOG") != NULL;
+    if (!on || !MEM32(RACE_STEP_RATE)) {
+        last = 0;
+        return;
+    }
+    now = GetTickCount();
+    frames++;
+    if (!last) {
+        last = now;
+        first = now;
+        frames = 0;
+        steps_then = MEM32(RACE_STEPS_RUN);
+        return;
+    }
+    if (now - last >= 1000) {
+        unsigned steps = MEM32(RACE_STEPS_RUN);
+        fprintf(stderr, "[STEPS] t=%us rate=%u: %u steps in %u ms (%.1f a second), %u frames\n",
+                (unsigned)((now - first) / 1000), MEM32(RACE_STEP_RATE), steps - steps_then,
+                (unsigned)(now - last), (steps - steps_then) * 1000.0 / (now - last), frames);
+        steps_then = steps;
+        last = now;
+        frames = 0;
+    }
+}
+
 void decomp_000188B0(void)
 {
     float seconds;
     FIRST_CALL("Game_WaitFrame");
     button_icons();
+    step_log();
     CustomTracks_Frame();
     view_distance();
 

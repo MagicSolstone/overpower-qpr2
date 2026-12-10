@@ -161,3 +161,10 @@ while the last was still being drawn. Every command buffer now starts with an
 all-commands barrier (`begin_commands` in vk_renderer.c). The software renderer used
 for tests runs pictures one at a time and cannot show the fault; confirmed only that
 nothing else changed.
+
+## Race speed check (QPR2_STEP_LOG)
+
+`QPR2_STEP_LOG=1` prints once a second in a race how many steps ran against the time that passed. A 40 second race
+from the first frame on Linux (60 fps setting): 60 steps a second throughout, including the start (the first,
+partial second is the loading frame). So the simulation is not sped up at the start of a race; a fast feel there is
+the game's own (countdown, boost, camera).
