@@ -220,3 +220,12 @@ frames is lost and a rider that is stepped now and then plays slower than real t
 about 60% of the player's animation time over the same stretch). The hook sums the time (capped at 0.25 s) instead.
 Rates 0 and 1 already summed. Ring order of the skeleton step: `+0x50` time, `+0x60`, `+0x5C` handed to 0xEBA30.
 Riders still hold completely still while at rate 3.
+
+### Skeleton words that change (QPR2_ANIM_FIELDS=1, with QPR2_ANIM_LOG=1)
+
+For an AI racer's skeleton (race, blend-test track) the words that change often are floats at +0x54, +0x58, +0x7C,
++0x80, +0xA4, +0xA8, +0xCC, +0xD0 (pairs: a time and a weight, about 0x28 bytes apart), while +0x38, +0x60, +0x88,
++0xB0, +0xD8 hold few-times-changing words of the form 0x126xxxx / 0x124xxxx (probably an animation reference),
++0x34 0xFFFF. So the skeleton holds a short table of animation channels (reference, time, weight). The player's
+skeleton barely changes in the same window (only +0xC8, counting). Which channel is a trick, and how the table is
+filled when a trick starts, is not yet traced: that needs a race with a jump and trick (the harness does not do one).

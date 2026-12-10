@@ -461,6 +461,34 @@ void decomp_000EBA30(void)
             seen[i].steps++;
             seen[i].time += dt;
         }
+        if (getenv("QPR2_ANIM_FIELDS")) {
+            /* which words of the skeleton change, how often: the animation state is among them */
+            static struct { uint32_t skeleton, last[160]; unsigned changes[160]; } field[3];
+            static unsigned fields_used, counted;
+            unsigned f, w;
+
+            for (f = 0; f < fields_used && field[f].skeleton != skeleton; f++)
+                ;
+            if (f == fields_used && fields_used < 3)
+                field[fields_used++].skeleton = skeleton;
+            if (f < fields_used) {
+                for (w = 0; w < 160; w++) {
+                    uint32_t v = MEM32(skeleton + 4 * w);
+                    if (v != field[f].last[w])
+                        field[f].changes[w]++;
+                    field[f].last[w] = v;
+                }
+            }
+            if (++counted % 6000 == 0)
+                for (f = 0; f < fields_used; f++) {
+                    fprintf(stderr, "[FIELDS] skeleton %x:", field[f].skeleton);
+                    for (w = 0; w < 160; w++)
+                        if (field[f].changes[w])
+                            fprintf(stderr, " +%x:%u(%x)", 4 * w, field[f].changes[w], field[f].last[w]);
+                    fprintf(stderr, "\n");
+                    memset(field[f].changes, 0, sizeof field[f].changes);
+                }
+        }
         if (++logged % 2400 == 0) {
             fprintf(stderr, "[ANIM] skeleton steps in the last %u: ", logged);
             for (i = 0; i < used; i++)
