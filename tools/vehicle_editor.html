@@ -288,7 +288,7 @@ function poseApply(f,b,k){
   const F=pose.files[f], d=poseDelta[f][b][k]; F.quaternions[b][k]=qmulP(eulerQ(d[0],d[1],d[2]),F.base[b][k])}
 function poseJoints(f,k,Q){ // world position of every bone (Q: optional quaternions per bone instead of the file's)
   const F=pose.files[f], n=F.quaternions.length, P=[], R=[];
-  for(let b=0;b<n;b++){const par=pose.parents[b], q=Q?Q[b]:F.quaternions[b][k]; let pos=F.positions[b][k]; if(par>=0&&Math.hypot(...pos)<1e-6) pos=pose.rest[b];
+  for(let b=0;b<n;b++){const par=pose.parents[b], q=Q?Q[b]:F.quaternions[b][k]; let pos=par>=0?pose.rest[b]:F.positions[b][k]; /* bone offsets are the skeleton's own; the lean files hold small other numbers there */
     if(par<0){P[b]=pos; R[b]=q} else {const o=qrot(R[par],pos); P[b]=[P[par][0]+o[0],P[par][1]+o[1],P[par][2]+o[2]]; R[b]=qmulP(R[par],q)}}
   return P}
 function drawFigure(cv,view,P0){
