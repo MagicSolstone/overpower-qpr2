@@ -102,3 +102,12 @@ Studio's Paint page saves it as PNG, takes a repainted picture back (or turns al
 slider) and writes both loose files with `vehicles.encode_bog`, which keeps the original's header, kind
 and size. Tested: Bandit turned from blue to red in the race. The mip chain must reach 1x1 or the game
 shows the part white.
+
+## Rider points (tested)
+
+Moving `saddlecentre` up 0.5 m and back 0.35 m, the hand points out to twice their width and the foot
+pegs out to 2.4 times and up 0.5 m changed nothing visible: the rider sat and held the bars exactly
+as before. The names `saddlecentre`, `rfootpegcentre`, `lfootpegcentre` and `rhandlecentre` do not
+appear in the game's strings; only `lhandlecentre` does (code near 0xA4EDA reads it and takes its
+difference from another point). So the rider is posed by baked animation, not by these points.
+Moving the handlebars part moves the hands because they are drawn glued to the bars.
