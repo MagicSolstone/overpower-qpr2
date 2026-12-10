@@ -695,7 +695,7 @@ static int skip_kind(const CaptureDraw *d)
  * at a distance. The depth is the w of the model's origin (constants 96 to 99). */
 static void depth_log(const CaptureDraw *d, const float (*k)[4])
 {
-    static struct { uint32_t key[3]; float near, far; unsigned draws, bins[6]; } kinds[600];
+    static struct { uint32_t key[3]; float nearest, farthest; unsigned draws, bins[6]; } kinds[600];
     static int used;
     static unsigned long long count;
     uint32_t key[3] = { d->count, d->texture[0], d->vertex_shader };
@@ -706,18 +706,18 @@ static void depth_log(const CaptureDraw *d, const float (*k)[4])
         ;
     if (i == used && used < 600) {
         memcpy(kinds[used].key, key, sizeof key);
-        kinds[used].near = 1e9f;
-        kinds[used].far = -1e9f;
+        kinds[used].nearest = 1e9f;
+        kinds[used].farthest = -1e9f;
         memset(kinds[used].bins, 0, sizeof kinds[used].bins);
         kinds[used++].draws = 0;
     }
     if (i < used && depth > 0.0f) {
         kinds[i].draws++;
         kinds[i].bins[depth < 10 ? 0 : depth < 20 ? 1 : depth < 40 ? 2 : depth < 80 ? 3 : depth < 160 ? 4 : 5]++;
-        if (depth < kinds[i].near)
-            kinds[i].near = depth;
-        if (depth > kinds[i].far)
-            kinds[i].far = depth;
+        if (depth < kinds[i].nearest)
+            kinds[i].nearest = depth;
+        if (depth > kinds[i].farthest)
+            kinds[i].farthest = depth;
     }
     if (++count % 120000 == 0) {
         int a, b;
@@ -725,7 +725,7 @@ static void depth_log(const CaptureDraw *d, const float (*k)[4])
                         "draws under 10, 20, 40, 80, 160 and farther)\n");
         for (a = 0; a < used; a++)
             for (b = a + 1; b < used; b++)
-                if (kinds[b].far < kinds[a].far) {
+                if (kinds[b].farthest < kinds[a].farthest) {
                     typeof(kinds[0]) swap = kinds[a];
                     kinds[a] = kinds[b];
                     kinds[b] = swap;
@@ -733,7 +733,7 @@ static void depth_log(const CaptureDraw *d, const float (*k)[4])
         for (a = 0; a < used; a++)
             if (kinds[a].draws >= 30)
                 fprintf(stderr, "[DEPTHLOG] %5u v tex %4u vs %9u: %7.1f %7.1f %6u | %u %u %u %u %u %u\n",
-                        kinds[a].key[0], kinds[a].key[1], kinds[a].key[2], kinds[a].near, kinds[a].far,
+                        kinds[a].key[0], kinds[a].key[1], kinds[a].key[2], kinds[a].nearest, kinds[a].farthest,
                         kinds[a].draws, kinds[a].bins[0], kinds[a].bins[1], kinds[a].bins[2],
                         kinds[a].bins[3], kinds[a].bins[4], kinds[a].bins[5]);
     }
