@@ -321,3 +321,13 @@ Vulkan) only: it turned on with no validation messages. Real multisampling (MSAA
 switches render targets mid-frame with load/store passes and reads targets back, so a multisampled target would need
 resolves at every switch. Edge smoothing is FXAA (a pass over the finished picture) plus the render scale, which is
 supersampling.
+
+## Finding a wrong-looking spot: QPR2_VK_SKIP
+
+`QPR2_VK_SKIP=<words>` leaves out one kind of draw, so a spot that looks wrong
+(a white cover, a shine) can be tied to the kind that makes it. Words, comma
+separated: `add` (blended draws that add to what is there: light, glow, haze),
+`blend` (every blended draw), `nodepth` (draws with no depth test), `nowrite`
+(draws that do not write depth). The log prints the setting at start. Try one
+word at a time at the spot. Found on 2026-12-10: a report of a white cover on
+half the screen in the second half of Swamp1 (not reproduced yet).

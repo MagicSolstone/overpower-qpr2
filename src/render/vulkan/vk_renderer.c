@@ -521,6 +521,41 @@ static Target *target_of(const CaptureTarget *t)
 /* QPR2_FRAME_LOG=1: what small frames (a loading screen's) draw and where. */
 static struct { char line[4][160]; int draws, clears, missing, screens, count; uint32_t colour[4]; unsigned width[4]; } dbg;
 
+/* QPR2_VK_SKIP=<words>: leaves out one kind of draw, to find which one makes a
+ * wrong-looking spot. Words, comma separated: add (blended on top, added to what
+ * is there), blend (every blended draw), nodepth (drawn without a depth test),
+ * nowrite (draws that do not write depth), reflect (draws using a cube or
+ * environment texture, if any), alpha (the same as blend with source alpha). */
+static int skip_kind(const CaptureDraw *d)
+{
+    static int words = -1;
+    enum { ADD = 1, BLEND = 2, NODEPTH = 4, NOWRITE = 8 };
+
+    if (words < 0) {
+        const char *text = getenv("QPR2_VK_SKIP");
+        words = 0;
+        if (text) {
+            words |= strstr(text, "add") ? ADD : 0;
+            words |= strstr(text, "blend") ? BLEND : 0;
+            words |= strstr(text, "nodepth") ? NODEPTH : 0;
+            words |= strstr(text, "nowrite") ? NOWRITE : 0;
+            fprintf(stderr, "[VULKAN] QPR2_VK_SKIP=%s (mask %d)\n", text, words);
+        }
+    }
+    if (!words)
+        return 0;
+    if (d->blend && (words & BLEND))
+        return 1;
+    if (d->blend && (words & ADD) && d->blend_dest != 0 && d->blend_dest != 0x303
+        && d->blend_dest != 0x301 && d->blend_dest != 0x305 && d->blend_dest != 0x307)
+        return 1;
+    if (!d->depth_test && (words & NODEPTH))
+        return 1;
+    if (!d->depth_write && (words & NOWRITE))
+        return 1;
+    return 0;
+}
+
 static int frame_log(void)
 {
     static int on = -1;
@@ -1284,6 +1319,8 @@ static void draw(const CaptureDraw *d)
     }
     if (!vs->module || !ps->module
         || now->uniform_used + CAPTURE_CONSTANTS + sizeof(DrawConstants) + 1024 > UNIFORM_ROOM)
+        goto skip;
+    if (skip_kind(d))
         goto skip;
 
     memset(&key, 0, sizeof key);
