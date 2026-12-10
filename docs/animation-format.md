@@ -90,3 +90,20 @@ Finding the riding pose: turning the head (bone 4) and spine (bone 1) in the ani
 * Editing only the extra key of the lean files changed nothing visible in the frame checked.
 * These files are shared by every vehicle and rider, so this changes everyone's riding posture; a per-vehicle
   pose needs a code change (which animation the rider plays is chosen in code).
+
+## The animation list inside the game (default.xbe)
+
+The game does not scan the Animations folder: it has a fixed table of 59 entries in `default.xbe` (file offset
+0x1BB9C4, memory address 0x1CCC04), 60 bytes each: a 56-byte path without extension (`Animations\Generic\leen_back`)
+and a 4-byte animation id. The loader (0xF1FD0) adds `.cuban` (or `.bas`-style names for the `_bike` files),
+loads each into a 0x2C-byte slot and counts the successes. Ids seen: sit_up 17, look_round 18,
+look_left_right 19, look_at_grip 20, stretch_back 21, stretch_one_leg 0, lean_side_right 1, turn_right1 2,
+leen_back 3, leen_forward 4, Look_back_right 5, butt_swing_short 6, Hit_from_back 7, Hit_from_right 8, landing 9,
+shake_fist 10 ... short_wave 14, trick_salute 15, Kick 46, celebrations 45 to 48, defeats 49 to 51, stunts 52 to 78
+(`Y` 95, `log_run_bike` 96, `bike_spin_bike` 97).
+
+Consequence for mods: a new animation file is only played if it replaces one of these 59 names (the loose files
+do this). A new trick or pose with a new name needs the table and the code that picks ids changed, which means a
+patch to the recompiled game, not just data files. Ids 3 and 4 (the lean pair) are what the riding code blends
+between, which is why they carry the riding posture.
+Still unfound: the code that fits hands to the handlebars and feet to the pegs.
