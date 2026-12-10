@@ -81,7 +81,7 @@ const isChanged=i=>!same(i.values,i.original);
 function mark(){dirty=true; say("Not saved yet")}
 
 async function load(name){
-  const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false; layout=null; layoutDirty=false;
+  const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false; layout=null; layoutDirty=false; card=null;
   say(v.changed?"This vehicle has your changes.":"As the game has it."); drawNav(); draw()}
 function drawNav(){
   const nav=$("#nav"); nav.textContent="";
@@ -92,7 +92,10 @@ function drawNav(){
     b.onclick=()=>{group=i; $("#find").value=""; drawNav(); draw()}; nav.append(b)});
   const l=document.createElement("button"); l.className=group===GROUPS.length?"on":""; l.style.marginTop="10px";
   l.innerHTML=`Parts and layout<small>${layout&&layout.points.some(p=>moved(p))?"changed":""}</small>`;
-  l.onclick=async()=>{group=GROUPS.length; $("#find").value=""; await loadLayout(); drawNav(); draw()}; nav.append(l)}
+  l.onclick=async()=>{group=GROUPS.length; $("#find").value=""; await loadLayout(); drawNav(); draw()}; nav.append(l);
+  const m=document.createElement("button"); m.className=group===GROUPS.length+1?"on":"";
+  m.innerHTML=`Menu card<small>${card&&(card.name!==card.nameOriginal||RATING_KEYS.some(k=>card.ratings[k]!==card.ratingsOriginal[k]))?"changed":""}</small>`;
+  m.onclick=async()=>{group=GROUPS.length+1; $("#find").value=""; await loadCard(); drawNav(); draw()}; nav.append(m)}
 
 function numberInput(item,idx,rows){
   const i=document.createElement("input"); i.type="number"; i.step="any";
@@ -145,6 +148,7 @@ function field(item,showWheel){
 function draw(){
   const main=$("#main"); main.textContent="";
   if(group===GROUPS.length&&!$("#find").value.trim()) return drawLayout(main);
+  if(group===GROUPS.length+1&&!$("#find").value.trim()) return drawCard(main);
   const q=$("#find").value.trim().toLowerCase();
   if(q){
     const h=document.createElement("h2"); h.textContent="Settings matching \""+q+"\""; main.append(h);
@@ -236,6 +240,30 @@ function drawLayout(main){
 async function saveLayout(){
   try{await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))});
     await loadLayout(); drawNav(); draw(); say("Layout saved. In the game, quit to the menu and start a race to use it.")}catch(e){say("Not saved: "+e.message)}}
+// ---- the menu card: name and the five bars on the vehicle select screen ----------------------
+let card=null;
+const RATING_KEYS=["mTopSpeed","mAcceleration","mHandling","mStability","mAirRating"];
+const RATING_NAMES={mTopSpeed:"Top speed",mAcceleration:"Acceleration",mHandling:"Handling",mStability:"Stability",mAirRating:"Air rating"};
+async function loadCard(){card=await api("/api/card/"+encodeURIComponent(current))}
+function drawCard(main){
+  if(!card){loadCard().then(draw); return}
+  const h=document.createElement("h2"); h.textContent="Menu card"; main.append(h);
+  const p=document.createElement("p"); p.className="note"; p.textContent="What the vehicle select screen shows for this vehicle. The bars are only for show: how it really drives comes from the other pages.";
+  main.append(p);
+  const f=document.createElement("div"); f.className="f"; const n=document.createElement("div"); n.className="n"; n.textContent="Name"; const v=document.createElement("div");
+  const i=document.createElement("input"); i.value=card.name; i.maxLength=16; i.disabled=!card.nameEditable; i.oninput=()=>{card.name=i.value; mark()};
+  v.append(i); if(!card.nameEditable){const t=document.createElement("div"); t.className="h"; t.textContent="This vehicle's name is not in the game's text list, so it cannot be changed yet."; v.append(t)}
+  f.append(n,v); main.append(f);
+  for(const k of RATING_KEYS){
+    const r=document.createElement("div"); r.className="f"+(card.ratings[k]!==card.ratingsOriginal[k]?" changed":""); const nn=document.createElement("div"); nn.className="n"; nn.textContent=RATING_NAMES[k];
+    const bars=document.createElement("div"); bars.style.cssText="display:flex;gap:5px";
+    for(let b=1;b<=5;b++){const d=document.createElement("button"); d.style.cssText="width:36px;height:22px;padding:0;background:"+(b<=card.ratings[k]?["#f0d020","#f0a020","#f08020","#e05020","#d03020"][b-1]:"#23272d");
+      d.onclick=()=>{card.ratings[k]=b; mark(); draw()}; bars.append(d)}
+    r.append(nn,bars); main.append(r)}
+  const s=document.createElement("button"); s.className="primary"; s.style.marginTop="12px"; s.textContent="Save menu card"; s.onclick=saveCard; main.append(s)}
+async function saveCard(){
+  try{await api("/api/card/"+encodeURIComponent(current),{name:card.name,ratings:card.ratings}); await loadCard(); drawNav(); draw(); say("Menu card saved. In the game, quit to the menu and look at the vehicle select screen.")}
+  catch(e){say("Not saved: "+e.message)}}
 let vehicleNames=[];
 async function save(){
   try{await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))});

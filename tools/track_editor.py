@@ -515,7 +515,93 @@ def swap_part(name, part, source):
     return {"done": True}
 
 
+# ---- the vehicle's menu card: its name and the five rating bars ----------------------------
+CARD_FILE = MODS_HOME / "vehicle_cards.json"      # {vehicle: {"name": text, "ratings": {...}}}
+RATINGS = ("mTopSpeed", "mAcceleration", "mStability", "mHandling", "mAirRating")
+NAME_LINES = {"ATC": 25, "Bandit": 36, "Blaze": 53, "Challenger": 130, "Charger": 136,
+              "Dimension": 640, "Storm": 687}      # a vehicle's name in Strings\Strings_*.txt (the other four have none)
+
+
+def read_cards():
+    return json.loads(CARD_FILE.read_text("utf-8")) if CARD_FILE.is_file() else {}
+
+
+def vehicle_card(name):
+    vehicle_path(name)
+    setup = (CARDS_SETUP).read_text("latin-1")
+    m = re.search(r"<%s [^>]*>\s*<Characteristics ([^/]*)/>" % name, setup)
+    original = {k: int(v) for k, v in re.findall(r'(\w+)="(\d+)"', m.group(1))}
+    own = read_cards().get(name, {})
+    shown = NAME_LINES.get(name) and (DISC / "Strings" / "Strings_USA.txt").read_bytes().split(b"\r\n")[NAME_LINES[name] - 1].decode("latin-1")
+    return {"name": own.get("name") or shown or name, "nameOriginal": shown or name,
+            "nameEditable": name in NAME_LINES,
+            "ratings": {**original, **own.get("ratings", {})}, "ratingsOriginal": original}
+
+
+def write_cards():
+    """Rebuild the loose VehicleSetup.xml and string files from everything saved."""
+    cards = read_cards()
+    setup = CARDS_SETUP.read_text("latin-1")
+    for name, card in cards.items():
+        for key, value in card.get("ratings", {}).items():
+            setup = re.sub(r"(<%s [^>]*>\s*<Characteristics [^/]*?%s=\")\d+(\")" % (name, key),
+                           lambda m: f"{m.group(1)}{int(value)}{m.group(2)}", setup, count=1)
+    target = MODS / "Setup" / "VehicleSetup.xml"
+    if setup == CARDS_SETUP.read_text("latin-1"):
+        target.unlink(missing_ok=True)
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(setup, "latin-1", newline="")
+    for path in (DISC / "Strings").glob("Strings_*.txt"):
+        lines = path.read_bytes().split(b"\r\n")
+        changed = False
+        for name, card in cards.items():
+            at = NAME_LINES.get(name)
+            if at and card.get("name") and lines[at - 1].decode("latin-1") == name:
+                lines[at - 1] = card["name"].encode("latin-1", "replace")
+                changed = True
+        out = MODS / "Strings" / path.name
+        if changed:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b"\r\n".join(lines))
+        else:
+            out.unlink(missing_ok=True)
+    if cards:
+        use_loose_files()
+
+
+def save_card(name, sent):
+    vehicle_path(name)
+    card = vehicle_card(name)
+    cards = read_cards()
+    entry = {}
+    text = str(sent.get("name", "")).strip()
+    if card["nameEditable"] and text and text != card["nameOriginal"]:
+        if len(text) > 16 or not re.fullmatch(r"[A-Za-z0-9 '.\-]+", text):
+            raise ValueError("the name may hold letters, numbers and spaces, up to 16")
+        entry["name"] = text
+    ratings = {k: max(1, min(5, int(v))) for k, v in sent.get("ratings", {}).items() if k in RATINGS}
+    changed = {k: v for k, v in ratings.items() if v != card["ratingsOriginal"].get(k)}
+    if changed:
+        entry["ratings"] = changed
+    if entry:
+        cards[name] = entry
+    else:
+        cards.pop(name, None)
+    CARD_FILE.parent.mkdir(parents=True, exist_ok=True)
+    CARD_FILE.write_text(json.dumps(cards, indent=1), "utf-8")
+    write_cards()
+    return {"saved": True}
+
+
+CARDS_SETUP = DISC / "Setup" / "VehicleSetup.xml"
+
+
 def reset_vehicle(name):
+    cards = read_cards()
+    if cards.pop(name, None) is not None:
+        CARD_FILE.write_text(json.dumps(cards, indent=1), "utf-8")
+        write_cards()
     vehicle_path(name).unlink(missing_ok=True)
     folder = MODS / "Cars" / name
     for path in (list(folder.glob("*.rom")) + list(folder.glob("*.shm")) + [folder / (name + ".pts")]) if folder.is_dir() else []:
@@ -1119,6 +1205,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(load_vehicle(unquote(self.path[len("/api/vehicle/"):])))
             if self.path.startswith("/api/layout/"):
                 return self.reply(vehicle_layout(unquote(self.path[len("/api/layout/"):])))
+            if self.path.startswith("/api/card/"):
+                return self.reply(vehicle_card(unquote(self.path[len("/api/card/"):])))
             if self.path == "/api/models":
                 return self.reply({"models": library(), "shapes": models.SHAPES,
                                    "textures": list(game_textures())})
@@ -1163,6 +1251,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(save_vehicle(unquote(self.path[len("/api/vehicle/"):]), changes["items"]))
             if self.path.startswith("/api/layout/"):
                 return self.reply(save_layout(unquote(self.path[len("/api/layout/"):]), changes["points"]))
+            if self.path.startswith("/api/card/"):
+                return self.reply(save_card(unquote(self.path[len("/api/card/"):]), changes))
             if self.path == "/api/swap-part":
                 return self.reply(swap_part(str(changes["name"]), str(changes["part"]), str(changes.get("source") or "")))
             if self.path.startswith("/api/vehicle-reset/"):

@@ -73,3 +73,11 @@ speedometer from 32 to 9 at the same moment of the same race (Linux harness).
   (`FrontEnd\Cars\<Name>.rom`).
 - Part models (`.rom`) for a new body shape need a writer for this layout (points, extra headers
   between meshes, 56-byte vertices); only the world-model writer (`models.write_rom`) exists.
+
+## Menu card (tested)
+
+`Setup\VehicleSetup.xml` ratings and the vehicle's line in `Strings\Strings_*.txt` (line numbers:
+ATC 25, Bandit 36, Blaze 53, Challenger 130, Charger 136, Dimension 640, Storm 687; Bullet, Nitro,
+Rocket and Skyline have no line, so their name cannot be changed yet) both work as loose files.
+The Studio's Menu card page keeps your choices in `vehicle_cards.json` in the mods folder and writes
+the loose files from them, so "Back to the game's vehicle" removes them again.
