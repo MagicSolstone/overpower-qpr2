@@ -534,6 +534,46 @@ static struct { char line[4][160]; int draws, clears, missing, screens, count; u
  *   addalpha  added light, source factor alpha
  *   addother  added light, any other source factor (for example one minus destination alpha)
  * QPR2_VK_ADDLOG=1 lists, every 5 s, the kinds of added-light draw and how many. */
+/* QPR2_VK_ADDLOG=1: draws that use the picture's alpha as a mask: a blend factor that reads the
+ * alpha already in the picture (4 destination alpha, 5 one minus it), or a colour write mask that
+ * writes alpha apart from the colours. Printed with the added light every 3000 draws. */
+static void alpha_log(const CaptureDraw *d)
+{
+    static struct { uint32_t key[9]; unsigned draws, biggest; } kinds[48];
+    static int used;
+    static unsigned long long last;
+    uint32_t src = d->blend_source, dst = d->blend_dest;
+    int reads = d->blend && (src == 0x304 || src == 0x305 || dst == 0x304 || dst == 0x305);
+    int apart = (d->color_write & 0x01000000) && (d->color_write & 0x00010101) != 0x00010101;
+    int only = d->color_write == 0x01000000;
+    uint32_t key[9] = { d->blend ? src : 0, d->blend ? dst : 0, d->color_write, d->depth_test, d->depth_write,
+                        d->pixel_shader, d->vertex_shader, d->texture[0], d->alpha_test };
+    int i;
+
+    if (reads || apart || only) {
+        for (i = 0; i < used && memcmp(kinds[i].key, key, sizeof key); i++)
+            ;
+        if (i == used && used < 48) {
+            memcpy(kinds[used].key, key, sizeof key);
+            kinds[used].draws = kinds[used].biggest = 0;
+            used++;
+        }
+        if (i < used) {
+            kinds[i].draws++;
+            if (d->count > kinds[i].biggest)
+                kinds[i].biggest = d->count;
+        }
+    }
+    if (++last % 3000 == 0 && used) {
+        fprintf(stderr, "[ALPHALOG] draws using picture alpha as a mask (per 3000 draws):\n");
+        for (i = 0; i < used; i++)
+            fprintf(stderr, "[ALPHALOG]  blend %X/%X write %08X depth %u/%u alpha test %u ps %u vs %u tex %u: %u draws, largest %u\n",
+                    kinds[i].key[0], kinds[i].key[1], kinds[i].key[2], kinds[i].key[3], kinds[i].key[4], kinds[i].key[8],
+                    kinds[i].key[5], kinds[i].key[6], kinds[i].key[7], kinds[i].draws, kinds[i].biggest);
+        used = 0;
+    }
+}
+
 static int is_added(const CaptureDraw *d)
 {
     return d->blend && d->blend_dest != 0 && d->blend_dest != 0x303 && d->blend_dest != 0x301
@@ -662,6 +702,7 @@ static int skip_kind(const CaptureDraw *d)
     }
     if (log) {
         add_log(d);
+        alpha_log(d);
         write_log(d);
     }
     if (!words)
