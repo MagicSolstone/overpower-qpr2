@@ -208,3 +208,8 @@ Not yet checked: what happens to a frozen racer's pose when it unfreezes, and th
   (7.0 against 8 racers at 1.0 each). `QPR2_ANIM_DETAIL=0` gives all racers rate 0 at all times.
 * `QPR2_SMOOTH_LOG=3` (frame smoothing above 60 fps) shows objects paired with the frame before at every distance
   (about 96%, the rest "alone"), none treated as jumped. So the smoothing is not what makes far racers choppy.
+
+`0x000EBA30` (skeleton advance by dt, hooked as Skeleton_Advance; `QPR2_ANIM_LOG=1` prints steps per skeleton):
+in a race every skeleton it sees is stepped about 60 times a second with dt 1/60, in both "Original" and "Everyone"
+rider animation distance. So the rider-rate gating is not applied here; the function that actually poses far riders
+is still to be found (the rider's pose is probably built by a different update, called from `0x2F3A0`).

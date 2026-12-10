@@ -425,6 +425,54 @@ void decomp_00020970(void)
     RETURN(4);
 }
 
+/* 0x000EBA30: advances a skeleton's animation by a time (the skeleton is in ecx; the
+ * arguments are the time, and two values handed on to 0x000EB270 when the third is
+ * above 0). Written out so QPR2_ANIM_LOG can count how often each skeleton is stepped. */
+void decomp_000EBA30(void)
+{
+    uint32_t skeleton = g_ecx, a0 = ARG(0), a1 = ARG(1), a2 = ARG(2), kept = g_esp;
+    static struct { uint32_t skeleton; unsigned steps; double time; } seen[24];
+    static unsigned used, logged;
+    unsigned i;
+    float dt;
+    FIRST_CALL("Skeleton_Advance");
+
+    memcpy(&dt, &a0, sizeof dt);
+    g_esp -= 8;                 /* one argument, placeholder return address */
+    MEM32(g_esp + 4) = a0;
+    MEM32(g_esp) = 0;
+    recomp_lookup(MEM32(MEM32(skeleton) + 8))();     /* the skeleton's own step */
+    g_esp = kept;
+    if (a2 > 0) {
+        g_ecx = skeleton;
+        g_esp -= 12;
+        MEM32(g_esp + 8) = a2;
+        MEM32(g_esp + 4) = a1;
+        MEM32(g_esp) = 0;
+        sub_000EB270();
+        g_esp = kept;
+    }
+    if (getenv("QPR2_ANIM_LOG")) {
+        for (i = 0; i < used && seen[i].skeleton != skeleton; i++)
+            ;
+        if (i == used && used < 24)
+            seen[used++].skeleton = skeleton;
+        if (i < used) {
+            seen[i].steps++;
+            seen[i].time += dt;
+        }
+        if (++logged % 2400 == 0) {
+            fprintf(stderr, "[ANIM] skeleton steps in the last %u: ", logged);
+            for (i = 0; i < used; i++)
+                fprintf(stderr, " %u(%.1fs)", seen[i].steps, seen[i].time);
+            fprintf(stderr, "\n");
+            memset(seen, 0, sizeof seen);
+            used = 0;
+        }
+    }
+    RETURN(12);
+}
+
 /* 0x00071F10: sets a list's size and animation budget. */
 void decomp_00071F10(void)
 {
