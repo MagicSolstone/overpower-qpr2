@@ -2,7 +2,7 @@ diff --git a/src/kernel/kernel_path.c b/src/kernel/kernel_path.c
 index 3c719cf..7ef5c2d 100644
 --- a/src/kernel/kernel_path.c
 +++ b/src/kernel/kernel_path.c
-@@ -382,6 +382,45 @@ int xbox_path_tree(const char *xbox_path)
+@@ -382,6 +382,76 @@ int xbox_path_tree(const char *xbox_path)
  #include <winioctl.h>
  
  static WCHAR s_game_dir[MAX_PATH];
@@ -15,6 +15,35 @@ index 3c719cf..7ef5c2d 100644
 +    wcsncpy_s(s_chosen_overlay, MAX_PATH, folder ? folder : L"", _TRUNCATE);
 +}
 +
++/* The title can say which vehicle is the player's, so that a vehicle's own copy
++ * of a shared animation (Animations\\Vehicle\\<name>\\Generic\\<file>) is served
++ * in place of Animations\\Generic\\<file>. */
++static const char *(*s_vehicle_resolver)(void);
++
++void xbox_set_vehicle_resolver(const char *(*resolver)(void))
++{
++    s_vehicle_resolver = resolver;
++}
++
++static int vehicle_find(const WCHAR *folder, const WCHAR *relative, WCHAR *out)
++{
++    const char *name;
++    WCHAR wide[64];
++    DWORD found;
++
++    if (!s_vehicle_resolver || _wcsnicmp(relative, L"Animations\\Generic\\", 19))
++        return 0;
++    name = s_vehicle_resolver();
++    if (!name || !*name || strpbrk(name, "/\\:") || strstr(name, "..") ||
++        MultiByteToWideChar(CP_ACP, 0, name, -1, wide, 64) <= 0)
++        return 0;
++    if (swprintf_s(out, MAX_PATH, L"%s\\Animations\\Vehicle\\%s\\Generic\\%s", folder, wide,
++                   relative + 19) <= 0)
++        return 0;
++    found = GetFileAttributesW(out);
++    return found != INVALID_FILE_ATTRIBUTES && !(found & FILE_ATTRIBUTE_DIRECTORY);
++}
++
 +/* The mod copy of a disc file, if one of the folders has it. */
 +static int overlay_find(const WCHAR *relative, WCHAR *out)
 +{
@@ -25,6 +54,8 @@ index 3c719cf..7ef5c2d 100644
 +    folders[1] = _wgetenv(L"RECOMP_FILE_OVERLAY");
 +    for (i = 0; i < 2; i++) {
 +        DWORD found;
++        if (folders[i] && *folders[i] && vehicle_find(folders[i], relative, out))
++            return 1;
 +        if (!folders[i] || !*folders[i] ||
 +            swprintf_s(out, MAX_PATH, L"%s\\%s", folders[i], relative) <= 0)
 +            continue;
@@ -66,7 +97,7 @@ index 3c719cf..7ef5c2d 100644
          XBOX_TRACE(XBOX_LOG_PATH, "%s -> %S", xbox_path, host_path_buf);
          xbox_remember_host_path(host_path_buf);
          return TRUE;
-@@ -758,6 +808,49 @@ static void fold_case(char *path, size_t keep)
+@@ -758,6 +808,78 @@ static void fold_case(char *path, size_t keep)
      }
  }
  
@@ -76,6 +107,33 @@ index 3c719cf..7ef5c2d 100644
 +void xbox_set_file_overlay(const char *folder)
 +{
 +    snprintf(s_chosen_overlay, sizeof(s_chosen_overlay), "%s", folder ? folder : "");
++}
++
++/* The title can say which vehicle is the player's, so that a vehicle's own copy
++ * of a shared animation (Animations/Vehicle/<name>/Generic/<file>) is served
++ * in place of Animations/Generic/<file>. */
++static const char *(*s_vehicle_resolver)(void);
++
++void xbox_set_vehicle_resolver(const char *(*resolver)(void))
++{
++    s_vehicle_resolver = resolver;
++}
++
++static int vehicle_find(const char *folder, const char *relative, char *out, size_t size)
++{
++    const char *name;
++    struct stat found;
++
++    if (!s_vehicle_resolver || strncasecmp(relative, "Animations/Generic/", 19))
++        return 0;
++    name = s_vehicle_resolver();
++    if (!name || !*name || strchr(name, '/') || strchr(name, '\\') || strstr(name, ".."))
++        return 0;
++    if ((size_t)snprintf(out, size, "%s/Animations/Vehicle/%s/Generic/%s", folder, name,
++                         relative + 19) >= size)
++        return 0;
++    fold_case(out, strlen(folder));
++    return stat(out, &found) == 0 && !S_ISDIR(found.st_mode);
 +}
 +
 +/* The mod copy of a disc file, if one of the folders has it. */
@@ -88,6 +146,8 @@ index 3c719cf..7ef5c2d 100644
 +    folders[1] = getenv("RECOMP_FILE_OVERLAY");
 +    for (i = 0; i < 2; i++) {
 +        struct stat found;
++        if (folders[i] && *folders[i] && vehicle_find(folders[i], relative, out, size))
++            return 1;
 +        if (!folders[i] || !*folders[i] ||
 +            (size_t)snprintf(out, size, "%s/%s", folders[i], relative) >= size)
 +            continue;

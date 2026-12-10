@@ -23,7 +23,7 @@ import sys
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import anim
 import meshio
@@ -781,28 +781,47 @@ def paint_info(name):
 POSE_FILES = ("sit_up", "leen_back", "leen_forward")
 
 
-def pose_path(name):
+def pose_vehicle(vehicle):
+    """A vehicle name safe to use as a folder name, or None for the poses every vehicle shares."""
+    if not vehicle:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9_ -]{1,40}", vehicle):
+        raise ValueError("not a vehicle name")
+    return vehicle
+
+
+def pose_path(name, vehicle=None):
+    """(the game's file, the shared mod file, this vehicle's own file or None)."""
     if name not in POSE_FILES:
         raise ValueError("not a riding pose file")
-    return DISC / "Animations" / "Generic" / (name + ".cuban"), MODS / "Animations" / "Generic" / (name + ".cuban")
+    shared = MODS / "Animations" / "Generic" / (name + ".cuban")
+    own = (MODS / "Animations" / "Vehicle" / vehicle / "Generic" / (name + ".cuban")) if vehicle else None
+    return DISC / "Animations" / "Generic" / (name + ".cuban"), shared, own
 
 
-def pose_info():
-    """The skeleton (parents, rest offsets) and, per riding file, the original and the current pose."""
+def pose_info(vehicle=None):
+    """The skeleton (parents, rest offsets) and, per riding file, the original and the current pose.
+    With a vehicle, the pose that vehicle has: its own file, else the shared one."""
+    vehicle = pose_vehicle(vehicle)
     bas = anim.read_bas((DISC / "Characters" / "Male1" / "MALE1.bas").read_bytes())
-    out = {"parents": anim.tree(bas), "rest": [list(b[0]) for b in bas], "files": {}}
+    out = {"parents": anim.tree(bas), "rest": [list(b[0]) for b in bas], "files": {}, "vehicle": vehicle}
     for name in POSE_FILES:
-        original, own = pose_path(name)
+        original, shared, own = pose_path(name, vehicle)
         o = anim.read_pose(original.read_bytes())
-        cur = anim.read_pose(own.read_bytes()) if own.is_file() else o
-        out["files"][name] = {"keys": o["keys"], "frames": o["frames"], "changed": own.is_file(),
+        mine = own if own is not None and own.is_file() else None
+        source = mine or (shared if shared.is_file() else None)
+        cur = anim.read_pose(source.read_bytes()) if source else o
+        out["files"][name] = {"keys": o["keys"], "frames": o["frames"],
+                              "changed": (mine is not None) if vehicle else shared.is_file(),
                               "positions": cur["positions"], "original": o["quaternions"], "quaternions": cur["quaternions"]}
     return out
 
 
 def pose_save(sent):
+    vehicle = pose_vehicle(sent.get("vehicle"))
     for name, quats in sent.get("files", {}).items():
-        original, own = pose_path(name)
+        original, shared, own = pose_path(name, vehicle)
+        target = own if vehicle else shared
         pose = anim.read_pose(original.read_bytes())
         if len(quats) != pose["bones"] or any(len(q) != pose["keys"] for q in quats):
             raise ValueError("wrong number of bones or keys")
@@ -813,20 +832,24 @@ def pose_save(sent):
                 n = math.sqrt(sum(v * v for v in q)) or 1.0
                 fixed.append(tuple(v / n for v in q))
             norm.append(fixed)
-        if norm == pose["quaternions"] or all(all(max(abs(a - b) for a, b in zip(x, y)) < 1e-6 for x, y in zip(r1, r2))
-                                              for r1, r2 in zip(norm, pose["quaternions"])):
-            own.unlink(missing_ok=True)
+        # what this file is compared with: the game's pose (shared), or what every other vehicle has (own)
+        reference = anim.read_pose(shared.read_bytes()) if vehicle and shared.is_file() else pose
+        if all(all(max(abs(a - b) for a, b in zip(x, y)) < 1e-6 for x, y in zip(r1, r2))
+               for r1, r2 in zip(norm, reference["quaternions"])):
+            target.unlink(missing_ok=True)
             continue
         pose["quaternions"] = norm
-        own.parent.mkdir(parents=True, exist_ok=True)
-        own.write_bytes(anim.build_cuban(pose))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(anim.build_cuban(pose))
     use_loose_files()
     return {"saved": True}
 
 
-def pose_reset():
+def pose_reset(vehicle=None):
+    vehicle = pose_vehicle(vehicle)
     for name in POSE_FILES:
-        pose_path(name)[1].unlink(missing_ok=True)
+        _, shared, own = pose_path(name, vehicle)
+        (own if vehicle else shared).unlink(missing_ok=True)
     return {"saved": True}
 
 
@@ -1536,8 +1559,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(load_vehicle(unquote(self.path[len("/api/vehicle/"):])))
             if self.path.startswith("/api/layout/"):
                 return self.reply(vehicle_layout(unquote(self.path[len("/api/layout/"):])))
-            if self.path == "/api/pose":
-                return self.reply(pose_info())
+            if self.path == "/api/pose" or self.path.startswith("/api/pose?"):
+                return self.reply(pose_info(parse_qs(urlsplit(self.path).query).get("vehicle", [""])[0]))
             if self.path == "/api/wheels":
                 return self.reply(wheels_info())
             if self.path.startswith("/api/model/"):
@@ -1602,7 +1625,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/wheels":
                 return self.reply(import_wheel(changes))
             if self.path == "/api/pose":
-                return self.reply(pose_reset() if changes.get("reset") else pose_save(changes))
+                return self.reply(pose_reset(changes.get("vehicle")) if changes.get("reset") else pose_save(changes))
             if self.path.startswith("/api/rider/"):
                 return self.reply(set_rider(unquote(self.path[len("/api/rider/"):]), changes["offset"]))
             if self.path.startswith("/api/paint/"):

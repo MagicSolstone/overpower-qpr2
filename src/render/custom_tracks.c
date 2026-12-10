@@ -988,9 +988,13 @@ static void add_track(const char *folder, const char *name)
     track_count++;
 }
 
+void VehiclePose_Init(void);
+
 void CustomTracks_Init(void)
 {
     const char *folder = getenv("QPR2_TRACKS");
+
+    VehiclePose_Init();     /* per-vehicle rider poses (vehicle_pose.c) */
 
     if (!folder || !*folder)
         return;

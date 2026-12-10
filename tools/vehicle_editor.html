@@ -273,7 +273,7 @@ async function saveLayout(){
   try{await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))});
     await loadLayout(); drawNav(); draw(); say("Layout saved. In the game, quit to the menu and start a race to use it.")}catch(e){say("Not saved: "+e.message)}}
 // ---- rider pose: how the rider sits and leans (the same for every vehicle) -------------------
-let poseCvs=[], poseAnim=0; let pose=null, poseSel={file:"sit_up",key:0,bone:4}, poseDelta={}, poseAll=true, poseView="side";
+let poseCvs=[], poseAnim=0; let pose=null, poseSel={file:"sit_up",key:0,bone:4}, poseDelta={}, poseAll=true, poseView="side", poseScope=null; // poseScope: "" every vehicle, else one vehicle
 const POSE_TITLE={sit_up:"Sitting up",leen_back:"Leaning back",leen_forward:"Leaning forward"};
 const BONE_NAME={0:"Pelvis",1:"Lower back",2:"Chest",3:"Neck base",4:"Head",5:"Helmet",6:"Helmet top",7:"Left shoulder",8:"Left upper arm",9:"Left elbow",10:"Left forearm",11:"Left wrist",12:"Left hand",13:"Left shoulder blade",14:"Left blade end",15:"Right shoulder",16:"Right upper arm",17:"Right elbow",18:"Right forearm",19:"Right wrist",20:"Right hand",21:"Right shoulder blade",22:"Right blade end",23:"Right hip",24:"Right knee",25:"Right ankle",26:"Right foot",27:"Left hip",28:"Left knee",29:"Left ankle",30:"Left foot"};
 const qmulP=(a,b)=>[a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1], a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0], a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3], a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
@@ -282,7 +282,7 @@ const eulerQ=(x,y,z)=>{const h=d=>[Math.sin(d*Math.PI/360),Math.cos(d*Math.PI/36
 const qrot=(q,v)=>{const [x,y,z,w]=q; const t=[2*(y*v[2]-z*v[1]),2*(z*v[0]-x*v[2]),2*(x*v[1]-y*v[0])];
   return [v[0]+w*t[0]+(y*t[2]-z*t[1]), v[1]+w*t[1]+(z*t[0]-x*t[2]), v[2]+w*t[2]+(x*t[1]-y*t[0])]};
 async function loadPose(){
-  pose=await api("/api/pose"); poseDelta={};
+  if(poseScope===null) poseScope=current||""; pose=await api("/api/pose?vehicle="+encodeURIComponent(poseScope)); poseDelta={};
   for(const f in pose.files){const F=pose.files[f]; F.base=F.quaternions.map(r=>r.map(q=>[...q])); poseDelta[f]=F.quaternions.map(r=>r.map(()=>[0,0,0]))}}
 function poseApply(f,b,k){
   const F=pose.files[f], d=poseDelta[f][b][k]; F.quaternions[b][k]=qmulP(eulerQ(d[0],d[1],d[2]),F.base[b][k])}
@@ -316,7 +316,7 @@ function drawPose(main){
   if(!pose){loadPose().then(draw); return}
   const F=()=>pose.files[poseSel.file], n=pose.parents.length;
   const h=document.createElement("h2"); h.textContent="Rider pose"; main.append(h);
-  const p=document.createElement("p"); p.className="note"; p.textContent="How the rider sits and leans on the bike. The game blends between three poses (sitting up, leaning back, leaning forward), so change all three to keep it smooth. This is the same for every vehicle. Pick a bone and turn it with the three sliders. Quit to the menu and start a race to see it.";
+  const p=document.createElement("p"); p.className="note"; p.textContent="How the rider sits and leans on the bike. The game blends between three poses (sitting up, leaning back, leaning forward), so change all three to keep it smooth. Choose below whether a pose is for one vehicle or for every vehicle (a vehicle's own pose wins in a race where it is the one you ride; the other riders in that race copy it). Pick a bone and turn it with the three sliders. Quit to the menu and start a race to see it.";
   main.append(p);
   const bar=document.createElement("div"); bar.style.cssText="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0";
   const fs=document.createElement("select"); for(const f in pose.files){const o=document.createElement("option"); o.value=f; o.textContent=POSE_TITLE[f]+(pose.files[f].changed?" (changed)":""); if(f===poseSel.file)o.selected=true; fs.append(o)}
@@ -326,7 +326,10 @@ function drawPose(main){
   const al=document.createElement("label"); const ck=document.createElement("input"); ck.type="checkbox"; ck.checked=poseAll; ck.onchange=()=>{poseAll=ck.checked}; al.append(ck," change every key of this pose");
   const pl=document.createElement("button"); pl.textContent=poseAnim?"■ Stop":"▶ Play lean loop"; pl.title="Plays leaning back and forward, blending the two poses, so you see how the rider moves";
   pl.onclick=()=>{if(poseAnim){stopPoseAnim()} else {startPoseAnim()} draw()};
-  bar.append(fs,ks,al,pl); main.append(bar);
+  const sc=document.createElement("select"); sc.title="Whose pose you are editing";
+  for(const n of [""].concat(vehicleNames)){const o=document.createElement("option"); o.value=n; o.textContent=n?"Vehicle: "+n:"Every vehicle"; if(n===poseScope)o.selected=true; sc.append(o)}
+  sc.onchange=async()=>{if(poseAnim)stopPoseAnim(); poseScope=sc.value; await loadPose(); draw()};
+  bar.append(sc,fs,ks,al,pl); main.append(bar);
   const views=document.createElement("div"); views.style.cssText="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px"; poseCvs=[];
   for(const v of ["side","front","top"]){const cv=document.createElement("canvas"); cv.width=v==="side"?400:290; cv.height=340; cv.style.cssText="border:1px solid #444;border-radius:6px;max-width:100%"; cv.dataset.view=v; views.append(cv); poseCvs.push(cv)}
   main.append(views);
@@ -348,11 +351,11 @@ function drawPose(main){
   row.append(side); main.append(row); drawFigures();
   const act=document.createElement("div"); act.style.marginTop="12px";
   const sv=document.createElement("button"); sv.className="primary"; sv.textContent="Save pose"; sv.onclick=savePose;
-  const rs=document.createElement("button"); rs.textContent="Back to the game's poses"; rs.onclick=async()=>{await api("/api/pose",{reset:true}); await loadPose(); say("The game's poses are back."); drawNav(); draw()};
+  const rs=document.createElement("button"); rs.textContent=poseScope?"Use the shared pose for "+poseScope:"Back to the game's poses"; rs.onclick=async()=>{await api("/api/pose",{reset:true,vehicle:poseScope}); await loadPose(); say(poseScope?"This vehicle uses the shared pose again.":"The game's poses are back."); drawNav(); draw()};
   act.append(sv," ",rs); main.append(act)}
 async function savePose(){
   try{const files={}; for(const f in pose.files) files[f]=pose.files[f].quaternions;
-    await api("/api/pose",{files}); await loadPose(); drawNav(); draw(); say("Pose saved. Quit to the menu and start a race to see it.")}catch(e){say(e.message)}}
+    await api("/api/pose",{files,vehicle:poseScope}); await loadPose(); drawNav(); draw(); say("Pose saved. Quit to the menu and start a race to see it.")}catch(e){say(e.message)}}
 
 // ---- 3D view of the whole vehicle (textured, parts at their points) ---------------------------
 const V3={yaw:2.6,pitch:0.3,dist:3.4,model:null,name:"",meshes:null,tex:{},gl:null,cv:null};
