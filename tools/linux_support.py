@@ -163,8 +163,16 @@ def tell(message):
     import shutil
     import subprocess
     print(message, flush=True)
-    if not sys.stdout.isatty() and shutil.which("zenity"):
-        subprocess.call(["zenity", "--error", "--no-markup", "--title=QPR2", "--text=" + message])
+    if sys.stdout.isatty():
+        return
+    # whichever dialog this desktop has: GNOME, KDE, plain X, or a notification at least
+    for command in (["zenity", "--error", "--no-markup", "--title=QPR2", "--text=" + message],
+                    ["kdialog", "--title", "QPR2", "--error", message],
+                    ["xmessage", "-center", message],
+                    ["notify-send", "QPR2", message]):
+        if shutil.which(command[0]):
+            subprocess.call(command)
+            return
 
 
 if __name__ == "__main__":
