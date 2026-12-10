@@ -111,3 +111,16 @@ Still unfound: the code that fits hands to the handlebars and feet to the pegs.
 Correction: the vehicle struct fields +0xC0..0xC8 (stored near 0xA4F39) are used at 0xA6880 as one axis of the
 vehicle's orientation frame (cross products, normalised), so they are not a hand offset as first guessed. The
 hands/feet fitting has not been found; it is probably in the rider's own skeleton code, not in the vehicle.
+
+## Whole body follows the riding animation (tested, corrects the earlier arm result)
+
+Bones 23, 24, 27, 28 (thighs and shins) turned 70 degrees about x in `leen_forward`, `leen_back` and `sit_up`
+changed the rider's legs in the race. Bones 7, 8, 9, 10 (left arm) and 15, 16, 17 (right arm) turned 80 degrees
+about x lifted both hands off the handlebars into the air, while the bike was driven normally. So arms and legs
+are NOT fitted by code: the riding pose is entirely these animation files, and the earlier no-change arm test
+simply turned a single bone about an axis that hid the effect. No hand/foot placement code needs to be found.
+
+Consequence: a seated cart rider is a data-only job: write new poses for `leen_back` / `leen_forward` / `sit_up`
+(three files, N = 2 keys, the lean pair blend between them) with the legs and arms where they should be.
+Remaining work is a pose editor in the Vehicle Studio, and per-vehicle poses (the files are shared by all
+vehicles, so one vehicle's seating would change every vehicle unless the animation choice is patched).
