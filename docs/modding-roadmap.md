@@ -167,3 +167,11 @@ Editor rework (December 2026, done): darker look; header with Track, Map library
 hotkeys (1 to 5, Tab, F1 lists every key); frames round chosen and hovered objects; Alt+arrows slide along the view;
 [ ] turn, - = size; Ctrl+A; Duplicate, Duplicate + move, Repeat in a row; Save to my library (P) keeps objects as
 a group for every map (`prefabs\*.json` in the mods folder), placed from Add an object, My library.
+
+### Custom track details (asked for December 2026)
+- Challenges: how a challenge is defined, medal times and scores (bronze, silver, gold), a way to make new ones.
+- Records on custom tracks: lap and best times (races), best score (freeroam), top times and medals (challenges), saved to a file.
+- Own track card picture and own loading screen picture (both are the copied map's today), and the selector icon.
+- The camera flyover before the start.
+- Weather per track: snow, rain.
+- A custom challenge entry in the menu, by the tower or the trick challenges.
