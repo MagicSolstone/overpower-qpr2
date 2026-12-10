@@ -201,6 +201,10 @@ PAGES = (
                "other scenery keep their detail and stay drawn, as a multiple of the game's own "
                "distances. Higher shows fuller scenery further away and costs speed.",
                *simple("QPR2_SCENERY_DETAIL", ("1×", "1"), ("2×", "2"), ("3×", "3"), ("4×", "4"))),
+        switch("noalpha", "Screen has no alpha channel (testing)", False,
+               "Test for the white cover on Swamp1: the main picture never gets alpha written, as if the "
+               "screen had none, so light that depends on the picture's alpha adds nothing. If the white "
+               "goes away with this on, that was the cause.", "QPR2_VK_NOALPHA"),
         choice("fullalpha", "Solid draws write full alpha (testing)", "0", "For the white cover on "
                "trees: some added light is masked by the picture's alpha, and a mismatch lets it "
                "leak over leaves. Leaves: only solid draws with cut-out edges (leaves, fences). "

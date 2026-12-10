@@ -1313,6 +1313,16 @@ static VkPipeline pipeline_of(const CaptureDraw *d, int vs_index, int ps_index)
             | (d->color_write & 0x00000100 ? VK_COLOR_COMPONENT_G_BIT : 0)
             | (d->color_write & 0x00000001 ? VK_COLOR_COMPONENT_B_BIT : 0)
             | (d->color_write & 0x01000000 ? VK_COLOR_COMPONENT_A_BIT : 0);
+    {
+        /* QPR2_VK_NOALPHA=1 (test): the main picture never gets alpha written, so it stays at
+         * the clear's 1, as if the screen had no alpha channel (then "destination alpha" is
+         * always 1 and the added light that multiplies by one minus it adds nothing). */
+        static int noalpha = -1;
+        if (noalpha < 0)
+            noalpha = getenv("QPR2_VK_NOALPHA") && *getenv("QPR2_VK_NOALPHA") == '1';
+        if (noalpha && target_of(&d->target) == screen_target())
+            k.write &= ~VK_COLOR_COMPONENT_A_BIT;
+    }
     k.strip = d->primitive == 6 || d->primitive == 9;
     for (i = (uint32_t)hash_of(&k, sizeof k); ; i++) {
         i &= MAX_PIPELINES - 1;
