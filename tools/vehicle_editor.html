@@ -260,9 +260,14 @@ function drawCard(main){
     for(let b=1;b<=5;b++){const d=document.createElement("button"); d.style.cssText="width:36px;height:22px;padding:0;background:"+(b<=card.ratings[k]?["#f0d020","#f0a020","#f08020","#e05020","#d03020"][b-1]:"#23272d");
       d.onclick=()=>{card.ratings[k]=b; mark(); draw()}; bars.append(d)}
     r.append(nn,bars); main.append(r)}
+  const mm=document.createElement("div"); mm.className="f"; const mn=document.createElement("div"); mn.className="n"; mn.textContent="3D model on the select screen";
+  const mv=document.createElement("div"); const sel=document.createElement("select");
+  sel.innerHTML="<option value=''>its own</option>"+vehicleNames.filter(x=>x!==current).map(x=>`<option${card.menuModel===x?" selected":""}>${x}</option>`).join("");
+  sel.onchange=()=>{card.menuModel=sel.value; mark()};
+  const mh=document.createElement("div"); mh.className="h"; mh.textContent="Shows another vehicle's model there. The race parts are on the Parts and layout page."; mv.append(sel,mh); mm.append(mn,mv); main.append(mm);
   const s=document.createElement("button"); s.className="primary"; s.style.marginTop="12px"; s.textContent="Save menu card"; s.onclick=saveCard; main.append(s)}
 async function saveCard(){
-  try{await api("/api/card/"+encodeURIComponent(current),{name:card.name,ratings:card.ratings}); await loadCard(); drawNav(); draw(); say("Menu card saved. In the game, quit to the menu and look at the vehicle select screen.")}
+  try{await api("/api/card/"+encodeURIComponent(current),{name:card.name,ratings:card.ratings,menuModel:card.menuModel||""}); await loadCard(); drawNav(); draw(); say("Menu card saved. In the game, quit to the menu and look at the vehicle select screen.")}
   catch(e){say("Not saved: "+e.message)}}
 let vehicleNames=[];
 async function save(){

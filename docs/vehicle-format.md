@@ -81,3 +81,6 @@ ATC 25, Bandit 36, Blaze 53, Challenger 130, Charger 136, Dimension 640, Storm 6
 Rocket and Skyline have no line, so their name cannot be changed yet) both work as loose files.
 The Studio's Menu card page keeps your choices in `vehicle_cards.json` in the mods folder and writes
 the loose files from them, so "Back to the game's vehicle" removes them again.
+
+The 3D model on the select screen is `FrontEnd\Cars\<Name>.rom` (a loose copy works). The Studio's
+Menu card page can show another vehicle's model there (tested: Storm's model on the Bandit entry).

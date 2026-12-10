@@ -534,6 +534,7 @@ def vehicle_card(name):
     own = read_cards().get(name, {})
     shown = NAME_LINES.get(name) and (DISC / "Strings" / "Strings_USA.txt").read_bytes().split(b"\r\n")[NAME_LINES[name] - 1].decode("latin-1")
     return {"name": own.get("name") or shown or name, "nameOriginal": shown or name,
+            "menuModel": own.get("menuModel", ""),
             "nameEditable": name in NAME_LINES,
             "ratings": {**original, **own.get("ratings", {})}, "ratingsOriginal": original}
 
@@ -566,6 +567,14 @@ def write_cards():
             out.write_bytes(b"\r\n".join(lines))
         else:
             out.unlink(missing_ok=True)
+    for car in vehicles.vehicles(CARS):                 # the 3D model on the vehicle select screen
+        out = MODS / "FrontEnd" / "Cars" / (car + ".rom")
+        source = cards.get(car, {}).get("menuModel")
+        if source:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(DISC / "FrontEnd" / "Cars" / (source + ".rom"), out)
+        else:
+            out.unlink(missing_ok=True)
     if cards:
         use_loose_files()
 
@@ -580,6 +589,10 @@ def save_card(name, sent):
         if len(text) > 16 or not re.fullmatch(r"[A-Za-z0-9 '.\-]+", text):
             raise ValueError("the name may hold letters, numbers and spaces, up to 16")
         entry["name"] = text
+    source = str(sent.get("menuModel") or "")
+    if source and source != name:
+        vehicle_path(source)                            # checks it is a vehicle
+        entry["menuModel"] = source
     ratings = {k: max(1, min(5, int(v))) for k, v in sent.get("ratings", {}).items() if k in RATINGS}
     changed = {k: v for k, v in ratings.items() if v != card["ratingsOriginal"].get(k)}
     if changed:
