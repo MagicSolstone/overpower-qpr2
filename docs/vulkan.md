@@ -311,3 +311,13 @@ Tamed after play: Sky uses wide rings only (the narrow ring turned the sky's own
 dither into grain); Glow adds at most 0.2 and starts brighter; light shafts add at
 most 0.25. Checked on Linux in a scripted race with all three at their highest:
 the display is clean over sky and ground. Not measured: the cost of each effect.
+
+## Anisotropic filtering (QPR2_ANISO)
+
+`QPR2_ANISO=2|4|8|16` turns on anisotropic filtering for every sampler (clamped to the card's limit, logged as
+`[VULKAN] anisotropic filtering Nx`); the launcher's "Texture sharpness" sets it (default 8x). It needs the device
+feature `samplerAnisotropy`, which the renderer now asks for when the variable is set. Tested on llvmpipe (software
+Vulkan) only: it turned on with no validation messages. Real multisampling (MSAA) was not added: the renderer
+switches render targets mid-frame with load/store passes and reads targets back, so a multisampled target would need
+resolves at every switch. Edge smoothing is FXAA (a pass over the finished picture) plus the render scale, which is
+supersampling.

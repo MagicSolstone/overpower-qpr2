@@ -115,6 +115,11 @@ PAGES = (
                "shrinks to fit your screen.",
                *simple("RECOMP_WINDOW_SCALE", ("Small", "1"), ("Medium", "2"),
                        ("Large", "3"))),
+        choice("aniso", "Texture sharpness", "8", "Keeps the ground and walls sharp where "
+               "they are seen at a slant (anisotropic filtering). Costs almost nothing on "
+               "any graphics card from the last ten years.",
+               *simple("QPR2_ANISO", ("Off", "0"), ("2×", "2"), ("4×", "4"), ("8×", "8"),
+                       ("16×", "16"))),
         choice("filter", "Scaling", "linear", "How the picture is stretched to the "
                "window: smoothed, or with hard pixel edges.",
                *simple("RECOMP_PRESENT_FILTER", ("Smooth", "linear"), ("Sharp", "point"))),
@@ -135,7 +140,7 @@ PAGES = (
         choice("grade", "Colour and contrast", "0", "A touch more contrast and colour, "
                "and darker corners. Races only.",
                *simple("QPR2_GRADE", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
-        choice("fxaa", "Edge smoothing (experimental)", "0", "Experimental. Softens jagged edges at a small cost "
+        choice("fxaa", "Edge smoothing (FXAA)", "0", "Softens jagged edges at a small cost "
                "to sharpness. Races only.",
                *simple("QPR2_FXAA", ("Off", "0"), ("On", "1"))),
         choice("sharpen", "Sharpen (experimental)", "0", "Experimental. Brings back fine detail in textures. Pairs well "
@@ -144,15 +149,22 @@ PAGES = (
         choice("skylook", "Sky (experimental)", "0", "Experimental: can look grainy. Makes the sky richer: clouds stand out more, "
                "colours deepen, and the blue darkens toward the top. Races only.",
                *simple("QPR2_SKY", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
-        choice("objects", "Smooth moving things (experimental)", "1", "Only matters above 60 fps, which is experimental. Riders and quads are "
+        choice("buttons", "Button pictures", "xbox", "Which console's button pictures the "
+               "menus and lessons show. The lesson texts still name Xbox buttons.",
+               *simple("QPR2_BUTTONS", ("Xbox", "xbox"), ("PlayStation", "playstation"),
+                       ("Nintendo", "nintendo"))),
+    )),
+    ("Advanced", (
+        # Only for frame rates above 60, and for finding problems; most people never need these.
+        choice("objects", "Smooth moving things", "1", "Only matters above 60 fps, which is experimental. Riders and quads are "
                "blended between the game's frames. Off leaves them as drawn (60 a "
                "second) while the camera and track stay smooth; try it if they look "
                "glitchy.", *simple("QPR2_SMOOTH_OBJECTS", ("On", "1"), ("Off", "0"))),
-        choice("pacelog", "Frame-pacing log", "0", "For testing: writes how evenly the "
+        choice("pacelog", "Frame-pacing log (testing)", "0", "For testing: writes how evenly the "
                "extra pictures are shown into the log (game.log, and the report). "
                "Turn on, play a lap above 60 fps, then use Report.",
                ("Off", "0", {}), ("On", "1", {"QPR2_SMOOTH_LOG": "1"})),
-        choice("sync", "Picture test", "0", "For finding flicker above 60 fps. Off waits for "
+        choice("sync", "Picture delivery (testing)", "0", "For finding flicker above 60 fps. Off waits for "
                "the screen, one picture at a time, which was steadiest in tests. Wait also "
                "finishes each picture on the card before the next. Fast shows pictures at "
                "once and Newest keeps only the latest; both flickered for some. Say which "
@@ -160,10 +172,6 @@ PAGES = (
                ("Off", "0", {}), ("Wait", "wait", {"QPR2_VK_SYNC": "1"}),
                ("Fast", "immediate", {"QPR2_VK_PRESENT": "immediate"}),
                ("Newest", "mailbox", {"QPR2_VK_PRESENT": "mailbox"})),
-        choice("buttons", "Button pictures", "xbox", "Which console's button pictures the "
-               "menus and lessons show. The lesson texts still name Xbox buttons.",
-               *simple("QPR2_BUTTONS", ("Xbox", "xbox"), ("PlayStation", "playstation"),
-                       ("Nintendo", "nintendo"))),
     )),
     ("Sound", (
         {"kind": "slider", "key": "volume", "label": "Volume", "default": 100,

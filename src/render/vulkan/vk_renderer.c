@@ -941,6 +941,10 @@ static VkShaderModule make_module(const char *code, int pixel)
     return module;
 }
 
+/* Anisotropic filtering (QPR2_ANISO = 2, 4, 8 or 16): textures stay sharp on
+ * ground seen at a slant. Zero when off or the card cannot do it. */
+static float anisotropy;
+
 static VkSampler sampler_of(const uint32_t *stage_state)
 {
     uint64_t key = (uint64_t)stage_state[0] << 32 | stage_state[1];
@@ -963,6 +967,10 @@ static VkSampler sampler_of(const uint32_t *stage_state)
     info.addressModeV = mode[1];
     info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     info.maxLod = VK_LOD_CLAMP_NONE;
+    if (anisotropy > 1.0f) {
+        info.anisotropyEnable = VK_TRUE;
+        info.maxAnisotropy = anisotropy;
+    }
     samplers[sampler_count].key = key;
     CHECK(vkCreateSampler(device, &info, NULL, &samplers[sampler_count].sampler));
     return samplers[sampler_count++].sampler;
@@ -1521,6 +1529,13 @@ static void make_device(void)
     vkGetPhysicalDeviceFeatures(physical, &have);
     memset(&use, 0, sizeof use);
     use.occlusionQueryPrecise = have.occlusionQueryPrecise;
+    if (have.samplerAnisotropy && getenv("QPR2_ANISO")) {
+        float asked = (float)atof(getenv("QPR2_ANISO"));
+        use.samplerAnisotropy = VK_TRUE;
+        anisotropy = asked > properties.limits.maxSamplerAnisotropy
+                   ? properties.limits.maxSamplerAnisotropy : asked;
+        fprintf(stderr, "[VULKAN] anisotropic filtering %.0fx\n", anisotropy);
+    }
     precise_queries = have.occlusionQueryPrecise;
     one_queue.queueFamilyIndex = family;
     one_queue.queueCount = 1;
