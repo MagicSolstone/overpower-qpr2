@@ -166,3 +166,12 @@ shape as the rear wheel. So wheel shapes can be replaced by ordinary meshes. Pos
 cylinders (centred x = +-0.35, radius 0.27, width 0.34) showed as one narrow slab near the middle, so the wheel
 rom's x is not plain vehicle space (the game offsets each wheel model). Calibrating that offset against the
 original hub mesh is the next step before a Studio "wheel" import.
+
+Wheel placement, solved (race tests with marker discs): a wheel model's origin is the wheel's own centre (the
+game places the model at the wheel, `WHEELOFFSET` side), x runs toward the middle of the vehicle for the left
+files and the same way on screen for the right files (the right rear file's axle spans x -0.47..-0.01, the left
+one's 0.01..0.49, both pointing inward), y and z are around the axle. In the rear wheel roms the big indexed mesh
+(48 triangles, radius 0.038) is the axle shaft and the small discs (x +-0.116, radius 0.153) are brake discs; the
+tyre rubber is in the block data. A cylinder of radius 0.26 and width 0.30 centred on the origin of both rear
+files (block data removed) gave a correctly placed pair of wheels in a race. `tools/wheel_probe.py` builds such
+test files. Front wheels use one file (`*_wheel_front_left.rom`) for both sides; not tested yet.
