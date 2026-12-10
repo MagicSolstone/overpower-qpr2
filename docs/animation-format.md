@@ -51,3 +51,23 @@ files in `mods\files\Animations\selection_screen\`. The rider select screen then
 down. So loose animation files are loaded and the quaternion palette is the pose data. `tools/anim.py`
 (`read_cuban` / `write_cuban`) reads and rewrites the palettes without touching the tables, which is enough to
 re-pose an existing animation. Writing a new animation with a different number of keys needs the tables.
+
+## .cuban tables, solved (tested in the game)
+
+After the palettes come two index tables: positions, then rotations. Each has one entry per bone and key,
+ordered bone by bone (bone 0's keys, then bone 1's, ...). Keys per bone = N, or N + 1 when the flag is set (the
+extra key looks like a rest/base entry). An entry is a palette number, 1, 2 or 4 bytes wide as the header says
+(the two widths after the flag: 8, 16 or 32 bits). The first table is padded with zero bytes to a multiple of 4
+bytes; the second is not. Checked against the sizes of all 132 files: every one parses and rebuilds to an
+equal pose. The game's loader is at 0xF1C10 (header fields at +0x10 bones, +0x14 keys, +0x18 flag, +0x1C and
++0x20 index widths, +0x24 and +0x28 palette sizes, palettes from +0x2C).
+
+`tools/anim.py`: `read_pose(data)` gives positions[bone][key] and quaternions[bone][key]; `build_cuban(pose)`
+writes a complete file (palettes without repeats, index width chosen from their size). A file does not need to
+match any original: a new animation can have any number of keys.
+
+Test: bone 16 (the rider's right upper arm) turned 100 degrees about z in every key of the 13 `selection_screen`
+animations and rebuilt with `build_cuban`: the Rider Select screen showed the rider with the arm raised.
+Bones: see the tree above; arms run along x (right arm +x), a rotation about z lifts an arm.
+Not yet known: key timing (how N keys are spread over the animation's time), the root bone's meaning of
+position, and which file the game plays for riding.
