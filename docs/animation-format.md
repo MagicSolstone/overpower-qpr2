@@ -155,3 +155,13 @@ The animation set is loaded by `sub_000F2190` -> `sub_000F1FD0` (the 59-entry ta
   `mods/files/Animations/Vehicle/<Name>/Generic/<file>.cuban`; a pose equal to the shared one is not kept.
 * Not done: per-opponent poses (needs the riding code changed), the Windows build of the patch (the code mirrors
   the POSIX one but has not been compiled).
+
+## The lean files are changes on top of the sitting pose (preview, partly tested)
+
+Read as full poses, the lean files give a nonsense skeleton (arms out sideways, legs crossed, body upright), while the
+sitting pose reads fine. Their non-root bone offsets are small numbers, not the skeleton's own offsets (sitting up
+matches `MALE1.bas` exactly), and key 1 holds small turns. Race tests with turns of bone 1 in only key 0 or only key 1
+of both lean files each changed the rider's lean, so both keys are used by the game (the extra key is not).
+The Rider pose page now draws a lean key as the sitting pose's key 0 turned by the lean key
+(`sit_up[b][0] * lean[b][k]`), with the skeleton's own bone offsets; this gives a seated, forward-leaning rider with
+arms to the bars. Not proven against the game's own blend; the order of the two turns was not tested.

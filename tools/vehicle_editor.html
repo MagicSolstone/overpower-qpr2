@@ -288,7 +288,8 @@ function poseApply(f,b,k){
   const F=pose.files[f], d=poseDelta[f][b][k]; F.quaternions[b][k]=qmulP(eulerQ(d[0],d[1],d[2]),F.base[b][k])}
 function poseJoints(f,k,Q){ // world position of every bone (Q: optional quaternions per bone instead of the file's)
   const F=pose.files[f], n=F.quaternions.length, P=[], R=[];
-  for(let b=0;b<n;b++){const par=pose.parents[b], q=Q?Q[b]:F.quaternions[b][k]; let pos=par>=0?pose.rest[b]:F.positions[b][k]; /* bone offsets are the skeleton's own; the lean files hold small other numbers there */
+  const SIT=pose.files.sit_up, lean=f!=="sit_up"&&k<2; // lean keys are changes on top of the sitting pose
+  for(let b=0;b<n;b++){const par=pose.parents[b], q=Q?Q[b]:(lean?qmulP(SIT.quaternions[b][0],F.quaternions[b][k]):F.quaternions[b][k]); let pos=par>=0?pose.rest[b]:F.positions[b][k]; /* bone offsets are the skeleton's own; the lean files hold small other numbers there */
     if(par<0){P[b]=pos; R[b]=q} else {const o=qrot(R[par],pos); P[b]=[P[par][0]+o[0],P[par][1]+o[1],P[par][2]+o[2]]; R[b]=qmulP(R[par],q)}}
   return P}
 function drawFigure(cv,view,P0){
@@ -309,7 +310,7 @@ function startPoseAnim(){ // blend leaning back (its second key) and leaning for
   const step=now=>{ if(!poseCvs.length||!poseCvs[0].isConnected){poseAnim=0; return}
     const t=.5-.5*Math.cos((now-t0)/1000*2.4), Q=[];
     for(let b=0;b<n;b++){let a=A.quaternions[b][1], q=B.quaternions[b][1]; const d=a[0]*q[0]+a[1]*q[1]+a[2]*q[2]+a[3]*q[3], s=d<0?-1:1;
-      const r=a.map((v,i)=>v*(1-t)+s*q[i]*t), l=Math.hypot(...r)||1; Q.push(r.map(v=>v/l))}
+      const r=a.map((v,i)=>v*(1-t)+s*q[i]*t), l=Math.hypot(...r)||1; Q.push(qmulP(pose.files.sit_up.quaternions[b][0],r.map(v=>v/l)))}
     const P=poseJoints("leen_back",1,Q); drawFigures(P); poseAnim=requestAnimationFrame(step)};
   poseAnim=requestAnimationFrame(step)}
 function drawPose(main){
