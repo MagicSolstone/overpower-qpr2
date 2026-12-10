@@ -1291,7 +1291,9 @@ async function save(){
     await openTrack(track.name,true);      // the file's layout may have changed
     if(track.custom&&!track.custom.picture){
       await new Promise(done=>setTimeout(done,2500));       // let the textures arrive
-      await setCard(View3D.capture());
+      const shot=View3D.capture(), px=shot.getContext("2d").getImageData(0,0,256,256).data; let sum=0;
+      for(let i=0;i<px.length;i+=16) sum+=px[i]+px[i+1]+px[i+2];
+      if(sum>px.length/16*3*4) await setCard(shot);       // an all-black picture (view not drawn yet) is not kept
     }
     say(r.saved.length?"Saved. Start the game to see it.":"Nothing changed.");
   }catch(err){say("Not saved: "+err.message)}
