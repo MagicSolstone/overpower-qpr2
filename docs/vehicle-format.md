@@ -159,3 +159,10 @@ the body shell and the mudguards; the indexed meshes (triangles + vertices) are 
 Tested: removing the block data from the rear wheel roms (all surfaces) made the rear tyres vanish in a race and
 left the hubs, so the rubber is in those blocks. A custom wheel is therefore possible two ways: replace the
 block meshes (needs the block format decoded), or drop them and supply an ordinary indexed mesh for the wheel.
+
+Custom wheel test (race): with the block data removed from the rear wheel roms and the biggest indexed mesh
+replaced by a plain cylinder (`vehicles.replace_mesh`, textured from `GEN_components`), the game drew the new
+shape as the rear wheel. So wheel shapes can be replaced by ordinary meshes. Position was not right: the
+cylinders (centred x = +-0.35, radius 0.27, width 0.34) showed as one narrow slab near the middle, so the wheel
+rom's x is not plain vehicle space (the game offsets each wheel model). Calibrating that offset against the
+original hub mesh is the next step before a Studio "wheel" import.
