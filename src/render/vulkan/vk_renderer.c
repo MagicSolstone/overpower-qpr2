@@ -695,7 +695,8 @@ static int skip_kind(const CaptureDraw *d)
  * at a distance. The depth is the w of the model's origin (constants 96 to 99). */
 static void depth_log(const CaptureDraw *d, const float (*k)[4])
 {
-    static struct { uint32_t key[3]; float nearest, farthest; unsigned draws, bins[6]; } kinds[600];
+    typedef struct { uint32_t key[3]; float nearest, farthest; unsigned draws, bins[6]; } DepthKind;
+    static DepthKind kinds[600];
     static int used;
     static unsigned long long count;
     uint32_t key[3] = { d->count, d->texture[0], d->vertex_shader };
@@ -726,7 +727,7 @@ static void depth_log(const CaptureDraw *d, const float (*k)[4])
         for (a = 0; a < used; a++)
             for (b = a + 1; b < used; b++)
                 if (kinds[b].farthest < kinds[a].farthest) {
-                    typeof(kinds[0]) swap = kinds[a];
+                    DepthKind swap = kinds[a];
                     kinds[a] = kinds[b];
                     kinds[b] = swap;
                 }
