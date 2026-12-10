@@ -185,3 +185,15 @@ Each wheel .rom is rewritten with its block data removed and the mesh using the 
 Tested in a race with a large thin wagon-wheel OBJ: all four wheels changed. The radius the game uses for ground
 contact is the vehicle's WHEELRADIUS setting, which the page does not change (set it to match). Per-vehicle
 wheels need a game patch since the files are shared.
+
+## A twelfth vehicle: what it would take (survey, nothing built)
+
+The vehicles are a fixed array of 11 records of 0x478 bytes. `sub_000A4AA0` builds it (loop count 11, each record
+loaded from `Setup\VehicleSetup.xml` through its virtual loader) and its owner is allocated at 21 places, each
+`push 0x312c` (4 + 11 * 0x478), behind a "create it if the global at 0x1DA128 is empty" check. A twelfth record means
+a new size (0x35A4) at all 21 sites, the loop counts (`sub_000A4AA0`, `sub_000A4B90`), and the places that treat
+the last index specially (index 10 is compared with 10 and 11 at about a dozen sites in the select and setup code,
+for example 0x285F2, 0x2C4C3, 0xA1E70, 0xA280F). The select screen reads a static table of 11 entries at 0x1D8508
+(code at 0x39209, 0x46550, 0x64B47...), and static data cannot simply grow, so it must be moved or the readers hooked.
+The menu's picture strip, the rider-setup object (0x1D8634, index at +0x38) and the AI's vehicle choice also assume 11.
+That is a hand-written replacement of a good dozen game functions in `src/decomp`, not a data change.
