@@ -766,11 +766,7 @@ def new_track(name, mode, source):
                         target.folder / "Levels" / environment(origin.base), dirs_exist_ok=True)
     supply_track(target)
     use_loose_files()
-    if origin.custom and origin.custom.get("picture"):
-        old = origin.folder / picture_path(origin.custom["picture"])
-        if old.is_file():
-            set_picture(key, old.read_bytes())
-    return key
+    return key          # no picture is copied: the editor makes the new track its own
 
 
 def picture_path(name):

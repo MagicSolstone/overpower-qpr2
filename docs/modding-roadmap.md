@@ -175,3 +175,6 @@ a group for every map (`prefabs\*.json` in the mods folder), placed from Add an 
 - The camera flyover before the start.
 - Weather per track: snow, rain.
 - A custom challenge entry in the menu, by the tower or the trick challenges.
+
+### Vehicle editor (asked for December 2026)
+A vehicle section in the editor (or a separate vehicle editor, started the way the map editor was): copy or change the current vehicles, lay out the parts and tyres, set the physics for the body and the tyres, and make brand new ones. Needs the vehicle data files and physics values found first; new racers (minecart, jeep, trike, motorcycle) come after that.

@@ -202,6 +202,13 @@
   </section>
 
   <section id="settings">
+    <div id="weatherbox">
+      <h2>Weather</h2>
+      <div>Falling snow or rain over the whole track, as Glacier and Industrial have it.</div>
+      <label>Weather <select id="wkind"><option value="">None</option><option value="rain">Rain</option><option value="snow">Snow</option></select></label>
+      <label>Amount <input type="range" id="wamount" min="0.05" max="1" step="0.05" value="0.5"></label>
+      <label>Mist (snow) <input type="range" id="wmist" min="0" max="1" step="0.05" value="0.1"></label>
+    </div>
     <div id="lookbox">
       <h2>Look of the track</h2>
       <div>One click sets the ambient light, sun, fog and water (and, on your own tracks, the light on the ground). Change any of them afterwards.</div>
@@ -1026,6 +1033,15 @@ function showCard(){
   if(track.custom?.picture) image.src=`/api/picture/${track.name}?${track.custom.picture}`;
   else image.removeAttribute("src");
 }
+// a track with no picture of its own shows the copied track's card in the game: make one from the view
+async function autoCard(){
+  if(!track||!track.custom||track.custom.picture) return;
+  await new Promise(done=>setTimeout(done,2500));       // let the textures arrive
+  if(!View3D.visible()) return;
+  const shot=View3D.capture(), px=shot.getContext("2d").getImageData(0,0,256,256).data; let sum=0;
+  for(let i=0;i<px.length;i+=16) sum+=px[i]+px[i+1]+px[i+2];
+  if(sum>px.length/16*3*4) await setCard(shot);       // an all-black picture (view not drawn yet) is not kept
+}
 async function setCard(source){
   try{
     await api("/api/picture/"+track.name,await picture(source));
@@ -1081,6 +1097,25 @@ function settingField(el,k,v){
   el.append(l); return i;
 }
 document.getElementById("atmo").onchange=e=>View3D.setAtmosphere(e.target.checked);
+// ---- weather: the game reads one box named like "GlobalWeather snow 0.34 mist 0.1" -------
+const weatherBox=()=>track.boxes.find(b=>/^globalweather/i.test(b.name));
+function showWeather(){
+  const b=weatherBox(), m=b&&/^globalweather\s+(rain|snow)\s+([\d.]+)(?:\s+mist\s+([\d.]+))?/i.exec(b.name);
+  $("#wkind").value=m?m[1].toLowerCase():""; $("#wamount").value=m?m[2]:0.5; $("#wmist").value=m&&m[3]?m[3]:0.1;
+  $("#wmist").disabled=$("#wkind").value!=="snow"; $("#wamount").disabled=!$("#wkind").value;
+}
+function setWeather(){
+  const kind=$("#wkind").value, b=weatherBox(); remember();
+  if(!kind){if(b) forget(b)}
+  else{
+    const name=`GlobalWeather ${kind} ${(+$("#wamount").value).toFixed(2)}`+(kind==="snow"?` mist ${(+$("#wmist").value).toFixed(2)}`:"");
+    if(b) b.name=name;
+    else{const g=track.boxes.find(x=>x.kind==="grid"); track.boxes.push({kind:"other",name,copy:g&&(g.copy??g.at),position:g?[...g.position]:[0,0,0],size:[5,5,5],rotation:[...IDENTITY]})}
+  }
+  dirty=true; showWeather(); showBox(); redraw();
+  say(kind?`Weather: ${kind}. Save, then check it in the game.`:"No weather.");
+}
+for(const id of ["wkind","wamount","wmist"]) $("#"+id).onchange=setWeather;
 // ---- looks: a time of day or weather in one click ---------------------------------
 // colours are R,G,B 0 to 1 (A is kept as the track has it, except the water's, which is given);
 // fog start and end are fractions of the draw distance
@@ -1166,7 +1201,7 @@ async function openTrack(name,keepView){
   track.lineWas=lineState();
   track.original=JSON.stringify(track.boxes);
   const was=view; paintGround(); if(keepView) view=was;
-  showBox(); showSettings(); showGround(); showCard(); showLighting(); showLooks(); fillNewLooks();
+  showBox(); showSettings(); showGround(); showCard(); showLighting(); showLooks(); fillNewLooks(); showWeather();
   $("#track").value=name;
   $("#revert").textContent=track.custom?"Delete this track":"Remove my changes";
   say(track.custom?`Custom ${track.custom.mode} track, built on ${track.base}.`:track.modded?"Showing your changed version.":"An original track. Make your own copy on the Track tab.");
@@ -1289,12 +1324,7 @@ async function save(){
     say("Saving...");
     const r=await api("/api/track/"+track.name,changes);
     await openTrack(track.name,true);      // the file's layout may have changed
-    if(track.custom&&!track.custom.picture){
-      await new Promise(done=>setTimeout(done,2500));       // let the textures arrive
-      const shot=View3D.capture(), px=shot.getContext("2d").getImageData(0,0,256,256).data; let sum=0;
-      for(let i=0;i<px.length;i+=16) sum+=px[i]+px[i+1]+px[i+2];
-      if(sum>px.length/16*3*4) await setCard(shot);       // an all-black picture (view not drawn yet) is not kept
-    }
+    await autoCard();
     say(r.saved.length?"Saved. Start the game to see it.":"Nothing changed.");
   }catch(err){say("Not saved: "+err.message)}
 }
@@ -1583,6 +1613,7 @@ $("#create").onclick=async()=>{
     await refreshList(); await openTrack(r.key); $("#newname").value=""; setTab("build");
     const lk=$("#newlook").value;
     if(lk){$("#look").value=lk; showLooks(); $("#lookapply").click()}
+    autoCard();                      // its own card picture, not the copied track's
     say("Created."+(lk?` "${lk}" look is applied but not saved yet.`:"")+" Change it, Save, then choose it in the game with LB / RB.");
   }catch(err){say("Not created: "+err.message)}
 };
