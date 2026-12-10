@@ -165,3 +165,11 @@ of both lean files each changed the rider's lean, so both keys are used by the g
 The Rider pose page now draws a lean key as the sitting pose's key 0 turned by the lean key
 (`sit_up[b][0] * lean[b][k]`), with the skeleton's own bone offsets; this gives a seated, forward-leaning rider with
 arms to the bars. Not proven against the game's own blend; the order of the two turns was not tested.
+
+## 3D rider on the vehicle (Rider pose page)
+
+The page draws the skeleton as plain boxes (no rider mesh: the rider `.rom` is a skinned format that is not decoded)
+on the vehicle's 3D view. The pelvis sits on the vehicle's `saddlecentre` point plus the pose's root offset, with two
+sliders (up, forward) to nudge it. Orange marks show the handlebar grip and foot peg points so you can see whether the
+pose reaches them. It follows every slider and the lean loop. Where the game really puts the rider is not known, so
+the placement is a guess that looked right from the side on the ATC.
