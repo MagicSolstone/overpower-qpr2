@@ -88,12 +88,14 @@ def buffers(text, value, count, samples):
 
 PAGES = (
     ("Graphics", (
-        choice("renderer", "Renderer", "ours",
-               "Vulkan and Direct3D are this project's own renderer; Vulkan is the one "
-               "going forward. Original is the one they replace, for comparing.",
+        # Linux has only Vulkan, so the choice is hidden there (and the old Original renderer is gone).
+        dict(choice("renderer", "Renderer", "ours",
+               "Vulkan is the main renderer and the only one with the extra effects and "
+               "frame rates above 60. Direct3D 11 is for a graphics card or driver that "
+               "cannot run Vulkan; it plays at 60 without the extras.",
                ("Vulkan", "ours", {"QPR2_LIVE_ONLY": "1", "QPR2_RENDERER": "vulkan"}),
-               ("Direct3D", "direct3d", {"QPR2_LIVE_ONLY": "1", "QPR2_RENDERER": "d3d11"}),
-               ("Original", "original", {})),
+               ("Direct3D 11", "direct3d", {"QPR2_LIVE_ONLY": "1", "QPR2_RENDERER": "d3d11"})),
+             hidden=not WINDOWS),
         choice("size", "Resolution", "auto", "Auto suits your screen. Original is "
                "640×480; 2× is 1280×960, 3× 1920×1440, 4× 2560×1920, "
                "5× 3200×2400.",
@@ -129,25 +131,31 @@ PAGES = (
                "which stops tearing.", "RECOMP_PRESENT_VSYNC"),
     )),
     ("Effects", (
-        choice("atmos", "Atmosphere (experimental)", "0", "Experimental: can blow out or show halos. Optional extra haze and light, drawn over the "
-               "finished picture; it changes nothing in the game itself. Subtle thickens "
-               "the distance with soft haze in the sky's colour. Rich adds light shafts "
-               "from bright sky. Costs a little speed.",
+        choice("atmos", "Atmosphere", "0", "Extra haze and light drawn over the finished picture; it changes "
+               "nothing in the game itself. Subtle fades the far distance into the sky's colour, "
+               "so big maps feel deeper. Rich also adds soft light shafts coming from the bright "
+               "parts of the sky. Can wash out very bright tracks. A small cost in speed.",
                *simple("QPR2_ATMOSPHERE", ("Off", "0"), ("Subtle", "1"), ("Rich", "2"))),
-        choice("bloom", "Glow (experimental)", "0", "Experimental: can blow out. Bright highlights on the ground, riders and chrome "
-               "glow softly. Races only; not on the sky or the on-screen display.",
+        choice("bloom", "Glow", "0", "Bright spots on the ground, riders and chrome spread a soft "
+               "glow, like a camera lens. Strong looks dramatic but can blow out sunny tracks. "
+               "Races only; the sky and the on-screen display are left alone.",
                *simple("QPR2_BLOOM", ("Off", "0"), ("Soft", "1"), ("Strong", "2"))),
-        choice("grade", "Colour and contrast", "0", "A touch more contrast and colour, "
-               "and darker corners. Races only.",
+        choice("grade", "Colour and contrast", "0", "A little more contrast and colour, "
+               "and slightly darker corners (vignette), the way a film is graded. Subtle is a "
+               "gentle lift; Strong is a bolder look. Races only. Almost free.",
                *simple("QPR2_GRADE", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
-        choice("fxaa", "Edge smoothing (FXAA)", "0", "Softens jagged edges at a small cost "
-               "to sharpness. Races only.",
+        choice("fxaa", "Edge smoothing (FXAA)", "0", "Softens the jagged staircase edges on "
+               "quads, riders and the horizon by blurring them slightly after the picture is "
+               "drawn. It also softens fine texture detail a little, so pair it with Sharpen. "
+               "Races only. A higher Resolution setting smooths edges even better, at more cost.",
                *simple("QPR2_FXAA", ("Off", "0"), ("On", "1"))),
-        choice("sharpen", "Sharpen (experimental)", "0", "Experimental. Brings back fine detail in textures. Pairs well "
-               "with Edge smoothing. Races only.",
+        choice("sharpen", "Sharpen", "0", "Brings back fine detail in textures, such as "
+               "dirt, grass and decals, that smoothing and scaling soften. Subtle is natural; "
+               "Strong can show halos around edges. Races only. Pairs well with Edge smoothing.",
                *simple("QPR2_SHARPEN", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
-        choice("skylook", "Sky (experimental)", "0", "Experimental: can look grainy. Makes the sky richer: clouds stand out more, "
-               "colours deepen, and the blue darkens toward the top. Races only.",
+        choice("skylook", "Sky", "0", "Makes the sky richer: clouds stand out more, colours "
+               "deepen, and the blue darkens toward the top. Strong can look grainy on some skies. "
+               "Races only.",
                *simple("QPR2_SKY", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
         choice("buttons", "Button pictures", "xbox", "Which console's button pictures the "
                "menus and lessons show. The lesson texts still name Xbox buttons.",
@@ -467,7 +475,7 @@ class Launcher:
         self.mods_page(self.pages["Mods"])
         for name, settings in PAGES:
             self.pages[name].columnconfigure(1, weight=1)
-            for row, setting in enumerate(settings):
+            for row, setting in enumerate([s for s in settings if not s.get("hidden")]):
                 self.add_row(self.pages[name], row, setting)
 
         self.status = tk.Label(window, bg=BACK, fg=TEXT, font=("Segoe UI", 10),
