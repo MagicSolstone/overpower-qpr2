@@ -285,3 +285,15 @@ Linux: the order SDL lists game controllers), 0 for none. Unset ports read their
 own number; with none set the old behaviour stays. The launcher's Pads page sets
 them ("Player N uses"). Checked: the setting reaches the layer and logs
 `[INPUT] pad order`. Not tried with real pads, on either system.
+
+## Keyboard and mouse bindings (2026-12-11)
+
+`patches/xboxrecomp-key-bindings.patch` lets the player's own keys replace the runtime's key map
+(`src/input/keyboard.c`). `QPR2_KEY_<NAME>` is one or two Windows virtual-key codes in decimal, separated by
+a comma, or `none`; names are in the order of the map: `DPAD_UP DPAD_DOWN DPAD_LEFT DPAD_RIGHT START BACK L3 R3 A B X Y
+WHITE BLACK LT RT LS_UP LS_DOWN LS_LEFT LS_RIGHT RS_UP RS_DOWN RS_LEFT RS_RIGHT`. A mouse button is a key code too
+(1 left, 2 right, 4 middle, 5 and 6 side). Controls without a variable keep the map's keys. The launcher's Keyboard
+tab (click a box, press a key; Esc cancels, right-click empties; Reset to defaults) sets only the keys that differ
+from the defaults. Bindings belong to the device type, not to a player: one keyboard-and-mouse set, and the gamepad
+buttons on the Pads tab; the keyboard answers for player 1 only (the runtime's rule). Mouse aim has its own
+settings in the runtime (`RECOMP_MKB_*`), not yet in the launcher.

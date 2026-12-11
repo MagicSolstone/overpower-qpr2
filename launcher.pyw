@@ -271,6 +271,50 @@ def pad_port(port):
                 cycle=True)
 
 
+# Windows virtual-key codes: the numbers the game's keyboard map is written in (keyboard_sdl.c turns
+# SDL keys into the same ones on Linux). A mouse button is one too: 1 left, 2 right, 4 middle, 5 and 6 side.
+KEY_NAMES = {1: "Mouse left", 2: "Mouse right", 4: "Mouse middle", 5: "Mouse side 1", 6: "Mouse side 2",
+             8: "Backspace", 9: "Tab", 13: "Enter", 16: "Shift", 17: "Ctrl", 18: "Alt", 19: "Pause",
+             20: "Caps Lock", 27: "Esc", 32: "Space", 33: "Page Up", 34: "Page Down", 35: "End",
+             36: "Home", 37: "Left", 38: "Up", 39: "Right", 40: "Down", 45: "Insert", 46: "Delete",
+             106: "Pad *", 107: "Pad +", 109: "Pad -", 110: "Pad .", 111: "Pad /", 186: ";", 187: "=",
+             188: ",", 189: "-", 190: ".", 191: "/", 192: "`", 219: "[", 220: "\\", 221: "]", 222: "'"}
+KEY_NAMES.update({v: chr(v) for v in list(range(48, 58)) + list(range(65, 91))})
+KEY_NAMES.update({96 + n: "Pad %d" % n for n in range(10)})
+KEY_NAMES.update({111 + n: "F%d" % n for n in range(1, 13)})
+KEY_SYMS = {"Up": 38, "Down": 40, "Left": 37, "Right": 39, "Return": 13, "KP_Enter": 13, "BackSpace": 8,
+            "Tab": 9, "space": 32, "Shift_L": 16, "Shift_R": 16, "Control_L": 17, "Control_R": 17,
+            "Alt_L": 18, "Alt_R": 18, "Pause": 19, "Caps_Lock": 20, "Prior": 33, "Next": 34, "End": 35,
+            "Home": 36, "Insert": 45, "Delete": 46, "KP_Multiply": 106, "KP_Add": 107,
+            "KP_Subtract": 109, "KP_Decimal": 110, "KP_Divide": 111, "semicolon": 186, "equal": 187,
+            "comma": 188, "minus": 189, "period": 190, "slash": 191, "grave": 192,
+            "bracketleft": 219, "backslash": 220, "bracketright": 221, "apostrophe": 222}
+KEY_SYMS.update({"KP_%d" % n: 96 + n for n in range(10)})
+KEY_SYMS.update({"F%d" % n: 111 + n for n in range(1, 13)})
+# the game's controls, in the order of the runtime's key map: (variable, label, default keys)
+KEY_ROWS = (("DPAD_UP", "D-pad up", "38"), ("DPAD_DOWN", "D-pad down", "40"),
+            ("DPAD_LEFT", "D-pad left", "37"), ("DPAD_RIGHT", "D-pad right", "39"),
+            ("START", "Start", "13"), ("BACK", "Back", "8"), ("L3", "Left stick press", "16"),
+            ("R3", "Right stick press", "17"), ("A", "A", "90"), ("B", "B", "88"), ("X", "X", "67"),
+            ("Y", "Y", "86"), ("WHITE", "White", "81"), ("BLACK", "Black", "69"),
+            ("LT", "Left trigger", "49"), ("RT", "Right trigger", "51"),
+            ("LS_UP", "Left stick up", "87,104"), ("LS_DOWN", "Left stick down", "83,98"),
+            ("LS_LEFT", "Left stick left", "65,100"), ("LS_RIGHT", "Left stick right", "68,102"),
+            ("RS_UP", "Right stick up", "73"), ("RS_DOWN", "Right stick down", "75"),
+            ("RS_LEFT", "Right stick left", "74"), ("RS_RIGHT", "Right stick right", "76"))
+
+
+def key_row(variable, label, default):
+    return {"kind": "key", "key": "key_" + variable.lower(), "label": label, "default": default,
+            "env": "QPR2_KEY_" + variable,
+            "hint": "The key or mouse button that does this. Click a box, then press the key (or a "
+                    "mouse button); Esc cancels, right-click empties a box. Two boxes: either does it. "
+                    "Names are the Xbox controller's, which the game reads. Player 1 only."}
+
+
+PAGES += (("Keyboard", ({"kind": "action", "key": "keyreset", "label": "Keyboard and mouse",
+                         "default": True, "hint": "Puts every key back to the usual ones."},)
+           + tuple(key_row(*row) for row in KEY_ROWS)),)
 PAGES += (("Pads", tuple(pad_port(p) for p in range(4)) +
            tuple(pad_map(c, n) for c, n in PAD_CONTROLS)),)
 if not WINDOWS:
@@ -306,6 +350,9 @@ def load_choices():
                 choices[s["key"]] = value
             elif s["kind"] == "slider" and isinstance(value, int):
                 choices[s["key"]] = max(0, min(100, value))
+            elif s["kind"] == "key" and isinstance(value, str) and re.fullmatch(
+                    r"none|\d{1,3}(,\d{1,3})?", value):
+                choices[s["key"]] = value
         choices["iso"] = str(saved.get("iso", ""))
     except (OSError, ValueError, AttributeError):
         pass
@@ -374,6 +421,11 @@ def game_environment(choices):
             env.update(next(o[2] for o in s["options"] if o[1] == value))
         elif s["kind"] == "switch":
             env[s["env"]] = "1" if value else "0"
+        elif s["kind"] == "action":
+            continue
+        elif s["kind"] == "key":
+            if value != s["default"]:       # only keys the player changed; the game has the rest
+                env[s["env"]] = value
         else:
             env[s["env"]] = str(value)
     if choices["renderer"] != "ours":       # only Vulkan draws the extra pictures
@@ -471,6 +523,7 @@ class Launcher:
         self.read_to = 0
         self.choices = load_choices()
         self.repaints = []
+        self.capturing = None           # the key box waiting for a key press
         if self.choices["renderer"] != "ours":
             self.choices["rate"] = "60"
         self.scale = window.winfo_fpixels("1i") / 96.0
@@ -610,8 +663,98 @@ class Launcher:
         self.explain(name, setting["hint"])
         holder = tk.Frame(page, bg=PANEL)
         holder.grid(row=row, column=1, sticky="e", padx=(0, px(14)))
-        {"choice": self.add_choice, "switch": self.add_switch,
-         "slider": self.add_slider}[setting["kind"]](holder, setting)
+        {"choice": self.add_choice, "switch": self.add_switch, "slider": self.add_slider,
+         "key": self.add_key, "action": self.add_reset_keys}[setting["kind"]](holder, setting)
+
+    def add_reset_keys(self, holder, setting):
+        def reset():
+            for s in SETTINGS:
+                if s["kind"] == "key":
+                    self.choices[s["key"]] = s["default"]
+            for repaint in self.repaints:
+                repaint()
+            self.save()
+        button = self.flat(holder, "Reset to defaults", reset, bg=FIELD, fg=TEXT, hover="#2e3443",
+                           font=("Segoe UI Semibold", 9), padx=self.px(12), pady=self.px(2))
+        button.pack()
+        self.explain(button, setting["hint"])
+
+    def add_key(self, holder, setting):
+        """Two boxes of keys for one control. Click, then press a key or a mouse button."""
+        key, boxes = setting["key"], []
+
+        def held():
+            value = self.choices[key]
+            keys = [int(n) for n in value.split(",")] if value != "none" else []
+            return (keys + [0, 0])[:2]
+
+        def store(keys):
+            keys = [k for k in keys if k]
+            self.choices[key] = ",".join(str(k) for k in keys) or "none"
+            for repaint in self.repaints:
+                repaint()
+            self.save()
+
+        def paint():
+            changed = self.choices[key] != setting["default"]
+            for slot, button in enumerate(boxes):
+                waiting = self.capturing is button
+                button.configure(text="press a key..." if waiting else KEY_NAMES.get(held()[slot], "") or "-",
+                                 bg=ACCENT if waiting else FIELD,
+                                 fg="#160a00" if waiting else (ACCENT_HI if changed else TEXT))
+
+        def done(vk, slot):
+            self.capturing = None
+            self.window.unbind_all("<KeyPress>")
+            self.window.unbind_all("<ButtonPress>")
+            if vk:
+                keys = held()
+                keys[slot] = vk
+                store(keys if keys[0] or not keys[1] else keys[::-1])
+            for repaint in self.repaints:
+                repaint()
+
+        def begin(slot):
+            if self.capturing is not None:
+                done(0, 0)
+            self.capturing = boxes[slot]
+
+            def pressed(event):
+                if event.keysym == "Escape":
+                    done(0, slot)
+                    return "break"
+                name = event.keysym
+                vk = KEY_SYMS.get(name) or (ord(name.upper()) if len(name) == 1 and name.isalnum() else 0)
+                if vk:
+                    done(vk, slot)
+                return "break"
+
+            def clicked(event):
+                vk = {1: 1, 2: 4, 3: 2, 8: 5, 9: 6}.get(event.num, 0)
+                if vk:
+                    done(vk, slot)
+                return "break"
+            self.window.bind_all("<KeyPress>", pressed)
+            self.window.after(250, lambda: self.window.bind_all("<ButtonPress>", clicked)
+                              if self.capturing is boxes[slot] else None)
+            for repaint in self.repaints:
+                repaint()
+
+        def empty(slot):
+            keys = held()
+            keys[slot] = 0
+            store(keys if keys[0] or not keys[1] else keys[::-1])
+
+        for slot in range(2):
+            button = self.flat(holder, "", lambda s=slot: begin(s), bg=FIELD, font=("Segoe UI Semibold", 9),
+                               padx=self.px(6), pady=self.px(2))
+            button.configure(width=12)
+            button.bind("<Button-3>", lambda _, s=slot: empty(s))
+            button.pack(side="left", padx=(self.px(3), 0))
+            self.explain(button, setting["hint"])
+            boxes.append(button)
+        self.repaints.append(paint)
+        paint()
 
     def add_choice(self, holder, setting):
         key, buttons = setting["key"], {}

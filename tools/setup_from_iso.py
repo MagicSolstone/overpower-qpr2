@@ -38,6 +38,7 @@ PATCHES = (
     (RUNTIME, "xboxrecomp-audio-pthread-stack.patch"),
     (RUNTIME, "xboxrecomp-window-title.patch"),
     (RUNTIME, "xboxrecomp-pad-order.patch"),
+    (RUNTIME, "xboxrecomp-key-bindings.patch"),
 )
 
 

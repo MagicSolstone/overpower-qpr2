@@ -1,0 +1,75 @@
+diff --git a/src/input/keyboard.c b/src/input/keyboard.c
+index 99ffa12..332edb5 100644
+--- a/src/input/keyboard.c
++++ b/src/input/keyboard.c
+@@ -18,6 +18,7 @@
+  */
+ #include "keyboard.h"
+ #include "input_map.h"
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -147,6 +148,48 @@ static int row_control(const xbox_key_row *r)
+     return -1;
+ }
+ 
++/* The player's own keys. QPR2_KEY_<NAME> names the control of a row of the map above (in its
++ * order) and holds up to two Windows virtual-key codes in decimal, separated by commas, or
++ * "none"; a mouse button is a key here too (1 left, 2 right, 4 middle, 5 and 6 the side ones).
++ * A row with no variable keeps the keys of the map. Read once, when first needed. */
++static const char *const s_row_names[] = {
++    "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "START", "BACK", "L3", "R3",
++    "A", "B", "X", "Y", "WHITE", "BLACK", "LT", "RT",
++    "LS_UP", "LS_DOWN", "LS_LEFT", "LS_RIGHT", "RS_UP", "RS_DOWN", "RS_LEFT", "RS_RIGHT",
++};
++
++static void own_keys(size_t row, int vk[2])
++{
++    static int loaded;
++    static int set[24], keys[24][2];
++    size_t i;
++
++    if (!loaded) {
++        loaded = 1;
++        for (i = 0; i < 24 && i < xbox_key_map_count; i++) {
++            char name[32];
++            const char *v;
++            snprintf(name, sizeof name, "QPR2_KEY_%s", s_row_names[i]);
++            v = getenv(name);
++            if (!v || !*v)
++                continue;
++            set[i] = 1;
++            keys[i][0] = keys[i][1] = 0;
++            if (strcmp(v, "none")) {
++                int n = atoi(v);
++                const char *comma = strchr(v, ',');
++                keys[i][0] = n > 0 && n < INPUT_KEY_COUNT ? n : 0;
++                n = comma ? atoi(comma + 1) : 0;
++                keys[i][1] = n > 0 && n < INPUT_KEY_COUNT ? n : 0;
++            }
++        }
++    }
++    if (row < 24 && set[row]) {
++        vk[0] = keys[row][0];
++        vk[1] = keys[row][1];
++    }
++}
++
+ void xbox_InputKeyboardBindings(InputBindings *b)
+ {
+     memset(b, 0, sizeof *b);
+@@ -155,9 +198,11 @@ void xbox_InputKeyboardBindings(InputBindings *b)
+     for (size_t i = 0; i < xbox_key_map_count; i++) {
+         const xbox_key_row *r = &xbox_key_map[i];
+         int c = row_control(r);
++        int vk[2] = { r->vk[0], r->vk[1] };
++        own_keys(i, vk);
+         for (int k = 0; k < 2; k++)
+-            if (c >= 0 && r->vk[k] && b->count[c] < INPUT_BINDINGS_PER_CONTROL)
+-                b->key[c][b->count[c]++] = r->vk[k];
++            if (c >= 0 && vk[k] && b->count[c] < INPUT_BINDINGS_PER_CONTROL)
++                b->key[c][b->count[c]++] = (uint8_t)vk[k];
+     }
+ }
+ 
