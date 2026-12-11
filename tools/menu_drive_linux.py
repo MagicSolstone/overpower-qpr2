@@ -68,7 +68,7 @@ def wait_for(t, limit, press=None):
 
 def shot(name):
     subprocess.run(["import", "-window", "root", "-display", display,
-                    "/mnt/c/Users/tyler/AppData/Local/Temp/claude/s/693000777718/scratchpad/" + name + ".png"],
+                    os.path.join(os.environ.get("QPR2_SHOTS", "/tmp"), name + ".png")],
                    env=env, stderr=subprocess.DEVNULL)
 
 

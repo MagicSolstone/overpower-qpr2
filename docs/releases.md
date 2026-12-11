@@ -37,9 +37,9 @@ zip (no program inside); it is not the normal route.
 Game files are never included. The program is the game's own code translated to C (the recomp, by
 HawKDesigns, plus our patches and `src\decomp\`), so the ready-made download contains code derived from the
 game. Some recompilation projects do this; some ship only a build-it-yourself package. Not legal advice. The
-choice also concerns HawKDesigns, whose recomp this builds on. **Undecided, and the repository stays private
-until it is:** whether to ship the translated program (as now), or only a package that builds on the player's
-PC from their disc (`tools\make_release.py`, slower first install, needs compilers).
+choice also concerns HawKDesigns, whose recomp this builds on. **Decided 2026-12-11:** the owner accepts the risk and ships the translated
+program (as now), and the repository goes public. The build-it-yourself route stays available (`tools\make_release.py`,
+slower first install, needs compilers).
 
 ## Platforms
 

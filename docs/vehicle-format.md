@@ -173,8 +173,7 @@ files and the same way on screen for the right files (the right rear file's axle
 one's 0.01..0.49, both pointing inward), y and z are around the axle. In the rear wheel roms the big indexed mesh
 (48 triangles, radius 0.038) is the axle shaft and the small discs (x +-0.116, radius 0.153) are brake discs; the
 tyre rubber is in the block data. A cylinder of radius 0.26 and width 0.30 centred on the origin of both rear
-files (block data removed) gave a correctly placed pair of wheels in a race. `tools/wheel_probe.py` builds such
-test files. Front wheels use one file (`*_wheel_front_left.rom`) for both sides; not tested yet.
+files (block data removed) gave a correctly placed pair of wheels in a race. Such test files are made by hand. Front wheels use one file (`*_wheel_front_left.rom`) for both sides; not tested yet.
 
 ## Wheels page in the Studio
 
