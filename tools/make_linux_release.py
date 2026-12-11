@@ -48,7 +48,7 @@ exec python3 "$here/launcher.pyw" "$@"
 
 DESKTOP = """[Desktop Entry]
 Type=Application
-Name=QPR2 PC (fan project)
+Name=QPR2 Recomp
 Comment=ATV Quad Power Racing 2
 Exec=qpr2
 Icon=qpr2
@@ -100,6 +100,7 @@ def main():
     shutil.copy2(os.path.join(ROOT, "launcher.pyw"), os.path.join(stage, "launcher.pyw"))
     shutil.copy2(os.path.join(ROOT, "tools", "linux_support.py"), os.path.join(stage, "linux_support.py"))
     shutil.copy2(os.path.join(ROOT, "tools", "xiso.py"), os.path.join(stage, "xiso.py"))
+    shutil.copy2(os.path.join(ROOT, "tools", "qpr2_icon.py"), os.path.join(stage, "qpr2_icon.py"))
     shutil.copy2(os.path.join(ROOT, "tools", "modpack.py"), os.path.join(stage, "modpack.py"))
     os.makedirs(os.path.join(stage, "tools"), exist_ok=True)     # the map editor
     vendor = os.path.join(built, "recomp", "tools", "vendor")    # its unpacker, MIT licensed
@@ -135,11 +136,10 @@ def main():
                        'exec python3 "$here/usr/share/qpr2/launcher.pyw" "$@"\n')
         os.chmod(os.path.join(appdir, "AppRun"), 0o755)
         shutil.copy2(os.path.join(stage, "qpr2.desktop"), os.path.join(appdir, "qpr2.desktop"))
-        # a plain 1x1 icon keeps appimagetool happy until there is artwork
-        import base64
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import qpr2_icon
         with open(os.path.join(appdir, "qpr2.png"), "wb") as made:
-            made.write(base64.b64decode(
-                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+            made.write(qpr2_icon.png(256))
         image = os.path.join(dist, name + ".AppImage")
         subprocess.check_call([tool, appdir, image], env=dict(os.environ, ARCH="x86_64"))
         print("made", image)

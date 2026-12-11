@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHIPPED = ("START-HERE.txt", "LICENSE", "start.cmd", "install-tools.cmd", "launcher.pyw",
            "patches", "src", "play-linux.sh",
            # setting up, and the map editor
-           "tools/setup_from_iso.py", "tools/xiso.py", "tools/linux_support.py", "tools/track_editor.py",
+           "tools/setup_from_iso.py", "tools/qpr2_icon.py", "tools/xiso.py", "tools/linux_support.py", "tools/track_editor.py",
            "tools/track_editor.html", "tools/editor3d.js", "tools/models.py",
            "tools/terrain.py", "tools/track_data.py", "tools/track_view.py", "tools/modpack.py",
            "tools/vehicles.py", "tools/vehicle_editor.html", "tools/meshio.py", "tools/anim.py", "tools/romwalk.py")
@@ -43,29 +43,11 @@ def working_tree():
         return subprocess.check_output(git + ["write-tree"], env=env).decode().strip()
 
 
-def make_icon(path, size=256):
-    """Our own mark, the launcher's speed stripes: no game art."""
-    rows = bytearray()
-    for y in range(size):
-        rows.append(0)
-        for x in range(size):
-            along = x + (y - size // 2) // 2        # leaning stripes
-            colour = (16, 18, 24, 255)
-            for start, stripe in ((48, (255, 122, 26)), (108, (255, 176, 103)),
-                                  (168, (255, 122, 26))):
-                if start <= along < start + 40 and 32 <= y < size - 32:
-                    colour = stripe + (255,)
-            rows += bytes(colour)
-
-    def chunk(kind, data):
-        return (struct.pack(">I", len(data)) + kind + data
-                + struct.pack(">I", zlib.crc32(kind + data)))
-
-    png = (b"\x89PNG\r\n\x1a\n"
-           + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
-           + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
-    with open(path, "wb") as f:       # an .ico holding one 256-pixel PNG
-        f.write(struct.pack("<HHHBBBBHHII", 0, 1, 1, 0, 0, 0, 0, 1, 32, len(png), 22) + png)
+def make_icon(path):
+    """Our own mark (tools/qpr2_icon.py): no game art."""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import qpr2_icon
+    qpr2_icon.write_ico(path)
 
 
 def inno_compiler():

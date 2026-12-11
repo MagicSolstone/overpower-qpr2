@@ -476,7 +476,8 @@ class Launcher:
         self.scale = window.winfo_fpixels("1i") / 96.0
         px = self.px
 
-        window.title("QPR2")
+        window.title("QPR2 Recomp")
+        self.set_icon(window)
         window.configure(bg=BACK)
         window.resizable(True, True)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -492,9 +493,13 @@ class Launcher:
         body = tk.Frame(window, bg=PANEL, height=px(356), width=px(520))
         body.pack(padx=px(20), fill="both", expand=True)
         body.pack_propagate(False)
-        self.hint = tk.Label(window, bg=BACK, fg=DIM, font=("Segoe UI", 9), height=2,
+        self.hint = tk.Label(window, bg=BACK, fg=DIM, font=("Segoe UI", 9), height=4,
                              wraplength=px(516), justify="left", anchor="nw")
         self.hint.pack(fill="x", padx=px(20), pady=(px(6), 0))
+        # the help text wraps at the window's width, and has room for the longest of them
+        window.bind("<Configure>", lambda e: self.hint.configure(
+            wraplength=max(px(300), window.winfo_width() - px(44))) if e.widget is window else None,
+            add="+")
 
         self.pages, self.tabs = {}, {}
         for name in [name for name, _ in PAGES] + ["Mods", "Game files"]:
@@ -553,6 +558,18 @@ class Launcher:
                          highlightthickness=1, highlightbackground=parent["bg"],
                          highlightcolor=ACCENT_HI, **options)
 
+    def set_icon(self, window):
+        """Our mark in the title bar and the taskbar, instead of the default feather."""
+        try:
+            if WINDOWS:     # the taskbar groups by program: say this is not python's
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("qpr2.recomp.launcher")
+            import base64
+            import qpr2_icon
+            self.icon = tk.PhotoImage(data=base64.b64encode(qpr2_icon.png(64)))
+            window.iconphoto(True, self.icon)
+        except Exception:           # no icon is better than no launcher
+            pass
+
     def banner(self, window):
         """The title strip, drawn here: a dusk sky, dunes and speed stripes."""
         px, width, height = self.px, self.px(560), self.px(108)
@@ -573,7 +590,7 @@ class Launcher:
                                x - px(22), height, fill=colour, outline="")
         art.create_polygon(0, height, width, height, width, height - px(5), 0,
                            height - px(2), fill=BACK, outline="")
-        art.create_text(px(22), px(16), text="A T V", anchor="nw", fill=ACCENT_HI,
+        art.create_text(px(22), px(16), text="A T V   ·   R E C O M P", anchor="nw", fill=ACCENT_HI,
                         font=("Segoe UI", 10, "bold"))
         for dx, colour in ((px(3), "#000000"), (0, TEXT)):
             art.create_text(px(20) + dx, px(32) + dx, text="QUAD POWER RACING 2",
