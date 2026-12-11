@@ -16,6 +16,7 @@
 #include <d3dcompiler.h>
 #else
 #include <unistd.h>
+#include <sys/stat.h>
 #include "host.h"
 #include "world_layer.h"
 #endif
@@ -582,13 +583,26 @@ static void dump_pictures(void)
     }
     if (left == -2 || !s_vulkan)
         return;
-    if (!left) {                        /* waits for a file named "go" in the folder */
+    if (!left) {        /* waits for a file named "go" in the folder, or for QPR2_SMOOTH_DUMP_AFTER seconds */
+        static double began;
+        const char *after = getenv("QPR2_SMOOTH_DUMP_AFTER");
+
+        if (!began) {
+            began = now_ms();
+#ifdef _WIN32
+            CreateDirectoryA(folder, NULL);
+#else
+            mkdir(folder, 0755);
+#endif
+        }
         snprintf(path, sizeof path, "%s/go", folder);
         go = fopen(path, "rb");
-        if (!go)
+        if (go) {
+            fclose(go);
+            remove(path);
+        } else if (!after || atoi(after) <= 0 || now_ms() - began < 1000.0 * atoi(after)) {
             return;
-        fclose(go);
-        remove(path);
+        }
         total = getenv("QPR2_SMOOTH_DUMP_FRAMES") ? atoi(getenv("QPR2_SMOOTH_DUMP_FRAMES")) : 16;
         left = total;
     }

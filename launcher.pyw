@@ -173,6 +173,14 @@ PAGES = (
                "Save a report). Turn on, play one lap above 60 fps with other riders in "
                "view, then Save a report and send it.",
                ("Off", "0", {}), ("On", "5", {"QPR2_SMOOTH_LOG": "5"})),
+        choice("dumpframes", "Save pictures for a flicker test (testing)", "0", "For finding flicker "
+               "above 60 fps. Starts saving a few seconds of the game's own pictures (picture files in "
+               "the logs folder, dump) once the game has been running this long, then stops. Start a "
+               "race, drive with other riders in view, and wait for the time to pass.",
+               ("Off", "0", {}),
+               *[(text, value, {"QPR2_SMOOTH_DUMP": os.path.join(DATA, "logs", "dump"),
+                                "QPR2_SMOOTH_DUMP_FRAMES": "6", "QPR2_SMOOTH_DUMP_AFTER": value})
+                 for text, value in (("After 60 s", "60"), ("After 90 s", "90"), ("After 120 s", "120"))]),
         choice("sync", "Picture delivery (testing)", "0", "For finding flicker above 60 fps. Off waits for "
                "the screen, one picture at a time, which was steadiest in tests. Wait also "
                "finishes each picture on the card before the next. Fast shows pictures at "
@@ -242,7 +250,7 @@ PAGES = (
 PAD_CONTROLS = (("dpad_up", "D-pad up"), ("dpad_down", "D-pad down"), ("dpad_left", "D-pad left"),
                 ("dpad_right", "D-pad right"), ("start", "Start"), ("back", "Back"),
                 ("l3", "Left stick press"), ("r3", "Right stick press"), ("a", "A"), ("b", "B"),
-                ("x", "X"), ("y", "Y"), ("black", "Black"), ("white", "White"),
+                ("x", "X"), ("y", "Y"), ("black", "Black (left bumper)"), ("white", "White (right bumper)"),
                 ("lt", "Left trigger"), ("rt", "Right trigger"))
 
 
@@ -332,7 +340,7 @@ KEY_ROWS = (("DPAD_UP", "D-pad up", "38"), ("DPAD_DOWN", "D-pad down", "40"),
             ("DPAD_LEFT", "D-pad left", "37"), ("DPAD_RIGHT", "D-pad right", "39"),
             ("START", "Start", "13"), ("BACK", "Back", "8"), ("L3", "Left stick press", "16"),
             ("R3", "Right stick press", "17"), ("A", "A", "90"), ("B", "B", "88"), ("X", "X", "67"),
-            ("Y", "Y", "86"), ("WHITE", "White", "81"), ("BLACK", "Black", "69"),
+            ("Y", "Y", "86"), ("WHITE", "White (right bumper)", "81"), ("BLACK", "Black (left bumper)", "69"),
             ("LT", "Left trigger", "49"), ("RT", "Right trigger", "51"),
             ("LS_UP", "Left stick up", "87,104"), ("LS_DOWN", "Left stick down", "83,98"),
             ("LS_LEFT", "Left stick left", "65,100"), ("LS_RIGHT", "Left stick right", "68,102"),
