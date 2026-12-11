@@ -376,3 +376,15 @@ it add nothing, which fixed the cover, but writing no alpha to the picture also 
 disappear for a player (cause not found; the alpha log shows no other draw reads the picture's alpha). Leaving the quad
 out has neither problem, so it is now left out by default; `QPR2_VK_KEEP_ALPHA_LIGHT=1` (launcher: "Keep the light
 that depends on picture alpha (testing)") puts it back. `QPR2_VK_NOALPHA` is removed.
+
+## Flicker above 60 fps: what is known (2026-12-11)
+
+User report (Windows and Linux, Vulkan): far riders and vehicles, and the sky, jump between two positions
+very fast above 60 fps; near riders do not. Neither "Smooth moving things" nor "Picture delivery" fixed it.
+Checked: racer positions change every game frame at every distance; about 96% of objects pair with the previous
+frame at every distance; none count as jumped. Not reproducible on the Linux test harness: it renders in software
+and shows mostly repeated pictures, so real pacing never occurs there. Next step needs a trace from a real PC:
+launcher Advanced "Frame-pacing log (testing)" (`QPR2_SMOOTH_LOG=5`) writes `[SEQ]` lines (new game frame or
+not, how far on it is, ms since the last picture) plus `[PACE]` summaries into game.log. A picture's part going
+backwards inside one game frame, or a new frame taken when the last was far from done, would explain motion that
+goes back and forth.

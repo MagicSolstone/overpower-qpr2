@@ -168,6 +168,11 @@ PAGES = (
                "blended between the game's frames. Off leaves them as drawn (60 a "
                "second) while the camera and track stay smooth; try it if they look "
                "glitchy.", *simple("QPR2_SMOOTH_OBJECTS", ("On", "1"), ("Off", "0"))),
+        choice("pacelog", "Frame-pacing log (testing)", "0", "For finding flicker above 60 fps. Writes "
+               "how the extra pictures follow the game's frames into the log (game.log, and "
+               "Save a report). Turn on, play one lap above 60 fps with other riders in "
+               "view, then Save a report and send it.",
+               ("Off", "0", {}), ("On", "5", {"QPR2_SMOOTH_LOG": "5"})),
         choice("sync", "Picture delivery (testing)", "0", "For finding flicker above 60 fps. Off waits for "
                "the screen, one picture at a time, which was steadiest in tests. Wait also "
                "finishes each picture on the card before the next. Fast shows pictures at "

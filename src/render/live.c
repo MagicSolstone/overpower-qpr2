@@ -658,6 +658,17 @@ static double smooth_picture(unsigned rate)
             }
         }
     }
+    {   /* QPR2_SMOOTH_LOG=5: every picture of a stretch: was a new game frame taken, how far on it
+         * is, and the time since the last picture. Motion that goes back shows as a part that falls
+         * inside one game frame, or a frame taken when the last one was far from done. */
+        static int on = -1, number;
+        static double before_ms;
+        if (on < 0)
+            on = getenv("QPR2_SMOOTH_LOG") && !strcmp(getenv("QPR2_SMOOTH_LOG"), "5");
+        if (on && ++number > 1200 && number <= 1500)
+            fprintf(stderr, "[SEQ] %s part %.2f after %.1f ms\n", fresh ? "NEW" : "   ", part, now - before_ms);
+        before_ms = now;
+    }
     s_due += gap;
     if (s_due < now)
         s_due = now + gap;
