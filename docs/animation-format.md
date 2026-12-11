@@ -194,7 +194,7 @@ So the "choppier with distance" is deliberate: every other frame (time-correct, 
 are at half rate even when close. Updates are counted per call, so at a higher frame rate than the 60 steps a second
 they would run at the call rate.
 
-`QPR2_ANIM_DETAIL` (launcher, Advanced, "Rider animation distance (testing)") stretches near, far and the budget by
+`QPR2_ANIM_DETAIL` (an environment variable; its launcher setting was removed on 2026-12-11 because no difference could be seen) stretches near, far and the budget by
 1 to 20, or 0 for every racer every frame at any distance. Done by `decomp_00071ED0` / `decomp_00071F10`.
 Not yet checked: what happens to a frozen racer's pose when it unfreezes, and the other callers of
 `QueryAnimUpdate` (crashes, stunts).

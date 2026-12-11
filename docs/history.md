@@ -1,4 +1,95 @@
-# Rendering rework: measurements and plan
+# History: how the renderer came about (2026-12-07 and 08)
+
+Kept for the numbers and reasoning behind the design; none of it is a to-do list. What the project
+does now is in [native-renderer.md](native-renderer.md), [vulkan.md](vulkan.md) and the
+[roadmap](../ROADMAP.md). This page joins four earlier pages: the feasibility study, the render
+plan, the profiling history of the first renderer and the first renderer attempt.
+
+## Feasibility study
+
+Assessed 2026-12-07 on the USA disc. Static analysis only unless noted.
+
+### Verdict
+
+Feasible, and unusually favourable on the graphics side. Replace the game piece
+by piece inside the working recomp. Do the graphics boundary and the frame
+timing first; a complete decomp is a long-term result, not a prerequisite.
+
+### Size
+
+| Section | Functions | Notes |
+|---|---|---|
+| `.text` | 7,428 (1.23 MB) | Game and engine, plus the C runtime and Xbox system library code linked into it |
+| `D3D`, `D3DX`, `XGRPH` | 739 | Microsoft graphics libraries |
+| `DSOUND`, `XMV`, `XPP` | 763 | Microsoft audio, video, USB |
+
+About 69% of `.text` functions are under 128 bytes. The 547 functions over 512
+bytes hold nearly half the code. Function counts come from automatic discovery
+and are approximate.
+
+### What helps
+
+- **`ATV.exe` on the disc** is the linker output from 2002-12-18. After rebasing,
+  the first 64 KB of `.text` aligns 98% with the retail code and `D3D` matches
+  byte for byte at the same offsets. It keeps a relocation table (40,911
+  entries) that tells pointers from numbers. The recomp's author already uses it.
+- **Direct calls can be replaced.** The lifter's `--manual-functions` option
+  routes them to hand-written code; the recomp uses it for 10 functions.
+- Libraries are identified: XDK 5120 (from the `.XBLD` section of `ATV.exe`).
+
+### What does not
+
+- No symbols, class type names or source file paths survive in either executable.
+- The graphics library is `D3D8LTCG`: link-time code generation gives functions
+  custom register calling conventions, so each replacement needs its own adapter.
+
+### Graphics boundary
+
+| | |
+|---|---|
+| Distinct `D3D` functions called from `.text` | 58 |
+| Call sites | 578 |
+| `.text` functions calling graphics libraries | 189 (81 KB) |
+| `D3DX` / `XGRPH` functions called | 3 / 3 |
+
+A simple scan found no game code building graphics-chip commands itself and no
+direct access to the library's globals. The scan only recognises constant
+command headers and absolute addresses, so treat this as likely, not proven.
+Indirect calls into `D3D` were not counted.
+
+XboxRecomp ships a D3D8-to-D3D11 layer (`third_party\xboxrecomp\src\d3d`). It is
+described around COM vtable calls, while this game calls the library directly.
+Its shader and combiner code may be reusable. Its coverage of what QPR2 needs
+has not been checked.
+
+### Rough effort
+
+Low-confidence estimates, in evening sessions with AI help.
+
+| Work | Estimate |
+|---|---|
+| Name the 58 graphics functions and their arguments | 3-8 sessions |
+| First race drawn natively, with visible errors | 20-50 sessions |
+| Native drawing matching the original | Several months more |
+| Frame timing independent of frame rate | Unknown until the update loop is read |
+| Readable source for the whole game | Hundreds of sessions, likely over a year |
+
+### Before committing
+
+The first FPS profile was taken on a build missing the recomp's build-specific
+fixes. The repeat on the fixed build (2026-12-07, see
+[ROADMAP.md](../ROADMAP.md)) points the same way: graphics emulation is what
+misses 60 fps. Native drawing is also the expected route to 120+.
+
+### Order
+
+1. Replay and re-profile the fixed build (done).
+2. Name the graphics functions. Needed for any renderer work, and real decomp.
+3. Replace one small function with readable C and verify it in game (done).
+4. Read the frame update loop and size the timing work.
+5. Native renderer behind a switch, so the current one stays available.
+
+## Rendering rework: measurements and plan
 
 Written 2026-12-07. Ryzen 7 5800XT, RTX 5070. Target: a 10 km free-roam map
 (taken here as 10 x 10 km), thousands of objects, up to 4 riders in split
@@ -8,7 +99,7 @@ Frame rate requirement (stated 2026-12-07): locked 120 fps or better with no
 noticeable dips, also with more riders on a big map. That is 8.3 ms a frame,
 about half of what a crowded race takes now.
 
-## Summary
+### Summary
 
 - Crowded races are limited by the processor, not the graphics card (about 20 to 30%
   busy). Each extra draw costs about 7 to 12 microseconds.
@@ -20,7 +111,7 @@ about half of what a crowded race takes now.
 - A renderer only shows the big world. Driving on it needs the game's collision
   code replaced.
 
-## Measurements
+### Measurements
 
 All runs use the game's demo mode (computer riders) or earlier played races, in
 the instrumented Benchmark build. To repeat:
@@ -29,7 +120,7 @@ the instrumented Benchmark build. To repeat:
 powershell -ExecutionPolicy Bypass -File tools\bench_race.ps1 -Demo
 ```
 
-### Crowded race on Dunes Lagoon, 3x resolution
+#### Crowded race on Dunes Lagoon, 3x resolution
 
 Frames of 1,000 to 1,299 draws, means per frame:
 
@@ -44,7 +135,7 @@ Frames of 1,000 to 1,299 draws, means per frame:
 The demo is a good stand-in for this scene. It is not the same as playing: the
 camera is the demo's, and there is no input or HUD.
 
-### How the cost grows
+#### How the cost grows
 
 | Scene | Draws | Frame | Rate |
 |---|---|---|---|
@@ -58,7 +149,7 @@ Resolution changes little (Dunes at 1x: 14.7 ms against 16.5 ms at 3x for
 1,000 to 1,299 draws). Without the instrumentation the Dunes demo averaged about
 81 fps against 74 with it (one run each).
 
-### The per-draw work
+#### The per-draw work
 
 The renderer times about 1 draw in 64. Dunes demo, 1,000 to 1,299 draws:
 
@@ -86,7 +177,7 @@ The game thread spends most of its time waiting for the renderer. Its top
 function by samples (`0x00196CF0`, 22%) is in the graphics library and appears
 to be that wait, spinning.
 
-## The three options
+### The three options
 
 | | A. Tune the current renderer | B. Replace the game's graphics calls | C. Our own world renderer beside it |
 |---|---|---|---|
@@ -109,7 +200,7 @@ C is possible because the recomp's renderer now draws into an ordinary colour
 and depth buffer (`nv2a_gpu_hardware.inc`), so our draws can share them. Stage 1
 (below) shows that this works.
 
-### Android
+#### Android
 
 The recompiled code is C, and the toolkit says its runtime builds for Linux on
 Arm (not tried with this game). The fast renderer is Windows D3D11 only; the
@@ -118,7 +209,7 @@ Linux build draws in software at 1 to 2 fps. So Android needs a new renderer
 sits behind a small interface of our own. A does not help. Speed on a phone is
 unknown.
 
-## What a renderer can and cannot do
+### What a renderer can and cannot do
 
 It can draw a 10 km world with level of detail, culling, long views and any
 amount of texture, all from PC memory. It cannot make the quad touch any of it.
@@ -138,7 +229,7 @@ amount of texture, all from PC memory. It cannot make the quad touch any of it.
 So the target splits in two. **Big custom maps** come mainly from C plus
 collision. **4-player at high frame rate on the original tracks** needs B.
 
-## Stages
+### Stages
 
 Each ends in something to look at or play, behind a switch. Sizes are sessions
 with AI help.
@@ -169,7 +260,7 @@ Smaller speed-ups to the current renderer (option A) can be slotted in anywhere,
 best aimed at the render target copy-backs and the model checks, the two largest
 rows above.
 
-## Speed work on the current renderer (2026-12-07 to 08)
+### Speed work on the current renderer (2026-12-07 to 08)
 
 **Fixed: freezes when the model memory filled.** The renderer keeps copies of
 models in graphics memory (120 MiB). In a 10 minute demo, once that filled on one
@@ -226,7 +317,7 @@ the extra profiling off, to measure something closer to a normal launch. One
 whole PC (watched by a second program), so the 100 to 620 ms frames above may
 come with the profiling. One run is not proof.
 
-### Joining strips (2026-12-08)
+#### Joining strips (2026-12-08)
 
 The game draws most models as many short triangle strips and changes nothing
 between them: in 13 traced demo frames, 55% of all draws followed another strip
@@ -261,7 +352,7 @@ the largest costs left are waiting for the graphics card and copying render
 targets back into console memory. Draw counts from before this change cannot be
 compared with later ones.
 
-### Two things that did not help (2026-12-08)
+#### Two things that did not help (2026-12-08)
 
 Both were timed on the frozen crowded scene with temporary switches, three
 alternating runs each, and neither was kept.
@@ -281,7 +372,7 @@ variation. Pictures were not checked, and they stay off.
 The first run after a rebuild was about 1 ms slower in both tests (10.9 to
 11.0 ms), so it is left out above.
 
-### Where the model drawing time goes (2026-12-08)
+#### Where the model drawing time goes (2026-12-08)
 
 **Game logic is not the limit.** In live demo races the game thread's own work
 (physics, AI, collision and issuing draws) was about 4 to 4.5 ms a frame, against
@@ -320,7 +411,7 @@ Timings of the frozen scene fell into two groups on this day, about 9.5 and
 11.2 ms, for the same build and settings. The cause is unknown, so differences
 smaller than that need many alternating runs.
 
-### What a model draw costs, and copy-backs (2026-12-08)
+#### What a model draw costs, and copy-backs (2026-12-08)
 
 **A "keep models on the graphics card" path is not needed: the recomp's renderer
 already does it.** In the frozen scene it found 99% of models already uploaded.
@@ -352,7 +443,7 @@ gives the missing time. The remaining route is replacing the renderer's tracking
 of console memory for the game's few off-screen passes with our own, which is
 renderer work of several sessions with a real risk of picture faults.
 
-### Stage 1: done
+#### Stage 1: done
 
 `src\render\world_layer.c` draws test trees into a running race. In screenshots
 of the Dunes Lagoon demo they stay put as the camera moves, hills, riders and
@@ -408,3 +499,261 @@ Not done yet:
   split screen are not tried.
 - The test trees keep clear of straight lines between checkpoints, not of the
   actual course, so riders pass through some.
+
+## Profiling history
+
+Measurements of the recomp's own renderer, kept from the old roadmap. They led to our
+own renderer ([render-plan.md](#history)); the numbers describe the old path.
+
+### Profiling result (2026-12-07, one race, Benchmark build with PC sampling)
+
+Run `20261207-132101`, with all the recomp's build-specific fixes applied.
+Ryzen 7 5800XT, RTX 5070, original resolution. The build is instrumented, so the
+normal build may be somewhat faster (not measured).
+
+- 3,810 race frames, about 49 fps on average: 39% on time (17.5 ms or less),
+  28% up to 22 ms, 33% slower.
+
+| Per frame (mean) | On time | Over 22 ms |
+|---|---|---|
+| Frame time | 16.7 ms | 26.0 ms |
+| Graphics-chip emulation (`fifo_ms`) | 15.6 ms | 25.5 ms |
+| Draw requests | 718 | 1,474 |
+
+- The game thread was about 30% busy in a sampled window, and mostly waiting.
+  The graphics-emulation thread was about 78% busy in the same window.
+- The recomp and its runtime were at the newest upstream commit.
+- The launcher warns that local shader programs are incomplete. This run shows
+  no draws on that shader path, so it is unlikely to matter here (unconfirmed).
+
+Where the graphics time goes in race frames of that run:
+
+| Per frame (mean) | On time | Over 22 ms |
+|---|---|---|
+| Waiting for the graphics card (`completion_map_ms`) | 3.2 ms | 5.5 ms |
+| Other timed steps (upload, submit, target, readback) | 3.1 ms | 6.1 ms |
+| Not covered by those timers | 9.3 ms | 13.8 ms |
+| Waits per frame (`completion_markers`) | 12 | 19 |
+
+Sampling (`tools\profile_game.ps1`, 2026-12-07, one scripted race) shows the
+uncovered time is **not** mainly command translation: the command decoder itself
+was about 1% of samples. The thread was blocked waiting for the graphics card in
+about half of them, mostly in `nv_gpu_sync_completion` (game progress markers)
+and `gpu_pending_drain_n` (copying drawn images back). No other function stood
+out. The sampler slowed the game from 60 to about 40 fps, so treat the shares as
+rough; the unsampled logs put marker waits near 20% of that thread's time.
+
+The recomp's experimental `RECOMP_GPU_COMPLETION_ASYNC=1` (off by default;
+launcher: "Release fences without waiting for the GPU") cut marker waits from
+about 1,000 to 80 ms per 5 s, but copy-back waits rose from about 280 to 750 ms.
+Net saving about 1.5 ms a frame in that scripted race, which was at the 60 fps
+cap either way.
+
+Two played races in a pack (2026-12-07, Benchmark mode), switch off then on,
+grouped by draw requests per frame:
+
+| Draw requests | Off | On | Off, within 17.5 ms | On, within 17.5 ms |
+|---|---|---|---|---|
+| 1000–1300 | 56 fps | 59 fps | 50% | 90% |
+| 1300–1600 | 48 fps | 55 fps | 9% | 36% |
+| 1600 and up | 41 fps (18 frames) | 51 fps | 0% | 4% |
+
+Copy-back waits did not grow in these races (1.0 ms a frame in both). Visual
+glitches with the switch on have not been confirmed either way. With it on,
+frames of 1,300 draws or more averaged 18.6 ms; the timed steps cover under 5 ms
+of that, and the rest is spread per-draw work to be sampled next.
+
+#### Higher resolution (2026-12-07)
+
+The no-wait switch is now on by default. Tried 16:9 fullscreen on a 2560x1440
+screen (RTX 5070) with the launcher's internal resolution setting. 5x captures
+of the starting grid looked clean; the user found the race sharp and smooth and
+the menus blurry (original 2D art, stretched). Same scripted run, Benchmark
+mode, frames of 1,300–1,700 draw requests:
+
+| Internal resolution | Average frame | Within 17.5 ms | Copy-back wait |
+|---|---|---|---|
+| 1x (640x480) | 17.0 ms | 80% | 1.0 ms |
+| 3x (1920x1440) | 17.3 ms | 76% | 1.4 ms |
+| 5x (3200x2400) | 19.2 ms | 15% | 3.0 ms |
+
+One run each, mostly the grid and track preview, not a pack race, and runs may
+have been closed early. A 4K screen was not available. The first launch at a new
+resolution compiles shaders and stutters.
+
+Conclusion: rewriting game logic will not fix the dips. The lever is the graphics
+path: either optimise the emulation, or replace the game's calls into the Xbox
+D3D library with PC graphics calls (see
+[docs/feasibility.md](#history)).
+
+### Other things found on the way
+
+### Known constraints
+
+- Flickering dots (reported 2026-12-07 on terrain, wheels and the rider). A
+  diagnostic build painted pixels that the graphics card covered but the pixel
+  shader rejected: up to 53 per race frame at 640x480, in those places. Fixed in
+  `patches\xboxrecomp-renderer.patch`; confirmed gone in play. Mipmaps, added
+  first, did not remove them.
+- Mipmaps first cost about 12 fps in a busy stretch (46 against 58) because
+  textures were recreated on every change. Refilling them removed the gap
+  (58 against 58 in the same scripted run).
+- Above 60 fps the race runs fast: it steps at 1/refresh rate and rounds short
+  frames up to a whole step. Found and measured 2026-12-07; see
+  [docs/frame-timing.md](docs/frame-timing.md). A step rate of 120 gave correct
+  speed at 120 fps; handling at that rate is untested. It can now be chosen in
+  the launcher.
+- Split screen: public sources disagree on whether the Xbox original supports 2
+  or 4 players. Check the in-game menu with four controllers.
+- Map data: the archive unpacks to `recomp\game\ATV\`. It holds `Levels\` and
+  files such as `.row`, `.kdt`, `.aid`, `.cam` (19 of each) and `.bog`. Their
+  meanings are not yet known.
+
+## The first renderer attempt
+
+Current plan: [native-renderer.md](native-renderer.md). Measurements:
+[render-plan.md](#history). This page keeps the earlier attempt and what was
+learnt from it.
+
+> **Paused 2026-12-07: most of the stages below already exist.** The recomp's
+> renderer (`third_party\xboxrecomp\src\kernel\nv2a_gpu_*`) already does these,
+> by default:
+>
+> - Builds a PC pixel shader for each of the game's materials ("state
+>   programs"). In a logged run, 24,481 draws used one and 0 used the general
+>   shader.
+> - Runs eligible vertex programs on the graphics card.
+> - Uses the card's own rasterizer, depth test and blending.
+> - Renders above the original resolution, with optional ray-traced shadows.
+>
+> So stages 2 to 5 would largely rebuild it, and `vsh_hlsl.c` duplicates work it
+> already has. What a renderer built on the library calls would still avoid is
+> the chip emulation around the drawing: reading the command stream, keeping the
+> console's memory up to date with copy-backs, and fence waits. How much of a
+> slow frame that is has not been measured well enough to justify the work.
+> **Measure that before resuming.**
+
+### Measured 2026-12-07
+
+A played pack race (3x resolution, 120 target) with `tools\measure_race.ps1`:
+frames of 1,000 to 1,299 draws averaged 17.2 ms. The renderer thread worked
+about 14 ms of that, the graphics card was about 30% busy and the game's own
+thread worked about 6 ms.
+
+Sampling that thread on the busy starting view (`tools\profile_game.ps1`, 47 to
+66 fps) found no single hot spot. Rough shares of its working time:
+
+| Work | Share |
+|---|---|
+| Issuing draws, including the graphics driver | about 60% |
+| of which checking and re-uploading models | about 15% |
+| Keeping the console's memory in step (clears, copy-backs) | about 20% |
+
+The shares overlap and sampling slows the game, so they do not give a reliable
+figure for what a rewrite would save.
+
+Started 2026-12-07. Goal: draw the game with PC graphics calls instead of
+emulating the Xbox graphics chip, as the route to 4K at 120+ fps and better
+lighting. The current renderer stays available behind a switch.
+
+### What the game asks for
+
+Recorded with hooks on the 64 library functions (`src\render\`). To repeat it,
+set a report file before starting the game:
+
+```powershell
+$env:QPR2_D3D_TRACE = "$PWD\logs\d3d_census.txt"
+```
+
+The report holds game-derived values, so keep it out of the repo.
+
+One scripted run: intro video, menus, then a race with the rider left at the
+start. 3,300 frames; the per-frame figures are averages over all of them.
+
+| Item | Seen |
+|---|---|
+| Library functions the game called | 59 of 64 |
+| Draws per frame | 568 indexed, 37 plain |
+| Primitive types | Triangle lists and strips only |
+| Vertex shaders selected | 6 |
+| Pixel shaders selected | 15 |
+| Texture stages | 4 |
+| Vertex streams | Up to 5 at once, split by attribute |
+| Vertex buffers locked for rewriting | 81 per frame |
+| Vertex shader constant writes | About 1,000 per frame |
+| Render target changes | 5 per frame, onto many off-screen surfaces |
+| Visibility (pixel count) tests | 1.7 per frame |
+| Immediate-mode drawing | Under 1 batch per frame |
+| Render states set by GPU command number | 15 commands: blend, alpha test, depth, stencil, colour mask |
+| Other | Paletted textures with palettes rewritten in the race; YUV video |
+
+The small number of shaders is the good news: they are the part with no direct
+PC equivalent.
+
+#### What the recording does not show
+
+- State the game writes straight into the library's memory instead of calling it
+  (see [graphics-interface.md](graphics-interface.md)). Texture filtering and
+  wrapping are likely among these. A renderer has to read them at draw time.
+- Anything only used in other tracks, weather, crashes, pack racing, replays or
+  split screen. Record those before relying on the counts.
+
+### Stages
+
+| # | Stage | Done when |
+|---|---|---|
+| 1 | Record what the game uses | Done |
+| 2 | Translate the shaders to PC shaders | Vertex shaders done; pixel shaders to do |
+| 3 | Second window drawing the same geometry with those vertex shaders, flat colours | The track and riders have the right shape and move correctly |
+| 4 | Textures, pixel shaders, blending and depth | A race looks nearly the same in both windows |
+| 5 | Off-screen targets, visibility tests, menus and video | No visible differences in normal play |
+| 6 | Turn off the chip emulator's drawing | Frame times measured against today's |
+
+**Nothing gets faster before stage 6.** Until then both renderers run. The
+earlier estimate of 20 to 50 sessions to a first race with errors still stands
+and is low confidence.
+
+### Stage 2: shaders
+
+To save the shaders the game creates, set a folder before starting it. The files
+are game data and stay in the ignored `logs\` folder.
+
+```powershell
+New-Item -ItemType Directory -Force logs\shaders; $env:QPR2_D3D_SHADERS = "$PWD\logs\shaders"
+```
+
+One scripted run saved 12 different vertex shaders and 39 different pixel
+shaders (more than it selected for drawing).
+
+#### Vertex shaders (done 2026-12-07)
+
+`src\render\vsh_hlsl.c` translates them. All 12 gave the same outputs as the
+runtime's interpreter, within 0.1%, over 32,768 random vertices each on an RTX
+5070. Dropping one detail on purpose made 5 of them fail, so the test does
+catch mistakes.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\test_shaders.ps1
+```
+
+Not yet checked: that the programs the game hands to the library are exactly
+what reaches the chip. Stage 3 will show it.
+
+For drawing, two things remain: the programs output screen pixels, which a PC
+vertex shader has to convert back, and they read the viewport from constants 58
+and 59, which the library sets itself.
+
+#### Pixel shaders (next)
+
+The 39 use 1 to 8 combiner stages. Textures are nearly all plain 2D; a few use
+special texture modes. The runtime's `nv2a_combiner.c` can serve as the test
+reference.
+
+### Reuse
+
+The XboxRecomp toolkit (MIT) has translators in
+`third_party\xboxrecomp\src\d3d`. **Its vertex translator (`d3d8_vsh.c`) reads
+instruction fields from the wrong words**, compared with the interpreter that
+runs this game, so it is not used. Its combiner translator (`d3d8_combiners.c`)
+is unchecked. Check the toolkit's `LICENSES` folder before copying any of its
+code into this repo, as some parts may come from emulators under other licences.

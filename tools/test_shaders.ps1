@@ -1,9 +1,9 @@
 # Translates the saved vertex shaders and compares them with the runtime's
-# interpreter on your graphics card. Save the shaders first (docs\renderer.md).
+# interpreter on your graphics card. Save the shaders first (docs\history.md).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $shaders = @(Get-ChildItem (Join-Path $root 'logs\shaders\vs_*.bin') -ErrorAction Ignore)
-if (-not $shaders) { throw 'No saved shaders in logs\shaders. See docs\renderer.md.' }
+if (-not $shaders) { throw 'No saved shaders in logs\shaders. See docs\history.md.' }
 $build = Join-Path $root 'build-tools'
 New-Item -ItemType Directory -Force $build | Out-Null
 $kernel = Join-Path $root 'recomp\third_party\xboxrecomp\src\kernel'

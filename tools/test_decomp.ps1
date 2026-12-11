@@ -46,8 +46,4 @@ if ($LASTEXITCODE -ne 0) { throw 'compile failed' }
 & "$out\physics_oracle.exe" (Join-Path $root 'recomp\game\default.xbe')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# Refresh the progress bars once everything matches.
-$python = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
-if (-not (Test-Path $python)) { $python = 'py' }
-& $python "$PSScriptRoot\progress.py"
-exit $LASTEXITCODE
+exit 0

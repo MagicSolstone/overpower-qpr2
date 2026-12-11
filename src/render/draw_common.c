@@ -201,17 +201,4 @@ void Draw_Constants(DrawConstants *out, const CaptureDraw *d,
     out->alpha[0] = d->alpha_test ? (float)(1 + (d->alpha_func & 7)) : 0;
     out->alpha[1] = (float)(d->alpha_ref & 255);
     out->alpha[2] = out->alpha[3] = 0;
-    /* QPR2_FULL_ALPHA (testing): 1 = solid draws that are alpha tested (leaves),
-     * 2 = every draw that is not blended write alpha 1 into the picture. Draws that
-     * add light by the picture's alpha (one minus destination alpha) then add
-     * nothing over them. */
-    {
-        static int mode = -1;
-        if (mode < 0) {
-            const char *text = getenv("QPR2_FULL_ALPHA");
-            mode = text ? atoi(text) : 0;
-        }
-        if (!d->blend && ((mode == 1 && d->alpha_test) || mode == 2))
-            out->alpha[2] = 1;
-    }
 }

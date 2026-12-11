@@ -338,7 +338,7 @@ and `_NOWRITE` to 1. Rule for the future: a test setting that helps find a
 problem gets a switch or choice on the Advanced page, marked "(testing)".
 
 Narrowing the added light (2026-12-10): on Swamp1 the white cover goes away with
-"Leave out: added light". The Advanced page splits that group: depth tested or
+"Leave out: added light". (The launcher switches below were removed on 2026-12-11; the environment variables `QPR2_VK_SKIP_*`, `QPR2_VK_ADDLOG` and `QPR2_VK_KEEP_ALPHA_LIGHT` still work.) The Advanced page split that group: depth tested or
 not, source factor one, alpha, or other, and "List the kinds of added light
 drawn" (`QPR2_VK_ADDLOG`) prints each kind with its draw count. On the test
 track one kind is an untextured 6 vertex quad blended with one minus destination
@@ -359,10 +359,10 @@ clear flags and colour write masks ([WRITELOG]).
 
 ## Scenery detail distance and model distance log (2026-12-10)
 
-- `QPR2_SCENERY_DETAIL=1..10` (launcher: Advanced, "Scenery detail distance (testing)") multiplies the
+- `QPR2_SCENERY_DETAIL=1..10` (environment variable only; its launcher setting was removed on 2026-12-11, no visible effect) multiplies the
   InstanceInfo.txt distances: LODRANGE (how far each detail level reaches), OFFDIST and BLENDOFFDIST (where
   an object stops being drawn). Done in `decomp_000957A0`, a C version of the file reader.
-- `QPR2_VK_DEPTHLOG=1` (launcher: "List models by distance") prints each kind of model drawn with how near
+- `QPR2_VK_DEPTHLOG=1` (environment variable; the launcher switch was removed on 2026-12-11) prints each kind of model drawn with how near
   and far it was drawn. Rider and quad models were all drawn out to about 55 m with no step in detail, so
   the choppy-at-distance look is not a mesh swap; animation rate is the next thing to check.
 - A hook must not call the function it replaces: the original name now leads to the hook (it recursed and

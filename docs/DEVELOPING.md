@@ -120,7 +120,7 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-file-over
 - `xboxrecomp-renderer.patch`: texture replacement, a hook for drawing our own
   objects into the scene (below), a fix for freezes when the model memory fills,
   joining of short triangle strips into fewer draws
-  (see [docs/render-plan.md](docs/render-plan.md)), a switch that stops it
+  (see [docs/history.md](history.md)), a switch that stops it
   drawing while our own renderer draws the game and a way for the game window to
   show our picture (see [docs/native-renderer.md](docs/native-renderer.md)), and
   two picture fixes.
@@ -158,7 +158,7 @@ Ground of our own can be ridden on: see the test hill under "How the game
 searches it" in [docs/track-format.md](docs/track-format.md).
 
 Both are off unless the `QPR2_SCENERY` environment variable names the folder, as
-the `-Scenery` switch does. Details and limits are in [docs/render-plan.md](docs/render-plan.md).
+the `-Scenery` switch does. Details and limits are in [docs/history.md](history.md).
 
 ## Decompiling a function
 
@@ -171,7 +171,7 @@ the `-Scenery` switch does. Details and limits are in [docs/render-plan.md](docs
    `tools\gfx_oracle.c` for ones that use globals or call the graphics library
    (declare library functions in `src\decomp\d3d.h`).
 5. Run the test. It runs the original machine code beside the C on random
-   inputs, then refreshes [PROGRESS.md](PROGRESS.md) and `progress.html`.
+   inputs and stops at the first difference.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\test_decomp.ps1
@@ -254,8 +254,8 @@ formats are in [docs/track-format.md](docs/track-format.md).
 
 The plan for our own renderer is in
 [docs/native-renderer.md](docs/native-renderer.md), measurements in
-[docs/render-plan.md](docs/render-plan.md) and the earlier attempt in
-[docs/renderer.md](docs/renderer.md). The hooks in
+[docs/history.md](history.md) and the earlier attempt in
+[docs/history.md](history.md). The hooks in
 `src\render\d3d_hooks.c` are written from `symbols\graphics.csv`; after changing
 that file, run:
 
@@ -266,7 +266,7 @@ py -3 tools\gen_d3d_hooks.py
 ## Roadmap
 
 Project goals and milestones are in [ROADMAP.md](ROADMAP.md); effort estimates
-are in [docs/feasibility.md](docs/feasibility.md).
+are in [docs/history.md](history.md).
 
 ## Controller buttons (2026-12-10)
 

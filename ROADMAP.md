@@ -27,8 +27,8 @@ where the game meets the Xbox:
 
 Most of the speed so far came from these edges, not from decompiling logic. Logic
 is decompiled only where measurement says it costs time, or where a goal needs
-it: the first 41 functions (0.42% of the game's code by size, see
-[PROGRESS.md](PROGRESS.md)) are the graphics layer, math, collision, physics,
+it: the first 41 functions (well under 1% of the game's code by size; a
+progress counter was retired because the aim is not a full decompilation) are the graphics layer, math, collision, physics,
 timing, strings and files.
 
 ## What exists (2026-12-09)
@@ -68,7 +68,7 @@ timing, strings and files.
 | 2 | Measure a four-rider race on the processor | Where the game spends its time without the old graphics emulation: scene gathering, physics, computer riders |
 | 3 | Decompile what that shows | Chosen by measurement, each function checked against the original |
 | 4 | Menu code | The game's own options and menu pages, so our settings sit in them and the old sound pages go |
-| 5 | Collision and bigger maps | Needed for the 10 km map; stages 2 to 4 of [docs/render-plan.md](docs/render-plan.md) |
+| 5 | Collision and bigger maps | Needed for the 10 km map; stages 2 to 4 of [docs/history.md](docs/history.md) |
 | 6 | Four-player split screen, tried with four pads | Runs on our renderer; four real pads untested |
 | 7 | More riders, vehicles and mods | After 3 and 5 |
 | 8 | Linux and Steam Deck, then Android | [docs/releases.md](docs/releases.md) |
@@ -86,7 +86,7 @@ timing, strings and files.
 ## History
 
 Measurements of the old renderer, from before ours, are in
-[docs/profiling-history.md](docs/profiling-history.md). The plan that led to
-our renderer is [docs/render-plan.md](docs/render-plan.md) and
+[docs/history.md](docs/history.md). The plan that led to
+our renderer is [docs/history.md](docs/history.md) and
 [docs/native-renderer.md](docs/native-renderer.md); the Direct3D library the
 game calls is in [docs/graphics-interface.md](docs/graphics-interface.md).

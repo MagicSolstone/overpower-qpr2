@@ -1,7 +1,7 @@
 # Our own PC renderer: plan
 
 Written 2026-12-08, after tuning the recomp's renderer stopped paying off
-(measurements in [render-plan.md](render-plan.md)). Stage 1 passed, recorded
+(measurements in [history.md](history.md)). Stage 1 passed, recorded
 frames match (stages 2 and 3), and our renderer now draws the game live in a
 second window (stage 4). It can now also be the only renderer drawing, in the
 game's own window (stage 5, in progress); by default the game still draws with the
@@ -287,7 +287,7 @@ Estimates until stage 5 measures them:
   frames would have wide margin at 120 fps, while the worst moments may still
   need work on the game's own code.
 - It does not by itself give big maps: those also need our own world drawing and
-  collision (see [render-plan.md](render-plan.md)).
+  collision (see [history.md](history.md)).
 
 ## Already in place
 

@@ -278,7 +278,7 @@ to the answers without touching the file.
 memory. The three functions are listed in `functions.def`, with adapters in
 `src\decomp\recomp_glue.c` that run the original search and then add our ground
 to the answer. Without a `.ground` file the answer is the original one. These
-are hooks, not full decompilations, although `tools\progress.py` counts them,
+are hooks, not full decompilations, although an earlier progress counter counted them,
 and they have not been compared with the original on random inputs.
 
 To try a test hill past the start of Dunes Lagoon:

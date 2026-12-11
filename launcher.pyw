@@ -168,61 +168,6 @@ PAGES = (
                "blended between the game's frames. Off leaves them as drawn (60 a "
                "second) while the camera and track stay smooth; try it if they look "
                "glitchy.", *simple("QPR2_SMOOTH_OBJECTS", ("On", "1"), ("Off", "0"))),
-        choice("pacelog", "Frame-pacing log (testing)", "0", "For testing: writes how evenly the "
-               "extra pictures are shown into the log (game.log, and the report). "
-               "Turn on, play a lap above 60 fps, then use Report.",
-               ("Off", "0", {}), ("On", "1", {"QPR2_SMOOTH_LOG": "1"})),
-        switch("skip_add", "Leave out: added light (testing)", False, "For finding a wrong-looking spot "
-               "(a white cover, a shine). Leaves out every draw that adds light, glow or "
-               "haze on top of the picture. Turn on, go to the spot and see if it is gone. "
-               "Tell the developer which of these four made it go.", "QPR2_VK_SKIP_ADD"),
-        switch("skip_adddepth", "Leave out: added light that is part of the world (testing)", False,
-               "Part of the added light: draws that are depth tested, such as light shafts "
-               "and glowing things standing in the scene.", "QPR2_VK_SKIP_ADDDEPTH"),
-        switch("skip_addflat", "Leave out: added light drawn over the picture (testing)", False,
-               "Part of the added light: draws with no depth test, such as sun glow and "
-               "flares.", "QPR2_VK_SKIP_ADDFLAT"),
-        switch("skip_addone", "Leave out: added light, additive sprites (testing)", False,
-               "Part of the added light: sprites that are added at full strength (glow, "
-               "sparks).", "QPR2_VK_SKIP_ADDONE"),
-        switch("skip_addalpha", "Leave out: added light, faded by alpha (testing)", False,
-               "Part of the added light: draws added in proportion to their own "
-               "transparency (reflections, soft light).", "QPR2_VK_SKIP_ADDALPHA"),
-        switch("skip_addother", "Leave out: added light, other kinds (testing)", False,
-               "Part of the added light: draws that use the picture's own transparency "
-               "(one minus destination alpha), such as flat lit patches.",
-               "QPR2_VK_SKIP_ADDOTHER"),
-        choice("animdetail", "Rider animation distance (testing)", "1", "The game updates the riders' "
-               "animation every frame up to 50 m from a player, every other frame to 100 m and not at all "
-               "beyond (and keeps a total budget of animated riders). Wider makes far riders move smoothly "
-               "for longer; Everyone animates every rider every frame at any distance.",
-               *simple("QPR2_ANIM_DETAIL", ("Original", "1"), ("2×", "2"), ("4×", "4"), ("Everyone", "0"))),
-        choice("scenery", "Scenery detail distance (testing)", "1", "How far trees, barrels and "
-               "other scenery keep their detail and stay drawn, as a multiple of the game's own "
-               "distances. Higher shows fuller scenery further away and costs speed.",
-               *simple("QPR2_SCENERY_DETAIL", ("1×", "1"), ("2×", "2"), ("3×", "3"), ("4×", "4"))),
-        switch("keepalphalight", "Keep the light that depends on picture alpha (testing)", False,
-               "The game draws one added light that only brightens where the picture's alpha is low. "
-               "On this PC it spread white over half of Swamp1, so it is left out. Turn this on to put "
-               "it back.", "QPR2_VK_KEEP_ALPHA_LIGHT"),
-        switch("depthlog", "List models by distance (testing)", False,
-               "For riders and parts that look simpler or vanish far away. Writes, every few "
-               "seconds into the log, each kind of model drawn with how near and how far it "
-               "was drawn. Play a lap watching a rider or quad drop away, then Save a report.",
-               "QPR2_VK_DEPTHLOG"),
-        switch("addlog", "List the kinds of added light drawn (testing)", False,
-               "Writes the kinds of added-light draw and how many, every few seconds, into "
-               "the log (game.log, and Save a report). Turn on, go to the spot, then send "
-               "the report.", "QPR2_VK_ADDLOG"),
-        switch("skip_blend", "Leave out: all see-through draws (testing)", False, "Leaves out every "
-               "blended draw: smoke, glass, water, light, shadows. A bigger cut than the one "
-               "above.", "QPR2_VK_SKIP_BLEND"),
-        switch("skip_nodepth", "Leave out: draws without depth (testing)", False, "Leaves out draws "
-               "made without a depth test, such as sky, flares and overlays drawn over the "
-               "scene.", "QPR2_VK_SKIP_NODEPTH"),
-        switch("skip_nowrite", "Leave out: draws that do not write depth (testing)", False, "Leaves "
-               "out draws that are drawn over the scene without blocking what is behind them "
-               "(most effects, water).", "QPR2_VK_SKIP_NOWRITE"),
         choice("sync", "Picture delivery (testing)", "0", "For finding flicker above 60 fps. Off waits for "
                "the screen, one picture at a time, which was steadiest in tests. Wait also "
                "finishes each picture on the card before the next. Fast shows pictures at "

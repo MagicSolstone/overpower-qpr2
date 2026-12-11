@@ -13,7 +13,7 @@ Microsoft symbols or signature database were used.
 `tools\check_symbols.py` checks that every function the game calls is listed, and
 that argument counts and listed GPU commands match the code. It does not prove a
 name is right. `medium` entries rest on weaker evidence. A hooked run
-(2026-12-07, see [renderer.md](renderer.md)) saw the game call 59 of them; that
+(2026-12-07, see [history.md](history.md)) saw the game call 59 of them; that
 shows they are used, not that each name is right.
 
 ```powershell
