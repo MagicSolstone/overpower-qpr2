@@ -341,6 +341,8 @@ static int judge(const float *now, const float *before, uint32_t *how)    /* pla
  * draws ahead of it. With a camera, it must have been within a step of here;
  * the one at the same place in line is taken first. Without (menus, small
  * pictures), the place in line is all there is. */
+static int s_reason;     /* why the last partner() found none: 1 nothing alike before, 2 all too far */
+
 static int partner(const Held *before, const Held *held, const Seen *now, int nth)
 {
     uint32_t words[IDENTITY], theirs[IDENTITY];
@@ -349,6 +351,9 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
     float here[3], there[3], nearest = STEP * STEP;
     int i, k, line = 0, best = -1;
 
+    int candidates = 0;
+
+    s_reason = 0;
     if (!rows)
         return -1;
     if (mine && old)
@@ -366,6 +371,7 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
         other = rows_of(before, before->draws[i].d);
         if (!other)
             continue;
+        candidates++;
         if (!mine || !old) {
             if (line++ == nth)
                 return i;
@@ -381,6 +387,8 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
             best = i;
         }
     }
+    if (best < 0)
+        s_reason = candidates ? 2 : 1;
     return best;
 }
 
@@ -503,6 +511,55 @@ static void tally(const CaptureDraw *d, int kind)
     s_tally[i][kind]++;
 }
 
+/* Draws of the main picture that were not blended, by kind (QPR2_SMOOTH_LOG): what they are, and
+ * why: 1 = nothing alike in the frame before, 2 = alike but all too far (more than STEP), 3 = its
+ * vertices moved too far. Printed with the tally, the biggest few. */
+typedef struct { uint32_t vertices, depth_test, depth_write, blend, func, reason, count; } LoneKind;
+static LoneKind s_lone[48];
+
+static void lone_note(const CaptureDraw *d, int reason)
+{
+    int i;
+
+    if (d->target.width < 600)
+        return;
+    for (i = 0; i < 48 && s_lone[i].count; i++)
+        if (s_lone[i].vertices == d->vertices && s_lone[i].depth_test == d->depth_test &&
+            s_lone[i].depth_write == d->depth_write && s_lone[i].blend == d->blend &&
+            s_lone[i].func == d->depth_func && s_lone[i].reason == (uint32_t)reason)
+            break;
+    if (i == 48)
+        return;
+    s_lone[i].vertices = d->vertices;
+    s_lone[i].depth_test = d->depth_test;
+    s_lone[i].depth_write = d->depth_write;
+    s_lone[i].blend = d->blend;
+    s_lone[i].func = d->depth_func;
+    s_lone[i].reason = (uint32_t)reason;
+    s_lone[i].count++;
+}
+
+static void lone_report(void)
+{
+    int shown, i, best;
+
+    fprintf(stderr, "[SMOOTH] draws of the main picture left unblended, biggest kinds (reason 1 none alike before, "
+            "2 alike but too far, 3 shape moved too far):\n");
+    for (shown = 0; shown < 10; shown++) {
+        best = -1;
+        for (i = 0; i < 48; i++)
+            if (s_lone[i].count && (best < 0 || s_lone[i].count > s_lone[best].count))
+                best = i;
+        if (best < 0)
+            break;
+        fprintf(stderr, "[SMOOTH]   %6u x  %5u vertices, depth test %u write %u func %u, blend %u, reason %u\n",
+                s_lone[best].count, s_lone[best].vertices, s_lone[best].depth_test, s_lone[best].depth_write,
+                s_lone[best].func, s_lone[best].blend, s_lone[best].reason);
+        s_lone[best].count = 0;
+    }
+    memset(s_lone, 0, sizeof s_lone);
+}
+
 static void tally_report(void)
 {
     static int on = -1;
@@ -520,6 +577,7 @@ static void tally_report(void)
     }
     fprintf(stderr, "[SMOOTH] shapes (skinned vertex data): blended %u, moved too far %u, no data %u\n",
             s_shapes[0], s_shapes[1], s_shapes[2]);
+    lone_report();
     memset(s_tally, 0, sizeof s_tally);
     memset(s_size, 0, sizeof s_size);
     memset(s_shapes, 0, sizeof s_shapes);
@@ -656,6 +714,7 @@ static void pair_up(const Held *held, const Held *before)
                 }
             } else {
                 tally(d, ALONE);
+                lone_note(d, s_reason);
                 if (!camera)
                     depth_tally(held, at, 1);
                 if (camera && !done[blob]) {    /* once the notes are all taken */
@@ -706,6 +765,8 @@ static void pair_up(const Held *held, const Held *before)
                 s_shapes[0]++;
             } else {
                 s_shapes[at && from ? 1 : 2]++;
+                if (at && from)
+                    lone_note(d, 3);
                 if (at && from)
                     far_report(held->copy.data + at, before->copy.data + from, d->vertices, stride);
                 /* The shape stays as the game drew it, so its placing must not
