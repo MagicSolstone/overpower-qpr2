@@ -812,6 +812,29 @@ void Smooth_Take(const CaptureFrame *frame)
     memcpy(held->copy.data, frame->data, frame->used);
     held->copy.used = frame->used;
     read_frame(held);
+    {   /* QPR2_SMOOTH_LOG=5: for 60 game frames of every 1800 (30 s), where the first draws of the main picture and the camera are, game frame by game frame */
+        static int on = -1;
+        static unsigned number;
+        if (on < 0)
+            on = getenv("QPR2_SMOOTH_LOG") && !strcmp(getenv("QPR2_SMOOTH_LOG"), "5");
+        if (on && ++number >= 3000 && (number - 3000) % 1800 < 60) {
+            int i, shown = 0, v;
+            fprintf(stderr, "[GAMEFRAME] #%u draws %d views %d\n", number, held->count, held->view_count);
+            for (v = 0; v < held->view_count; v++)
+                if (held->views[v].width >= 600)
+                    fprintf(stderr, "[GAMEFRAME]   camera %.3f %.3f %.3f %.3f\n", held->views[v].rows[3],
+                            held->views[v].rows[7], held->views[v].rows[11], held->views[v].rows[15]);
+            for (i = 0; i < held->count && shown < 3; i++) {
+                const CaptureDraw *d = held->draws[i].d;
+                const float *r = rows_of(held, d);
+                if (d->target.width < 600 || !r)
+                    continue;
+                fprintf(stderr, "[GAMEFRAME]   draw %d verts %u at %.3f %.3f %.3f %.3f\n", i, d->vertices,
+                        r[3], r[7], r[11], r[15]);
+                shown++;
+            }
+        }
+    }
     if (s_now >= 0)
         pair_up(held, &s_held[s_now]);
     s_now = next;
