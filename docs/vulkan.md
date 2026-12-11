@@ -388,3 +388,12 @@ launcher Advanced "Frame-pacing log (testing)" (`QPR2_SMOOTH_LOG=5`) writes `[SE
 not, how far on it is, ms since the last picture) plus `[PACE]` summaries into game.log. A picture's part going
 backwards inside one game frame, or a new frame taken when the last was far from done, would explain motion that
 goes back and forth.
+
+Flicker above 60 fps, second look (2026-12-11, user's RTX 5070 at 144 fps): the pictures' timing is steady
+(`[SEQ]`: 2 or 3 pictures per game frame, the position within the frame climbs 0.4 a picture, never back). The sky
+as a whole flickers. In the main picture the sky is the first draw: 165 vertices, depth test on, depth write off,
+depth function always, paired with the previous frame like the rest. The unblended draws are few (about 4%). To
+see what moves between pictures: launcher Advanced "Save pictures for a flicker test", which saves 6 game frames
+(4 pictures each) to `logs\dump` after 60, 90 or 120 s. Hypothesis to check: the sky dome's vertices are not
+blended when they moved more than `QPR2_SMOOTH_REACH` (0.8 m) in a frame, and then the dome is shifted against the
+camera that is blended.
