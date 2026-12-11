@@ -28,3 +28,24 @@ steps a second. Only what has been measured is listed as fact.
 
 If 2 or 3 is true, the clean fix is in the game's scene submission (blend the object and camera transforms
 before drawing), not in matching draws afterwards.
+
+## The camera: first map (2026-12-11, from the disassembly, not yet checked in a running game)
+
+Found through the strings the game keeps (`recomp\analysis\disasm\strings.json`) and who uses them. Addresses are for
+this build only; nothing here is decompiled yet.
+
+| Address | What it seems to be |
+|---|---|
+| `0x00082760` | Reads `Setup\CameraDirector.xml`: the `PrimaryCamera` and `SecondaryCamera` entries; called from `0x000829F0`, which is called from `0x00015E90` and `0x00016040` |
+| `0x0007EBE0` | Camera setup from a settings block (sets `+0xBC`, `+0x38/0x3C`, `+0x40..0x54`, calls `0x0007E350` and `0x0007DAC0`); called once from `0x0009E850`, itself called from `0x000A1D30` (next to the race simulation `0x000A1340`) |
+| `0x00105730` | Registers the object with the render system under the name `RenderCamera`, once (flag at `+0x90`) |
+| `0x00105770` | Camera object reset (matrix-like fields at `+0x3C..0x58`, `+0x8C`) |
+| `0x0007EC80` | A per-frame step of a camera mode: counts a timer at `+0xD0` down, calls virtual functions, switches on the mode at `+0xCC` |
+| `0x00086EF0`, `0x000874A0` | Read `CameraType` and `CameraZoom` from a track's camera objects; called from `0x00021E30` |
+| `0x00013320` | Builds the track's cameras from `Camera%d`, `mNumCameras`, `mStartCamera` |
+
+Next: find which function writes the camera's world position for the frame (it holds the matrix the game's draws
+share), and whether it runs before or after the racers are moved in the same game frame. A one-frame lag would be
+constant and harmless; a camera that is sometimes a frame behind would flicker. Cheapest check: hook the camera's
+update (`0x0007EC80`) and the racer update (`0x00020970`) and log their order and the camera position each game
+frame in a race.
