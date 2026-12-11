@@ -1212,7 +1212,7 @@ class Launcher:
                     lines = [l.rstrip() for l in f if "DMA_PUT" not in l]
                 out.append("--- %s (last 500 lines)\n%s" % (name, "\n".join(lines[-500:])))
         # a game started from source writes its log into the newest run folder of the recomp
-        runs = sorted(glob.glob(os.path.join(RECOMP, "logs", "clean-v1-*", "run.stderr.log")), key=os.path.getmtime)
+        runs = sorted(glob.glob(os.path.join(RECOMP, "logs", "clean-v1-*", "run.stderr.log")))
         if runs:
             with open(runs[-1], encoding="utf-8", errors="replace") as f:
                 lines = [l.rstrip() for l in f if "DMA_PUT" not in l]
