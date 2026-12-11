@@ -147,20 +147,21 @@ index 7e75882..37bece0 100644
        "type": "toggle", "env": "RECOMP_GPU_READONLY_DEPTH", "default": "0", "requires": "target_queue",
        "badge": "Experimental", "label": "Skip waits for read-only depth",
 diff --git a/rebuild-and-run.ps1 b/rebuild-and-run.ps1
-index a58a412..d3351e6 100644
+index a58a412..6de7da6 100644
 --- a/rebuild-and-run.ps1
 +++ b/rebuild-and-run.ps1
-@@ -306,6 +306,9 @@ function Invoke-Qpr2BuildAndRun {
+@@ -306,6 +306,10 @@ function Invoke-Qpr2BuildAndRun {
      $manifest | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 $manifestPath
      $pipelineHash = (Get-FileHash "tools/qpr2_pipeline.py" -Algorithm SHA256).Hash
      $liftKey = "$($runtime.LiftIdentity)/$xbeHash/$pipelineHash"
 +    # Adding a decompiled function changes which functions are lifted.
 +    if (Test-Path "../src/decomp/functions.def") { $liftKey += "/$((Get-FileHash '../src/decomp/functions.def').Hash)" }
++    if (Test-Path "../src/decomp/traces.def") { $liftKey += "/$((Get-FileHash '../src/decomp/traces.def').Hash)" }
 +    if (Test-Path "../src/render/d3d_hooks.c") { $liftKey += "/$((Get-FileHash '../src/render/d3d_hooks.c').Hash)" }
      $liftStamp = "analysis/clean-v1-lift.txt"
      $lifted = (Test-Path $liftStamp) -and ((Get-Content $liftStamp -Raw).Trim() -eq $liftKey) -and
          (Test-Path "src/generated/qpr2_build_config.h") -and
-@@ -527,6 +530,15 @@ function Invoke-Qpr2BuildAndRun {
+@@ -527,6 +531,15 @@ function Invoke-Qpr2BuildAndRun {
          }
      }
      $manifest["launcher_settings"] = $launcherApplied
@@ -285,7 +286,7 @@ index 94efffd..be1c589 100644
    }
  }
 diff --git a/tools/qpr2_pipeline.py b/tools/qpr2_pipeline.py
-index 597551e..b926280 100644
+index 597551e..415f378 100644
 --- a/tools/qpr2_pipeline.py
 +++ b/tools/qpr2_pipeline.py
 @@ -160,7 +160,17 @@ KNOWN_DIRECT_OVERRIDES = {
@@ -306,7 +307,7 @@ index 597551e..b926280 100644
  DEFAULT_XBE = PROJECT_ROOT / "game" / "default.xbe"
  DEFAULT_TOOLKIT = PROJECT_ROOT / "third_party" / "xboxrecomp"
  ANALYSIS_ROOT = PROJECT_ROOT / "analysis"
-@@ -586,10 +596,17 @@ def write_manual_entry_points(output_dir: Path, manifest: Path, digest: str) ->
+@@ -586,16 +596,59 @@ def write_manual_entry_points(output_dir: Path, manifest: Path, digest: str) ->
      """Give the lifter stable names for the title's direct-call overrides."""
      entries = {f"{address:08X}": f"sub_{address:08X}"
                 for address in KNOWN_DIRECT_OVERRIDES.get(digest, ())}
@@ -325,7 +326,49 @@ index 597551e..b926280 100644
          wrappers.extend((f"void {handler}(void);",
                           f"void {name}(void) {{ {handler}(); }}"))
      (output_dir / "qpr2_manual_entries.c").write_text(
-@@ -882,10 +899,15 @@ def lift(toolkit: Path, xbe: Path, allow_unknown: bool, split: int) -> None:
+         "\n".join(wrappers) + "\n", encoding="utf-8")
+ 
+ 
++def apply_function_traces(generated_dir: Path, xbe_sha256: str) -> int:
++    """Wrap functions listed as TRACE(address, name) in the parent project's src/decomp/traces.def.
++
++    The lifted body stays; its name changes to trace_body_<address> and sub_<address> becomes a
++    wrapper that calls qpr2_trace_enter / qpr2_trace_leave around it, so a run can log when the
++    function is called (in order, with the object it is called on) without replacing it.
++    """
++    trace_list = DECOMP_LIST.with_name("traces.def")
++    if xbe_sha256 not in KNOWN_DIRECT_OVERRIDES or not trace_list.is_file():
++        return 0
++    addresses = re.findall(r"^TRACE\(([0-9A-F]{8}),", trace_list.read_text(encoding="utf-8"), re.M)
++    done = 0
++    for address in addresses:
++        pattern = re.compile(r"^void sub_%s\(void\)\r?\n\{" % address, re.M)
++        for path in sorted(generated_dir.glob("recomp_*.c")):
++            text = path.read_text(encoding="utf-8")
++            if not pattern.search(text):
++                continue
++            wrapper = (
++                "void qpr2_trace_enter(uint32_t va);\n"
++                "void qpr2_trace_leave(uint32_t va);\n"
++                "void trace_body_%(a)s(void);\n"
++                "void sub_%(a)s(void)\n"
++                "{\n    qpr2_trace_enter(0x%(a)sU);\n    trace_body_%(a)s();\n"
++                "    qpr2_trace_leave(0x%(a)sU);\n}\n"
++                "void trace_body_%(a)s(void)\n{" % {"a": address})
++            path.write_text(pattern.sub(lambda _m: wrapper, text, count=1), encoding="utf-8")
++            done += 1
++            break
++        else:
++            raise PipelineError(f"TRACE({address}): no lifted function sub_{address} found")
++    if done:
++        print(f"Traced {done} function(s)")
++    return done
++
++
+ def apply_known_generated_bridges(generated_dir: Path, xbe_sha256: str) -> int:
+     """Restore verified host bridges after each clean lift of the retail XBE."""
+     addresses = KNOWN_DIRECT_OVERRIDES.get(xbe_sha256, ())
+@@ -882,10 +935,15 @@ def lift(toolkit: Path, xbe: Path, allow_unknown: bool, split: int) -> None:
              stale.unlink()
      manual_manifest = recomp / "manual-functions.json"
      write_manual_entry_points(GENERATED_C, manual_manifest, digest)
@@ -341,8 +384,16 @@ index 597551e..b926280 100644
          "--runtime-instruction-hooks",
          "--track-guest-pc",
          "--manual-functions",
+@@ -909,6 +967,7 @@ def lift(toolkit: Path, xbe: Path, allow_unknown: bool, split: int) -> None:
+     )
+     apply_known_runtime_patches(GENERATED_C, digest)
+     apply_known_generated_bridges(GENERATED_C, digest)
++    apply_function_traces(GENERATED_C, digest)
+     check_table_entries_dispatched(GENERATED_C, digest)
+     generated = len(list(GENERATED_C.glob("*.c")))
+     print(f"Lift complete: {generated} C files in {GENERATED_C.relative_to(PROJECT_ROOT)}")
 diff --git a/tools/qpr2_run_posix.py b/tools/qpr2_run_posix.py
-index 1e0824b..25e642d 100644
+index 1e0824b..85b39d2 100644
 --- a/tools/qpr2_run_posix.py
 +++ b/tools/qpr2_run_posix.py
 @@ -246,6 +246,10 @@ def main(argv: list[str] | None = None) -> int:
@@ -350,7 +401,7 @@ index 1e0824b..25e642d 100644
          manifest["runtime_lift_identity"] = lift_identity(runtime_revision)
          key = f"{manifest['runtime_lift_identity']}/{manifest['xbe_sha256']}/{sha256(ROOT / 'tools/qpr2_pipeline.py')}"
 +        # Adding a decompiled function changes which functions are lifted.
-+        for extra in (ROOT / "../src/decomp/functions.def", ROOT / "../src/render/d3d_hooks.c"):
++        for extra in (ROOT / "../src/decomp/functions.def", ROOT / "../src/decomp/traces.def", ROOT / "../src/render/d3d_hooks.c"):
 +            if extra.is_file():
 +                key += f"/{sha256(extra)}"
          stamp = ROOT / "analysis" / "clean-v1-lift.txt"

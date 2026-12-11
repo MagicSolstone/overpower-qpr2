@@ -19,6 +19,7 @@
 #include "own_ground.h"
 #include "physics.h"
 
+void qpr2_trace_note(const char *what, uint32_t object);
 int xbox_overlay_has(const char *relative);     /* runtime: kernel_path.c */
 uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);
 
@@ -375,6 +376,7 @@ void decomp_00020970(void)
     uint32_t self = g_ecx, mode = ARG(0), current = MEM32(self + 0x4C);
     static unsigned counts[4], calls;
     FIRST_CALL("Character_SetAnimRate");
+    qpr2_trace_note("racer-rate", self);
 
     if (mode != current && mode != 3)
         MEM32(self + 0x58) = 1;

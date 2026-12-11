@@ -1,0 +1,4 @@
+/* Functions to log when the game calls them, without replacing them (QPR2_TRACE=1 in a race).
+ * The lifter keeps each body and wraps it; see qpr2_trace_enter in trace.c. */
+TRACE(0007EC80, Camera_ModeStep)
+TRACE(000A1340, Race_Simulate)

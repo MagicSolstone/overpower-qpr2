@@ -803,8 +803,11 @@ static void pair_up(const Held *held, const Held *before)
         memset(s_shapes, 0, sizeof s_shapes);
 }
 
+void qpr2_trace_frame(void);
+
 void Smooth_Take(const CaptureFrame *frame)
 {
+    qpr2_trace_frame();
     int next = s_now == 0 ? 1 : 0;
     Held *held = &s_held[next];
 

@@ -59,3 +59,18 @@ What is needed first is a tracing aid that logs a call (order, a few words of it
 function, in the lifter. Until then the camera order can only be inferred from the draws: the player's quad in the
 camera's space, game frame by game frame (`[GAMEFRAME]` lines of the frame-pacing log), where a camera that is
 sometimes a frame behind shows as a distance that alternates.
+
+### The tracing aid (2026-12-11)
+
+Built: `src\decomp\traces.def` lists `TRACE(address, name)` lines. The pipeline (`apply_function_traces` in
+`recomp\tools\qpr2_pipeline.py`, part of `patches\qpr2-recomp.patch`) keeps the lifted body of each, renames it to
+`trace_body_<address>` and makes `sub_<address>` a wrapper that calls `qpr2_trace_enter` / `qpr2_trace_leave`
+(`src\decomp\trace.c`). With `QPR2_TRACE=1` each call is logged: `[TRACE] #n frame f enter 0007EC80 this <object>:`
+followed by 16 words of the object, and our own hooks can add notes (`qpr2_trace_note`; the racer rate hook does).
+Adding or changing `traces.def` re-lifts (it is in the lift key of both runners). Traced now: the camera mode step
+`0x0007EC80` and the race simulation `0x000A1340`.
+
+First result (Linux test run, software drawing, so only the order is meaningful): in every race update the game
+runs `Race_Simulate`, then one `Camera_ModeStep`, then the racers' rate updates, always in that order (4906 of
+4906). So the camera step does not run between racers. Not yet known: whether the camera reads the racers'
+positions before or after the physics step inside `Race_Simulate`.
