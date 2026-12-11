@@ -917,3 +917,75 @@ void decomp_00023910(void)
     Body_AddTurning(g_ecx, ARG(0), one_step ? Physics_OneStepScale(MEM32(RACE_STEP_RATE)) : 1.0f);
     RETURN(4);
 }
+
+/* 0x00145E58: the sound library's read of a whole number of sample frames for a stream (arguments: the
+ * stream, unused, and a request of a position and a byte count; it hands the result to 0x001421D3).
+ * The original divides the byte count by the stream's frame size (the format's word at +0xC). A stream
+ * whose file was not found has no frame size, and that divide by zero ended the game after some minutes
+ * of play (the log shows the game asking for D:\.wav, an empty name). Here a zero frame size is an
+ * ordinary failure (0x80004005) instead. */
+void decomp_00145E58(void)
+{
+    uint32_t stream = ARG(0), request = ARG(2), kept = g_esp;
+    uint32_t format = MEM32(stream + 0x4C), position = MEM32(request), bytes = MEM32(request + 4);
+    uint32_t frame = format ? (MEM32(format + 0xC) & 0xFFFFu) : 0, slot, result;
+    FIRST_CALL("Dsound_StreamRead");
+
+    if (!frame) {
+        static int told;
+        if (!told++)
+            fprintf(stderr, "[DECOMP] sound stream with no frame size: read refused (was a divide by zero)\n");
+    } else {
+        bytes = bytes / frame * frame;
+    }
+    g_esp -= 8;                                 /* one argument: the request */
+    MEM32(g_esp + 4) = request;
+    MEM32(g_esp) = 0;
+    sub_001421B5();                             /* clears the outputs */
+    g_esp = kept;
+    if (!frame) {
+        g_esp -= 24;
+        MEM32(g_esp + 20) = 0x80004005u;
+        MEM32(g_esp + 16) = 0;
+        MEM32(g_esp + 12) = 0;
+        MEM32(g_esp + 8) = 0;
+        MEM32(g_esp + 4) = request;
+        MEM32(g_esp) = 0;
+        sub_001421D3();
+        g_esp = kept;
+        g_eax = 0x80004005u;
+        RETURN(12);
+        return;
+    }
+    g_esp -= 8;                                 /* a place in guest memory for the byte count */
+    slot = g_esp;
+    MEM32(slot) = bytes;
+    g_esp -= 20;                                /* four arguments, return address */
+    MEM32(g_esp + 16) = slot;
+    MEM32(g_esp + 12) = bytes;
+    MEM32(g_esp + 8) = position;
+    MEM32(g_esp + 4) = MEM32(stream + 0x50);
+    MEM32(g_esp) = 0;
+    g_ecx = stream + 0xC;
+    sub_00140910();
+    result = g_eax;
+    g_esp = kept;
+    bytes = MEM32(slot);
+    g_esp -= 24;
+    MEM32(g_esp + 16) = 0;
+    MEM32(g_esp + 12) = 0;
+    MEM32(g_esp + 4) = request;
+    MEM32(g_esp) = 0;
+    if ((int32_t)result >= 0) {
+        MEM32(stream + 0x50) += bytes;
+        MEM32(g_esp + 8) = bytes;
+        MEM32(g_esp + 20) = 0;
+    } else {
+        MEM32(g_esp + 8) = 0;
+        MEM32(g_esp + 20) = 0x80004005u;
+    }
+    sub_001421D3();
+    g_esp = kept;
+    g_eax = result;
+    RETURN(12);
+}
