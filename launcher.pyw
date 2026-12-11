@@ -580,7 +580,7 @@ class Launcher:
         self.scale = window.winfo_fpixels("1i") / 96.0
         px = self.px
 
-        window.title("QPR2 Recomp")
+        window.title("Overpower Racing")
         self.set_icon(window)
         window.configure(bg=BACK)
         window.resizable(True, True)
@@ -694,7 +694,7 @@ class Launcher:
                                x - px(22), height, fill=colour, outline="")
         art.create_polygon(0, height, width, height, width, height - px(5), 0,
                            height - px(2), fill=BACK, outline="")
-        art.create_text(px(22), px(16), text="A T V   ·   R E C O M P", anchor="nw", fill=ACCENT_HI,
+        art.create_text(px(22), px(16), text="O V E R P O W E R   R A C I N G", anchor="nw", fill=ACCENT_HI,
                         font=("Segoe UI", 10, "bold"))
         for dx, colour in ((px(3), "#000000"), (0, TEXT)):
             art.create_text(px(20) + dx, px(32) + dx, text="QUAD POWER RACING 2",

@@ -1,4 +1,4 @@
-# qpr2-decomp: developer notes
+# Overpower Racing (qpr2-decomp): developer notes
 
 (The player-facing page is the README at the top of the repository.)
 

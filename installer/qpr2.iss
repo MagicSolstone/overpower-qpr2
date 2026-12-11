@@ -4,9 +4,9 @@
 
 [Setup]
 AppId=qpr2-pc-fan-port
-AppName=QPR2 Recomp
+AppName=Overpower Racing
 AppVersion={#AppVersion}
-AppPublisher=qpr2-decomp contributors
+AppPublisher=Overpower Racing contributors
 ; short, no spaces, and writable without administrator rights: the build goes here
 DefaultDirName={sd}\Games\QPR2
 DisableDirPage=no
@@ -27,6 +27,8 @@ Name: desktopicon; Description: "Put a shortcut on the desktop"
 
 [InstallDelete]
 ; the shortcuts of the versions before the program was renamed
+Type: files; Name: "{autoprograms}\QPR2 Recomp.lnk"
+Type: files; Name: "{autodesktop}\QPR2 Recomp.lnk"
 Type: files; Name: "{autoprograms}\QPR2.lnk"
 Type: files; Name: "{autodesktop}\QPR2.lnk"
 ; files a newer version no longer has must not be built into the game
@@ -44,14 +46,14 @@ Source: "{#Icon}"; DestDir: "{app}"; DestName: "qpr2.ico"; Flags: ignoreversion
 [Icons]
 #ifdef Prebuilt
 ; the ready-built download brings its own Python, so no script window in between
-Name: "{autoprograms}\QPR2 Recomp"; Filename: "{app}\python\pythonw.exe"; Parameters: "-E -s ""{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\qpr2.ico"
-Name: "{autodesktop}\QPR2 Recomp"; Filename: "{app}\python\pythonw.exe"; Parameters: "-E -s ""{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\qpr2.ico"; Tasks: desktopicon
+Name: "{autoprograms}\Overpower Racing"; Filename: "{app}\python\pythonw.exe"; Parameters: "-E -s ""{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\qpr2.ico"
+Name: "{autodesktop}\Overpower Racing"; Filename: "{app}\python\pythonw.exe"; Parameters: "-E -s ""{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\qpr2.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\python\pythonw.exe"; Parameters: "-E -s ""{app}\launcher.pyw"""; WorkingDir: "{app}"; Description: "Open QPR2"; Flags: postinstall nowait skipifsilent
 #else
-Name: "{autoprograms}\QPR2 Recomp"; Filename: "{app}\start.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\qpr2.ico"; Flags: runminimized
-Name: "{autodesktop}\QPR2 Recomp"; Filename: "{app}\start.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\qpr2.ico"; Flags: runminimized; Tasks: desktopicon
+Name: "{autoprograms}\Overpower Racing"; Filename: "{app}\start.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\qpr2.ico"; Flags: runminimized
+Name: "{autodesktop}\Overpower Racing"; Filename: "{app}\start.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\qpr2.ico"; Flags: runminimized; Tasks: desktopicon
 
 [Run]
 ; without Python the launcher cannot open, so offer the tools first

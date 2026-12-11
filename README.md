@@ -1,4 +1,8 @@
-# ATV Quad Power Racing 2 on PC
+# Overpower Racing
+
+*A native, moddable ATV: Quad Power Racing 2 for your own disc.*
+
+ATV Quad Power Racing 2 on PC
 
 An unofficial fan project that lets you play the Xbox game **ATV: Quad Power Racing 2** natively on
 **Windows and Linux**, with a modern renderer, higher resolutions, widescreen, split screen and
@@ -16,7 +20,7 @@ not share what the setup builds from it.
    - **Linux:** `qpr2-…-linux-x86_64.AppImage`, or the `.tar.gz` (unpack, then run `./qpr2`). You need
      glibc 2.39 or newer (Ubuntu 24.04, Fedora 40 and similar), a Vulkan driver, and for the `.tar.gz`
      `python3-tk` (`sudo apt install python3-tk`).
-2. Start **QPR2**. In the launcher, open **Game files**, choose your disc image and press **Set up**.
+2. Start **Overpower Racing**. In the launcher, open **Game files**, choose your disc image and press **Set up**.
 3. Press **Play**.
 
 The first start can stutter for a short while. About 3 to 5 GB of free space is needed.
@@ -61,3 +65,8 @@ ATV: Quad Power Racing 2 was made by Climax Brighton and published by Acclaim En
 project is not affiliated with or endorsed by them, Microsoft, or any rights holder.
 
 Developers: see [docs/DEVELOPING.md](docs/DEVELOPING.md) and the other notes in [docs](docs).
+
+## Credits
+
+Built on the static recompilation of the game by HawKDesigns (`qpr2-recomp`). This project is not affiliated with
+or endorsed by the game's makers or rights holders.

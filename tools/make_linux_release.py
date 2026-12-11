@@ -48,7 +48,7 @@ exec python3 "$here/launcher.pyw" "$@"
 
 DESKTOP = """[Desktop Entry]
 Type=Application
-Name=QPR2 Recomp
+Name=Overpower Racing
 Comment=ATV Quad Power Racing 2
 Exec=qpr2
 Icon=qpr2
