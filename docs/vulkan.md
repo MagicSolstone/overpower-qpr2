@@ -397,3 +397,8 @@ see what moves between pictures: launcher Advanced "Save pictures for a flicker 
 (4 pictures each) to `logs\dump` after 60, 90 or 120 s. Hypothesis to check: the sky dome's vertices are not
 blended when they moved more than `QPR2_SMOOTH_REACH` (0.8 m) in a frame, and then the dome is shifted against the
 camera that is blended.
+
+Flicker, third look: the saved pictures (launcher Advanced "Save pictures for a flicker test") show the sky and
+scenery steady within a game frame, so the blend itself is right. `QPR2_SMOOTH_LOG=5` now also prints
+`[SHOWN] #n image k result r` for each picture handed to the window, numbered like the `[SEQ] #n` lines, so the order the
+pictures reach the screen can be compared with the part each was made for.

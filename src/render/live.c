@@ -680,7 +680,7 @@ static double smooth_picture(unsigned rate)
         if (on < 0)
             on = getenv("QPR2_SMOOTH_LOG") && !strcmp(getenv("QPR2_SMOOTH_LOG"), "5");
         if (on && ++number > 1200 && number <= 1500)
-            fprintf(stderr, "[SEQ] %s part %.2f after %.1f ms\n", fresh ? "NEW" : "   ", part, now - before_ms);
+            fprintf(stderr, "[SEQ] #%d %s part %.2f after %.1f ms\n", number, fresh ? "NEW" : "   ", part, now - before_ms);
         before_ms = now;
     }
     s_due += gap;

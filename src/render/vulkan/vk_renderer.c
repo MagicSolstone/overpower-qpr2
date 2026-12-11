@@ -2571,6 +2571,13 @@ int VkRenderer_Present(const VkWindowPicture *picture)
     present.pSwapchains = &swapchain;
     present.pImageIndices = &index;
     result = vkQueuePresentKHR(queue, &present);
+    {   /* QPR2_SMOOTH_LOG=5: which window image each picture went to and when it was handed over */
+        static int on = -1, number;
+        if (on < 0)
+            on = getenv("QPR2_SMOOTH_LOG") && !strcmp(getenv("QPR2_SMOOTH_LOG"), "5");
+        if (on && ++number > 1200 && number <= 1500)
+            fprintf(stderr, "[SHOWN] #%d image %u result %d\n", number, index, (int)result);
+    }
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
         window_stale = 1;
         return result == VK_SUBOPTIMAL_KHR;
