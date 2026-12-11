@@ -246,15 +246,51 @@ PAD_CONTROLS = (("dpad_up", "D-pad up"), ("dpad_down", "D-pad down"), ("dpad_lef
                 ("lt", "Left trigger"), ("rt", "Right trigger"))
 
 
+XI_BUTTONS = ((0x1, "dpad_up"), (0x2, "dpad_down"), (0x4, "dpad_left"), (0x8, "dpad_right"),
+              (0x10, "start"), (0x20, "back"), (0x40, "l3"), (0x80, "r3"), (0x100, "black"),
+              (0x200, "white"), (0x1000, "a"), (0x2000, "b"), (0x4000, "x"), (0x8000, "y"))
+
+
+def pad_pressed():
+    """Windows: the button (the game's Xbox names) held on any plugged-in controller now; "" if
+    none is; None if no controller can be read (none plugged in, or not Windows)."""
+    if not WINDOWS:
+        return None
+
+    class State(ctypes.Structure):
+        _fields_ = [("packet", ctypes.c_uint32), ("buttons", ctypes.c_uint16), ("lt", ctypes.c_ubyte),
+                    ("rt", ctypes.c_ubyte), ("axes", ctypes.c_short * 4)]
+
+    try:
+        dll = ctypes.windll.xinput1_4
+    except (AttributeError, OSError):
+        return None
+    found, state = False, State()
+    for index in range(4):
+        if dll.XInputGetState(index, ctypes.byref(state)) != 0:
+            continue
+        found = True
+        for bit, name in XI_BUTTONS:
+            if state.buttons & bit:
+                return name
+        if state.lt > 128:
+            return "lt"
+        if state.rt > 128:
+            return "rt"
+    return "" if found else None
+
+
 def pad_map(control, label):
     """The game's `control` takes its press from any button of the pad, or from nothing."""
     options = [(name, source, {} if source == control else {"QPR2_PAD_MAP_" + control.upper(): source})
                for source, name in PAD_CONTROLS]
     options.append(("Nothing", "none", {"QPR2_PAD_MAP_" + control.upper(): "none"}))
     return dict(choice("map_" + control, "Game's %s" % label, control,
-                       "Which button of your controller the game reads as its %s. Click for "
-                       "the next button, right-click for the last. Xbox names; on a PlayStation "
-                       "pad Cross is A, Circle B, Square X, Triangle Y. Every player's pad." % label, *options), cycle=True)
+                       "Which button of your controller the game reads as its %s. On Windows, click "
+                       "then press the button on your controller (right-click puts it back); "
+                       "elsewhere click for the next button, right-click for the last. Xbox names; on a PlayStation "
+                       "pad Cross is A, Circle B, Square X, Triangle Y. Every player's pad." % label, *options),
+                cycle=True, capture=True)
 
 
 def pad_port(port):
@@ -313,9 +349,16 @@ def key_row(variable, label, default):
 
 
 PAGES += (("Keyboard", ({"kind": "action", "key": "keyreset", "label": "Keyboard and mouse",
-                         "default": True, "hint": "Puts every key back to the usual ones."},)
+                         "default": True, "resets": "key_", "hint": "Puts every key back to the usual ones."},)
            + tuple(key_row(*row) for row in KEY_ROWS)),)
-PAGES += (("Pads", tuple(pad_port(p) for p in range(4)) +
+def heading(key, text):
+    return {"kind": "heading", "key": key, "label": text, "default": None, "hint": ""}
+
+
+PAGES += (("Pads", (heading("h_players", "WHO PLAYS"),) + tuple(pad_port(p) for p in range(4)) +
+           (heading("h_buttons", "BUTTONS"),
+            {"kind": "action", "key": "padreset", "label": "Gamepad buttons", "default": True, "resets": "map_",
+             "hint": "Puts every button back to its usual place."}) +
            tuple(pad_map(c, n) for c, n in PAD_CONTROLS)),)
 if not WINDOWS:
     PAGES += (("System", (
@@ -421,7 +464,7 @@ def game_environment(choices):
             env.update(next(o[2] for o in s["options"] if o[1] == value))
         elif s["kind"] == "switch":
             env[s["env"]] = "1" if value else "0"
-        elif s["kind"] == "action":
+        elif s["kind"] in ("action", "heading"):
             continue
         elif s["kind"] == "key":
             if value != s["default"]:       # only keys the player changed; the game has the rest
@@ -657,6 +700,11 @@ class Launcher:
 
     def add_row(self, page, row, setting):
         px = self.px
+        if setting["kind"] == "heading":
+            tk.Label(page, text=setting["label"], bg=PANEL, fg=ACCENT_HI, anchor="w",
+                     font=("Segoe UI Semibold", 9)).grid(row=row, column=0, columnspan=2, sticky="w",
+                                                         padx=px(16), pady=(px(10), px(0)))
+            return
         name = tk.Label(page, text=setting["label"], bg=PANEL, fg=TEXT,
                         font=("Segoe UI", 10), anchor="w")
         name.grid(row=row, column=0, sticky="w", padx=(px(16), px(10)), pady=px(8))
@@ -664,12 +712,16 @@ class Launcher:
         holder = tk.Frame(page, bg=PANEL)
         holder.grid(row=row, column=1, sticky="e", padx=(0, px(14)))
         {"choice": self.add_choice, "switch": self.add_switch, "slider": self.add_slider,
-         "key": self.add_key, "action": self.add_reset_keys}[setting["kind"]](holder, setting)
+         "key": self.add_key, "action": self.add_reset_keys,
+         "heading": self.add_heading}[setting["kind"]](holder, setting)
+
+    def add_heading(self, holder, setting):
+        pass
 
     def add_reset_keys(self, holder, setting):
         def reset():
             for s in SETTINGS:
-                if s["kind"] == "key":
+                if s["kind"] in ("key", "choice") and s["key"].startswith(setting["resets"]):
                     self.choices[s["key"]] = s["default"]
             for repaint in self.repaints:
                 repaint()
@@ -766,6 +818,8 @@ class Launcher:
             button.configure(width=16)
 
             def paint_cycle():
+                if self.capturing is button:
+                    return
                 changed = self.choices[key] != setting["default"]
                 button.configure(text=names[self.choices[key]], bg=ACCENT if changed else FIELD,
                                  fg="#160a00" if changed else TEXT)
@@ -777,8 +831,53 @@ class Launcher:
                     repaint()
                 self.save()
 
-            button.configure(command=lambda: step(1))
-            button.bind("<Button-3>", lambda _: step(-1))
+            def capture():
+                """Click, then press the controller's button; falls back to stepping through."""
+                if self.capturing is button:
+                    self.capturing = None
+                    paint_cycle()
+                    return
+                if pad_pressed() is None:           # none plugged in, or not Windows
+                    step(1)
+                    return
+                self.capturing = button
+                button.configure(text="press a button...", bg=ACCENT, fg="#160a00")
+                armed, ticks = [False], [0]
+
+                def poll():
+                    if self.capturing is not button:
+                        paint_cycle()
+                        return
+                    ticks[0] += 1
+                    now = pad_pressed()
+                    if now == "":
+                        armed[0] = True         # wait until what opened this is let go
+                    elif now and armed[0]:
+                        self.capturing = None
+                        self.choices[key] = now
+                        for repaint in self.repaints:
+                            repaint()
+                        self.save()
+                        return
+                    if ticks[0] > 200:          # 8 seconds
+                        self.capturing = None
+                        paint_cycle()
+                        return
+                    self.window.after(40, poll)
+                poll()
+
+            def reset():
+                self.choices[key] = setting["default"]
+                for repaint in self.repaints:
+                    repaint()
+                self.save()
+
+            if setting.get("capture") and WINDOWS:
+                button.configure(command=capture)
+                button.bind("<Button-3>", lambda _: reset())
+            else:
+                button.configure(command=lambda: step(1))
+                button.bind("<Button-3>", lambda _: step(-1))
             button.pack()
             self.explain(button, setting["hint"])
             self.repaints.append(paint_cycle)
