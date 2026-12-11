@@ -763,10 +763,11 @@ class Launcher:
                                       hover="#2e3443", font=("Segoe UI Semibold", 10),
                                       padx=px(22), pady=px(3))
         self.setup_button.pack(side="top", anchor="w", padx=px(16), pady=px(10))
-        if not WINDOWS:
-            self.flat(page, "Save a report", self.report, bg=FIELD, fg=TEXT, hover="#2e3443",
-                      font=("Segoe UI", 9), padx=px(10)).pack(anchor="w", padx=px(16),
-                                                              pady=(0, px(8)))
+        more = tk.Frame(page, bg=PANEL)
+        more.pack(anchor="w", padx=px(16), pady=(0, px(8)))
+        for text, command in (("Save a report", self.report), ("Open logs folder", self.open_logs)):
+            self.flat(more, text, command, bg=FIELD, fg=TEXT, hover="#2e3443",
+                      font=("Segoe UI", 9), padx=px(10)).pack(side="left", padx=(0, px(8)))
 
         self.log = tk.Text(page, bg=BACK, fg=DIM, bd=0, font=("Consolas", 8),
                            wrap="char", state="disabled", width=10, height=5,
@@ -931,12 +932,49 @@ class Launcher:
 
     def report(self):
         """Saves what this computer is and how the last run ended, and copies it."""
-        path = linux.report()
+        path = linux.report() if not WINDOWS else self.windows_report()
         text = open(path, encoding="utf-8").read()
         self.window.clipboard_clear()
         self.window.clipboard_append(text)
         messagebox.showinfo("QPR2", "Saved to %s\nand copied to the clipboard. Send it "
                                     "if something does not work." % path)
+
+    def windows_report(self):
+        """What this PC is, the settings in use and how the last run ended, in logs\\report.txt.
+        Your home folder name is replaced by ~ and the disc image path is left out."""
+        import platform
+        home = os.path.expanduser("~")
+        out = ["QPR2 report", "launcher folder: " + ROOT, "python: " + sys.version.split()[0],
+               "machine: " + platform.platform()]
+        try:
+            gpu = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name + ' ' + $_.DriverVersion }"],
+                capture_output=True, text=True, timeout=30, creationflags=HIDDEN).stdout.strip()
+            out.append("graphics: " + gpu)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        shown = {k: v for k, v in self.choices.items() if k != "iso"}
+        out.append("settings: " + json.dumps(shown, sort_keys=True))
+        for path, name in ((LOG, "launcher.log"), (GAME_LOG, "game.log")):
+            if os.path.exists(path):
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    lines = [l.rstrip() for l in f if "DMA_PUT" not in l]
+                out.append("--- %s (last 500 lines)\n%s" % (name, "\n".join(lines[-500:])))
+        text = "\n".join(out).replace(home, "~")
+        path = os.path.join(DATA, "logs", "report.txt")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def open_logs(self):
+        folder = os.path.join(DATA, "logs")
+        os.makedirs(folder, exist_ok=True)
+        if WINDOWS:
+            os.startfile(folder)
+        else:
+            subprocess.Popen(["xdg-open", folder])
 
     def choose(self):
         path = filedialog.askopenfilename(
@@ -1171,15 +1209,32 @@ def make_window():
     except (AttributeError, OSError):
         pass
     window = tk.Tk()
-    try:                                                    # dark title bar
+    window.after(0, lambda: colour_title_bar(window))
+    window.bind("<Map>", lambda e: colour_title_bar(window) if e.widget is window else None)
+    return window
+
+
+def colour_title_bar(window):
+    """The title bar in the launcher's own colours (Windows 11), or at least dark (Windows 10)."""
+    if not WINDOWS:
+        return
+
+    def colorref(hexcolour):
+        r, g, b = (int(hexcolour[i:i + 2], 16) for i in (1, 3, 5))
+        return ctypes.c_int(r | g << 8 | b << 16)
+
+    try:
         window.update_idletasks()
+        handle = ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
+        set_attribute = ctypes.windll.dwmapi.DwmSetWindowAttribute
         dark = ctypes.c_int(1)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            ctypes.windll.user32.GetParent(window.winfo_id()), 20,
-            ctypes.byref(dark), ctypes.sizeof(dark))
+        for attribute in (20, 19):                          # dark mode, then the older number
+            set_attribute(handle, attribute, ctypes.byref(dark), ctypes.sizeof(dark))
+        for attribute, hexcolour in ((35, BACK), (36, TEXT), (34, PANEL)):   # caption, text, border
+            value = colorref(hexcolour)
+            set_attribute(handle, attribute, ctypes.byref(value), ctypes.sizeof(value))
     except (AttributeError, OSError):
         pass
-    return window
 
 
 def without_window(argv):
