@@ -794,7 +794,8 @@ static void pair_up(const Held *held, const Held *before)
     tally_report();
     if (getenv("QPR2_SMOOTH_LOG") && !strcmp(getenv("QPR2_SMOOTH_LOG"), "3"))
         depth_report();
-    if (getenv("QPR2_SMOOTH_LOG") && !strcmp(getenv("QPR2_SMOOTH_LOG"), "2") && held->count > 300 && ++s_each[0] > 600 && s_each[0] < 720)
+    if (getenv("QPR2_SMOOTH_LOG") && (!strcmp(getenv("QPR2_SMOOTH_LOG"), "2") || !strcmp(getenv("QPR2_SMOOTH_LOG"), "5")) &&
+        held->count > 300 && ++s_each[0] % 1800 >= 600 && s_each[0] % 1800 < 660)
         fprintf(stderr, "[SHAPES] draws %d alone %d jumped %d | still %u moving %u | blended %u same %u far %u none %u\n", held->count, alone, jumped,
                 s_still, s_moving, s_shapes[0], s_same, s_shapes[1], s_shapes[2]);
     s_same = s_still = s_moving = 0;
