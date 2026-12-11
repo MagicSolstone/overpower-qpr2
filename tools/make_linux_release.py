@@ -87,7 +87,7 @@ def main():
     for path in (program, profile):
         if not os.path.exists(path):
             sys.exit("not found: " + path)
-    name = "qpr2-%s-linux-x86_64" % version
+    name = "overpower-%s-linux-x86_64" % version
     dist = os.path.join(ROOT, "dist")
     stage = os.path.join(dist, name)
     shutil.rmtree(stage, ignore_errors=True)

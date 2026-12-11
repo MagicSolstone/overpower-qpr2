@@ -10,10 +10,10 @@ release by hand:
 
 | File | Made by | Holds |
 |---|---|---|
-| `qpr2-vX-setup.exe` | `tools\make_prebuilt.py` (Inno Setup, `installer\qpr2.iss`) | Windows installer |
-| `qpr2-vX-windows.zip` | `tools\make_prebuilt.py` | the same folder, unzip and run |
-| `qpr2-vX-linux-x86_64.AppImage` | `tools\make_linux_release.py`, in WSL | Linux, one file |
-| `qpr2-vX-linux-x86_64.tar.gz` | `tools\make_linux_release.py` | Linux, unpack and run |
+| `overpower-vX-setup.exe` | `tools\make_prebuilt.py` (Inno Setup, `installer\qpr2.iss`) | Windows installer |
+| `overpower-vX-windows.zip` | `tools\make_prebuilt.py` | the same folder, unzip and run |
+| `overpower-vX-linux-x86_64.AppImage` | `tools\make_linux_release.py`, in WSL | Linux, one file |
+| `overpower-vX-linux-x86_64.tar.gz` | `tools\make_linux_release.py` | Linux, unpack and run |
 
 Each holds the built program, its own Python, the launcher (`launcher.pyw`, Tk, one UI for both systems),
 the map and vehicle tools, and the licences. The player adds their own disc image; setup unpacks it into a

@@ -119,7 +119,7 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     version, built = sys.argv[1], os.path.abspath(sys.argv[2])
-    name = "qpr2-" + version
+    name = "overpower-" + version
     dist = os.path.join(ROOT, "dist")
     folder = os.path.join(dist, name)
     if os.path.exists(folder):

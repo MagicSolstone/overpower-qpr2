@@ -49,3 +49,13 @@ share), and whether it runs before or after the racers are moved in the same gam
 constant and harmless; a camera that is sometimes a frame behind would flicker. Cheapest check: hook the camera's
 update (`0x0007EC80`) and the racer update (`0x00020970`) and log their order and the camera position each game
 frame in a race.
+
+### Why the camera is not hooked yet (2026-12-11)
+
+A function in `functions.def` replaces the lifted one (`sub_<ADDR>` becomes a wrapper to our C), so the original
+cannot be called from the hook and its whole body must be rewritten. `0x0007EC80` is 432 bytes of mode logic that
+calls virtual functions; rewriting it would not show where the camera's position is written, only that it ran.
+What is needed first is a tracing aid that logs a call (order, a few words of its object) without replacing the
+function, in the lifter. Until then the camera order can only be inferred from the draws: the player's quad in the
+camera's space, game frame by game frame (`[GAMEFRAME]` lines of the frame-pacing log), where a camera that is
+sometimes a frame behind shows as a distance that alternates.
