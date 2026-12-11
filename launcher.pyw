@@ -173,6 +173,10 @@ PAGES = (
                "Save a report). Turn on, play one lap above 60 fps with other riders in "
                "view, then Save a report and send it.",
                ("Off", "0", {}), ("On", "5", {"QPR2_SMOOTH_LOG": "5"})),
+        choice("calltrace", "Game call log (testing)", "0", "For finding how the game orders its "
+               "camera and riders. Writes the calls of a few game functions into the log for 60 game "
+               "frames out of every 30 seconds of a race. Turn on, race for two minutes, then Save a report.",
+               ("Off", "0", {}), ("On", "1", {"QPR2_TRACE": "1"})),
         choice("dumpframes", "Save pictures for a flicker test (testing)", "0", "For finding flicker "
                "above 60 fps. Starts saving a few seconds of the game's own pictures (picture files in "
                "the logs folder, dump) once the game has been running this long, then stops. Start a "

@@ -14,11 +14,11 @@
 static int s_on = -1;
 static unsigned s_seq, s_frame;
 
-static int tracing(void)
+static int tracing(void)    /* 60 game frames out of every 1800 (30 s), so a race log stays readable */
 {
     if (s_on < 0)
         s_on = getenv("QPR2_TRACE") != NULL;
-    return s_on;
+    return s_on && s_frame % 1800 >= 600 && s_frame % 1800 < 660;
 }
 
 void qpr2_trace_frame(void)             /* once per game frame, from the renderer's take */
