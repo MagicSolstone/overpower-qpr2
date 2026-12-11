@@ -13,6 +13,10 @@
 
 static int s_on = -1;
 static unsigned s_seq, s_frame;
+static uint32_t s_before[64], s_object, s_racers[3];
+static unsigned s_racer_count;
+
+void qpr2_trace_racers(const char *label, const uint32_t *objects, unsigned count);   /* recomp_glue.c */
 
 static int tracing(void)    /* 60 game frames out of every 1800 (30 s), so a race log stays readable */
 {
@@ -51,13 +55,57 @@ void qpr2_trace_enter(uint32_t va)
 {
     if (!tracing())
         return;
+    if ((va == 0x000A1340u || va == 0x0007EC80u) && s_racer_count)
+        qpr2_trace_racers(va == 0x000A1340u ? "sim-start" : "camera-step", s_racers, s_racer_count);
     fprintf(stderr, "[TRACE] #%u frame %u enter %08X this %08X:", ++s_seq, s_frame, va, g_ecx);
+    if (va == 0x0007EC80u && g_ecx >= 0x10000u && g_ecx <= 0x03F00000u) {
+        unsigned i;
+
+        s_object = g_ecx;
+        for (i = 0; i < 64; i++)
+            s_before[i] = G32(s_object + 4 * i);
+    }
     words(g_ecx);
 }
 
+/* The camera step's object before and after: which of its words the step writes. */
+
 void qpr2_trace_leave(uint32_t va)
 {
-    (void)va;
+    unsigned i;
+
+    if (!tracing() || va != 0x0007EC80u || s_object < 0x10000u || s_object > 0x03F00000u)
+        return;
+    fprintf(stderr, "[TRACE] #%u frame %u leave %08X changed:", ++s_seq, s_frame, va);
+    for (i = 0; i < 64; i++) {
+        uint32_t w = G32(s_object + 4 * i);
+        float was, now;
+
+        if (w == s_before[i])
+            continue;
+        memcpy(&was, &s_before[i], sizeof was);
+        memcpy(&now, &w, sizeof now);
+        fprintf(stderr, " +%x %.4f>%.4f", 4 * i, was, now);
+    }
+    fprintf(stderr, "\n");
+}
+
+int qpr2_tracing(void)
+{
+    return tracing();
+}
+
+void qpr2_trace_position(const char *what, uint32_t object, const float *at)
+{
+    unsigned i;
+
+    for (i = 0; i < s_racer_count && s_racers[i] != object; i++)
+        ;
+    if (i == s_racer_count && s_racer_count < 3)
+        s_racers[s_racer_count++] = object;       /* the first racers seen: the ones followed */
+    if (tracing())
+        fprintf(stderr, "[TRACE] #%u frame %u note %s %08X at %.3f %.3f %.3f\n", ++s_seq, s_frame, what, object,
+                at[0], at[1], at[2]);
 }
 
 void qpr2_trace_note(const char *what, uint32_t object)

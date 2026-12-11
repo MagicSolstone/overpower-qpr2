@@ -19,7 +19,9 @@
 #include "own_ground.h"
 #include "physics.h"
 
-void qpr2_trace_note(const char *what, uint32_t object);
+void qpr2_trace_position(const char *what, uint32_t object, const float *at);
+void qpr2_trace_racers(const char *label, const uint32_t *objects, unsigned count);
+int qpr2_tracing(void);
 int xbox_overlay_has(const char *relative);     /* runtime: kernel_path.c */
 uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);
 
@@ -376,7 +378,23 @@ void decomp_00020970(void)
     uint32_t self = g_ecx, mode = ARG(0), current = MEM32(self + 0x4C);
     static unsigned counts[4], calls;
     FIRST_CALL("Character_SetAnimRate");
-    qpr2_trace_note("racer-rate", self);
+    if (qpr2_tracing()) {
+        uint32_t method = G32(G32(self) + 0x34), where;
+        float at[3];
+
+        if (method) {
+            g_ecx = self;
+            g_esp -= 4;
+            MEM32(g_esp) = 0;
+            recomp_lookup(method)();
+            where = g_eax;
+            at[0] = MEMF(where);
+            at[1] = MEMF(where + 4);
+            at[2] = MEMF(where + 8);
+            qpr2_trace_position("racer-rate", self, at);
+        }
+        g_ecx = self;
+    }
 
     if (mode != current && mode != 3)
         MEM32(self + 0x58) = 1;
@@ -990,4 +1008,30 @@ void decomp_00145E58(void)
     g_esp = kept;
     g_eax = result;
     RETURN(12);
+}
+
+/* QPR2_TRACE: where the followed racers are right now (their own position method, as in the rate hook). */
+void qpr2_trace_racers(const char *label, const uint32_t *objects, unsigned count)
+{
+    uint32_t saved_ecx = g_ecx, saved_esp = g_esp;
+    unsigned i;
+
+    for (i = 0; i < count; i++) {
+        uint32_t method = G32(G32(objects[i]) + 0x34), where;
+        float at[3];
+
+        if (!method)
+            continue;
+        g_ecx = objects[i];
+        g_esp -= 4;
+        MEM32(g_esp) = 0;
+        recomp_lookup(method)();
+        where = g_eax;
+        g_esp = saved_esp;
+        at[0] = MEMF(where);
+        at[1] = MEMF(where + 4);
+        at[2] = MEMF(where + 8);
+        qpr2_trace_position(label, objects[i], at);
+    }
+    g_ecx = saved_ecx;
 }

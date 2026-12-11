@@ -2,3 +2,14 @@
  * The lifter keeps each body and wraps it; see qpr2_trace_enter in trace.c. */
 TRACE(0007EC80, Camera_ModeStep)
 TRACE(000A1340, Race_Simulate)
+/* the parts of one race update, each called once from Race_Simulate */
+TRACE(00033B00, Race_Part_33B00)
+TRACE(00033B80, Race_Part_33B80)
+TRACE(00033E30, Race_Part_33E30)
+TRACE(000709B0, Race_Part_709B0)
+TRACE(0007D7D0, Race_Part_7D7D0)
+TRACE(00086AC0, Race_Part_86AC0)
+TRACE(0009FFB0, Race_Part_9FFB0)
+TRACE(000A0A20, Race_Part_A0A20)
+TRACE(000AC920, Race_Part_AC920)
+TRACE(000BFD00, Race_Part_BFD00)

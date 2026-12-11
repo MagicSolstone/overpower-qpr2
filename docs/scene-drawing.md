@@ -74,3 +74,14 @@ First result (Linux test run, software drawing, so only the order is meaningful)
 runs `Race_Simulate`, then one `Camera_ModeStep`, then the racers' rate updates, always in that order (4906 of
 4906). So the camera step does not run between racers. Not yet known: whether the camera reads the racers'
 positions before or after the physics step inside `Race_Simulate`.
+
+### Order inside one race update, and the camera's words (2026-12-11, Linux test, the pre-race flyover)
+
+`traces.def` now also lists the ten parts `Race_Simulate` calls once each. One update, in order: `A0A20`, `33E30`,
+`7D7D0`, `709B0`, `33B00`, `33B80`, then **the camera step `7EC80`**, then `AC920`, `9FFB0`, then the racers' rate
+updates. `QPR2_TRACE=1` also logs three racers' positions at the start of the update (`sim-start`), at the camera
+step (`camera-step`) and at the rate update, and the words of the camera object that the step changes
+(`leave 0007EC80 changed: +24 ...`). In this run a racer's position at `camera-step` already differed from
+`sim-start` (y 2.363 against 2.356), so the racers are moved before the camera step; the camera is not a frame
+behind in order. The camera object's changed words in the flyover: `+24`, `+78`, `+7C`, `+80`, `+84`, `+8C..`:
+the camera position is among them. A real race (chase camera) is still to be read.
