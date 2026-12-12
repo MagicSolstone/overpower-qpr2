@@ -419,6 +419,39 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
      * refuse it in many frames and it would jump once per game frame: with one alike draw, take it. */
     if (best < 0 && candidates == 1 && !now->d->depth_write && now->d->depth_func == 519 && now->d->vertices >= 100)
         best = only;
+    /* Nothing alike at all: the texture of some shapes changes from one game frame to the next (animated, or given
+     * a new id), which made them look like other draws and left them to step: most of a frame's rider parts and
+     * the sky at times. Take the nearest that is the same shape drawn the same way, whatever its textures. */
+    if (best < 0 && !candidates && mine && old) {
+        const CaptureDraw *d = now->d;
+        const int sky = !d->depth_write && d->depth_func == 519 && d->vertices >= 100;
+        float closest = STEP * STEP;
+
+        for (i = 0; i < before->count; i++) {
+            const CaptureDraw *o = before->draws[i].d;
+            const float *other;
+            float gap = 0;
+
+            if (o->vertices != d->vertices || o->count != d->count || o->primitive != d->primitive ||
+                o->vertex_shader != d->vertex_shader || o->pixel_shader != d->pixel_shader ||
+                o->blend != d->blend || o->depth_write != d->depth_write || o->depth_func != d->depth_func ||
+                o->target.width != d->target.width || memcmp(o->viewport, d->viewport, sizeof o->viewport) ||
+                o->stream_stride[0] != d->stream_stride[0] || stable(o->stream_blob[0]) != stable(d->stream_blob[0]))
+                continue;
+            other = rows_of(before, o);
+            if (!other)
+                continue;
+            if (sky)
+                return i;
+            place(old, other, there);
+            for (k = 0; k < 3; k++)
+                gap += (here[k] - there[k]) * (here[k] - there[k]);
+            if (gap < closest) {
+                closest = gap;
+                best = i;
+            }
+        }
+    }
     if (best < 0)
         s_reason = candidates ? 2 : 1;
     if (best < 0 && !candidates && ((!now->d->depth_write && now->d->depth_func == 519 && now->d->vertices >= 100) ||
