@@ -351,7 +351,7 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
     float here[3], there[3], nearest = STEP * STEP;
     int i, k, line = 0, best = -1;
 
-    int candidates = 0;
+    int candidates = 0, only = -1;
 
     s_reason = 0;
     if (!rows)
@@ -372,6 +372,7 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
         if (!other)
             continue;
         candidates++;
+        only = i;
         if (!mine || !old) {
             if (line++ == nth)
                 return i;
@@ -387,6 +388,11 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
             best = i;
         }
     }
+    /* The sky dome is one draw, centred on the camera, drawn first with the depth test always passing
+     * and no depth write. Its placing swings by metres when the camera turns, so the distance test would
+     * refuse it in many frames and it would jump once per game frame: with one alike draw, take it. */
+    if (best < 0 && candidates == 1 && !now->d->depth_write && now->d->depth_func == 519 && now->d->vertices >= 100)
+        best = only;
     if (best < 0)
         s_reason = candidates ? 2 : 1;
     return best;
@@ -497,9 +503,14 @@ static unsigned s_still, s_moving;      /* paired draws whose constants did not 
 static unsigned s_same, s_far_list[4], s_each[4];   /* test aid, see QPR2_SMOOTH_LOG=2 */
 static unsigned s_shapes[3];     /* shapes blended, too far apart, no data */
 
+static int s_window;     /* inside a logged window of game frames (QPR2_SMOOTH_LOG=5) */
+
 static void tally(const CaptureDraw *d, int kind)
 {
     int i;
+
+    if (s_window && d->target.width >= 600 && !d->depth_write && d->depth_func == 519 && d->vertices >= 100)
+        fprintf(stderr, "[SKY] outcome %s (verts %u) reason %d\n", KIND_NAME[kind], d->vertices, s_reason);
 
     for (i = 0; i < 8; i++)
         if (!s_size[i][0] || (s_size[i][0] == d->target.width && s_size[i][1] == d->target.height))
@@ -821,7 +832,8 @@ void Smooth_Take(const CaptureFrame *frame)
         static unsigned number;
         if (on < 0)
             on = getenv("QPR2_SMOOTH_LOG") && !strcmp(getenv("QPR2_SMOOTH_LOG"), "5");
-        if (on && ++number >= 3000 && (number - 3000) % 1800 < 60) {
+        s_window = on && number >= 599 && (number + 1) % 1800 >= 600 && (number + 1) % 1800 < 660;
+        if (on && ++number >= 600 && number % 1800 >= 600 && number % 1800 < 660) {
             int i, shown = 0, v;
             fprintf(stderr, "[GAMEFRAME] #%u draws %d views %d\n", number, held->count, held->view_count);
             for (v = 0; v < held->view_count; v++)
@@ -833,9 +845,21 @@ void Smooth_Take(const CaptureFrame *frame)
                 const float *r = rows_of(held, d);
                 if (d->target.width < 600 || !r)
                     continue;
-                fprintf(stderr, "[GAMEFRAME]   draw %d verts %u at %.3f %.3f %.3f %.3f\n", i, d->vertices,
-                        r[3], r[7], r[11], r[15]);
+                if (shown < 1)
+                    fprintf(stderr, "[GAMEFRAME]   draw %d verts %u at %.3f %.3f %.3f %.3f\n", i, d->vertices,
+                            r[3], r[7], r[11], r[15]);
                 shown++;
+            }
+            /* the sky: a big draw that tests nothing against depth (function ALWAYS) and writes none */
+            for (i = 0; i < held->count; i++) {
+                const CaptureDraw *d = held->draws[i].d;
+                const float *r = rows_of(held, d);
+                if (d->target.width < 600 || !r || d->depth_write || d->depth_func != 519 || d->vertices < 100)
+                    continue;
+                fprintf(stderr, "[SKY] frame %u draw %d verts %u blend %u rows %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | "
+                        "%.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f\n", number, i, d->vertices, d->blend,
+                        r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13], r[14], r[15]);
+                break;
             }
         }
     }

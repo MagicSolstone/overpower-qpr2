@@ -85,3 +85,17 @@ step (`camera-step`) and at the rate update, and the words of the camera object 
 `sim-start` (y 2.363 against 2.356), so the racers are moved before the camera step; the camera is not a frame
 behind in order. The camera object's changed words in the flyover: `+24`, `+78`, `+7C`, `+80`, `+84`, `+8C..`:
 the camera position is among them. A real race (chase camera) is still to be read.
+
+### The sky was left unblended (2026-12-11) — found
+
+The sky is draw 0 of the main picture: 165 vertices, depth test on with function ALWAYS, no depth write, no blend,
+centred on the camera (its matrix is scaled by about 1000). `QPR2_SMOOTH_LOG=5` now prints its matrix rows
+(`[SKY] frame ...`) and what the smoother did with it (`[SKY] outcome ...`). In the Linux test run it was left
+unblended (`alone`, reason 2: an alike draw existed but "too far") in 54 of 120 frames: its placing, taken from the
+matrix's translation, swings by metres when the camera turns, and the pairing allows 1 m. An unblended sky is shown
+at the new game frame's state while everything else is in between: the whole sky jumps once per game frame, which
+is what was reported at 120 and 144 fps. Fix: when exactly one alike draw exists and the draw has the sky's
+signature, it is taken whatever the distance (`partner` in `smooth.c`). After the fix: paired in 118 of 120 frames
+(the other two had nothing to pair with). To be confirmed on a real PC; the far riders may have the same cause
+(reason 2 for riders when the player is fast), not yet looked at.
+Also: "Save a report" now adds the lines of the test logs (`[TRACE] [SKY] [SEQ]` ...) of the newest run in full.
