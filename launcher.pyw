@@ -167,7 +167,7 @@ PAGES = (
         choice("objects", "Smooth moving things", "1", "Only matters above 60 fps, which is experimental. Riders and quads are "
                "blended between the game's frames. Off leaves them as drawn (60 a "
                "second) while the camera and track stay smooth; try it if they look "
-               "glitchy.", *simple("QPR2_SMOOTH_OBJECTS", ("On", "1"), ("Off", "0"))),
+               "glitchy.", *simple("QPR2_SMOOTH_OBJECTS", ("Off", "0"), ("On", "1"))),
         choice("pacelog", "Frame-pacing log (testing)", "0", "For finding flicker above 60 fps. Writes "
                "how the extra pictures follow the game's frames into the log (game.log, and "
                "Save a report). Turn on, play one lap above 60 fps with other riders in "

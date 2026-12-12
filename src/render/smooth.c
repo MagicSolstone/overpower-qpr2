@@ -421,6 +421,30 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
         best = only;
     if (best < 0)
         s_reason = candidates ? 2 : 1;
+    if (best < 0 && !candidates && ((!now->d->depth_write && now->d->depth_func == 519 && now->d->vertices >= 100) ||
+                                    (now->d->depth_write && now->d->vertices >= 20 && now->d->vertices <= 64))) {
+        static int shown;      /* QPR2_SMOOTH_LOG=5: why the sky (or an opaque small shape: a rider's part) had no alike
+                                * draw: which of its words changed against a draw of the same vertex count */
+        int j;
+
+        if (getenv("QPR2_SMOOTH_LOG") && shown < 40)
+            for (i = 0; i < before->count; i++) {
+                const CaptureDraw *o = before->draws[i].d;
+
+                if (o->vertices != now->d->vertices || o->vertex_shader != now->d->vertex_shader ||
+                    o->depth_write != now->d->depth_write)
+                    continue;
+                identity(o, theirs);
+                fprintf(stderr, "[SKY] no alike (%u verts, write %u): now/before words that differ:", now->d->vertices,
+                        now->d->depth_write);
+                for (j = 0; j < IDENTITY; j++)
+                    if (words[j] != theirs[j])
+                        fprintf(stderr, " #%d %08X/%08X", j, words[j], theirs[j]);
+                fprintf(stderr, "\n");
+                shown++;
+                break;
+            }
+    }
     return best;
 }
 
