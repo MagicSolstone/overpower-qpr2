@@ -449,7 +449,7 @@ static float reach(void)
     if (metres == 0) {
         const char *set = getenv("QPR2_SMOOTH_REACH");
 
-        metres = set && atof(set) > 0 ? (float)atof(set) : 0.8f;
+        metres = set && atof(set) > 0 ? (float)atof(set) : 2.0f;
     }
     return metres;
 }
