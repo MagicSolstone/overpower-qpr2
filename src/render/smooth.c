@@ -369,7 +369,8 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
     float here[3], there[3], nearest = STEP * STEP;
     int i, k, line = 0, best = -1;
 
-    int candidates = 0, only = -1;
+    int candidates = 0, only = -1, same_number = -1;
+    float same_far = 0;
 
     s_reason = 0;
     if (!rows)
@@ -399,13 +400,20 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
         place(old, other, there);
         for (k = 0; k < 3; k++)
             far += (here[k] - there[k]) * (here[k] - there[k]);
-        if (line++ == nth && far < STEP * STEP)
-            return i;
+        if (line++ == nth) {            /* the draw in the same place in the list */
+            same_number = i;
+            same_far = far;
+        }
         if (far < nearest) {
             nearest = far;
             best = i;
         }
     }
+    /* Draws that are alike (every rider has the same parts) are told apart by place: the nearest wins. The one in
+     * the same place in the list is taken only when it is as near (draws that lie on each other). A rider close
+     * to another one used to be paired with the other's parts whenever the list changed order. */
+    if (same_number >= 0 && same_far < STEP * STEP && same_far <= nearest + 0.02f)
+        return same_number;
     /* The sky dome is one draw, centred on the camera, drawn first with the depth test always passing
      * and no depth write. Its placing swings by metres when the camera turns, so the distance test would
      * refuse it in many frames and it would jump once per game frame: with one alike draw, take it. */
