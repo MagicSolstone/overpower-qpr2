@@ -1222,7 +1222,7 @@ class Launcher:
                 lines = [l.rstrip() for l in f if "DMA_PUT" not in l]
             out.append("--- %s (last 700 lines)\n%s" % (os.path.relpath(runs[-1], ROOT), "\n".join(lines[-700:])))
             # the test logs come in short windows that scroll out of the last lines: keep the latest of each kind
-            tags = ("[TRACE]", "[GAMEFRAME]", "[SHAPES]", "[VIEWS]", "[SKY]", "[SEQ]", "[SHOWN]")
+            tags = ("[TRACE]", "[GAMEFRAME]", "[SHAPES]", "[DECALS]", "[VIEWS]", "[SKY]", "[SEQ]", "[SHOWN]")
             kept = [l for l in lines if l.startswith(tags)]
             if kept:
                 out.append("--- test log lines of the same run (last %d of %d)\n%s" % (min(len(kept), 2500), len(kept),

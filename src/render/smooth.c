@@ -56,13 +56,17 @@ enum { WHOLE, SPINNING };       /* how a constants blob is blended */
  * own frame, and moves against the smoothly moving ground sixty times a second. */
 typedef struct { uint32_t at, from, how; const float *camera, *was; int rebase; } Constants;
 typedef struct { uint32_t at, from, vertices, stride; } Positions;
+/* A see-through decal (a shadow on the ground) whose number of vertices changed since the last frame, so there is
+ * nothing to blend it with: it is moved by how far its middle went. */
+typedef struct { uint32_t at, vertices, stride; float delta[3]; } Shifts;
 
 static Held s_held[2];
 static int s_now = -1, s_first;
 static CaptureFrame s_picture;
 static Constants s_constants[MOST_DRAWS];
 static Positions s_positions[MOST_DRAWS];
-static int s_constants_count, s_positions_count;
+static Shifts s_shifts[256];
+static int s_constants_count, s_positions_count, s_shift_count;
 
 static int room_for(CaptureFrame *f, size_t bytes)
 {
@@ -669,6 +673,64 @@ static void depth_report(void)
     memset(s_depth_count, 0, sizeof s_depth_count);
 }
 
+/* The middle of a draw's vertices (their first three floats). */
+static int middle_of(const Held *h, const CaptureDraw *d, uint32_t stride, float out[3])
+{
+    uint32_t at = data_of(h, d->stream_blob[0], d->vertices * stride), v, k;
+
+    if (!at)
+        return 0;
+    out[0] = out[1] = out[2] = 0;
+    for (v = 0; v < d->vertices; v++)
+        for (k = 0; k < 3; k++)
+            out[k] += ((const float *)(h->copy.data + at + v * stride))[k];
+    for (k = 0; k < 3; k++)
+        out[k] /= (float)d->vertices;
+    return 1;
+}
+
+/* A decal with no twin of its own size: take the nearest of the same kind (same state and textures, other number of
+ * vertices) and move the decal by how far the middle went. The shadow under a quad is cut by the ground it
+ * lies on, so its vertex count changes from frame to frame; left as the game drew it, it slid back and forth. */
+static void try_shift(const Held *held, const Held *before, const CaptureDraw *d, uint32_t stride)
+{
+    float here[3], there[3], best_gap = (STEP * 1.5f) * (STEP * 1.5f), best[3];
+    int i, found = 0;
+
+    if (!middle_of(held, d, stride, here))
+        return;
+    for (i = 0; i < before->count; i++) {
+        const CaptureDraw *o = before->draws[i].d;
+        float gap = 0;
+        int k;
+
+        if (o->target.width != d->target.width || o->target.height != d->target.height ||
+            memcmp(o->viewport, d->viewport, sizeof o->viewport) || memcmp(o->texture, d->texture, sizeof o->texture) ||
+            o->vertex_shader != d->vertex_shader || o->pixel_shader != d->pixel_shader || o->primitive != d->primitive ||
+            o->blend != d->blend || o->depth_write || o->depth_func != d->depth_func || o->stream_stride[0] != stride ||
+            o->vertices < 8 || o->vertices > 64 || o->vertices == d->vertices)
+            continue;
+        if (!middle_of(before, o, stride, there))
+            continue;
+        for (k = 0; k < 3; k++)
+            gap += (here[k] - there[k]) * (here[k] - there[k]);
+        if (gap < best_gap) {
+            best_gap = gap;
+            for (k = 0; k < 3; k++)
+                best[k] = here[k] - there[k];
+            found = 1;
+        }
+    }
+    if (found) {
+        Shifts *s = &s_shifts[s_shift_count++];
+
+        s->at = data_of(held, d->stream_blob[0], d->vertices * stride);
+        s->vertices = d->vertices;
+        s->stride = stride;
+        memcpy(s->delta, best, sizeof best);
+    }
+}
+
 static void pair_up(const Held *held, const Held *before)
 {
     static uint8_t done[BLOB_IDS / 8];
@@ -676,7 +738,7 @@ static void pair_up(const Held *held, const Held *before)
     static int nth[MOST_DRAWS];
     int i, j, jumped = 0, alone = 0;
 
-    s_constants_count = s_positions_count = 0;
+    s_constants_count = s_positions_count = s_shift_count = 0;
     if (before->reset || held->reset)
         return;                         /* model data ids mean other things now */
     memset(done, 0, sizeof done);
@@ -752,6 +814,9 @@ static void pair_up(const Held *held, const Held *before)
             } else {
                 tally(d, ALONE);
                 lone_note(d, s_reason);
+                if (s_reason == 1 && d->blend && !d->depth_write && d->vertices >= 8 && d->vertices <= 64 &&
+                    stride >= 12 && !(stride & 3) && s_shift_count < 256)
+                    try_shift(held, before, d, stride);
                 if (!camera)
                     depth_tally(held, at, 1);
                 if (camera && !done[blob]) {    /* once the notes are all taken */
@@ -827,7 +892,7 @@ static void pair_up(const Held *held, const Held *before)
         c->rebase = 0;
     }
     if (jumped * 3 > held->count)       /* the view changed: blend nothing */
-        s_constants_count = s_positions_count = 0;
+        s_constants_count = s_positions_count = s_shift_count = 0;
     tally_report();
     if (getenv("QPR2_SMOOTH_LOG") && !strcmp(getenv("QPR2_SMOOTH_LOG"), "3"))
         depth_report();
@@ -875,6 +940,27 @@ void Smooth_Take(const CaptureFrame *frame)
                     fprintf(stderr, "[GAMEFRAME]   draw %d verts %u at %.3f %.3f %.3f %.3f\n", i, d->vertices,
                             r[3], r[7], r[11], r[15]);
                 shown++;
+            }
+            {   /* QPR2_SMOOTH_LOG=5: the see-through draws of the main picture that write no depth, by vertex count */
+                unsigned count[64];
+                char line[600];
+                int n = 0, v;
+
+                memset(count, 0, sizeof count);
+                for (i = 0; i < held->count; i++) {
+                    const CaptureDraw *d = held->draws[i].d;
+
+                    if (d->target.width >= 600 && d->blend && !d->depth_write && d->depth_func == 515 && d->vertices < 64)
+                        count[d->vertices]++;
+                }
+                for (v = 0; v < 64 && n < 540; v++)
+                    if (count[v])
+                        n += snprintf(line + n, sizeof line - n, " %dx%u", v, count[v]);
+                if (n)
+                    line[n] = 0;
+                else
+                    line[0] = 0;
+                fprintf(stderr, "[DECALS] frame %u vertices x draws:%s\n", number, line);
             }
             {   /* which cameras the frame was found to have, how many draws use each, and the sky's */
                 unsigned uses[MOST_VIEWS];
@@ -1062,6 +1148,18 @@ const CaptureFrame *Smooth_Picture(float part)
         else if (c->camera)             /* exactly the camera, whatever it was paired with */
             for (k = 0; k < 16; k++)
                 out[MOVE_REGISTER * 4 + k] = c->was[k] + (c->camera[k] - c->was[k]) * part;
+    }
+    for (i = 0; i < s_shift_count; i++) {
+        const Shifts *p = &s_shifts[i];
+        uint32_t v;
+
+        for (v = 0; v < p->vertices; v++) {
+            const float *now = (const float *)(held->copy.data + p->at + v * p->stride);
+            float *out = (float *)(s_picture.data + p->at + v * p->stride);
+
+            for (k = 0; k < 3; k++)     /* back by what is left of the game frame's step */
+                out[k] = now[k] - p->delta[k] * (1.0f - part);
+        }
     }
     for (i = 0; i < s_positions_count; i++) {
         const Positions *p = &s_positions[i];
