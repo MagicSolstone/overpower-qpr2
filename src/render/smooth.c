@@ -20,7 +20,7 @@
 #define BUCKETS       4096      /* a power of two */
 #define MOST_VIEWS    32
 #define CAMERA_SHARED 30        /* draws that must share it to be the camera */
-#define STEP          1.0f      /* metres anything goes in a frame, at most */
+#define STEP          2.5f      /* metres anything goes in a frame, at most (a quad boosting goes over 1 m) */
 #define ALWAYS        0x207     /* the depth test that lets everything through */
 
 typedef struct {
@@ -702,7 +702,7 @@ static int middle_of(const Held *h, const CaptureDraw *d, uint32_t stride, float
  * lies on, so its vertex count changes from frame to frame; left as the game drew it, it slid back and forth. */
 static void try_shift(const Held *held, const Held *before, const CaptureDraw *d, uint32_t stride)
 {
-    float here[3], there[3], best_gap = (STEP * 1.5f) * (STEP * 1.5f), best[3];
+    float here[3], there[3], best_gap = 1.5f * 1.5f, best[3];
     int i, found = 0;
 
     if (!middle_of(held, d, stride, here))
