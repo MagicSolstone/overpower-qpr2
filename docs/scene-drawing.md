@@ -99,3 +99,14 @@ signature, it is taken whatever the distance (`partner` in `smooth.c`). After th
 (the other two had nothing to pair with). To be confirmed on a real PC; the far riders may have the same cause
 (reason 2 for riders when the player is fast), not yet looked at.
 Also: "Save a report" now adds the lines of the test logs (`[TRACE] [SKY] [SEQ]` ...) of the newest run in full.
+
+### Riders made the frame seem to have extra cameras (2026-12-11) — found
+
+User report: the sky is steady until other riders come into view; then the sky and the riders flicker. The new
+`[VIEWS]` lines (frame-pacing log) show why: with riders in view `find_cameras` found three "cameras" in the main
+picture (uses 73, 865 and 70 draws) instead of one. A rider or quad is drawn in many parts that share one matrix, and
+that matrix passes the "looks like a camera" test (a rigid motion times the camera). The draws before the first one
+with its own camera (the sky among them) take the camera of the next one in the list, whose order changes from frame
+to frame, so the sky and the riders were placed against the wrong camera. Fix: in one picture (same size and
+viewport) only the matrix shared by most draws counts as the camera (`find_cameras`). The frame-pacing log's
+`[SKY] 120 frames` line counts the sky's unblended frames with and without riders in view.
