@@ -514,6 +514,7 @@ enum { PAIRED, JUMPED, ALONE, NO_CAMERA, DISPLAY, KINDS };
 static const char *const KIND_NAME[KINDS] = { "paired", "jumped", "alone", "no-constants", "display" };
 static unsigned s_tally[8][KINDS], s_size[8][2], s_logged;
 static unsigned s_still, s_moving;      /* paired draws whose constants did not / did change */
+static unsigned s_spinning, s_whole;    /* paired draws blended by position only (turning fast) / fully */
 static unsigned s_same, s_far_list[4], s_each[4];   /* test aid, see QPR2_SMOOTH_LOG=2 */
 static unsigned s_shapes[3];     /* shapes blended, too far apart, no data */
 
@@ -607,6 +608,8 @@ static void tally_report(void)
     }
     fprintf(stderr, "[SMOOTH] shapes (skinned vertex data): blended %u, moved too far %u, no data %u\n",
             s_shapes[0], s_shapes[1], s_shapes[2]);
+    fprintf(stderr, "[SMOOTH] paired draws blended fully %u, by position only (turning fast) %u\n", s_whole, s_spinning);
+    s_whole = s_spinning = 0;
     lone_report();
     memset(s_tally, 0, sizeof s_tally);
     memset(s_size, 0, sizeof s_size);
@@ -737,6 +740,10 @@ static void pair_up(const Held *held, const Held *before)
                     continue;
                 }
                 tally(d, PAIRED);
+                if (how == SPINNING)
+                    s_spinning++;
+                else
+                    s_whole++;
                 if (!camera) {
                     depth_tally(held, at, 0);
                     if (!memcmp(held->copy.data + at + 96 * 16, before->copy.data + from + 96 * 16, 64))
