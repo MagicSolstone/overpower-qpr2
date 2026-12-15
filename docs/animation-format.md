@@ -229,3 +229,14 @@ For an AI racer's skeleton (race, blend-test track) the words that change often 
 +0x34 0xFFFF. So the skeleton holds a short table of animation channels (reference, time, weight). The player's
 skeleton barely changes in the same window (only +0xC8, counting). Which channel is a trick, and how the table is
 filled when a trick starts, is not yet traced: that needs a race with a jump and trick (the harness does not do one).
+
+## Any animation in the Rider pose page (December 2026, preview tested; saving not yet tried in a race)
+
+The page's "Other animations" list holds every game animation that moves the rider's 31 bones (126: Generic, Stunts,
+Crashes, Celebrations, Defeats, selection screen; the one-bone `*_bike` files are left out). Pick one, scrub or play its
+keys (about 30 a second), turn bones as for the riding poses, Save. A changed animation is written as a loose
+`Animations\<Set>\<name>.cuban` and applies to every vehicle (only the three riding files can differ per vehicle:
+the vehicle resolver only looks in `Animations\Generic`). "Back to the game's version of this animation" removes it.
+Server: `GET /api/anims`, `GET /api/pose?file=Set/name`, `POST /api/pose {reset:true,file}`. Not yet known: whether the
+stunt keys are full poses (the preview treats them so; the lean files are changes on top of the sitting pose) and
+the time between keys. Keys can be turned but not added or removed.

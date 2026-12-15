@@ -793,19 +793,39 @@ def pose_vehicle(vehicle):
 def pose_path(name, vehicle=None):
     """(the game's file, the shared mod file, this vehicle's own file or None)."""
     if name not in POSE_FILES:
-        raise ValueError("not a riding pose file")
+        # any other animation of the game, as "Set/name" (Stunts/Y, Celebrations/...): shared by every vehicle
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,40}/[A-Za-z0-9_ -]{1,60}", name) or not (DISC / "Animations" / (name + ".cuban")).is_file():
+            raise ValueError("not an animation of the game")
+        if vehicle:
+            raise ValueError("only the riding poses can differ per vehicle")
+        return DISC / "Animations" / (name + ".cuban"), MODS / "Animations" / (name + ".cuban"), None
     shared = MODS / "Animations" / "Generic" / (name + ".cuban")
     own = (MODS / "Animations" / "Vehicle" / vehicle / "Generic" / (name + ".cuban")) if vehicle else None
     return DISC / "Animations" / "Generic" / (name + ".cuban"), shared, own
 
 
-def pose_info(vehicle=None):
+def anim_list():
+    """Every animation that moves the rider's 31 bones: set, name, keys, and whether a changed copy is in the mods."""
+    out = []
+    for f in sorted((DISC / "Animations").glob("*/*.cuban")):
+        try:
+            head = struct.unpack_from("<8I", f.read_bytes()[:44], 12)
+        except Exception:
+            continue
+        if head[1] != 31:
+            continue                                  # the bike's own one-bone animations
+        name = f.parent.name + "/" + f.stem
+        out.append({"name": name, "keys": head[2], "changed": (MODS / "Animations" / f.parent.name / f.name).is_file()})
+    return out
+
+
+def pose_info(vehicle=None, only=None):
     """The skeleton (parents, rest offsets) and, per riding file, the original and the current pose.
     With a vehicle, the pose that vehicle has: its own file, else the shared one."""
     vehicle = pose_vehicle(vehicle)
     bas = anim.read_bas((DISC / "Characters" / "Male1" / "MALE1.bas").read_bytes())
     out = {"parents": anim.tree(bas), "rest": [list(b[0]) for b in bas], "files": {}, "vehicle": vehicle}
-    for name in POSE_FILES:
+    for name in ((only,) if only else POSE_FILES):
         original, shared, own = pose_path(name, vehicle)
         o = anim.read_pose(original.read_bytes())
         mine = own if own is not None and own.is_file() else None
@@ -845,9 +865,9 @@ def pose_save(sent):
     return {"saved": True}
 
 
-def pose_reset(vehicle=None):
+def pose_reset(vehicle=None, only=None):
     vehicle = pose_vehicle(vehicle)
-    for name in POSE_FILES:
+    for name in ((only,) if only else POSE_FILES):
         _, shared, own = pose_path(name, vehicle)
         (own if vehicle else shared).unlink(missing_ok=True)
     return {"saved": True}
@@ -1560,7 +1580,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith("/api/layout/"):
                 return self.reply(vehicle_layout(unquote(self.path[len("/api/layout/"):])))
             if self.path == "/api/pose" or self.path.startswith("/api/pose?"):
-                return self.reply(pose_info(parse_qs(urlsplit(self.path).query).get("vehicle", [""])[0]))
+                q = parse_qs(urlsplit(self.path).query)
+                return self.reply(pose_info(q.get("vehicle", [""])[0], q.get("file", [""])[0] or None))
+            if self.path == "/api/anims":
+                return self.reply(anim_list())
             if self.path == "/api/wheels":
                 return self.reply(wheels_info())
             if self.path.startswith("/api/model/"):
@@ -1625,7 +1648,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/wheels":
                 return self.reply(import_wheel(changes))
             if self.path == "/api/pose":
-                return self.reply(pose_reset(changes.get("vehicle")) if changes.get("reset") else pose_save(changes))
+                return self.reply(pose_reset(changes.get("vehicle"), changes.get("file")) if changes.get("reset") else pose_save(changes))
             if self.path.startswith("/api/rider/"):
                 return self.reply(set_rider(unquote(self.path[len("/api/rider/"):]), changes["offset"]))
             if self.path.startswith("/api/paint/"):
