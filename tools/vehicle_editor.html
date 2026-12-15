@@ -356,6 +356,66 @@ function startPoseAnim(){ // blend leaning back (its second key) and leaning for
       const r=a.map((v,i)=>v*(1-t)+s*q[i]*t), l=Math.hypot(...r)||1; Q.push(qmulP(r.map(v=>v/l),A.quaternions[b][2]))}
     const P=poseJoints("leen_back",1,Q); drawFigures(P); poseAnim=requestAnimationFrame(step)};
   poseAnim=requestAnimationFrame(step)}
+// ---- the timeline: one diamond per key, a playhead, drag to scrub or to move a key, keyboard shortcuts ----------------
+const KEYS_PER_SECOND=30; // observed; the game's own key timing is not decoded
+let tlKeys=null;
+function makeTimeline(onKey){
+  const F=pose.files[poseSel.file], file=poseSel.file;
+  const wrap=document.createElement("div"); wrap.style.cssText="background:#12171c;border:1px solid #333b44;border-radius:8px;padding:8px 10px;margin:6px 0 12px";
+  const top=document.createElement("div"); top.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px";
+  const mk=(txt,tip,fn)=>{const b=document.createElement("button"); b.textContent=txt; b.title=tip; b.onclick=fn; top.append(b); return b};
+  const label=document.createElement("span"); label.style.cssText="color:#aab3bd;margin-left:8px;font-variant-numeric:tabular-nums";
+  const cv=document.createElement("canvas"); cv.width=1000; cv.height=78; cv.style.cssText="width:100%;height:78px;touch-action:none;cursor:pointer;display:block";
+  const editable=()=>F.keys===F.frames, hasBase=()=>F.keys>F.frames;
+  const L=26, R=()=>hasBase()?76:26, xOf=i=>i>=F.frames?cv.width-34:L+(cv.width-L-R())*(F.frames>1?i/(F.frames-1):0);
+  const changed=k=>pose.parents.some((_,b)=>F.quaternions[b][k].some((v,i)=>Math.abs(v-F.original[b][k][i])>1e-6));
+  const paint=()=>{const g=cv.getContext("2d"); g.clearRect(0,0,cv.width,cv.height);
+    const step=Math.max(1,Math.ceil(F.frames/18)); g.font="13px sans-serif"; g.textAlign="center";
+    g.strokeStyle="#3a444f"; g.beginPath(); g.moveTo(L,48); g.lineTo(cv.width-R(),48); g.stroke();
+    for(let i=0;i<F.frames;i++){const x=xOf(i); g.strokeStyle="#2c343d"; g.beginPath(); g.moveTo(x,i%step?10:4); g.lineTo(x,i%step?18:24); g.stroke();
+      if(i%step===0){g.fillStyle="#7d8791"; g.fillText((i/KEYS_PER_SECOND).toFixed(2)+"s",x,16+12)}}
+    if(hasBase()){const x=xOf(F.keys-1); g.strokeStyle="#3a444f"; g.setLineDash([3,3]); g.beginPath(); g.moveTo(x-30,4); g.lineTo(x-30,74); g.stroke(); g.setLineDash([]); g.fillStyle="#7d8791"; g.fillText("base",x,16+12)}
+    for(let k=0;k<F.keys;k++){const x=xOf(k), sel=k===poseSel.key, base=k>=F.frames; g.fillStyle=sel?"#f5821f":base?"#8f7fd6":"#6aa9ff"; g.strokeStyle=sel?"#ffd2a1":"#0b0f13";
+      g.beginPath(); g.moveTo(x,48-9); g.lineTo(x+8,48); g.lineTo(x,48+9); g.lineTo(x-8,48); g.closePath(); g.fill(); g.stroke();
+      if(changed(k)){g.fillStyle="#e6c14a"; g.beginPath(); g.arc(x,64,3,0,7); g.fill()}}
+    const px=xOf(poseSel.key); g.strokeStyle="#f5821f"; g.lineWidth=2; g.beginPath(); g.moveTo(px,30); g.lineTo(px,74); g.stroke(); g.lineWidth=1;
+    g.fillStyle="#f5821f"; g.beginPath(); g.moveTo(px-6,28); g.lineTo(px+6,28); g.lineTo(px,36); g.closePath(); g.fill();
+    label.textContent="Key "+(poseSel.key+1)+" of "+F.keys+(poseSel.key>=F.frames?" (base)":" · "+(poseSel.key/KEYS_PER_SECOND).toFixed(2)+" s of "+(F.frames/KEYS_PER_SECOND).toFixed(2)+" s")+(F.sizeChanged?" · length changed, not saved":"")};
+  const select=(k,quiet)=>{k=Math.max(0,Math.min(F.keys-1,k)); poseSel.key=k; paint(); drawFigures(); if(!quiet) onKey()};
+  const stop=()=>{stopKeyAnim(); play.textContent="▶"};
+  const play=mk("▶","Play / pause (Space). About 30 keys a second.",()=>{if(keyAnim){stop(); return} stopPoseAnim(); play.textContent="■";
+    keyAnim=setInterval(()=>{if(!cv.isConnected){stopKeyAnim(); return} poseSel.key=(poseSel.key+1)%F.frames; paint(); drawFigures()},1000/KEYS_PER_SECOND)});
+  top.insertBefore(play,top.firstChild); if(keyAnim) play.textContent="■";
+  const first=mk("⏮","First key (Home)",()=>{stop(); select(0)}), prev=mk("◀","Previous key (←)",()=>{stop(); select(poseSel.key-1)}),
+        next=mk("▶|","Next key (→)",()=>{stop(); select(poseSel.key+1)}), last=mk("⏭","Last key (End)",()=>{stop(); select(F.frames-1)});
+  top.insertBefore(first,play); top.insertBefore(prev,play); top.insertBefore(next,play.nextSibling); top.insertBefore(last,next.nextSibling);
+  const addK=()=>{if(!editable()||poseSel.key>=F.frames) return; stop(); insertKey(file,poseSel.key); draw()};
+  const delK=()=>{if(!editable()||F.keys<=2) return; stop(); deleteKey(file,poseSel.key); draw()};
+  const add=mk("+ Key","Copies this key just after it (I). Then turn the bones of the new key.",addK), del=mk("− Key","Removes this key (Delete). An animation keeps at least 2.",delK);
+  add.disabled=del.disabled=!editable(); if(F.keys<=2) del.disabled=true;
+  top.append(label);
+  const hint=document.createElement("div"); hint.style.cssText="color:#7d8791;font-size:12px;margin-top:4px";
+  hint.textContent=(editable()?"Click or drag on the strip to scrub. Drag a diamond to move that key. ":"This pose has "+F.frames+" keys and a base key; keys cannot be added or removed here. ")+"←/→ step, Space play, I add a key, Delete removes it. Yellow dot: key changed from the game's.";
+  wrap.append(top,cv,hint);
+  const nearest=(x,onlyKeys)=>{let best=0,d=1e9; for(let i=0;i<(onlyKeys?F.frames:F.keys);i++){const e=Math.abs(xOf(i)-x); if(e<d){d=e;best=i}} return best};
+  const at=e=>{const r=cv.getBoundingClientRect(); return (e.clientX-r.left)*cv.width/r.width};
+  let drag=null, moved=false;
+  cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId); stop(); const x=at(e), k=nearest(x); moved=false;
+    drag=editable()&&k<F.frames&&Math.abs(xOf(k)-x)<12?k:null; select(k,true)};
+  cv.onpointermove=e=>{if(!(e.buttons&1)) return; const x=at(e);
+    if(drag!==null){const t=nearest(x,true); if(t!==drag){keyOps(file,row=>{const v=row.splice(drag,1)[0]; row.splice(t,0,v)}); drag=t; moved=true; select(t,true)}}
+    else select(nearest(x),true)};
+  cv.onpointerup=()=>{const was=moved; drag=null; moved=false; if(was) draw(); else onKey()};
+  if(tlKeys) removeEventListener("keydown",tlKeys);
+  tlKeys=e=>{if(!cv.isConnected){removeEventListener("keydown",tlKeys); return} const t=e.target&&e.target.tagName; if(t==="INPUT"||t==="SELECT"||t==="TEXTAREA"||e.ctrlKey||e.metaKey) return;
+    const go=k=>{e.preventDefault(); stop(); select(k)};
+    if(e.key==="ArrowLeft") go(poseSel.key-1); else if(e.key==="ArrowRight") go(poseSel.key+1);
+    else if(e.key==="Home") go(0); else if(e.key==="End") go(F.frames-1);
+    else if(e.key===" "){e.preventDefault(); play.click()}
+    else if(e.key==="i"||e.key==="I"){e.preventDefault(); addK()}
+    else if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault(); delK()}};
+  addEventListener("keydown",tlKeys);
+  paint(); return wrap}
 function drawPose(main){
   if(!pose||!layout){Promise.all([pose?0:loadPose(),layout?0:loadLayout()]).then(draw); return}
   const F=()=>pose.files[poseSel.file], n=pose.parents.length;
@@ -365,8 +425,6 @@ function drawPose(main){
   const bar=document.createElement("div"); bar.style.cssText="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0";
   const fs=document.createElement("select"); for(const f in pose.files){const o=document.createElement("option"); o.value=f; o.textContent=(POSE_TITLE[f]||f)+(pose.files[f].changed?" (changed)":""); if(f===poseSel.file)o.selected=true; fs.append(o)}
   fs.onchange=()=>{poseSel.file=fs.value; poseSel.key=Math.min(poseSel.key,F().keys-1); draw()};
-  const ks=document.createElement("select"); for(let k=0;k<F().keys;k++){const o=document.createElement("option"); o.value=k; o.textContent=k<F().frames?"Key "+(k+1):"Base key"; if(k===poseSel.key)o.selected=true; ks.append(o)}
-  ks.onchange=()=>{stopKeyAnim(); poseSel.key=+ks.value; draw()};
   // every other animation of the game: pick one, scrub or play its keys, turn bones, save as a loose file
   if(!animList){api("/api/anims").then(l=>{animList=l; draw()})}
   const as=document.createElement("select"); as.title="Other animations of the game (tricks, crashes, celebrations ...)";
@@ -374,27 +432,14 @@ function drawPose(main){
    let grp=null, set=""; for(const a of animList||[]){const s2=a.name.split("/")[0]; if(s2!==set){set=s2; grp=document.createElement("optgroup"); grp.label=s2; as.append(grp)}
      const o2=document.createElement("option"); o2.value=a.name; o2.textContent=a.name.split("/")[1]+" ("+a.keys+" keys)"+(a.changed?" (changed)":""); if(a.name===poseSel.file)o2.selected=true; grp.append(o2)}}
   as.onchange=async()=>{if(!as.value) return; stopPoseAnim(); stopKeyAnim(); try{await loadAnim(as.value)}catch(e){say(e.message); return} poseSel.file=as.value; poseSel.key=0; poseAll=false; draw()};
-  const sl=document.createElement("input"); sl.type="range"; sl.min=0; sl.max=Math.max(0,F().keys-1); sl.value=poseSel.key; sl.style.width="220px"; sl.title="Scrub through the keys of this animation";
-  sl.oninput=()=>{stopKeyAnim(); poseSel.key=+sl.value; ks.value=poseSel.key; drawFigures(); kl.textContent=(poseSel.key+1)+" / "+F().keys};
-  const kl=document.createElement("span"); kl.textContent=(poseSel.key+1)+" / "+F().keys; kl.style.color="#8d96a0";
-  const kp=document.createElement("button"); kp.textContent=keyAnim?"■ Stop":"▶ Play keys"; kp.title="Plays this animation key after key (about 30 a second)";
-  kp.onclick=()=>{if(keyAnim){stopKeyAnim(); draw(); return} stopPoseAnim(); keyAnim=setInterval(()=>{if(!poseCvs.length||!poseCvs[0].isConnected){stopKeyAnim(); return}
-      poseSel.key=(poseSel.key+1)%F().keys; sl.value=poseSel.key; kl.textContent=(poseSel.key+1)+" / "+F().keys; drawFigures()},33); draw()};
   const al=document.createElement("label"); const ck=document.createElement("input"); ck.type="checkbox"; ck.checked=poseAll; ck.onchange=()=>{poseAll=ck.checked}; al.append(ck," change every key of this pose");
   const pl=document.createElement("button"); pl.textContent=poseAnim?"■ Stop":"▶ Play lean loop"; pl.title="Plays leaning back and forward, blending the two poses, so you see how the rider moves";
   pl.onclick=()=>{if(poseAnim){stopPoseAnim()} else {startPoseAnim()} draw()};
   const sc=document.createElement("select"); sc.title="Whose pose you are editing";
   for(const n of [""].concat(vehicleNames)){const o=document.createElement("option"); o.value=n; o.textContent=n?"Vehicle: "+n:"Every vehicle"; if(n===poseScope)o.selected=true; sc.append(o)}
   sc.onchange=async()=>{if(poseAnim)stopPoseAnim(); poseScope=sc.value; await loadPose(); draw()};
-  bar.append(sc,fs,as,ks,sl,kl,kp,al,pl); main.append(bar);
-  if(F().keys===F().frames){ // every key a full pose: keys can be added and removed (the animation gets longer or shorter)
-    const kb=document.createElement("div"); kb.style.cssText="display:flex;gap:8px;align-items:center;margin:4px 0 8px";
-    const ai=document.createElement("button"); ai.textContent="+ Insert a key after this one"; ai.title="Copies this key; then turn the bones of the copy. The animation gets one key longer.";
-    ai.onclick=()=>{stopKeyAnim(); insertKey(poseSel.file,poseSel.key); draw()};
-    const ad=document.createElement("button"); ad.textContent="− Delete this key"; ad.disabled=F().keys<=2; ad.title="Removes this key (an animation keeps at least 2)";
-    ad.onclick=()=>{stopKeyAnim(); deleteKey(poseSel.file,poseSel.key); draw()};
-    const note=document.createElement("span"); note.style.cssText="color:#8d96a0;font-size:12px"; note.textContent=F().keys+" keys"+(F().sizeChanged?" (length changed, not saved yet)":"");
-    kb.append(ai,ad,note); main.append(kb)}
+  bar.append(sc,fs,as,al,pl); main.append(bar);
+  let refreshSide=()=>{}; main.append(makeTimeline(()=>refreshSide()));
   const views=document.createElement("div"); views.style.cssText="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px"; poseCvs=[];
   for(const v of ["side","front","top"]){const cv=document.createElement("canvas"); cv.width=v==="side"?400:290; cv.height=340; cv.style.cssText="border:1px solid #444;border-radius:6px;max-width:100%"; cv.dataset.view=v; views.append(cv); poseCvs.push(cv)}
   main.append(views);
@@ -408,14 +453,15 @@ function drawPose(main){
     const moved=F().quaternions[b].some((q,k)=>q.some((v,i)=>Math.abs(v-F().original[b][k][i])>1e-6)); o.textContent=(moved?"● ":"")+(BONE_NAME[b]||"Bone "+b); o.onclick=()=>{poseSel.bone=b; draw()}; list.append(o)}
   row.append(list);
   const side=document.createElement("div"); side.style.minWidth="260px";
-  const b=poseSel.bone, k=poseSel.key; side.innerHTML="<b>"+(BONE_NAME[b]||"Bone "+b)+"</b><div style='color:#7d8791;font-size:12px;margin-bottom:6px'>Turn this bone (degrees, on top of the game's pose)</div>";
+  const buildSide=()=>{ side.innerHTML=""; const b=poseSel.bone, k=poseSel.key; side.innerHTML="<b>"+(BONE_NAME[b]||"Bone "+b)+"</b><div style='color:#7d8791;font-size:12px;margin-bottom:6px'>Turn this bone (degrees, on top of the game's pose)</div>";
   ["X (tilt forward / back)","Y (twist)","Z (tilt sideways)"].forEach((lab,i)=>{
     const l=document.createElement("div"); l.textContent=lab; const r=document.createElement("input"); r.type="range"; r.min=-180; r.max=180; r.step=1; r.style.width="100%";
     const num=document.createElement("input"); num.type="number"; num.style.width="60px";
     const val=poseDelta[poseSel.file][b][k][i]; r.value=val; num.value=val;
     const set=v=>{const keys=poseAll?[...Array(F().keys).keys()]:[k]; keys.forEach(kk=>{poseDelta[poseSel.file][b][kk][i]=v; poseApply(poseSel.file,b,kk)}); r.value=v; num.value=v; F().changedNow=true; drawFigures(); say("Not saved yet")};
     r.oninput=()=>set(+r.value); num.onchange=()=>set(+num.value); l.append(" ",num); side.append(l,r)});
-  const rb=document.createElement("button"); rb.textContent="↺ this bone"; rb.onclick=()=>{for(let kk=0;kk<F().keys;kk++){poseDelta[poseSel.file][b][kk]=[0,0,0]; poseApply(poseSel.file,b,kk)} draw()}; side.append(rb);
+  const rb=document.createElement("button"); rb.textContent="↺ this bone"; rb.onclick=()=>{for(let kk=0;kk<F().keys;kk++){poseDelta[poseSel.file][b][kk]=[0,0,0]; poseApply(poseSel.file,b,kk)} draw()}; side.append(rb)};
+  buildSide(); refreshSide=buildSide;
   row.append(side); main.append(row); drawFigures();
   const act=document.createElement("div"); act.style.marginTop="12px";
   const sv=document.createElement("button"); sv.className="primary"; sv.textContent="Save pose"; sv.onclick=savePose;
