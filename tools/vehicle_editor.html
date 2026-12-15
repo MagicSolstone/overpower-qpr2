@@ -356,6 +356,43 @@ function startPoseAnim(){ // blend leaning back (its second key) and leaning for
       const r=a.map((v,i)=>v*(1-t)+s*q[i]*t), l=Math.hypot(...r)||1; Q.push(qmulP(r.map(v=>v/l),A.quaternions[b][2]))}
     const P=poseJoints("leen_back",1,Q); drawFigures(P); poseAnim=requestAnimationFrame(step)};
   poseAnim=requestAnimationFrame(step)}
+// ---- the animation picker: one searchable list of every animation, grouped by set, with what is changed marked --------
+const SET_TITLE={Generic:"Generic",Stunts:"Stunts",Crashes:"Crashes",Celebrations:"Celebrations",Defeats:"Defeats",selection_screen:"Rider select screen"};
+let pickerOnly=false;
+function makePicker(onPick){
+  const wrap=document.createElement("div"); wrap.style.cssText="position:relative;display:inline-block";
+  const nice=n=>n.replace(/_/g," ");
+  const cur=poseSel.file, curName=POSE_TITLE[cur]||nice(cur.split("/").pop()), curSet=POSE_TITLE[cur]?"Riding pose":SET_TITLE[cur.split("/")[0]]||cur.split("/")[0];
+  const btn=document.createElement("button"); btn.style.cssText="min-width:250px;text-align:left"; btn.title="Choose which animation to edit";
+  btn.textContent=curSet+" · "+curName+"  ▾";
+  const panel=document.createElement("div"); panel.style.cssText="display:none;position:absolute;z-index:30;top:100%;left:0;margin-top:4px;width:380px;background:#171c22;border:1px solid #3a444f;border-radius:8px;box-shadow:0 8px 24px #0009;padding:8px";
+  const q=document.createElement("input"); q.type="search"; q.placeholder="Search animations..."; q.style.cssText="width:100%;box-sizing:border-box";
+  const oc=document.createElement("label"); oc.style.cssText="display:block;font-size:12px;color:#8d96a0;margin:6px 0 4px"; const ck=document.createElement("input"); ck.type="checkbox"; ck.checked=pickerOnly; oc.append(ck," only the ones I changed");
+  const list=document.createElement("div"); list.style.cssText="max-height:360px;overflow:auto";
+  panel.append(q,oc,list); wrap.append(btn,panel);
+  const mine=poseScope?poseScope+"'s own":"changed";
+  const entries=()=>{const out=[]; for(const f in pose.files) if(POSE_TITLE[f]) out.push({name:f,group:"Riding poses",title:POSE_TITLE[f],keys:pose.files[f].keys,changed:!!pose.files[f].changed,mark:mine});
+    for(const a of animList||[]){const [st,nm]=a.name.split("/"); out.push({name:a.name,group:SET_TITLE[st]||st,title:nice(nm),keys:a.keys,changed:a.changed,mark:"changed"})} return out};
+  let shown=[], active=0;
+  const fill=()=>{list.innerHTML=""; shown=[]; const term=q.value.trim().toLowerCase(); let grp="";
+    for(const e of entries()){ if(pickerOnly&&!e.changed) continue; if(term&&!(e.title+" "+e.group).toLowerCase().includes(term)) continue;
+      if(e.group!==grp){grp=e.group; const h=document.createElement("div"); h.textContent=grp; h.style.cssText="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#7d8791;margin:8px 4px 2px"; list.append(h)}
+      const row=document.createElement("div"); const i=shown.length; shown.push(e);
+      row.style.cssText="display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:5px;cursor:pointer"+(e.name===cur?";outline:1px solid #f5821f":"");
+      const l=document.createElement("span"); l.textContent=e.title; const r=document.createElement("span"); r.style.cssText="color:#8d96a0;font-size:12px;white-space:nowrap"; r.textContent=e.keys+" keys"; if(e.changed){const m=document.createElement("b"); m.style.cssText="color:#e6c14a;margin-left:8px;font-weight:600"; m.textContent="● "+e.mark; r.append(m)}
+      row.append(l,r); row.dataset.i=i; row.onmouseenter=()=>{active=i; mark()}; row.onclick=()=>choose(i); list.append(row)}
+    if(!shown.length){const n=document.createElement("div"); n.style.cssText="color:#7d8791;padding:10px 6px"; n.textContent=animList?"Nothing matches.":"Loading..."; list.append(n)}
+    active=Math.max(0,shown.findIndex(e=>e.name===cur)); mark()};
+  const mark=()=>{for(const r of list.querySelectorAll("[data-i]")){const on=+r.dataset.i===active; r.style.background=on?"#26303a":""; if(on&&list.scrollTop+list.clientHeight<r.offsetTop+r.offsetHeight||on&&r.offsetTop<list.scrollTop) r.scrollIntoView({block:"nearest"})}};
+  const choose=i=>{const e=shown[i]; if(!e) return; close(); if(e.name!==cur) onPick(e.name)};
+  const outside=e=>{if(!wrap.isConnected||!wrap.contains(e.target)) close()};
+  const close=()=>{panel.style.display="none"; removeEventListener("pointerdown",outside)};
+  const open=()=>{panel.style.display="block"; q.value=""; fill(); q.focus(); addEventListener("pointerdown",outside)};
+  btn.onclick=()=>{if(panel.style.display==="block") close(); else open()};
+  q.oninput=fill; ck.onchange=()=>{pickerOnly=ck.checked; fill()};
+  q.onkeydown=e=>{if(e.key==="ArrowDown"){e.preventDefault(); active=Math.min(shown.length-1,active+1); mark()} else if(e.key==="ArrowUp"){e.preventDefault(); active=Math.max(0,active-1); mark()}
+    else if(e.key==="Enter"){e.preventDefault(); choose(active)} else if(e.key==="Escape"){close(); btn.focus()}};
+  return wrap}
 // ---- the timeline: one diamond per key, a playhead, drag to scrub or to move a key, keyboard shortcuts ----------------
 const KEYS_PER_SECOND=30; // observed; the game's own key timing is not decoded
 let tlKeys=null;
@@ -423,22 +460,17 @@ function drawPose(main){
   const p=document.createElement("p"); p.className="note"; p.textContent="How the rider sits and leans on the bike. The game blends between three poses (sitting up, leaning back, leaning forward), so change all three to keep it smooth. Choose below whether a pose is for one vehicle or for every vehicle (a vehicle's own pose wins in a race where it is the one you ride; the other riders in that race copy it). Pick a bone and turn it with the three sliders. Quit to the menu and start a race to see it.";
   main.append(p);
   const bar=document.createElement("div"); bar.style.cssText="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0";
-  const fs=document.createElement("select"); for(const f in pose.files){const o=document.createElement("option"); o.value=f; o.textContent=(POSE_TITLE[f]||f)+(pose.files[f].changed?" (changed)":""); if(f===poseSel.file)o.selected=true; fs.append(o)}
-  fs.onchange=()=>{poseSel.file=fs.value; poseSel.key=Math.min(poseSel.key,F().keys-1); draw()};
-  // every other animation of the game: pick one, scrub or play its keys, turn bones, save as a loose file
   if(!animList){api("/api/anims").then(l=>{animList=l; draw()})}
-  const as=document.createElement("select"); as.title="Other animations of the game (tricks, crashes, celebrations ...)";
-  {const o=document.createElement("option"); o.value=""; o.textContent="Other animations ..."; as.append(o);
-   let grp=null, set=""; for(const a of animList||[]){const s2=a.name.split("/")[0]; if(s2!==set){set=s2; grp=document.createElement("optgroup"); grp.label=s2; as.append(grp)}
-     const o2=document.createElement("option"); o2.value=a.name; o2.textContent=a.name.split("/")[1]+" ("+a.keys+" keys)"+(a.changed?" (changed)":""); if(a.name===poseSel.file)o2.selected=true; grp.append(o2)}}
-  as.onchange=async()=>{if(!as.value) return; stopPoseAnim(); stopKeyAnim(); try{await loadAnim(as.value)}catch(e){say(e.message); return} poseSel.file=as.value; poseSel.key=0; poseAll=false; draw()};
+  const picker=makePicker(async name=>{stopPoseAnim(); stopKeyAnim();
+    if(!POSE_TITLE[name]){try{await loadAnim(name)}catch(e){say(e.message); return}}
+    poseSel.file=name; poseSel.key=POSE_TITLE[name]?Math.min(poseSel.key,pose.files[name].keys-1):0; if(!POSE_TITLE[name]) poseAll=false; draw()});
   const al=document.createElement("label"); const ck=document.createElement("input"); ck.type="checkbox"; ck.checked=poseAll; ck.onchange=()=>{poseAll=ck.checked}; al.append(ck," change every key of this pose");
   const pl=document.createElement("button"); pl.textContent=poseAnim?"■ Stop":"▶ Play lean loop"; pl.title="Plays leaning back and forward, blending the two poses, so you see how the rider moves";
   pl.onclick=()=>{if(poseAnim){stopPoseAnim()} else {startPoseAnim()} draw()};
   const sc=document.createElement("select"); sc.title="Whose pose you are editing";
   for(const n of [""].concat(vehicleNames)){const o=document.createElement("option"); o.value=n; o.textContent=n?"Vehicle: "+n:"Every vehicle"; if(n===poseScope)o.selected=true; sc.append(o)}
   sc.onchange=async()=>{if(poseAnim)stopPoseAnim(); poseScope=sc.value; await loadPose(); draw()};
-  bar.append(sc,fs,as,al,pl); main.append(bar);
+  bar.append(sc,picker,al,pl); main.append(bar);
   let refreshSide=()=>{}; main.append(makeTimeline(()=>refreshSide()));
   const views=document.createElement("div"); views.style.cssText="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px"; poseCvs=[];
   for(const v of ["side","front","top"]){const cv=document.createElement("canvas"); cv.width=v==="side"?400:290; cv.height=340; cv.style.cssText="border:1px solid #444;border-radius:6px;max-width:100%"; cv.dataset.view=v; views.append(cv); poseCvs.push(cv)}
