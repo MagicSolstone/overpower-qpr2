@@ -264,3 +264,14 @@ opponents play the player's vehicle's animations. The Vehicle Studio's scope sel
 now applies to any animation: saving with a vehicle chosen writes the vehicle's own copy and leaves every other vehicle
 alone; the picker marks "<Vehicle>'s own" and "changed for all". A copy equal to what the other vehicles use is not kept.
 `GET /api/anims?vehicle=` lists the animations with an `own` flag; `GET/POST /api/pose` take the vehicle for any animation.
+
+## Where the rider sits (December 2026, found by fitting; preview only)
+
+The game ignores the saddle point, so the preview's earlier "saddle point plus nothing" put the rider about 0.25 m too low,
+inside the vehicle. Fitting the sitting pose (`sit_up` key 0) to the grip and peg points of the original vehicles (all 11 have
+identical points) gives a skeleton origin at (0, 1.034, -0.357) in the vehicle's own space: the hands then land within 6 cm
+of the grips, the ankles 6 to 8 cm above the pegs and the toes about 0.2 m past them, and the pelvis 12 cm above the saddle
+point. The Studio uses that origin (`RIDER_ANCHOR`), also when the vehicle's points are changed: the rider does not follow them.
+"Fit rider to vehicle" moves the rider up and forward so that hands and ankles meet the vehicle's current points as in the
+game's own setup (it reads 0 for an unchanged vehicle) and reports how far off the hands and feet still are; "Apply in the
+game" turns that into Move rider. The anchor is inferred, not read from the game's code.

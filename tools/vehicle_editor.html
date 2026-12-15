@@ -346,6 +346,18 @@ function drawFigure(cv,view,P0){
   g.fillStyle="#7d8791"; g.font="12px sans-serif"; g.fillText(view==="front"?"from the front":view==="top"?"from above":"side (front of the bike is left)",8,16)}
 function drawFigures(Pover){for(const cv of poseCvs) drawFigure(cv,cv.dataset.view,Pover);
   if(V3.cv&&V3.cv.isConnected&&V3.model&&V3.cv.dataset.rider){{const PP=Pover||poseJoints(poseSel.file,poseSel.key); V3.rider={P:PP,R:lastRot,shift:riderShift}}; draw3d()}}
+// Where the game puts the rider's skeleton origin in the vehicle's own space. It does not follow the saddle point (the game
+// ignores that point); found by fitting the sitting pose's hands and ankles to the grip and peg points: on all 11 vehicles
+// (their points are identical) the hands land within 6 cm of the grips and the ankles 6 to 8 cm above the pegs.
+const RIDER_ANCHOR=[0,1.034,-0.357];
+// how far each of these bones sits from its target point in the game's own setup (y, z), so a fit of 0 means "as the game has it"
+const RIDER_FIT=[[12,"lhandlecentre",-.058,-.007],[20,"rhandlecentre",-.048,.009],[29,"lfootpegcentre",.076,-.024],[25,"rfootpegcentre",.057,-.034]];
+function riderFit(){ // how far (up, forward) the rider must move for this pose's hands and ankles to meet the points like the game's own
+  const R=V3.rider; if(!R||!layout) return null; const at=Object.fromEntries(layout.points.map(q=>[q.name,q.position])); let sy=0,sz=0,n=0;
+  for(const [b,name,ry,rz] of RIDER_FIT){const t=at[name]; if(!t) return null; sy+=t[1]+ry-R.P[b][1]; sz+=t[2]+rz-R.P[b][2]; n++}
+  const s=[0,sy/n-RIDER_ANCHOR[1],sz/n-RIDER_ANCHOR[2]];
+  const err=(names)=>Math.max(...RIDER_FIT.filter(f=>names.includes(f[1])).map(([b,name,ry,rz])=>Math.hypot(RIDER_ANCHOR[1]+s[1]+R.P[b][1]-at[name][1]-ry, RIDER_ANCHOR[2]+s[2]+R.P[b][2]-at[name][2]-rz)));
+  return {s,hands:err(["lhandlecentre","rhandlecentre"]),feet:err(["lfootpegcentre","rfootpegcentre"])}}
 let riderShift=[0,0,0];
 function stopPoseAnim(){if(poseAnim){cancelAnimationFrame(poseAnim); poseAnim=0}}
 function startPoseAnim(){ // blend leaning back (its second key) and leaning forward over and over
@@ -475,8 +487,16 @@ function drawPose(main){
   const views=document.createElement("div"); views.style.cssText="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px"; poseCvs=[];
   for(const v of ["side","front","top"]){const cv=document.createElement("canvas"); cv.width=v==="side"?400:290; cv.height=340; cv.style.cssText="border:1px solid #444;border-radius:6px;max-width:100%"; cv.dataset.view=v; views.append(cv); poseCvs.push(cv)}
   main.append(views);
-  const b3=make3dBox(); b3.firstChild.textContent="The rider on this vehicle (the game's own body model in plain colours; drag to turn, scroll to zoom). Orange marks are the handlebar grips and foot pegs, to check the pose reaches them. Click a joint dot on the rider to pick that bone and drag it to swing it (the key you are on changes). Move the rider if it floats or sinks:"; V3.cv.dataset.rider="1";
-  const mv=document.createElement("div"); mv.style.cssText="margin:4px 0"; for(const [i,lab] of [[1,"up"],[2,"forward"]]){const l=document.createElement("label"); l.style.marginRight="14px"; l.append(lab+" "); const r=document.createElement("input"); r.type="range"; r.min=-.5; r.max=.5; r.step=.01; r.value=riderShift[i]; r.oninput=()=>{riderShift[i]=+r.value; drawFigures()}; l.append(r); mv.append(l)}
+  const b3=make3dBox(); b3.firstChild.textContent="The rider on this vehicle (the game's own body model in plain colours; drag to turn, scroll to zoom). Orange marks are the handlebar grips and foot pegs, to check the pose reaches them. Click a joint dot on the rider to pick that bone and drag it to swing it (the key you are on changes). Fit the rider to see where it must sit for the hands and feet to meet the grips and pegs (the rider starts where the game puts it):"; V3.cv.dataset.rider="1";
+  const mv=document.createElement("div"); mv.style.cssText="margin:4px 0"; for(const [i,lab] of [[1,"up"],[2,"forward"]]){const l=document.createElement("label"); l.style.marginRight="14px"; l.append(lab+" "); const r=document.createElement("input"); r.type="range"; r.min=-1; r.max=1; r.step=.01; r.value=riderShift[i]; r.oninput=()=>{riderShift[i]=+r.value; fr.textContent=""; drawFigures()}; l.append(r); mv.append(l)}
+  const fr=document.createElement("span"); fr.style.cssText="color:#aab3bd;font-size:13px;margin-left:8px";
+  const fb=document.createElement("button"); fb.textContent="Fit rider to vehicle"; fb.title="Finds where the rider must sit for this pose's hands and feet to meet the handlebar grips and foot pegs the way the game's own does";
+  fb.onclick=()=>{const f=riderFit(); if(!f){say("The pose is not ready yet."); return} riderShift[1]=+f.s[1].toFixed(3); riderShift[2]=+f.s[2].toFixed(3); mv.querySelectorAll("input")[0].value=riderShift[1]; mv.querySelectorAll("input")[1].value=riderShift[2];
+    drawFigures(); const g=riderFit(); fr.textContent="Rider moved "+Math.abs(f.s[1]*100).toFixed(0)+" cm "+(f.s[1]>=0?"up":"down")+" and "+Math.abs(f.s[2]*100).toFixed(0)+" cm "+(f.s[2]>=0?"forward":"back")+" from where the game puts it. Off by "+(f.hands*100).toFixed(0)+" cm at the hands, "+(f.feet*100).toFixed(0)+" cm at the feet."; ap.disabled=Math.abs(f.s[1])<.005&&Math.abs(f.s[2])<.005};
+  const ap=document.createElement("button"); ap.textContent="Apply in the game"; ap.title="Uses Move rider: the game cannot move the rider, so the whole vehicle moves the other way"; ap.disabled=true;
+  ap.onclick=async()=>{if(layoutDirty){say("Save the layout first."); return} const off=[...(layout.rider||[0,0,0])]; off[1]=+(off[1]+riderShift[1]).toFixed(3); off[2]=+(off[2]+riderShift[2]).toFixed(3);
+    try{await api("/api/rider/"+encodeURIComponent(current),{offset:off}); await loadLayout(); riderShift=[0,0,0]; say("Rider moved in the game files (the vehicle moved the other way). Quit to the menu and start a race."); draw()}catch(e){say("Not done: "+e.message)}};
+  mv.append(fb,ap,fr);
   b3.insertBefore(mv,V3.cv.parentNode); main.append(b3); load3d().then(()=>{loadRiderModel(); drawFigures()});
   const row=document.createElement("div"); row.style.cssText="display:flex;gap:16px;flex-wrap:wrap";
   const list=document.createElement("div"); list.style.cssText="max-height:460px;overflow:auto;min-width:200px";
@@ -664,7 +684,7 @@ function dragJoint(e,b){ // swing bone b so that the middle of everything below 
   for(const kk of (poseAll?[...Array(F.keys).keys()]:[k])){poseDelta[file][b][kk]=[...eu]; poseApply(file,b,kk)}
   F.changedNow=true; drawFigures(); sideNow(); say("Not saved yet")}
 function riderGroups(R,at){
-  const sad=at.saddlecentre||[0,.78,-.26], o=[sad[0]+R.shift[0],sad[1]+R.shift[1],sad[2]+R.shift[2]];
+  const o=[RIDER_ANCHOR[0]+R.shift[0],RIDER_ANCHOR[1]+R.shift[1],RIDER_ANCHOR[2]+R.shift[2]];
   const W=p=>[-(o[0]+p[0]),o[1]+p[1],o[2]+p[2]]; R.W=W; const body=[],legs=[],arms=[],mark=[];
   const skin=V3.riderModel&&R.R?riderSkin(R,W):null;
   if(!skin) R.P.forEach((p,b)=>{const par=pose.parents[b]; if(par<0||b===13||b===14||b===21||b===22) return; const a=W(R.P[par]), c=W(p);
