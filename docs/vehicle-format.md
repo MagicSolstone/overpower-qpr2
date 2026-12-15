@@ -217,3 +217,24 @@ one bone (6 bones in the indexed mesh: 4, 13, 21, 23, 24, 28; 17 bones for the p
 `bone world position + bone rotation * (vertex - bone rest position)`. The Rider pose page does this for the 3D view.
 Not decoded: textures (the colour ramp of the uv), softer joints in the file (no vertex is shared between bones; the Studio closes the gaps itself: within 8.5 cm of a joint a vertex follows the neighbouring bone up to half way, so both sides meet in the middle; small
 gaps at elbows and knees), the second `.shm` shape.
+
+## Adding a twelfth vehicle: what the program does with the list (first read, December 2026)
+
+Nothing here is tried yet; addresses are in the original program.
+
+- The vehicles are one object (the vehicle manager, global `0x1DA128`, size `0x312C`) made by `sub_000A4AA0` in a dozen places
+  (`0x15E90`, `0x1F580`, `0x25FA0`, `0x26DA0`, `0x39B90`, ...), each time with `push 0x312C` to the allocator `sub_0012B267`.
+  It holds a vtable at +0 and then **11 records of 0x478 bytes from +4** (`4 + 11 * 0x478 = 0x308C`); the last `0xA0` bytes
+  are not used by any code found. The vehicle name's address is in each record at +0x1C.
+- The constructor loops 11 times to build the records, then reads `Setup\VehicleSetup.XML`: for each index it looks the name up in a
+  table of (index, name) pairs at `0x1CE4B4` (count at `0x1CE4B8`) and finds that element in the XML. The destructor
+  `sub_000A4B90` loops 11 times too.
+- Every other place reaches a record by `index * 0x478 + manager + 4`, so more records need no change there. Names of
+  files come from the record's name (`Frontend\Cars\%s.rom`, `cars\%s\%s.params`, wheels, `.pts`).
+- Literal 11s found near this code that need to become 12 (or the new count): `sub_00014040` (loop setting a bit per vehicle
+  in a profile mask at +0x14: a 32-bit mask, so bit 11 fits), `sub_00014770`, `sub_00030D60`, `sub_00042FE0`, `sub_000430F0`,
+  `sub_000A1D30`, `sub_000A27F0`, and the constructor and destructor. The ATV select page and its picture slots are not read yet.
+- The program is recompiled C, so these constants cannot be patched like bytes: each of those functions has to be replaced
+  or changed in the lift, and `push 0x312C` made larger (the allocator can be hooked to add `0x478` for that exact size).
+- The index-to-name table at `0x1CE4B4` is filled somewhere at start and needs a twelfth pair. Whether any save data or
+  the career stores a per-vehicle value beyond the 32-bit mask is not known.
