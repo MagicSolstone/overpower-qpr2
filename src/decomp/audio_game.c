@@ -63,6 +63,12 @@ static int s_buffer_count, s_clip_count;
 static int s_enabled = -1, s_log;
 static float s_music_level = 1.0f;
 
+/* From the in-game options screen: the music's level, 0 to 1. */
+void AudioGame_SetMusicLevel(float level)
+{
+    s_music_level = level < 0 ? 0 : level > 1 ? 1 : level;
+}
+
 /* QPR2_SOUND_LOG: once a second, how loud the mixer's part and the rest of the
  * output (music, video) are. */
 static void render_metered(float (*mix)[2], int frames)

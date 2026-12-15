@@ -470,6 +470,7 @@ def game_environment(choices):
     env.setdefault("RECOMP_USB_PADS", str(controllers()))
     env.pop("QPR2_LIVE", None)
     env.pop("QPR2_LIVE_ONLY", None)
+    env["QPR2_SETTINGS_FILE"] = SAVED       # the in-game options screen (F1) keeps its changes here
     for s in SETTINGS:
         value = choices[s["key"]]
         if s["kind"] == "choice":
@@ -1441,6 +1442,8 @@ class Launcher:
         self.task = None
         self.bar.stop()
         self.bar.pack_forget()
+        if what != "setup":
+            self.take_in_game_changes()
         if what == "setup":
             self.refresh("Set up. Press Play." if finished == 0 else
                          "Setup did not finish. The reason is under Game files.")
@@ -1448,6 +1451,18 @@ class Launcher:
             self.refresh(None if finished == 0 else
                          "The game closed with code %d. Details are in %s." % (finished,
                              os.path.join("logs", "game.log") if self.log_path == GAME_LOG else "Game files"))
+
+    def take_in_game_changes(self):
+        """The game's own options screen (F1) writes what it changed into the
+        settings file; show those values here, so the next save keeps them."""
+        iso = self.choices.get("iso", "")
+        self.choices.update(load_choices())
+        self.choices["iso"] = iso
+        for paint in self.repaints:
+            try:
+                paint()
+            except tk.TclError:
+                pass
 
     def close(self):
         editing = self.editor and self.editor[0].poll() is None

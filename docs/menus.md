@@ -281,3 +281,12 @@ How, with entry hooks only (no game function is replaced):
 Gotcha: the lifter defines `eax`, `ecx` ... as macros for `g_eax`, `g_ecx`, so a
 C parameter named `ecx` silently shadows the register global.
 
+
+## The F1 settings screen (2026-12-15)
+
+`src/render/options_menu.c` is now the in-game home for the launcher's settings: five pages (Sound, Picture, Speed, Game, Controls), Up/Down to pick, Left/Right to change, Black/White (PgUp/PgDn) to turn the page, B / Esc / F1 to close. Each setting uses the launcher's own key (`launcher.json`) and starts from the value the launcher passed in the environment.
+
+- **Live** (applied at once): the six sound levels, atmosphere, glow, colour, smoothing, sharpen and sky (`VkRenderer_SetLook`), frame rate (when smoothing is running), smooth riders (`Smooth_SetObjects`), music level (`AudioGame_SetMusicLevel`).
+- **Next launch** (shown with a star): V-Sync, view distance, screen shape, texture sharpness, scaling, button pictures, keyboard, vibration, deadzone, steering, trigger, stick swap and invert. These are read once at start.
+- **Keeping changes:** the launcher sets `QPR2_SETTINGS_FILE` to `launcher.json`; closing the screen rewrites just the changed keys there, and the launcher reloads them when the game exits. Without the launcher (no variable) changes last until the game closes.
+- Not moved yet: renderer choice, resolution, window size, key and pad bindings, mods, tests. Those stay in the launcher.

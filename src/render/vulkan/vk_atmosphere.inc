@@ -238,6 +238,25 @@ static void atmo_level(void)
     atmo.log = getenv("QPR2_ATMOSPHERE_LOG") != NULL;
 }
 
+/* From the in-game options screen: one of the look options, now. what: atmosphere, bloom, grade, fxaa, sharpen, sky. */
+void VkRenderer_SetLook(const char *what, int value)
+{
+    atmo_level();
+    if (!strcmp(what, "atmosphere"))
+        atmo.level = value < 0 ? 0 : value > 2 ? 2 : value;
+    else if (!strcmp(what, "bloom"))
+        atmo.bloom = value < 0 ? 0 : value > 2 ? 2 : value;
+    else if (!strcmp(what, "grade"))
+        atmo.grade = value < 0 ? 0 : value > 2 ? 2 : value;
+    else if (!strcmp(what, "fxaa"))
+        atmo.fxaa = value < 0 ? 0 : value > 1 ? 1 : value;
+    else if (!strcmp(what, "sharpen"))
+        atmo.sharp = value < 0 ? 0 : value > 2 ? 2 : value;
+    else if (!strcmp(what, "sky"))
+        atmo.sky_look = value < 0 ? 0 : value > 2 ? 2 : value;
+    atmo.active = atmo.level || atmo.sky_look || atmo.sharp || atmo.bloom || atmo.grade || atmo.fxaa;
+}
+
 /* A new frame's recording begins. */
 static void atmo_begin(void)
 {

@@ -654,13 +654,19 @@ static void tally_report(void)
 
 /* QPR2_SMOOTH_OBJECTS=0: only the camera and the track are smoothed; riders, quads
  * and anything else that moves is shown as the game drew it (60 a second). */
+static int s_steady_objects = -1;
+
 static int steady_objects(void)
 {
-    static int on = -1;
+    if (s_steady_objects < 0)
+        s_steady_objects = !(getenv("QPR2_SMOOTH_OBJECTS") && !strcmp(getenv("QPR2_SMOOTH_OBJECTS"), "0"));
+    return s_steady_objects;
+}
 
-    if (on < 0)
-        on = !(getenv("QPR2_SMOOTH_OBJECTS") && !strcmp(getenv("QPR2_SMOOTH_OBJECTS"), "0"));
-    return on;
+/* From the in-game options screen: blend riders and quads between frames, or not. */
+void Smooth_SetObjects(int on)
+{
+    s_steady_objects = on ? 1 : 0;
 }
 
 static void add_rebase(uint32_t at, uint32_t from, const float *camera, const float *was)

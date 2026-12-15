@@ -21,6 +21,8 @@ void AudioGame_SetMinDistance(void);
 void AudioGame_SetMaxDistance(void);
 void AudioGame_SetPosition(void);
 
+void AudioGame_SetMusicLevel(float level);       /* 0 to 1, from the in-game options screen */
+
 /* Music: three of the game's own functions and the stream's creation. */
 void AudioGame_StreamCreate(void);
 void AudioGame_StreamPump(void);

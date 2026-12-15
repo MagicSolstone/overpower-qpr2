@@ -8,6 +8,8 @@
 
 /* A new frame from the game. It is copied. */
 void Smooth_Take(const CaptureFrame *frame);
+/* From the in-game options screen: blend riders and quads between frames (1) or show them as drawn (0). */
+void Smooth_SetObjects(int on);
 
 /* The records to draw for the picture `part` of the way (0 to 1) from the frame
  * before to the last one taken. Draw the first picture of each frame taken, as
