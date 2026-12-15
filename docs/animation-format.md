@@ -240,3 +240,16 @@ the vehicle resolver only looks in `Animations\Generic`). "Back to the game's ve
 Server: `GET /api/anims`, `GET /api/pose?file=Set/name`, `POST /api/pose {reset:true,file}`. Not yet known: whether the
 stunt keys are full poses (the preview treats them so; the lean files are changes on top of the sitting pose) and
 the time between keys. Keys can be turned but not added or removed.
+
+## Lean files are additive on their own base key (preview corrected, December 2026)
+
+Per bone, a lean file (`leen_back`, `leen_forward`, flag 1) has keys 0 and 1 plus a last "base" key. Key 0 is the
+identity rotation and a zero position for every bone (no change); key 1 holds a small change (the root's position
+change is e.g. 0, -0.05, -0.40); the base key is a full riding pose (rest positions, the arms to the bars) and is the
+same in both files. Trying the ways to combine them, only `R = parent * key * base` (positions: base + key; the
+root: the sitting pose's root + key) keeps the hands one bar-width apart (0.58 to 0.65 m) in key 0 and 1 of both files;
+the earlier guess `sit_up * key` flung the arms out (1.0 to 1.7 m apart). The Rider pose page uses the new rule. Other
+animations (flag 0) are full poses and start with the hands 0.59 m apart, so they are drawn as stored. Not proven
+against the game's own blend; the shoulder helper bones 13, 14, 21, 22 (a second chain below each shoulder, 0.04 to
+0.07 m long) are drawn thin and dashed and left out of the 3D rider. Keys of full-pose animations can now be inserted
+and deleted (the file is rebuilt with the new count).

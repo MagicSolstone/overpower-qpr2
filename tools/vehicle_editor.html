@@ -103,11 +103,36 @@ function drawNav(){
   rp.innerHTML=`Rider pose<small>${pose&&Object.values(pose.files).some(f=>f.changed)?"changed":""}</small>`;
   rp.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+3; $("#find").value=""; await loadPose(); drawNav(); draw()}; nav.append(rp);}
 
+// A wheel is in two places: its number in "Wheels and suspension" (WHEELOFFSET) and its point in "Parts and layout".
+// While "keep together" is on, moving one moves the other by the same amount (they sit a fixed distance apart: the
+// number is where the spring starts, the point is the hub). The rear point is the middle of the two rear wheels.
+let wheelSync=true;
+const WHEEL_POINT=["flwheelcentre","frwheelcentre","rwheelcentre","rwheelcentre"];
+function syncBox(){
+  const l=document.createElement("label"); l.style.cssText="display:inline-flex;gap:6px;align-items:center;margin:4px 0;color:#c9d1d9";
+  const c=document.createElement("input"); c.type="checkbox"; c.checked=wheelSync; c.onchange=()=>{wheelSync=c.checked};
+  l.title="A wheel's number (Wheels and suspension) and its point (Parts and layout) move together by the same amount.";
+  l.append(c,"Keep the wheel numbers and wheel points together"); return l}
+async function wheelNumberMoved(item,axis,delta){ // a WHEELOFFSET number changed by `delta`
+  if(!wheelSync||!delta) return; const k=+item.id.split("#")[1]; if(!WHEEL_POINT[k]) return;
+  if(!layout) await loadLayout();
+  const pt=layout.points.find(q=>q.name===WHEEL_POINT[k]); if(!pt) return;
+  if(k<2||axis!==0) pt.position[axis]=+(pt.position[axis]+delta).toFixed(4);   // a rear wheel's side only changes the track width
+  if(k>=2&&axis!==0){ const o=items.find(i=>i.id==="WHEELOFFSET#"+(5-k)); if(o){o.values[axis]=+(o.values[axis]+delta).toFixed(4); refreshMark(o)} }
+  layoutDirty=true; drawNav()}
+function wheelPointMoved(q,old){ // a wheel point moved from `old`
+  if(!wheelSync) return; const ks=WHEEL_POINT.map((n,k)=>n===q.name?k:-1).filter(k=>k>=0); if(!ks.length) return;
+  for(const k of ks){const it=items.find(i=>i.id==="WHEELOFFSET#"+k); if(!it) continue;
+    for(let a=0;a<3;a++){const d=q.position[a]-old[a]; if(d) {it.values[a]=+(it.values[a]+d).toFixed(4)}}
+    refreshMark(it)}
+  mark()}
 function numberInput(item,idx,rows){
   const i=document.createElement("input"); i.type="number"; i.step="any";
   const get=()=>rows?item.values[idx[0]][idx[1]]:item.values[idx];
   i.value=get(); i.oninput=()=>{const v=parseFloat(i.value); if(Number.isNaN(v)) return;
+    const before=get();
     if(rows) item.values[idx[0]][idx[1]]=v; else item.values[idx]=v;
+    if(item.key==="WHEELOFFSET"&&!rows) wheelNumberMoved(item,idx,v-before);
     mark(); refreshMark(item)};
   return i}
 function refreshMark(item){const f=document.getElementById("f_"+item.id.replace("#","_")); if(f) f.classList.toggle("changed",isChanged(item)); drawNav()}
@@ -166,6 +191,7 @@ function draw(){
   const p=document.createElement("p"); p.className="note"; p.textContent=(g[1]?g[1]+" ":"")+"Orange dot: changed from the game's. Blue line on a graph: the game's own curve. ↺ puts one setting back."; main.append(p);
   const list=items.filter(s=>groupOf(s)===group);
   if(group===GROUPS.length-1){
+    main.append(syncBox());
     for(let w=0;w<4;w++){
       const t=document.createElement("div"); t.className="wheelhead"; t.textContent=WHEELNAME[w]; main.append(t);
       list.filter(s=>s.wheel===w).forEach(s=>main.append(field(s)))}
@@ -190,8 +216,8 @@ function drawLayout(main){
   main.append(p);
   const bar=document.createElement("div"); bar.style.cssText="display:flex;gap:8px;margin:6px 0 10px";
   const s=document.createElement("button"); s.className="primary"; s.textContent="Save layout"; s.onclick=saveLayout;
-  const r=document.createElement("button"); r.textContent="Back to the game's layout"; r.onclick=()=>{layout.points.forEach(q=>q.position=[...q.original]); layoutDirty=true; say("Not saved yet"); draw()};
-  bar.append(s,r); main.append(bar);
+  const r=document.createElement("button"); r.textContent="Back to the game's layout"; r.onclick=()=>{layout.points.forEach(q=>{const old=[...q.position]; q.position=[...q.original]; wheelPointMoved(q,old)}); layoutDirty=true; say("Not saved yet"); draw()};
+  bar.append(s,r,syncBox()); main.append(bar);
   const rb=document.createElement("div"); rb.className="f"; const rn=document.createElement("div"); rn.className="n"; rn.textContent="Rider position";
   const rv=document.createElement("div"); const ro=[...(layout.rider||[0,0,0])]; const rin=[];
   [["side (+ right)",0],["up",1],["forward",2]].forEach(([t,k])=>{const l=document.createElement("label"); l.style.marginRight="10px"; const i=document.createElement("input"); i.type="number"; i.step="0.05"; i.style.width="70px"; i.value=ro[k]; i.oninput=()=>{ro[k]=parseFloat(i.value)||0}; l.append(t+" ",i); rv.append(l); rin.push(i)});
@@ -232,7 +258,9 @@ function drawLayout(main){
       let best=-1, bd=12*12; layout.points.forEach((q,k)=>{const [x,y]=toPx(proj,q.position), d=(x-mx)**2+(y-my)**2; if(d<bd){bd=d; best=k}}); return [best,mx,my]};
     c.onpointerdown=e=>{const [k]=hit(e); if(k>=0){pick=k; down=true; c.setPointerCapture(e.pointerId); paint(); fill()}};
     c.onpointermove=e=>{if(!down) return; const b=c.getBoundingClientRect(), mx=(e.clientX-b.left)*c.width/b.width, my=(e.clientY-b.top)*c.height/b.height;
+      const old=[...layout.points[pick].position];
       setter(layout.points[pick].position,+((mx-ox)/sc).toFixed(2),+((oyOf(proj)-my)/sc).toFixed(2));
+      wheelPointMoved(layout.points[pick],old);
       layoutDirty=true; say("Not saved yet"); paint(); fill()};
     c.onpointerup=()=>{down=false; drawNav()}});
   // the numbers of the chosen point, and the list
@@ -247,9 +275,9 @@ function drawLayout(main){
     if(UNUSED[q.name]){const u=document.createElement("div"); u.className="note"; u.textContent=UNUSED[q.name]; nums.append(u)}
     const rowx=document.createElement("div"); rowx.style.cssText="display:flex;gap:6px;margin:6px 0";
     q.position.forEach((v,k)=>{const i=document.createElement("input"); i.type="number"; i.step="0.01"; i.style.width="90px"; i.value=(+v).toFixed(3);
-      i.oninput=()=>{const n=parseFloat(i.value); if(!Number.isNaN(n)){q.position[k]=n; layoutDirty=true; say("Not saved yet"); paint()}}; rowx.append(i)});
+      i.oninput=()=>{const n=parseFloat(i.value); if(!Number.isNaN(n)){const old=[...q.position]; q.position[k]=n; wheelPointMoved(q,old); layoutDirty=true; say("Not saved yet"); paint()}}; rowx.append(i)});
     nums.append(rowx);
-    const rb=document.createElement("button"); rb.textContent="↺ this point"; rb.onclick=()=>{q.position=[...q.original]; layoutDirty=true; paint(); fill()}; nums.append(rb);
+    const rb=document.createElement("button"); rb.textContent="↺ this point"; rb.onclick=()=>{const old=[...q.position]; q.position=[...q.original]; wheelPointMoved(q,old); layoutDirty=true; paint(); fill()}; nums.append(rb);
     // part models
     const ph=document.createElement("div"); ph.style.cssText="margin-top:16px"; ph.innerHTML="<b>Part models</b><div class='h' style='color:#7d8791;font-size:12px'>Use another vehicle's model for a part.</div>"; nums.append(ph);
     for(const part of layout.parts){
@@ -267,7 +295,9 @@ function drawLayout(main){
   paint(); fill();
   const wbx=document.createElement("div"); wbx.style.cssText="margin-top:22px;border-top:1px solid #333;padding-top:8px"; main.append(wbx); drawWheels(wbx)}
 async function saveLayout(){
-  try{await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))});
+  try{if(dirty) await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))}); // the wheel numbers that moved with the points
+    await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))});
+    if(dirty){dirty=false; const v=await api("/api/vehicle/"+encodeURIComponent(current)); items=v.items}
     await loadLayout(); drawNav(); draw(); say("Layout saved. In the game, quit to the menu and start a race to use it.")}catch(e){say("Not saved: "+e.message)}}
 // ---- rider pose: how the rider sits and leans (the same for every vehicle) -------------------
 let poseCvs=[], poseAnim=0; let pose=null, poseSel={file:"sit_up",key:0,bone:4}, poseDelta={}, poseAll=true, poseView="side", poseScope=null; // poseScope: "" every vehicle, else one vehicle
@@ -277,6 +307,10 @@ async function loadAnim(name){ // fetch one animation and add it to the pose fil
   if(pose.files[name]) return;
   const info=await api("/api/pose?vehicle=&file="+encodeURIComponent(name)); const F=info.files[name];
   F.base=F.quaternions.map(r=>r.map(q=>[...q])); poseDelta[name]=F.quaternions.map(r=>r.map(()=>[0,0,0])); pose.files[name]=F}
+function keyOps(f,fn){ // fn(rows) is applied to every [bone][key] table of the animation f
+  const F=pose.files[f]; for(const T of [F.quaternions,F.positions,F.base,F.original,poseDelta[f]]) T.forEach((row,b)=>fn(row,b)); F.sizeChanged=true; F.changedNow=true}
+function insertKey(f,k){ keyOps(f,row=>row.splice(k+1,0,JSON.parse(JSON.stringify(row[k])))); const F=pose.files[f]; F.keys++; F.frames++; poseSel.key=k+1}
+function deleteKey(f,k){ const F=pose.files[f]; if(F.keys<=2) return; keyOps(f,row=>row.splice(k,1)); F.keys--; F.frames--; poseSel.key=Math.min(k,F.keys-1)}
 function stopKeyAnim(){if(keyAnim){clearInterval(keyAnim); keyAnim=0}}
 const BONE_NAME={0:"Pelvis",1:"Lower back",2:"Chest",3:"Neck base",4:"Head",5:"Helmet",6:"Helmet top",7:"Left shoulder",8:"Left upper arm",9:"Left elbow",10:"Left forearm",11:"Left wrist",12:"Left hand",13:"Left shoulder blade",14:"Left blade end",15:"Right shoulder",16:"Right upper arm",17:"Right elbow",18:"Right forearm",19:"Right wrist",20:"Right hand",21:"Right shoulder blade",22:"Right blade end",23:"Right hip",24:"Right knee",25:"Right ankle",26:"Right foot",27:"Left hip",28:"Left knee",29:"Left ankle",30:"Left foot"};
 const qmulP=(a,b)=>[a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1], a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0], a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3], a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
@@ -291,8 +325,11 @@ function poseApply(f,b,k){
   const F=pose.files[f], d=poseDelta[f][b][k]; F.quaternions[b][k]=qmulP(eulerQ(d[0],d[1],d[2]),F.base[b][k])}
 function poseJoints(f,k,Q){ // world position of every bone (Q: optional quaternions per bone instead of the file's)
   const F=pose.files[f], n=F.quaternions.length, P=[], R=[];
-  const SIT=pose.files.sit_up, lean=(f==="leen_back"||f==="leen_forward")&&k<2; // lean keys are changes on top of the sitting pose
-  for(let b=0;b<n;b++){const par=pose.parents[b], q=Q?Q[b]:(lean?qmulP(SIT.quaternions[b][0],F.quaternions[b][k]):F.quaternions[b][k]); let pos=par>=0?pose.rest[b]:F.positions[b][k]; /* bone offsets are the skeleton's own; the lean files hold small other numbers there */
+  // The lean files are changes on top of their own last key (the base riding pose): a rotation is turned by the key
+  // first, then by the base (R = parent * key * base); a position is the base's plus the key's. Key 0 is no change at all.
+  // (Tested against the hands: all four of key 0 and 1 of both files keep the hands on the bars this way.)
+  const SIT=pose.files.sit_up, lean=(f==="leen_back"||f==="leen_forward")&&k<F.keys-1;
+  for(let b=0;b<n;b++){const par=pose.parents[b], q=Q?Q[b]:(lean?qmulP(F.quaternions[b][k],F.quaternions[b][F.keys-1]):F.quaternions[b][k]); let pos=par>=0?pose.rest[b]:(lean?[0,1,2].map(i=>SIT.positions[b][0][i]+F.positions[b][k][i]):F.positions[b][k]); /* bone offsets are the skeleton's own; the lean files hold small other numbers there */
     if(par<0){P[b]=pos; R[b]=q} else {const o=qrot(R[par],pos); P[b]=[P[par][0]+o[0],P[par][1]+o[1],P[par][2]+o[2]]; R[b]=qmulP(R[par],q)}}
   return P}
 function drawFigure(cv,view,P0){
@@ -301,8 +338,8 @@ function drawFigure(cv,view,P0){
   const X=p=>view==="front"?p[0]:view==="top"?p[0]:p[2], Y=p=>view==="top"?p[2]:p[1];
   const xs=P.map(X), ys=P.map(Y), cx=(Math.min(...xs)+Math.max(...xs))/2, cy=(Math.min(...ys)+Math.max(...ys))/2, s=Math.min(W,H)/1.6;
   const sx=p=>W/2+(X(p)-cx)*s*(side?-1:1)*(side?1:1), sy=p=>H/2-(Y(p)-cy)*s;
-  g.strokeStyle="#3a4350"; g.beginPath(); g.moveTo(0,sy([0,-0.9,0])); g.lineTo(W,sy([0,-0.9,0])); g.stroke();
-  P.forEach((p,b)=>{const par=pose.parents[b]; if(par<0) return; g.strokeStyle=b===poseSel.bone?"#ffb020":(b>=23?"#6aa8ff":(b>=7&&b<=22?"#7be07b":"#cfd6dd")); g.lineWidth=b===poseSel.bone?4:2.5;
+  g.setLineDash([]); g.strokeStyle="#3a4350"; g.beginPath(); g.moveTo(0,sy([0,-0.9,0])); g.lineTo(W,sy([0,-0.9,0])); g.stroke();
+  P.forEach((p,b)=>{const par=pose.parents[b]; if(par<0) return; const helper=b===13||b===14||b===21||b===22; g.strokeStyle=b===poseSel.bone?"#ffb020":(helper?"#7a8a7a":(b>=23?"#6aa8ff":(b>=7&&b<=22?"#7be07b":"#cfd6dd"))); g.lineWidth=b===poseSel.bone?4:(helper?1.2:2.5); g.setLineDash(helper?[3,3]:[]);
     g.beginPath(); g.moveTo(sx(P[par]),sy(P[par])); g.lineTo(sx(p),sy(p)); g.stroke()});
   P.forEach((p,b)=>{g.fillStyle=b===poseSel.bone?"#ffb020":"#fff"; g.beginPath(); g.arc(sx(p),sy(p),b===poseSel.bone?6:3,0,7); g.fill()});
   g.fillStyle="#7d8791"; g.font="12px sans-serif"; g.fillText(view==="front"?"from the front":view==="top"?"from above":"side (front of the bike is left)",8,16)}
@@ -315,7 +352,7 @@ function startPoseAnim(){ // blend leaning back (its second key) and leaning for
   const step=now=>{ if(!poseCvs.length||!poseCvs[0].isConnected){poseAnim=0; return}
     const t=.5-.5*Math.cos((now-t0)/1000*2.4), Q=[];
     for(let b=0;b<n;b++){let a=A.quaternions[b][1], q=B.quaternions[b][1]; const d=a[0]*q[0]+a[1]*q[1]+a[2]*q[2]+a[3]*q[3], s=d<0?-1:1;
-      const r=a.map((v,i)=>v*(1-t)+s*q[i]*t), l=Math.hypot(...r)||1; Q.push(qmulP(pose.files.sit_up.quaternions[b][0],r.map(v=>v/l)))}
+      const r=a.map((v,i)=>v*(1-t)+s*q[i]*t), l=Math.hypot(...r)||1; Q.push(qmulP(r.map(v=>v/l),A.quaternions[b][2]))}
     const P=poseJoints("leen_back",1,Q); drawFigures(P); poseAnim=requestAnimationFrame(step)};
   poseAnim=requestAnimationFrame(step)}
 function drawPose(main){
@@ -349,6 +386,14 @@ function drawPose(main){
   for(const n of [""].concat(vehicleNames)){const o=document.createElement("option"); o.value=n; o.textContent=n?"Vehicle: "+n:"Every vehicle"; if(n===poseScope)o.selected=true; sc.append(o)}
   sc.onchange=async()=>{if(poseAnim)stopPoseAnim(); poseScope=sc.value; await loadPose(); draw()};
   bar.append(sc,fs,as,ks,sl,kl,kp,al,pl); main.append(bar);
+  if(F().keys===F().frames){ // every key a full pose: keys can be added and removed (the animation gets longer or shorter)
+    const kb=document.createElement("div"); kb.style.cssText="display:flex;gap:8px;align-items:center;margin:4px 0 8px";
+    const ai=document.createElement("button"); ai.textContent="+ Insert a key after this one"; ai.title="Copies this key; then turn the bones of the copy. The animation gets one key longer.";
+    ai.onclick=()=>{stopKeyAnim(); insertKey(poseSel.file,poseSel.key); draw()};
+    const ad=document.createElement("button"); ad.textContent="− Delete this key"; ad.disabled=F().keys<=2; ad.title="Removes this key (an animation keeps at least 2)";
+    ad.onclick=()=>{stopKeyAnim(); deleteKey(poseSel.file,poseSel.key); draw()};
+    const note=document.createElement("span"); note.style.cssText="color:#8d96a0;font-size:12px"; note.textContent=F().keys+" keys"+(F().sizeChanged?" (length changed, not saved yet)":"");
+    kb.append(ai,ad,note); main.append(kb)}
   const views=document.createElement("div"); views.style.cssText="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px"; poseCvs=[];
   for(const v of ["side","front","top"]){const cv=document.createElement("canvas"); cv.width=v==="side"?400:290; cv.height=340; cv.style.cssText="border:1px solid #444;border-radius:6px;max-width:100%"; cv.dataset.view=v; views.append(cv); poseCvs.push(cv)}
   main.append(views);
@@ -376,10 +421,10 @@ function drawPose(main){
   const rs=document.createElement("button"); rs.textContent=!POSE_TITLE[poseSel.file]?"Back to the game's version of this animation":poseScope?"Use the shared pose for "+poseScope:"Back to the game's poses"; rs.onclick=async()=>{if(!POSE_TITLE[poseSel.file]){await api("/api/pose",{reset:true,vehicle:"",file:poseSel.file}); const keep=poseSel.file; await loadPose(); await loadAnim(keep); animList=null; say("The game's animation is back."); drawNav(); draw(); return} await api("/api/pose",{reset:true,vehicle:poseScope}); await loadPose(); say(poseScope?"This vehicle uses the shared pose again.":"The game's poses are back."); drawNav(); draw()};
   act.append(sv," ",rs); main.append(act)}
 async function savePose(){
-  try{const files={}, others={}; for(const f in pose.files) (POSE_TITLE[f]?files:others)[f]=pose.files[f].quaternions;
+  try{const files={}, others={}; for(const f in pose.files){const F=pose.files[f]; (POSE_TITLE[f]?files:others)[f]=F.sizeChanged?{quaternions:F.quaternions,positions:F.positions}:F.quaternions}
     await api("/api/pose",{files,vehicle:poseScope});
     if(Object.keys(others).length) await api("/api/pose",{files:others,vehicle:""}); // tricks and the like are the same for every vehicle
-    animList=null; await loadPose(); drawNav(); draw(); say("Pose saved. Quit to the menu and start a race to see it.")}catch(e){say(e.message)}}
+    animList=null; const keep=poseSel.file, keyAt=poseSel.key; await loadPose(); if(!POSE_TITLE[keep]){await loadAnim(keep); poseSel.file=keep; poseSel.key=Math.min(keyAt,pose.files[keep].keys-1)} drawNav(); draw(); say("Pose saved. Quit to the menu and start a race to see it.")}catch(e){say(e.message)}}
 
 // ---- 3D view of the whole vehicle (textured, parts at their points) ---------------------------
 const V3={yaw:2.6,pitch:0.3,dist:3.4,model:null,name:"",meshes:null,tex:{},gl:null,cv:null};
@@ -468,7 +513,7 @@ function boxTris(a,b,th,out){
 function riderGroups(R,at){
   const sad=at.saddlecentre||[0,.78,-.26], o=[sad[0]+R.shift[0],sad[1]+R.shift[1],sad[2]+R.shift[2]];
   const W=p=>[-(o[0]+p[0]),o[1]+p[1],o[2]+p[2]], body=[],legs=[],arms=[],mark=[];
-  R.P.forEach((p,b)=>{const par=pose.parents[b]; if(par<0) return; const a=W(R.P[par]), c=W(p);
+  R.P.forEach((p,b)=>{const par=pose.parents[b]; if(par<0||b===13||b===14||b===21||b===22) return; const a=W(R.P[par]), c=W(p);
     if(b>=23) boxTris(a,c,.055,legs); else if(b>=7) boxTris(a,c,.04,arms); else boxTris(a,c,b>=4?.075:.12,body)});
   for(const n of ["lhandlecentre","rhandlecentre","lfootpegcentre","rfootpegcentre"]) if(at[n]){const q=[-at[n][0],at[n][1],at[n][2]]; boxTris([q[0],q[1]-.02,q[2]],[q[0],q[1]+.02,q[2]],.03,mark)}
   return [{data:new Float32Array(body),col:[.85,.8,.7]},{data:new Float32Array(legs),col:[.25,.4,.75]},{data:new Float32Array(arms),col:[.85,.6,.4]},{data:new Float32Array(mark),col:[1,.45,.1]}]}
@@ -568,7 +613,8 @@ async function saveCard(){
   catch(e){say("Not saved: "+e.message)}}
 let vehicleNames=[];
 async function save(){
-  try{await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))});
+  try{if(layout&&layoutDirty) await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))}); // the wheel points that moved with the numbers
+    await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))});
     await load(current); say("Saved. In the game, quit to the menu and start a race to use it.")}
   catch(e){say("Not saved: "+e.message)}}
 $("#save").onclick=save;

@@ -839,12 +839,21 @@ def pose_info(vehicle=None, only=None):
 
 def pose_save(sent):
     vehicle = pose_vehicle(sent.get("vehicle"))
-    for name, quats in sent.get("files", {}).items():
+    for name, given in sent.get("files", {}).items():
         original, shared, own = pose_path(name, vehicle)
         target = own if vehicle else shared
         pose = anim.read_pose(original.read_bytes())
-        if len(quats) != pose["bones"] or any(len(q) != pose["keys"] for q in quats):
+        # a list of rotations (the riding poses as before), or {"quaternions", "positions"} with the number of keys
+        # possibly changed (only for animations whose keys are all full poses: flag 0)
+        quats = given["quaternions"] if isinstance(given, dict) else given
+        poses = given.get("positions") if isinstance(given, dict) else None
+        keys = len(quats[0]) if quats else 0
+        if len(quats) != pose["bones"] or any(len(q) != keys for q in quats) or keys < 1:
             raise ValueError("wrong number of bones or keys")
+        if keys != pose["keys"] and (pose["flag"] & 1 or keys < 2 or keys > 600):
+            raise ValueError("the number of keys can only change in animations without a base key (2 to 600 keys)")
+        if poses is not None and (len(poses) != pose["bones"] or any(len(r) != keys for r in poses)):
+            raise ValueError("wrong number of positions")
         norm = []
         for row in quats:
             fixed = []
@@ -854,11 +863,20 @@ def pose_save(sent):
             norm.append(fixed)
         # what this file is compared with: the game's pose (shared), or what every other vehicle has (own)
         reference = anim.read_pose(shared.read_bytes()) if vehicle and shared.is_file() else pose
-        if all(all(max(abs(a - b) for a, b in zip(x, y)) < 1e-6 for x, y in zip(r1, r2))
-               for r1, r2 in zip(norm, reference["quaternions"])):
+        if keys == reference["keys"] and all(
+                all(max(abs(a - b) for a, b in zip(x, y)) < 1e-6 for x, y in zip(r1, r2))
+                for r1, r2 in zip(norm, reference["quaternions"])) and (
+                poses is None or all(all(max(abs(a - b) for a, b in zip(x, y)) < 1e-6 for x, y in zip(r1, r2))
+                                     for r1, r2 in zip(poses, reference["positions"]))):
             target.unlink(missing_ok=True)
             continue
         pose["quaternions"] = norm
+        if poses is not None:
+            pose["positions"] = [[tuple(float(v) for v in x) for x in r] for r in poses]
+        elif keys != pose["keys"]:
+            raise ValueError("positions are needed when the number of keys changes")
+        pose["keys"] = keys
+        pose["frames"] = keys - (1 if pose["flag"] & 1 else 0)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(anim.build_cuban(pose))
     use_loose_files()
