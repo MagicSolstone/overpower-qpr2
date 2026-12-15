@@ -1,9 +1,10 @@
-/* Per-vehicle rider poses.
+/* Per-vehicle rider animations.
  *
- * The riding pose is three animation files shared by every vehicle. A mod can
- * give a vehicle its own copy as Animations/Vehicle/<Name>/Generic/<file>; the
- * file overlay (xboxrecomp-file-overlay.patch) asks this module which vehicle
- * is the player's whenever the game opens an Animations\Generic file, and
+ * Every animation is a file shared by every vehicle (the three riding poses in
+ * Animations/Generic, tricks in Stunts, crashes, celebrations, defeats ...). A
+ * mod can give a vehicle its own copy as Animations/Vehicle/<Name>/<Set>/<file>;
+ * the file overlay (xboxrecomp-file-overlay.patch) asks this module which
+ * vehicle is the player's whenever the game opens an Animations\<Set> file, and
  * tries that folder first. One animation set is shared by every rider in a
  * race, so the player's vehicle decides for all of them.
  *

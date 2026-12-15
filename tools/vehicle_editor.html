@@ -305,7 +305,7 @@ const POSE_TITLE={sit_up:"Sitting up",leen_back:"Leaning back",leen_forward:"Lea
 let animList=null, keyAnim=0; // every other animation of the game (tricks, crashes, celebrations ...), and the key player
 async function loadAnim(name){ // fetch one animation and add it to the pose files
   if(pose.files[name]) return;
-  const info=await api("/api/pose?vehicle=&file="+encodeURIComponent(name)); const F=info.files[name];
+  const info=await api("/api/pose?vehicle="+encodeURIComponent(poseScope||"")+"&file="+encodeURIComponent(name)); const F=info.files[name];
   F.base=F.quaternions.map(r=>r.map(q=>[...q])); poseDelta[name]=F.quaternions.map(r=>r.map(()=>[0,0,0])); pose.files[name]=F}
 function keyOps(f,fn){ // fn(rows) is applied to every [bone][key] table of the animation f
   const F=pose.files[f]; for(const T of [F.quaternions,F.positions,F.base,F.original,poseDelta[f]]) T.forEach((row,b)=>fn(row,b)); F.sizeChanged=true; F.changedNow=true}
@@ -372,7 +372,7 @@ function makePicker(onPick){
   panel.append(q,oc,list); wrap.append(btn,panel);
   const mine=poseScope?poseScope+"'s own":"changed";
   const entries=()=>{const out=[]; for(const f in pose.files) if(POSE_TITLE[f]) out.push({name:f,group:"Riding poses",title:POSE_TITLE[f],keys:pose.files[f].keys,changed:!!pose.files[f].changed,mark:mine});
-    for(const a of animList||[]){const [st,nm]=a.name.split("/"); out.push({name:a.name,group:SET_TITLE[st]||st,title:nice(nm),keys:a.keys,changed:a.changed,mark:"changed"})} return out};
+    for(const a of animList||[]){const [st,nm]=a.name.split("/"); out.push({name:a.name,group:SET_TITLE[st]||st,title:nice(nm),keys:a.keys,changed:a.changed||a.own,mark:a.own?poseScope+"'s own":poseScope?"changed for all":"changed"})} return out};
   let shown=[], active=0;
   const fill=()=>{list.innerHTML=""; shown=[]; const term=q.value.trim().toLowerCase(); let grp="";
     for(const e of entries()){ if(pickerOnly&&!e.changed) continue; if(term&&!(e.title+" "+e.group).toLowerCase().includes(term)) continue;
@@ -460,7 +460,7 @@ function drawPose(main){
   const p=document.createElement("p"); p.className="note"; p.textContent="How the rider sits and leans on the bike. The game blends between three poses (sitting up, leaning back, leaning forward), so change all three to keep it smooth. Choose below whether a pose is for one vehicle or for every vehicle (a vehicle's own pose wins in a race where it is the one you ride; the other riders in that race copy it). Pick a bone and turn it with the three sliders. Quit to the menu and start a race to see it.";
   main.append(p);
   const bar=document.createElement("div"); bar.style.cssText="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0";
-  if(!animList){api("/api/anims").then(l=>{animList=l; draw()})}
+  if(!animList){api("/api/anims?vehicle="+encodeURIComponent(poseScope||"")).then(l=>{animList=l; draw()})}
   const picker=makePicker(async name=>{stopPoseAnim(); stopKeyAnim();
     if(!POSE_TITLE[name]){try{await loadAnim(name)}catch(e){say(e.message); return}}
     poseSel.file=name; poseSel.key=POSE_TITLE[name]?Math.min(poseSel.key,pose.files[name].keys-1):0; if(!POSE_TITLE[name]) poseAll=false; draw()});
@@ -469,7 +469,7 @@ function drawPose(main){
   pl.onclick=()=>{if(poseAnim){stopPoseAnim()} else {startPoseAnim()} draw()};
   const sc=document.createElement("select"); sc.title="Whose pose you are editing";
   for(const n of [""].concat(vehicleNames)){const o=document.createElement("option"); o.value=n; o.textContent=n?"Vehicle: "+n:"Every vehicle"; if(n===poseScope)o.selected=true; sc.append(o)}
-  sc.onchange=async()=>{if(poseAnim)stopPoseAnim(); poseScope=sc.value; await loadPose(); draw()};
+  sc.onchange=async()=>{if(poseAnim)stopPoseAnim(); stopKeyAnim(); const keep=poseSel.file; poseScope=sc.value; animList=null; await loadPose(); if(!POSE_TITLE[keep]){try{await loadAnim(keep); poseSel.file=keep; poseSel.key=0}catch(e){}} draw()};
   bar.append(sc,picker,al,pl); main.append(bar);
   let refreshSide=()=>{}; main.append(makeTimeline(()=>refreshSide()));
   const views=document.createElement("div"); views.style.cssText="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px"; poseCvs=[];
@@ -497,12 +497,12 @@ function drawPose(main){
   row.append(side); main.append(row); drawFigures();
   const act=document.createElement("div"); act.style.marginTop="12px";
   const sv=document.createElement("button"); sv.className="primary"; sv.textContent="Save pose"; sv.onclick=savePose;
-  const rs=document.createElement("button"); rs.textContent=!POSE_TITLE[poseSel.file]?"Back to the game's version of this animation":poseScope?"Use the shared pose for "+poseScope:"Back to the game's poses"; rs.onclick=async()=>{if(!POSE_TITLE[poseSel.file]){await api("/api/pose",{reset:true,vehicle:"",file:poseSel.file}); const keep=poseSel.file; await loadPose(); await loadAnim(keep); animList=null; say("The game's animation is back."); drawNav(); draw(); return} await api("/api/pose",{reset:true,vehicle:poseScope}); await loadPose(); say(poseScope?"This vehicle uses the shared pose again.":"The game's poses are back."); drawNav(); draw()};
+  const rs=document.createElement("button"); rs.textContent=!POSE_TITLE[poseSel.file]?(poseScope?"Use the shared version of this animation for "+poseScope:"Back to the game's version of this animation"):poseScope?"Use the shared pose for "+poseScope:"Back to the game's poses"; rs.onclick=async()=>{if(!POSE_TITLE[poseSel.file]){await api("/api/pose",{reset:true,vehicle:poseScope,file:poseSel.file}); const keep=poseSel.file; await loadPose(); await loadAnim(keep); animList=null; say(poseScope?"This vehicle uses the shared animation again.":"The game's animation is back."); drawNav(); draw(); return} await api("/api/pose",{reset:true,vehicle:poseScope}); await loadPose(); say(poseScope?"This vehicle uses the shared pose again.":"The game's poses are back."); drawNav(); draw()};
   act.append(sv," ",rs); main.append(act)}
 async function savePose(){
   try{const files={}, others={}; for(const f in pose.files){const F=pose.files[f]; (POSE_TITLE[f]?files:others)[f]=F.sizeChanged?{quaternions:F.quaternions,positions:F.positions}:F.quaternions}
     await api("/api/pose",{files,vehicle:poseScope});
-    if(Object.keys(others).length) await api("/api/pose",{files:others,vehicle:""}); // tricks and the like are the same for every vehicle
+    if(Object.keys(others).length) await api("/api/pose",{files:others,vehicle:poseScope}); // tricks and the like: for the chosen vehicle, or shared
     animList=null; const keep=poseSel.file, keyAt=poseSel.key; await loadPose(); if(!POSE_TITLE[keep]){await loadAnim(keep); poseSel.file=keep; poseSel.key=Math.min(keyAt,pose.files[keep].keys-1)} drawNav(); draw(); say("Pose saved. Quit to the menu and start a race to see it.")}catch(e){say(e.message)}}
 
 // ---- 3D view of the whole vehicle (textured, parts at their points) ---------------------------

@@ -849,19 +849,21 @@ def pose_vehicle(vehicle):
 def pose_path(name, vehicle=None):
     """(the game's file, the shared mod file, this vehicle's own file or None)."""
     if name not in POSE_FILES:
-        # any other animation of the game, as "Set/name" (Stunts/Y, Celebrations/...): shared by every vehicle
+        # any other animation of the game, as "Set/name" (Stunts/Y, Celebrations/...): shared, or one vehicle's own
+        # copy in Animations/Vehicle/<vehicle>/<Set>/<name> (the game's file overlay looks there first for that vehicle)
         if not re.fullmatch(r"[A-Za-z0-9_]{1,40}/[A-Za-z0-9_ -]{1,60}", name) or not (DISC / "Animations" / (name + ".cuban")).is_file():
             raise ValueError("not an animation of the game")
-        if vehicle:
-            raise ValueError("only the riding poses can differ per vehicle")
-        return DISC / "Animations" / (name + ".cuban"), MODS / "Animations" / (name + ".cuban"), None
+        own = (MODS / "Animations" / "Vehicle" / vehicle / (name + ".cuban")) if vehicle else None
+        return DISC / "Animations" / (name + ".cuban"), MODS / "Animations" / (name + ".cuban"), own
     shared = MODS / "Animations" / "Generic" / (name + ".cuban")
     own = (MODS / "Animations" / "Vehicle" / vehicle / "Generic" / (name + ".cuban")) if vehicle else None
     return DISC / "Animations" / "Generic" / (name + ".cuban"), shared, own
 
 
-def anim_list():
-    """Every animation that moves the rider's 31 bones: set, name, keys, and whether a changed copy is in the mods."""
+def anim_list(vehicle=None):
+    """Every animation that moves the rider's 31 bones: set, name, keys, whether a changed copy is in the mods and whether
+    the vehicle has its own."""
+    vehicle = pose_vehicle(vehicle)
     out = []
     for f in sorted((DISC / "Animations").glob("*/*.cuban")):
         try:
@@ -871,7 +873,8 @@ def anim_list():
         if head[1] != 31:
             continue                                  # the bike's own one-bone animations
         name = f.parent.name + "/" + f.stem
-        out.append({"name": name, "keys": head[2], "changed": (MODS / "Animations" / f.parent.name / f.name).is_file()})
+        out.append({"name": name, "keys": head[2], "changed": (MODS / "Animations" / f.parent.name / f.name).is_file(),
+                    "own": bool(vehicle) and (MODS / "Animations" / "Vehicle" / vehicle / f.parent.name / f.name).is_file()})
     return out
 
 
@@ -1658,8 +1661,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(pose_info(q.get("vehicle", [""])[0], q.get("file", [""])[0] or None))
             if self.path == "/api/rider-model":
                 return self.reply(rider_model())
-            if self.path == "/api/anims":
-                return self.reply(anim_list())
+            if self.path == "/api/anims" or self.path.startswith("/api/anims?"):
+                return self.reply(anim_list(parse_qs(urlsplit(self.path).query).get("vehicle", [""])[0]))
             if self.path == "/api/wheels":
                 return self.reply(wheels_info())
             if self.path.startswith("/api/model/"):

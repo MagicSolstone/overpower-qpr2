@@ -253,3 +253,14 @@ animations (flag 0) are full poses and start with the hands 0.59 m apart, so the
 against the game's own blend; the shoulder helper bones 13, 14, 21, 22 (a second chain below each shoulder, 0.04 to
 0.07 m long) are drawn thin and dashed and left out of the 3D rider. Keys of full-pose animations can now be inserted
 and deleted (the file is rebuilt with the new count).
+
+## Every animation can be per vehicle (December 2026; the editor side tested, the game side compiled only)
+
+The file overlay now looks for `Animations/Vehicle/<Vehicle>/<Set>/<file>.cuban` before `Animations/<Set>/<file>.cuban`
+for every set (Generic, Stunts, Crashes, Celebrations, Defeats, selection_screen, and the one-bone `*_bike` files),
+not just the three riding poses (`patches/xboxrecomp-file-overlay.patch`, Windows and POSIX variants; the POSIX
+variant was syntax-checked, neither has been run in a race). The player's vehicle decides for the whole race, as before:
+opponents play the player's vehicle's animations. The Vehicle Studio's scope selector ("Every vehicle" or one vehicle)
+now applies to any animation: saving with a vehicle chosen writes the vehicle's own copy and leaves every other vehicle
+alone; the picker marks "<Vehicle>'s own" and "changed for all". A copy equal to what the other vehicles use is not kept.
+`GET /api/anims?vehicle=` lists the animations with an `own` flag; `GET/POST /api/pose` take the vehicle for any animation.

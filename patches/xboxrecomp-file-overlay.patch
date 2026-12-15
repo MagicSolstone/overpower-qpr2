@@ -16,8 +16,8 @@ index 3c719cf..7ef5c2d 100644
 +}
 +
 +/* The title can say which vehicle is the player's, so that a vehicle's own copy
-+ * of a shared animation (Animations\\Vehicle\\<name>\\Generic\\<file>) is served
-+ * in place of Animations\\Generic\\<file>. */
++ * of a shared animation (Animations\\Vehicle\\<name>\\<set>\\<file>) is served
++ * in place of Animations\\<set>\\<file>. */
 +static const char *(*s_vehicle_resolver)(void);
 +
 +void xbox_set_vehicle_resolver(const char *(*resolver)(void))
@@ -31,14 +31,14 @@ index 3c719cf..7ef5c2d 100644
 +    WCHAR wide[64];
 +    DWORD found;
 +
-+    if (!s_vehicle_resolver || _wcsnicmp(relative, L"Animations\\Generic\\", 19))
++    if (!s_vehicle_resolver || _wcsnicmp(relative, L"Animations\\", 11) || !_wcsnicmp(relative, L"Animations\\Vehicle\\", 19))
 +        return 0;
 +    name = s_vehicle_resolver();
 +    if (!name || !*name || strpbrk(name, "/\\:") || strstr(name, "..") ||
 +        MultiByteToWideChar(CP_ACP, 0, name, -1, wide, 64) <= 0)
 +        return 0;
-+    if (swprintf_s(out, MAX_PATH, L"%s\\Animations\\Vehicle\\%s\\Generic\\%s", folder, wide,
-+                   relative + 19) <= 0)
++    if (swprintf_s(out, MAX_PATH, L"%s\\Animations\\Vehicle\\%s\\%s", folder, wide,
++                   relative + 11) <= 0)
 +        return 0;
 +    found = GetFileAttributesW(out);
 +    return found != INVALID_FILE_ATTRIBUTES && !(found & FILE_ATTRIBUTE_DIRECTORY);
@@ -110,8 +110,8 @@ index 3c719cf..7ef5c2d 100644
 +}
 +
 +/* The title can say which vehicle is the player's, so that a vehicle's own copy
-+ * of a shared animation (Animations/Vehicle/<name>/Generic/<file>) is served
-+ * in place of Animations/Generic/<file>. */
++ * of a shared animation (Animations/Vehicle/<name>/<set>/<file>) is served
++ * in place of Animations/<set>/<file>. */
 +static const char *(*s_vehicle_resolver)(void);
 +
 +void xbox_set_vehicle_resolver(const char *(*resolver)(void))
@@ -124,13 +124,13 @@ index 3c719cf..7ef5c2d 100644
 +    const char *name;
 +    struct stat found;
 +
-+    if (!s_vehicle_resolver || strncasecmp(relative, "Animations/Generic/", 19))
++    if (!s_vehicle_resolver || strncasecmp(relative, "Animations/", 11) || !strncasecmp(relative, "Animations/Vehicle/", 19))
 +        return 0;
 +    name = s_vehicle_resolver();
 +    if (!name || !*name || strchr(name, '/') || strchr(name, '\\') || strstr(name, ".."))
 +        return 0;
-+    if ((size_t)snprintf(out, size, "%s/Animations/Vehicle/%s/Generic/%s", folder, name,
-+                         relative + 19) >= size)
++    if ((size_t)snprintf(out, size, "%s/Animations/Vehicle/%s/%s", folder, name,
++                         relative + 11) >= size)
 +        return 0;
 +    fold_case(out, strlen(folder));
 +    return stat(out, &found) == 0 && !S_ISDIR(found.st_mode);
