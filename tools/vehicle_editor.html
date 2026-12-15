@@ -303,9 +303,12 @@ async function saveLayout(){
 let poseCvs=[], poseAnim=0; let pose=null, poseSel={file:"sit_up",key:0,bone:4}, poseDelta={}, poseAll=true, poseView="side", poseScope=null; // poseScope: "" every vehicle, else one vehicle
 const POSE_TITLE={sit_up:"Sitting up",leen_back:"Leaning back",leen_forward:"Leaning forward"};
 let animList=null, keyAnim=0; // every other animation of the game (tricks, crashes, celebrations ...), and the key player
+function padOriginal(F){ // a saved animation can have more keys than the game's own: its extra keys count as changed
+  F.original=F.original.map((r,b)=>{const o=r.slice(); while(o.length<F.quaternions[b].length) o.push([0,0,0,2]); return o})}
 async function loadAnim(name){ // fetch one animation and add it to the pose files
   if(pose.files[name]) return;
   const info=await api("/api/pose?vehicle="+encodeURIComponent(poseScope||"")+"&file="+encodeURIComponent(name)); const F=info.files[name];
+  padOriginal(F);
   F.base=F.quaternions.map(r=>r.map(q=>[...q])); poseDelta[name]=F.quaternions.map(r=>r.map(()=>[0,0,0])); pose.files[name]=F}
 function keyOps(f,fn){ // fn(rows) is applied to every [bone][key] table of the animation f
   const F=pose.files[f]; for(const T of [F.quaternions,F.positions,F.base,F.original,poseDelta[f]]) T.forEach((row,b)=>fn(row,b)); F.sizeChanged=true; F.changedNow=true}
@@ -320,7 +323,7 @@ const qrot=(q,v)=>{const [x,y,z,w]=q; const t=[2*(y*v[2]-z*v[1]),2*(z*v[0]-x*v[2
   return [v[0]+w*t[0]+(y*t[2]-z*t[1]), v[1]+w*t[1]+(z*t[0]-x*t[2]), v[2]+w*t[2]+(x*t[1]-y*t[0])]};
 async function loadPose(){
   if(poseScope===null) poseScope=current||""; pose=await api("/api/pose?vehicle="+encodeURIComponent(poseScope)); poseDelta={}; if(!POSE_TITLE[poseSel.file]) poseSel.file="sit_up";
-  for(const f in pose.files){const F=pose.files[f]; F.base=F.quaternions.map(r=>r.map(q=>[...q])); poseDelta[f]=F.quaternions.map(r=>r.map(()=>[0,0,0]))}}
+  for(const f in pose.files){const F=pose.files[f]; padOriginal(F); F.base=F.quaternions.map(r=>r.map(q=>[...q])); poseDelta[f]=F.quaternions.map(r=>r.map(()=>[0,0,0]))}}
 function poseApply(f,b,k){
   const F=pose.files[f], d=poseDelta[f][b][k]; F.quaternions[b][k]=qmulP(eulerQ(d[0],d[1],d[2]),F.base[b][k])}
 function poseJoints(f,k,Q){ // world position of every bone (Q: optional quaternions per bone instead of the file's)
