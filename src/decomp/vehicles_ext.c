@@ -1,0 +1,195 @@
+/* More vehicles than the game's eleven. A PC addition, not game code.
+ *
+ * The game keeps its vehicles in one object (the vehicle manager, global
+ * 0x001DA128): a vtable, then eleven records of 0x478 bytes. Its constructor
+ * (0x000A4AA0) builds the records and fills each from the "Setup\VehicleSetup.XML"
+ * element whose name the table at 0x001CE4B4 (index, name pairs, count at
+ * 0x001CE4B8) gives for that index. Every other place reaches a record by
+ * index * 0x478, so more records only need:
+ *   - the allocation made bigger (an entry hook on the allocator, for that one
+ *     size),
+ *   - the table given the new names, and
+ *   - the constructor to build the new records too. A new vehicle is made like
+ *     its base vehicle (the XML element of the base), under its own name, so its
+ *     files are looked up as cars\<name>\<name>.params and so on.
+ *
+ * The list of new vehicles comes from QPR2_EXTRA_VEHICLES, "Name=Base,Name=Base"
+ * (a test hook for now). */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../render/host.h"
+#define RECOMP_GENERATED_CODE
+#include "recomp/gen/recomp_types.h"
+#include "recomp/gen/recomp_funcs.h"
+#include "guest.h"
+
+#define ARG(n) MEM32(g_esp + 4u + 4u * (n))
+#define BASE_COUNT 11
+#define MAX_EXTRA 40
+#define RECORD 0x478u
+#define MANAGER_SIZE 0x312Cu
+#define NAME_TABLE 0x001CE4B4u
+#define NAME_COUNT 0x001CE4B8u
+
+static int s_extra = -1;
+static char s_name[MAX_EXTRA][40], s_base[MAX_EXTRA][40];
+static uint32_t s_name_at[MAX_EXTRA];       /* the new names, in guest memory */
+
+static uint32_t guest_call(void (*function)(void), uint32_t self, int count, const uint32_t *args)
+{
+    uint32_t saved_esp = g_esp, saved_ecx = g_ecx, saved_edx = g_edx, result;
+    while (count--) {
+        g_esp -= 4;
+        MEM32(g_esp) = args[count];
+    }
+    g_esp -= 4;
+    MEM32(g_esp) = 0;
+    g_ecx = self;
+    function();
+    result = g_eax;
+    g_esp = saved_esp;
+    g_ecx = saved_ecx;
+    g_edx = saved_edx;
+    return result;
+}
+
+static uint32_t guest_alloc(uint32_t size)
+{
+    return guest_call(sub_0012B267, 0, 1, &size);
+}
+
+static void read_list(void)
+{
+    const char *text = getenv("QPR2_EXTRA_VEHICLES");
+    char copy[1024], *item, *next;
+    if (s_extra >= 0)
+        return;
+    s_extra = 0;
+    if (!text || !*text)
+        return;
+    snprintf(copy, sizeof copy, "%s", text);
+    for (item = copy; item && *item && s_extra < MAX_EXTRA; item = next) {
+        char *equals;
+        next = strchr(item, ',');
+        if (next)
+            *next++ = 0;
+        equals = strchr(item, '=');
+        if (!equals)
+            continue;
+        *equals++ = 0;
+        snprintf(s_name[s_extra], sizeof s_name[0], "%s", item);
+        snprintf(s_base[s_extra], sizeof s_base[0], "%s", equals);
+        s_extra++;
+    }
+}
+
+/* How many vehicles there are now. */
+int Vehicles_Count(void)
+{
+    read_list();
+    return BASE_COUNT + s_extra;
+}
+
+/* The name table with the new names added (once). */
+static int s_table_done;
+static void extend_table(void)
+{
+    uint32_t old, count, table;
+    int i;
+    if (s_table_done)
+        return;
+    s_table_done = 1;
+    read_list();
+    if (!s_extra)
+        return;
+    old = MEM32(NAME_TABLE);
+    count = MEM32(NAME_COUNT);
+    table = guest_alloc((count + (uint32_t)s_extra) * 8u);
+    if (!table)
+        return;
+    memcpy((void *)XBOX_PTR(table), (void *)XBOX_PTR(old), count * 8u);
+    for (i = 0; i < s_extra; i++) {
+        uint32_t at = guest_alloc(48);
+        if (!at)
+            return;
+        strcpy((char *)XBOX_PTR(at), s_name[i]);
+        s_name_at[i] = at;
+        MEM32(table + (count + (uint32_t)i) * 8u) = (uint32_t)(BASE_COUNT + i);
+        MEM32(table + (count + (uint32_t)i) * 8u + 4u) = at;
+    }
+    MEM32(NAME_TABLE) = table;
+    MEM32(NAME_COUNT) = count + (uint32_t)s_extra;
+    fprintf(stderr, "[VEHICLES] %d extra vehicle(s):", s_extra);
+    for (i = 0; i < s_extra; i++)
+        fprintf(stderr, " %s(like %s)", s_name[i], s_base[i]);
+    fprintf(stderr, "\n");
+}
+
+/* Entry hook of the game's allocator: the vehicle manager is made bigger. */
+void Vehicles_Alloc(void)
+{
+    if (MEM32(g_esp + 4u) != MANAGER_SIZE)
+        return;
+    extend_table();
+    MEM32(g_esp + 4u) = MANAGER_SIZE + (uint32_t)(s_extra > 0 ? s_extra : 0) * RECORD;
+}
+
+/* The name the table gives an index (its entry's text), or 0. */
+static uint32_t table_name(uint32_t index)
+{
+    uint32_t table = MEM32(NAME_TABLE), count = MEM32(NAME_COUNT), i;
+    for (i = 0; i < count; i++)
+        if (MEM32(table + i * 8u) == index)
+            return MEM32(table + i * 8u + 4u);
+    return 0;
+}
+
+/* 0x000A4AA0: the vehicle manager's constructor, for any number of vehicles.
+ * Same steps as the game's, with the loops running to the new count; a new
+ * vehicle looks up its base vehicle's element in the XML. */
+void decomp_000A4AA0(void)
+{
+    uint32_t self = g_ecx, records = self + 4u, doc, args[3], i, count;
+    read_list();
+    extend_table();
+    count = (uint32_t)Vehicles_Count();
+    MEM32(self) = 0x001BF09C;
+    for (i = 0; i < count; i++)
+        guest_call(sub_000A4970, records + i * RECORD, 0, NULL);
+    g_esp -= 0x240;                         /* the XML reader lives on the stack */
+    doc = g_esp;
+    args[0] = 0x001BF048;                   /* Setup\VehicleSetup.XML */
+    args[1] = 0x34;
+    args[2] = MEM32(0x001BF044);
+    guest_call(sub_000F8F90, doc, 3, args);
+    guest_call(sub_000F9280, doc, 0, NULL);
+    for (i = 0; i < count; i++) {
+        uint32_t name = i < BASE_COUNT ? table_name(i) : 0, record = records + i * RECORD, found;
+        if (i >= BASE_COUNT) {              /* find the base vehicle's element */
+            uint32_t b;
+            const char *base = s_base[i - BASE_COUNT];
+            name = 0;
+            for (b = 0; b < BASE_COUNT; b++) {
+                uint32_t n = table_name(b);
+                if (n && !strcmp((const char *)XBOX_PTR(n), base))
+                    name = n;
+            }
+        }
+        if (!name)
+            name = table_name(0);
+        found = guest_call(sub_000F7E10, doc, 1, &name);
+        if (found) {
+            args[0] = doc;
+            args[1] = i;
+            guest_call(sub_000A4DE0, record, 2, args);
+            args[0] = 0;
+            guest_call(sub_000F7590, doc, 1, args);
+        }
+    }
+    guest_call(sub_000F7550, doc, 0, NULL);
+    guest_call(sub_000F7480, doc, 0, NULL);
+    g_esp += 0x240;
+    g_eax = self;
+    g_esp += 4u;                            /* ret */
+}

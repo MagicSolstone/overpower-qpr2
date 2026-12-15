@@ -138,6 +138,18 @@ void sub_001A0C30_enter(void) { D3DTrace_Call(63); }
 #include "custom_tracks.h"
 void sub_00037010_enter(void) { CustomTracks_Page(); }
 void sub_0011E860_enter(void) { CustomTracks_Mode(); }
+void MenuGfx_Button(void);
+void MenuGfx_AddChild(void);
+void MenuGfx_Handler(void);
+void MenuGfx_Factory(void);
+void MenuGfx_Route(void);
+void sub_000BCBD0_enter(void) { MenuGfx_Route(); }
+void sub_00037920_enter(void) { MenuGfx_Factory(); }
+void sub_00035E90_enter(void) { MenuGfx_Button(); }
+void sub_0010FAA0_enter(void) { MenuGfx_AddChild(); }
+void sub_000BA860_enter(void) { MenuGfx_Handler(); }
+void Vehicles_Alloc(void);
+void sub_0012B267_enter(void) { Vehicles_Alloc(); }
 
 /* the game's sound calls, for the project's mixer */
 #include "audio_game.h"

@@ -39,7 +39,10 @@ out += ["",
         "void sub_00037920_enter(void) { MenuGfx_Factory(); }",
         "void sub_00035E90_enter(void) { MenuGfx_Button(); }",
         "void sub_0010FAA0_enter(void) { MenuGfx_AddChild(); }",
-        "void sub_000BA860_enter(void) { MenuGfx_Handler(); }"]
+        "void sub_000BA860_enter(void) { MenuGfx_Handler(); }",
+        # more vehicles than eleven: the vehicle manager's allocation is made bigger (vehicles_ext.c)
+        "void Vehicles_Alloc(void);",
+        "void sub_0012B267_enter(void) { Vehicles_Alloc(); }"]
 
 # The DirectSound calls the project's sound mixer listens to (audio_game.c).
 out += ["",
