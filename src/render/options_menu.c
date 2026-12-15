@@ -22,6 +22,8 @@
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <SDL.h>
 #endif
 #include "options_menu.h"
 #include "smooth.h"
@@ -457,14 +459,29 @@ void Options_WatchPad(int pad, uint8_t *report)
     memset(report + PAD_DIGITAL, 0, 8);     /* the game sees no buttons */
 }
 
-#ifdef _WIN32
-static void watch_keys(void)
+/* The keys, as 1 while held: F1, up, down, left, right, Esc, Page Up, Page Down. */
+static void read_keys(int now[8])
 {
+#ifdef _WIN32
     static const int KEYS[] = { VK_F1, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_ESCAPE, VK_PRIOR, VK_NEXT };
-    static int down[8];
-    int i, now[8];
+    int i;
     for (i = 0; i < 8; i++)
         now[i] = (GetAsyncKeyState(KEYS[i]) & 0x8000) != 0;
+#else
+    static const int KEYS[] = { SDL_SCANCODE_F1, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT,
+                                SDL_SCANCODE_RIGHT, SDL_SCANCODE_ESCAPE, SDL_SCANCODE_PAGEUP, SDL_SCANCODE_PAGEDOWN };
+    const Uint8 *state = SDL_GetKeyboardState(NULL);
+    int i;
+    for (i = 0; i < 8; i++)
+        now[i] = state && state[KEYS[i]];
+#endif
+}
+
+static void watch_keys(void)
+{
+    static int down[8];
+    int i, now[8];
+    read_keys(now);
     if (now[0] && !down[0])
         set_open(!s_open);
     if (s_open) {
@@ -476,9 +493,9 @@ static void watch_keys(void)
         if (now[6] && !down[6]) press(4);
         if (now[7] && !down[7]) press(5);
     }
-    memcpy(down, now, sizeof now);
+    for (i = 0; i < 8; i++)
+        down[i] = now[i];
 }
-#endif
 
 /* ---- the picture --------------------------------------------------------- */
 
@@ -509,9 +526,7 @@ int Options_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t *he
 {
     const uint32_t BACK = 0xE0101822, TEXT = 0xFFEAF0F6, PICK = 0xFFFFC040, DIM = 0xFF8A93A0, STAR = 0xFF7AA2D8;
     int i, n, picked = -1;
-#ifdef _WIN32
     watch_keys();
-#endif
     if (!s_open || room < W * H)
         return 0;
     for (i = 0; i < W * H; i++)
