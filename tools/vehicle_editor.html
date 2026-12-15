@@ -325,11 +325,11 @@ function poseApply(f,b,k){
   const F=pose.files[f], d=poseDelta[f][b][k]; F.quaternions[b][k]=qmulP(eulerQ(d[0],d[1],d[2]),F.base[b][k])}
 function poseJoints(f,k,Q){ // world position of every bone (Q: optional quaternions per bone instead of the file's)
   const F=pose.files[f], n=F.quaternions.length, P=[], R=[];
-  // The lean files are changes on top of their own last key (the base riding pose): a rotation is turned by the key
+  // Every animation with the flag (the lean files, Kick, the crashes' small ones...) is a change on top of its own last key (the base riding pose): a rotation is turned by the key
   // first, then by the base (R = parent * key * base); a position is the base's plus the key's. Key 0 is no change at all.
   // (Tested against the hands: all four of key 0 and 1 of both files keep the hands on the bars this way.)
-  const SIT=pose.files.sit_up, lean=(f==="leen_back"||f==="leen_forward")&&k<F.keys-1;
-  for(let b=0;b<n;b++){const par=pose.parents[b], q=Q?Q[b]:(lean?qmulP(F.quaternions[b][k],F.quaternions[b][F.keys-1]):F.quaternions[b][k]); let pos=par>=0?pose.rest[b]:(lean?[0,1,2].map(i=>SIT.positions[b][0][i]+F.positions[b][k][i]):F.positions[b][k]); /* bone offsets are the skeleton's own; the lean files hold small other numbers there */
+  const last=F.keys-1, lean=(F.flag&1)===1&&k<last; // every file with the flag: key 0 is no change, the last key is the base pose
+  for(let b=0;b<n;b++){const par=pose.parents[b], q=Q?Q[b]:(lean?qmulP(F.quaternions[b][k],F.quaternions[b][F.keys-1]):F.quaternions[b][k]); let pos=par>=0?pose.rest[b]:(lean?[0,1,2].map(i=>F.positions[b][last][i]+F.positions[b][k][i]):F.positions[b][k]); /* bone offsets are the skeleton's own; the lean files hold small other numbers there */
     if(par<0){P[b]=pos; R[b]=q} else {const o=qrot(R[par],pos); P[b]=[P[par][0]+o[0],P[par][1]+o[1],P[par][2]+o[2]]; R[b]=qmulP(R[par],q)}}
   lastRot=R; return P}
 let lastRot=null;

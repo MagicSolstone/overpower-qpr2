@@ -275,3 +275,13 @@ point. The Studio uses that origin (`RIDER_ANCHOR`), also when the vehicle's poi
 "Fit rider to vehicle" moves the rider up and forward so that hands and ankles meet the vehicle's current points as in the
 game's own setup (it reads 0 for an unchanged vehicle) and reports how far off the hands and feet still are; "Apply in the
 game" turns that into Move rider. The anchor is inferred, not read from the game's code.
+
+## Every file with the flag is additive, not only the lean pair (December 2026)
+
+Checked on all 62 + 24 + 13 files: every animation with flag 1 (16 in Generic: Kick, turn_right1, Hit_from_back,
+landing, shake_fist, ...; 13 in Crashes) has the identity rotation and a zero position for every bone in key 0, and a
+full riding pose in its last key. Drawn as stored, key 0 put the ankles 0.28 m and the hands 0.47 m below the base
+pose (hands under the bars, feet under the pegs). They are changes on top of the last key like the lean files:
+`R = parent * key * base`, position = base + key, **and the root too** (base root + key; the earlier rule used the
+sitting pose's root, which is 0.13 m lower than the base pose's). With that, key 0 of every flag-1 file equals the base
+pose and the ankles stay at the pegs (-0.64 m in the skeleton's frame) in all keys. The server now sends `flag` per file.

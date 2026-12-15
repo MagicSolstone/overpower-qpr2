@@ -890,7 +890,7 @@ def pose_info(vehicle=None, only=None):
         mine = own if own is not None and own.is_file() else None
         source = mine or (shared if shared.is_file() else None)
         cur = anim.read_pose(source.read_bytes()) if source else o
-        out["files"][name] = {"keys": o["keys"], "frames": o["frames"],
+        out["files"][name] = {"keys": o["keys"], "frames": o["frames"], "flag": o["flag"],
                               "changed": (mine is not None) if vehicle else shared.is_file(),
                               "positions": cur["positions"], "original": o["quaternions"], "quaternions": cur["quaternions"]}
     return out
