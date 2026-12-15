@@ -238,3 +238,29 @@ Nothing here is tried yet; addresses are in the original program.
   or changed in the lift, and `push 0x312C` made larger (the allocator can be hooked to add `0x478` for that exact size).
 - The index-to-name table at `0x1CE4B4` is filled somewhere at start and needs a twelfth pair. Whether any save data or
   the career stores a per-vehicle value beyond the 32-bit mask is not known.
+
+## First test of a twelfth vehicle (what works, what stops it)
+
+`src/decomp/vehicles_ext.c` builds the vehicle manager for any count: the
+allocation is made bigger (entry hook on the allocator, only for the 0x312C
+request), the (index, name) table at 0x001CE4B4 gets the new names, and the
+constructor (0x000A4AA0) is written in C so its loops run to the new count; a
+new vehicle's record is filled from its base vehicle's XML element.
+`QPR2_EXTRA_VEHICLES=Bandit2=Bandit` makes a twelfth record. The game boots and
+races with it.
+
+What keeps a twelfth vehicle off the screen is the selection pages, which keep
+per-vehicle arrays inside their own objects at fixed offsets, so the count cannot
+simply be raised:
+
+- the ATV select page (0x00050F30, made by 0x00036340) copies the profile's
+  unlocked flags into `page+0xC0 .. +0xEB` (11 words); `+0xEC` is the next field
+  (and 24 rider words sit at `+0x00` and `+0x60` before it)
+- another page (loops at 0x00046550 and 0x000465B6) keeps 11 widget pointers at
+  `page+0x148 .. +0x173` with `+0x180..+0x190` right after
+- the carousel (list widget vtable 0x001B3EA8, made at 0x00060E1B) shows 11 slots
+- the profile keeps a 32-bit unlocked mask per vehicle (`profile+0x14`, filled by
+  0x00014040) and 0x00014770 counts them with a loop of 11
+
+So going past eleven means rewriting those page functions (or a paged selector
+that shows eleven at a time and swaps which vehicle each slot stands for).
