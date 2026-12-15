@@ -395,7 +395,7 @@ function makePicker(onPick){
   return wrap}
 // ---- the timeline: one diamond per key, a playhead, drag to scrub or to move a key, keyboard shortcuts ----------------
 const KEYS_PER_SECOND=30; // observed; the game's own key timing is not decoded
-let tlKeys=null;
+let tlKeys=null, sideNow=()=>{};
 function makeTimeline(onKey){
   const F=pose.files[poseSel.file], file=poseSel.file;
   const wrap=document.createElement("div"); wrap.style.cssText="background:#12171c;border:1px solid #333b44;border-radius:8px;padding:8px 10px;margin:6px 0 12px";
@@ -475,9 +475,9 @@ function drawPose(main){
   const views=document.createElement("div"); views.style.cssText="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px"; poseCvs=[];
   for(const v of ["side","front","top"]){const cv=document.createElement("canvas"); cv.width=v==="side"?400:290; cv.height=340; cv.style.cssText="border:1px solid #444;border-radius:6px;max-width:100%"; cv.dataset.view=v; views.append(cv); poseCvs.push(cv)}
   main.append(views);
-  const b3=make3dBox(); b3.firstChild.textContent="The rider on this vehicle (the game's own body model in plain colours; drag to turn, scroll to zoom). Orange marks are the handlebar grips and foot pegs, to check the pose reaches them. Move the rider if it floats or sinks:"; V3.cv.dataset.rider="1";
+  const b3=make3dBox(); b3.firstChild.textContent="The rider on this vehicle (the game's own body model in plain colours; drag to turn, scroll to zoom). Orange marks are the handlebar grips and foot pegs, to check the pose reaches them. Click a joint dot on the rider to pick that bone and drag it to swing it (the key you are on changes). Move the rider if it floats or sinks:"; V3.cv.dataset.rider="1";
   const mv=document.createElement("div"); mv.style.cssText="margin:4px 0"; for(const [i,lab] of [[1,"up"],[2,"forward"]]){const l=document.createElement("label"); l.style.marginRight="14px"; l.append(lab+" "); const r=document.createElement("input"); r.type="range"; r.min=-.5; r.max=.5; r.step=.01; r.value=riderShift[i]; r.oninput=()=>{riderShift[i]=+r.value; drawFigures()}; l.append(r); mv.append(l)}
-  b3.insertBefore(mv,V3.cv); main.append(b3); load3d().then(()=>{loadRiderModel(); drawFigures()});
+  b3.insertBefore(mv,V3.cv.parentNode); main.append(b3); load3d().then(()=>{loadRiderModel(); drawFigures()});
   const row=document.createElement("div"); row.style.cssText="display:flex;gap:16px;flex-wrap:wrap";
   const list=document.createElement("div"); list.style.cssText="max-height:460px;overflow:auto;min-width:200px";
   const depth=b=>pose.parents[b]<0?0:1+depth(pose.parents[b]);
@@ -493,7 +493,7 @@ function drawPose(main){
     const set=v=>{const keys=poseAll?[...Array(F().keys).keys()]:[k]; keys.forEach(kk=>{poseDelta[poseSel.file][b][kk][i]=v; poseApply(poseSel.file,b,kk)}); r.value=v; num.value=v; F().changedNow=true; drawFigures(); say("Not saved yet")};
     r.oninput=()=>set(+r.value); num.onchange=()=>set(+num.value); l.append(" ",num); side.append(l,r)});
   const rb=document.createElement("button"); rb.textContent="↺ this bone"; rb.onclick=()=>{for(let kk=0;kk<F().keys;kk++){poseDelta[poseSel.file][b][kk]=[0,0,0]; poseApply(poseSel.file,b,kk)} draw()}; side.append(rb)};
-  buildSide(); refreshSide=buildSide;
+  buildSide(); refreshSide=buildSide; sideNow=buildSide;
   row.append(side); main.append(row); drawFigures();
   const act=document.createElement("div"); act.style.marginTop="12px";
   const sv=document.createElement("button"); sv.className="primary"; sv.textContent="Save pose"; sv.onclick=savePose;
@@ -568,7 +568,7 @@ function draw3d(){
   const u=[s[1]*f[2]-s[2]*f[1],s[2]*f[0]-s[0]*f[2],s[0]*f[1]-s[1]*f[0]];
   const V=new Float32Array([s[0],u[0],-f[0],0, s[1],u[1],-f[1],0, s[2],u[2],-f[2],0, -(s[0]*eye[0]+s[1]*eye[1]+s[2]*eye[2]),-(u[0]*eye[0]+u[1]*eye[1]+u[2]*eye[2]),(f[0]*eye[0]+f[1]*eye[1]+f[2]*eye[2]),1]);
   const asp=cv.width/cv.height, fo=1/Math.tan(.4), n=.1, fa=50, Pm=new Float32Array([fo/asp,0,0,0, 0,fo,0,0, 0,0,(fa+n)/(n-fa),-1, 0,0,2*fa*n/(n-fa),0]);
-  const M=mat4mul(Pm,V), pr=V3.pr; gl.uniformMatrix4fv(gl.getUniformLocation(pr,"m"),false,M);
+  const M=mat4mul(Pm,V), pr=V3.pr; V3.cam={eye,s,u,f,M,asp,tn:Math.tan(.4)}; gl.uniformMatrix4fv(gl.getUniformLocation(pr,"m"),false,M);
   const loc={p:gl.getAttribLocation(pr,"p"),t:gl.getAttribLocation(pr,"t"),n:gl.getAttribLocation(pr,"n"),off:gl.getUniformLocation(pr,"off"),use:gl.getUniformLocation(pr,"useTex"),col:gl.getUniformLocation(pr,"col")};
   const drawMesh=(m,off,useTex,col)=>{gl.bindBuffer(gl.ARRAY_BUFFER,m.buf);
     gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p,3,gl.FLOAT,false,32,0);
@@ -594,7 +594,8 @@ function draw3d(){
   const keys=["fl","fr","rl","rr"];
   spots.forEach(([pos,g],i)=>{ if(!pos) return; const ty=V3.tyres&&V3.tyres[keys[i]]; if(ty) drawMesh(ty,pos,false,ty.color); else drawMesh(V3.wheelGeo[g],pos,false,[.16,.16,.18])})
   if(V3.rider) for(const grp of riderGroups(V3.rider,at)){const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,grp.data,gl.STREAM_DRAW);
-    drawMesh({buf,n:grp.data.length/8},[0,0,0],false,grp.col); gl.deleteBuffer(buf)}}
+    drawMesh({buf,n:grp.data.length/8},[0,0,0],false,grp.col); gl.deleteBuffer(buf)}
+  paintJoints()}
 // the rider as plain limbs: each bone a box from its parent. joints P are in the rider's own space (+x right, +z forward), placed on the saddle point
 function boxTris(a,b,th,out){
   const d=[b[0]-a[0],b[1]-a[1],b[2]-a[2]], l=Math.hypot(...d)||1e-6, n=d.map(v=>v/l);
@@ -631,9 +632,40 @@ function riderSkin(R,W){ // [torso, head, arms, legs] triangles, x y z u v nx ny
     const e1=[c[0]-a[0],c[1]-a[1],c[2]-a[2]], e2=[d[0]-a[0],d[1]-a[1],d[2]-a[2]]; let nx=e1[1]*e2[2]-e1[2]*e2[1], ny=e1[2]*e2[0]-e1[0]*e2[2], nz=e1[0]*e2[1]-e1[1]*e2[0]; const l=Math.hypot(nx,ny,nz)||1;
     for(const q of [a,c,d]) g.push(q[0],q[1],q[2],0,0,nx/l,ny/l,nz/l)}
   return G}
+// ---- posing in the 3D view: joints drawn over the rider; click one to pick its bone, drag to swing it ---------------
+const HELPER_BONES=new Set([13,14,21,22]);
+function projectW(w){const c=V3.cam, M=c.M, cw=M[3]*w[0]+M[7]*w[1]+M[11]*w[2]+M[15]; if(cw<=0) return null;
+  const x=(M[0]*w[0]+M[4]*w[1]+M[8]*w[2]+M[12])/cw, y=(M[1]*w[0]+M[5]*w[1]+M[9]*w[2]+M[13])/cw; return [(x*.5+.5)*V3.cv.width,(.5-y*.5)*V3.cv.height]}
+function jointScreen(){const R=V3.rider; if(!R||!R.W||!V3.cam||!V3.cv.dataset.rider) return null; return R.P.map((p,b)=>HELPER_BONES.has(b)?null:projectW(R.W(p)))}
+function pickJoint(e){const sc=jointScreen(); if(!sc) return -1; const r=V3.cv.getBoundingClientRect(), k=V3.cv.width/r.width, x=(e.clientX-r.left)*k, y=(e.clientY-r.top)*k; let best=-1, d=14*14;
+  sc.forEach((q,b)=>{if(!q) return; const e2=(q[0]-x)**2+(q[1]-y)**2; if(e2<d){d=e2;best=b}}); return best}
+function paintJoints(){const ov=V3.ov; if(!ov) return; const g=ov.getContext("2d"); g.clearRect(0,0,ov.width,ov.height); const sc=jointScreen(); if(!sc) return;
+  g.strokeStyle="rgba(255,255,255,.35)"; g.lineWidth=2; g.beginPath(); sc.forEach((q,b)=>{const par=pose.parents[b]; if(!q||par<0||!sc[par]) return; g.moveTo(sc[par][0],sc[par][1]); g.lineTo(q[0],q[1])}); g.stroke();
+  sc.forEach((q,b)=>{if(!q) return; const sel=b===poseSel.bone, hov=b===V3.hover; g.beginPath(); g.arc(q[0],q[1],sel?7:hov?6:4.5,0,7); g.fillStyle=sel?"#f5821f":hov?"#ffe08a":"rgba(255,255,255,.85)"; g.fill(); g.lineWidth=1.5; g.strokeStyle="#0b0f13"; g.stroke()});
+  const lab=V3.hover>=0?V3.hover:poseSel.bone, q=sc[lab]; if(q){const t=BONE_NAME[lab]||"Bone "+lab; g.font="13px sans-serif"; const w=g.measureText(t).width+10; const x=Math.min(ov.width-w-4,q[0]+10), y=Math.max(16,q[1]-12);
+    g.fillStyle="rgba(10,14,18,.85)"; g.fillRect(x,y-13,w,19); g.fillStyle="#fff"; g.fillText(t,x+5,y+1)}}
+const qconj=q=>[-q[0],-q[1],-q[2],q[3]];
+function quatToEuler(q){const [x,y,z,w]=q, m20=2*(x*z-y*w), m21=2*(y*z+x*w), m22=1-2*(x*x+y*y), m10=2*(x*y+z*w), m00=1-2*(y*y+z*z), d=180/Math.PI;
+  return [Math.atan2(m21,m22)*d, Math.asin(Math.max(-1,Math.min(1,-m20)))*d, Math.atan2(m10,m00)*d].map(v=>Math.round(v*10)/10)}
+function dragJoint(e,b){ // swing bone b so that the middle of everything below it follows the mouse
+  const R=V3.rider, cam=V3.cam, F=pose.files[poseSel.file]; if(!R||!R.W) return;
+  const kids=[]; const below=i=>{for(let c=0;c<pose.parents.length;c++) if(pose.parents[c]===i&&!HELPER_BONES.has(c)){kids.push(c); below(c)}}; below(b);
+  const piv=R.W(R.P[b]); let tip;
+  if(kids.length){tip=[0,0,0]; for(const c of kids){const w=R.W(R.P[c]); for(let i=0;i<3;i++) tip[i]+=w[i]/kids.length}}
+  else {const par=pose.parents[b]; if(par<0) return; const pw=R.W(R.P[par]); tip=[piv[0]+(piv[0]-pw[0]),piv[1]+(piv[1]-pw[1]),piv[2]+(piv[2]-pw[2])]}
+  const r=V3.cv.getBoundingClientRect(), nx=((e.clientX-r.left)/r.width)*2-1, ny=1-((e.clientY-r.top)/r.height)*2;
+  const dir=[0,1,2].map(i=>cam.f[i]+cam.s[i]*nx*cam.tn*cam.asp+cam.u[i]*ny*cam.tn), depth=[0,1,2].reduce((a,i)=>a+(tip[i]-cam.eye[i])*cam.f[i],0);
+  const tgt=[0,1,2].map(i=>cam.eye[i]+dir[i]*depth), sx=v=>[-v[0],v[1],v[2]];
+  let a=sx([0,1,2].map(i=>tip[i]-piv[i])), c=sx([0,1,2].map(i=>tgt[i]-piv[i])); const la=Math.hypot(...a), lc=Math.hypot(...c); if(la<1e-4||lc<1e-4) return; a=a.map(v=>v/la); c=c.map(v=>v/lc);
+  const dot=a[0]*c[0]+a[1]*c[1]+a[2]*c[2]; if(dot<-.999) return;
+  let q=[a[1]*c[2]-a[2]*c[1],a[2]*c[0]-a[0]*c[2],a[0]*c[1]-a[1]*c[0],1+dot]; const ql=Math.hypot(...q); q=q.map(v=>v/ql);
+  const par=pose.parents[b], Rp=par>=0?R.R[par]:[0,0,0,1], k=poseSel.key, file=poseSel.file;
+  const local=qmulP(qmulP(qconj(Rp),q),Rp), cur=poseDelta[file][b][k], eu=quatToEuler(qmulP(local,eulerQ(cur[0],cur[1],cur[2])));
+  for(const kk of (poseAll?[...Array(F.keys).keys()]:[k])){poseDelta[file][b][kk]=[...eu]; poseApply(file,b,kk)}
+  F.changedNow=true; drawFigures(); sideNow(); say("Not saved yet")}
 function riderGroups(R,at){
   const sad=at.saddlecentre||[0,.78,-.26], o=[sad[0]+R.shift[0],sad[1]+R.shift[1],sad[2]+R.shift[2]];
-  const W=p=>[-(o[0]+p[0]),o[1]+p[1],o[2]+p[2]], body=[],legs=[],arms=[],mark=[];
+  const W=p=>[-(o[0]+p[0]),o[1]+p[1],o[2]+p[2]]; R.W=W; const body=[],legs=[],arms=[],mark=[];
   const skin=V3.riderModel&&R.R?riderSkin(R,W):null;
   if(!skin) R.P.forEach((p,b)=>{const par=pose.parents[b]; if(par<0||b===13||b===14||b===21||b===22) return; const a=W(R.P[par]), c=W(p);
     if(b>=23) boxTris(a,c,.055,legs); else if(b>=7) boxTris(a,c,.04,arms); else boxTris(a,c,b>=4?.075:.12,body)});
@@ -643,9 +675,17 @@ function riderGroups(R,at){
 function make3dBox(){
   const box=document.createElement("div"); box.style.cssText="margin:8px 0 14px";
   const t=document.createElement("div"); t.style.color="#8d96a0"; t.textContent="3D view: drag to turn, scroll to zoom. Tyres and curved body parts are drawn from the game's own models in plain colours (the straps and small pieces are textured). (old note: tyres were cylinders: can't be read yet)."; box.append(t);
-  const cv=document.createElement("canvas"); cv.width=820; cv.height=430; cv.style.cssText="cursor:grab;max-width:100%"; box.append(cv); V3.cv=cv; V3.gl=null; V3.meshes=null; V3.tex={}; V3.rider=null;
-  let down=null; cv.onpointerdown=e=>{down=[e.clientX,e.clientY]; cv.setPointerCapture(e.pointerId)}; cv.onpointerup=()=>down=null;
-  cv.onpointermove=e=>{if(!down) return; V3.yaw-=(e.clientX-down[0])*.01; V3.pitch=Math.max(-1.2,Math.min(1.4,V3.pitch+(e.clientY-down[1])*.01)); down=[e.clientX,e.clientY]; draw3d()};
+  const cv=document.createElement("canvas"); cv.width=820; cv.height=430; cv.style.cssText="cursor:grab;max-width:100%;display:block";
+  const ov=document.createElement("canvas"); ov.width=820; ov.height=430; ov.style.cssText="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;background:transparent;border:0";
+  const hold=document.createElement("div"); hold.style.cssText="position:relative;display:inline-block;max-width:100%"; hold.append(cv,ov); box.append(hold);
+  V3.cv=cv; V3.ov=ov; V3.gl=null; V3.meshes=null; V3.tex={}; V3.rider=null; V3.hover=-1;
+  let down=null, jd=null;
+  cv.onpointerdown=e=>{try{cv.setPointerCapture(e.pointerId)}catch(_){} const j=pickJoint(e); if(j>=0){stopKeyAnim(); stopPoseAnim(); poseSel.bone=j; jd={b:j,moved:false}; cv.style.cursor="grabbing"; sideNow(); paintJoints()} else down=[e.clientX,e.clientY]};
+  cv.onpointerup=()=>{down=null; if(jd){const m=jd.moved; jd=null; cv.style.cursor="grab"; if(m) draw(); else paintJoints()}};
+  cv.onpointermove=e=>{if(jd){jd.moved=true; dragJoint(e,jd.b); return}
+    if(!down){const h=pickJoint(e); if(h!==V3.hover){V3.hover=h; cv.style.cursor=h>=0?"pointer":"grab"; paintJoints()} return}
+    V3.yaw-=(e.clientX-down[0])*.01; V3.pitch=Math.max(-1.2,Math.min(1.4,V3.pitch+(e.clientY-down[1])*.01)); down=[e.clientX,e.clientY]; draw3d()};
+  cv.onpointerleave=()=>{if(V3.hover>=0&&!jd){V3.hover=-1; paintJoints()}};
   cv.onwheel=e=>{e.preventDefault(); V3.dist=Math.max(1.2,Math.min(10,V3.dist*(e.deltaY>0?1.1:.9))); draw3d()};
   load3d().then(()=>draw3d()); return box}
 
