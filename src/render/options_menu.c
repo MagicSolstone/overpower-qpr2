@@ -58,7 +58,7 @@ typedef struct {
 } Setting;
 
 #define OFF_ON { { "Off", "0" }, { "On", "1" } }
-#define LEVELS3(a, b, c) { { "Off", "0" }, { a, "1" }, { b, "2" } }
+#define LEVELS3(a, b) { { "Off", "0" }, { a, "1" }, { b, "2" } }
 
 static Setting s_set[] = {
     /* sound */
