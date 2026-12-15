@@ -549,6 +549,62 @@ def vehicle_layout(name):
     return {"points": points, "parts": parts, "changed": current != original, "rider": rider_offset(name)}
 
 
+def rom_patches(data):
+    """The curved surfaces of a .rom: each mesh's "blocks" (672 bytes) are bicubic Bezier patches, 16 control points
+    as x[16], y[16], z[16] (neighbouring patches share their four edge points), and further down a bone number (word
+    152, the rider's patches) -- found from the game's mesh code (0x124640) and checked by the shared edges.
+    [(control points as 48 floats, bone)]"""
+    out = []
+    meshes, _, ok = romwalk.walk(data)
+    for at, h, _ in meshes:
+        base = at + 48 + 12 * h[5]
+        for p in range(max(0, h[6])):
+            f = struct.unpack_from("<168f", data, base + 672 * p)
+            if all(math.isfinite(v) and abs(v) < 5 for v in f[3:51]):
+                out.append((f[3:51], struct.unpack_from("<i", data, base + 672 * p + 4 * 152)[0]))
+    return out
+
+
+def patches_b64(patches):
+    flat = [v for pts, _ in patches for v in pts]
+    return base64.b64encode(struct.pack("<%df" % len(flat), *flat)).decode()
+
+
+def wheel_patches():
+    """The tyre rubber of the road wheel models (left front, left rear, right rear; the right front is the left mirrored)."""
+    out = {}
+    for key, name in (("fl", "road_wheel_front_left"), ("rl", "road_wheel_rear_left"), ("rr", "road_wheel_rear_right")):
+        f = MODS / "Cars" / "Generic" / (name + ".rom")
+        f = f if f.is_file() else CARS / "Generic" / (name + ".rom")
+        out[key] = patches_b64(rom_patches(f.read_bytes())) if f.is_file() else ""
+    return out
+
+
+_RIDER = {}
+
+
+def rider_model():
+    """The rider's body in its rest pose, rigid to bones: triangles (x y z per corner, float32), a bone per corner
+    (uint8), and the Bezier patches with a bone each."""
+    if not _RIDER:
+        data = (DISC / "Characters" / "Male1" / "MALE1.rom").read_bytes()
+        meshes, _, _ = romwalk.walk(data)
+        tris, bones = [], []
+        for at, h, _ in meshes:
+            if h[5] <= 0 or h[8] <= 0:
+                continue
+            idx = struct.unpack_from("<%dI" % (3 * h[5]), data, at + 48)
+            v0 = at + 48 + 12 * h[5]
+            for i in idx:
+                tris += struct.unpack_from("<3f", data, v0 + 56 * i)
+                bones.append(struct.unpack_from("<I", data, v0 + 56 * i + 52)[0] & 255)
+        patches = rom_patches(data)
+        _RIDER.update({"tris": base64.b64encode(struct.pack("<%df" % len(tris), *tris)).decode(),
+                       "bones": base64.b64encode(bytes(bones)).decode(),
+                       "patches": patches_b64(patches), "patchBones": [b for _, b in patches]})
+    return _RIDER
+
+
 def rom_textures(data):
     """Texture names listed in a vehicle part .rom (140 bytes each after the 0x48 header)."""
     n = struct.unpack_from("<I", data, 0x0C)[0]
@@ -575,11 +631,11 @@ def vehicle_model(name):
                     flat += [*verts[i][0], *verts[i][1]]
             meshes.append({"tex": names[tex] if 0 <= tex < len(names) else "",
                            "data": base64.b64encode(struct.pack("<%df" % len(flat), *flat)).decode()})
-        parts.append({"part": part, "point": point, "meshes": meshes})
+        parts.append({"part": part, "point": point, "meshes": meshes, "patches": patches_b64(rom_patches(data))})
     items = {i["id"]: i["values"] for i in load_vehicle(name)["items"]}
     wheels = [{"offset": items.get("WHEELOFFSET#%d" % k, [0, 0, 0]), "radius": items.get("WHEELRADIUS#%d" % k, [0.25])[0],
                "width": items.get("WHEELWIDTH#%d" % k, [0.3])[0]} for k in range(4)]
-    return {"parts": parts, "wheels": wheels}
+    return {"parts": parts, "wheels": wheels, "wheelPatches": wheel_patches()}
 
 
 def vehicle_texture(name, tex):
@@ -1600,6 +1656,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/pose" or self.path.startswith("/api/pose?"):
                 q = parse_qs(urlsplit(self.path).query)
                 return self.reply(pose_info(q.get("vehicle", [""])[0], q.get("file", [""])[0] or None))
+            if self.path == "/api/rider-model":
+                return self.reply(rider_model())
             if self.path == "/api/anims":
                 return self.reply(anim_list())
             if self.path == "/api/wheels":

@@ -196,3 +196,24 @@ for example 0x285F2, 0x2C4C3, 0xA1E70, 0xA280F). The select screen reads a stati
 (code at 0x39209, 0x46550, 0x64B47...), and static data cannot simply grow, so it must be moved or the readers hooked.
 The menu's picture strip, the rider-setup object (0x1D8634, index at +0x38) and the AI's vehicle choice also assume 11.
 That is a hand-written replacement of a good dozen game functions in `src/decomp`, not a data change.
+
+## Blocks are bicubic Bezier patches (decoded December 2026; shown in the Studio)
+
+The "blocks" of a mesh (672 bytes each, `12 * 56`) are bicubic Bezier patches. Read from the game's mesh setup code
+(0x124640, which subtracts the placing from `x[16]`, `y[16]`, `z[16]` at 16-float strides inside each 168-float block):
+floats 3..50 are the 16 control points (x[16], y[16], z[16]; index `row*4 + column`); neighbouring patches share four
+edge points exactly (76 patch pairs in the rider share exactly four), which is what Bezier (not B-spline) patches do.
+Floats 51..114 hold more per-point numbers (texture coordinates and the like, not decoded); words 147..151 hold a grey
+colour (0x808080) and word 152 on is the **bone** the patch belongs to (rider) or a flag. Tessellated 6x6 per patch
+they give the tyre rubber (12 patches per wheel), the body shell, the mudguards and the rider's body; the Studio draws
+them in plain colours (`rom_patches` in `track_editor.py`, `/api/model/<vehicle>` `patches` and `wheelPatches`).
+
+## The rider model (decoded)
+
+`MALE1.rom`: mesh 0 is an ordinary indexed mesh (234 triangles, 702 vertices; vertex: position, normal, uv, colour at
++48 and a **bone number at +52**), mesh 1 is 71 Bezier patches with a bone each. The model is the standing pose of
+`MALE1.bas` (arms out): the centroid of the vertices of each bone lies on that bone's rest joint. Every piece is rigid to
+one bone (6 bones in the indexed mesh: 4, 13, 21, 23, 24, 28; 17 bones for the patches), so a posed rider is
+`bone world position + bone rotation * (vertex - bone rest position)`. The Rider pose page does this for the 3D view.
+Not decoded: textures (the colour ramp of the uv), softer joints (no vertex is shared between bones, so there are small
+gaps at elbows and knees), the second `.shm` shape.

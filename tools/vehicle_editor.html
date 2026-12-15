@@ -331,7 +331,8 @@ function poseJoints(f,k,Q){ // world position of every bone (Q: optional quatern
   const SIT=pose.files.sit_up, lean=(f==="leen_back"||f==="leen_forward")&&k<F.keys-1;
   for(let b=0;b<n;b++){const par=pose.parents[b], q=Q?Q[b]:(lean?qmulP(F.quaternions[b][k],F.quaternions[b][F.keys-1]):F.quaternions[b][k]); let pos=par>=0?pose.rest[b]:(lean?[0,1,2].map(i=>SIT.positions[b][0][i]+F.positions[b][k][i]):F.positions[b][k]); /* bone offsets are the skeleton's own; the lean files hold small other numbers there */
     if(par<0){P[b]=pos; R[b]=q} else {const o=qrot(R[par],pos); P[b]=[P[par][0]+o[0],P[par][1]+o[1],P[par][2]+o[2]]; R[b]=qmulP(R[par],q)}}
-  return P}
+  lastRot=R; return P}
+let lastRot=null;
 function drawFigure(cv,view,P0){
   const g=cv.getContext("2d"), W=cv.width, H=cv.height; g.clearRect(0,0,W,H); g.fillStyle="#1b1f24"; g.fillRect(0,0,W,H);
   const P=P0||poseJoints(poseSel.file,poseSel.key), side=view!=="front"&&view!=="top";
@@ -344,7 +345,7 @@ function drawFigure(cv,view,P0){
   P.forEach((p,b)=>{g.fillStyle=b===poseSel.bone?"#ffb020":"#fff"; g.beginPath(); g.arc(sx(p),sy(p),b===poseSel.bone?6:3,0,7); g.fill()});
   g.fillStyle="#7d8791"; g.font="12px sans-serif"; g.fillText(view==="front"?"from the front":view==="top"?"from above":"side (front of the bike is left)",8,16)}
 function drawFigures(Pover){for(const cv of poseCvs) drawFigure(cv,cv.dataset.view,Pover);
-  if(V3.cv&&V3.cv.isConnected&&V3.model&&V3.cv.dataset.rider){V3.rider={P:Pover||poseJoints(poseSel.file,poseSel.key),shift:riderShift}; draw3d()}}
+  if(V3.cv&&V3.cv.isConnected&&V3.model&&V3.cv.dataset.rider){{const PP=Pover||poseJoints(poseSel.file,poseSel.key); V3.rider={P:PP,R:lastRot,shift:riderShift}}; draw3d()}}
 let riderShift=[0,0,0];
 function stopPoseAnim(){if(poseAnim){cancelAnimationFrame(poseAnim); poseAnim=0}}
 function startPoseAnim(){ // blend leaning back (its second key) and leaning forward over and over
@@ -397,9 +398,9 @@ function drawPose(main){
   const views=document.createElement("div"); views.style.cssText="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px"; poseCvs=[];
   for(const v of ["side","front","top"]){const cv=document.createElement("canvas"); cv.width=v==="side"?400:290; cv.height=340; cv.style.cssText="border:1px solid #444;border-radius:6px;max-width:100%"; cv.dataset.view=v; views.append(cv); poseCvs.push(cv)}
   main.append(views);
-  const b3=make3dBox(); b3.firstChild.textContent="The rider on this vehicle (plain limbs; drag to turn, scroll to zoom). Orange marks are the handlebar grips and foot pegs, to check the pose reaches them. Move the rider if it floats or sinks:"; V3.cv.dataset.rider="1";
+  const b3=make3dBox(); b3.firstChild.textContent="The rider on this vehicle (the game's own body model in plain colours; drag to turn, scroll to zoom). Orange marks are the handlebar grips and foot pegs, to check the pose reaches them. Move the rider if it floats or sinks:"; V3.cv.dataset.rider="1";
   const mv=document.createElement("div"); mv.style.cssText="margin:4px 0"; for(const [i,lab] of [[1,"up"],[2,"forward"]]){const l=document.createElement("label"); l.style.marginRight="14px"; l.append(lab+" "); const r=document.createElement("input"); r.type="range"; r.min=-.5; r.max=.5; r.step=.01; r.value=riderShift[i]; r.oninput=()=>{riderShift[i]=+r.value; drawFigures()}; l.append(r); mv.append(l)}
-  b3.insertBefore(mv,V3.cv); main.append(b3); load3d().then(()=>drawFigures());
+  b3.insertBefore(mv,V3.cv); main.append(b3); load3d().then(()=>{loadRiderModel(); drawFigures()});
   const row=document.createElement("div"); row.style.cssText="display:flex;gap:16px;flex-wrap:wrap";
   const list=document.createElement("div"); list.style.cssText="max-height:460px;overflow:auto;min-width:200px";
   const depth=b=>pose.parents[b]<0?0:1+depth(pose.parents[b]);
@@ -429,6 +430,16 @@ async function savePose(){
 // ---- 3D view of the whole vehicle (textured, parts at their points) ---------------------------
 const V3={yaw:2.6,pitch:0.3,dist:3.4,model:null,name:"",meshes:null,tex:{},gl:null,cv:null};
 const b64f32=s=>{const b=atob(s), u=new Uint8Array(b.length); for(let i=0;i<b.length;i++) u[i]=b.charCodeAt(i); return new Float32Array(u.buffer)};
+// Curved surfaces: bicubic Bezier patches of 16 control points (x[16] y[16] z[16]); neighbours share their edge points.
+const bern=t=>{const u=1-t; return [u*u*u,3*t*u*u,3*t*t*u,t*t*t]};
+function patchCorners(c,N,out){ // triangles of one patch as x y z per corner (c: 48 floats)
+  const G=[]; for(let i=0;i<=N;i++){const bu=bern(i/N); for(let j=0;j<=N;j++){const bv=bern(j/N); let x=0,y=0,z=0;
+    for(let a=0;a<4;a++)for(let b=0;b<4;b++){const w=bu[a]*bv[b], k=a*4+b; x+=w*c[k]; y+=w*c[16+k]; z+=w*c[32+k]} G.push([x,y,z])}}
+  for(let i=0;i<N;i++)for(let j=0;j<N;j++){const a=G[i*(N+1)+j], b=G[i*(N+1)+j+1], d=G[(i+1)*(N+1)+j], e=G[(i+1)*(N+1)+j+1]; out.push(...a,...b,...d, ...b,...e,...d)}}
+function patchList(b64){return b64?b64f32(b64):new Float32Array(0)}
+function patchTris5(b64,mirror){ // all the patches of a part as x y z u v per corner (for the vehicle's 3D view)
+  const f=patchList(b64), out=[], tmp=[]; for(let p=0;p+48<=f.length;p+=48){const c=Array.from(f.subarray(p,p+48)); if(mirror) for(let k=0;k<16;k++) c[k]=-c[k]; patchCorners(c,6,tmp)}
+  for(let i=0;i<tmp.length;i+=3) out.push(tmp[i],tmp[i+1],tmp[i+2],0,0); return new Float32Array(out)}
 async function load3d(){
   if(V3.model&&V3.name===current) return;
   V3.name=current; V3.model=await api("/api/model/"+encodeURIComponent(current)); V3.meshes=null; V3.tex={}}
@@ -442,7 +453,11 @@ function build3d(){ // buffers: x y z u v nx ny nz per corner (the game's x is f
     const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,out,gl.STATIC_DRAW); return {buf,n,tex,part,color}};
   const list=[];
   for(const part of V3.model.parts) for(const m of part.meshes) if(m.tex) list.push(mk(b64f32(m.data),m.tex,part,null));
-  V3.meshes=list}
+  V3.meshes=list;
+  // the curved parts (body shell, mudguards, ...) as plain-coloured surfaces; the tyres' rubber
+  V3.patches=[]; for(const part of V3.model.parts){const a=patchTris5(part.patches,false); if(a.length){const m=mk(a,"",part,null); m.color=/Mudguard/.test(part.part)?[.42,.43,.5]:[.6,.62,.66]; V3.patches.push(m)}}
+  V3.tyres={}; const wp=V3.model.wheelPatches||{};
+  for(const [key,src,mir] of [["fl","fl",false],["fr","fl",true],["rl","rl",false],["rr","rr",false]]){const a=patchTris5(wp[src],mir); if(a.length){const m=mk(a,"",null,null); m.color=[.13,.13,.14]; V3.tyres[key]=m}}}
 function wheelGeo(r,w){ // a tyre: a cylinder along x, as x y z u v corners
   const a=[], N=28, push=(x,y,z,u,v)=>a.push(x,y,z,u,v);
   for(let i=0;i<N;i++){const t0=i/N*6.2832, t1=(i+1)/N*6.2832, y0=Math.cos(t0)*r, z0=Math.sin(t0)*r, y1=Math.cos(t1)*r, z1=Math.sin(t1)*r, h=w/2;
@@ -492,11 +507,14 @@ function draw3d(){
         t.ready=true; draw3d()}; img.src="/api/tex/"+encodeURIComponent(current)+"/"+encodeURIComponent(m.tex)+"?t="+Date.now()}
     gl.bindTexture(gl.TEXTURE_2D,t.gl); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR); if(!t.ready) gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
     const o=m.part.point&&at[m.part.point]?at[m.part.point]:[0,0,0]; drawMesh(m,o,true,[1,1,1])}
+  gl.bindTexture(gl.TEXTURE_2D,V3.blank);
+  for(const m of V3.patches||[]){const o=m.part.point&&at[m.part.point]?at[m.part.point]:[0,0,0]; drawMesh(m,o,false,m.color)}
   // tyres: front wheels at their points, the rear pair either side of the rear wheel point
   gl.bindTexture(gl.TEXTURE_2D,V3.blank);
   const rear=at.rwheelcentre||[0,.245,-.7], half=Math.abs(V3.model.wheels[2].offset[0]);
   const spots=[[at.flwheelcentre,0],[at.frwheelcentre,0],[[rear[0]-half,rear[1],rear[2]],1],[[rear[0]+half,rear[1],rear[2]],1]];
-  for(const [pos,g] of spots) if(pos) drawMesh(V3.wheelGeo[g],pos,false,[.16,.16,.18])
+  const keys=["fl","fr","rl","rr"];
+  spots.forEach(([pos,g],i)=>{ if(!pos) return; const ty=V3.tyres&&V3.tyres[keys[i]]; if(ty) drawMesh(ty,pos,false,ty.color); else drawMesh(V3.wheelGeo[g],pos,false,[.16,.16,.18])})
   if(V3.rider) for(const grp of riderGroups(V3.rider,at)){const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,grp.data,gl.STREAM_DRAW);
     drawMesh({buf,n:grp.data.length/8},[0,0,0],false,grp.col); gl.deleteBuffer(buf)}}
 // the rider as plain limbs: each bone a box from its parent. joints P are in the rider's own space (+x right, +z forward), placed on the saddle point
@@ -510,16 +528,34 @@ function boxTris(a,b,th,out){
     const e1=[P[1][0]-P[0][0],P[1][1]-P[0][1],P[1][2]-P[0][2]], e2=[P[2][0]-P[0][0],P[2][1]-P[0][1],P[2][2]-P[0][2]];
     let nx=e1[1]*e2[2]-e1[2]*e2[1], ny=e1[2]*e2[0]-e1[0]*e2[2], nz=e1[0]*e2[1]-e1[1]*e2[0]; const nl=Math.hypot(nx,ny,nz)||1;
     for(const c of P) out.push(c[0],c[1],c[2],0,0,nx/nl,ny/nl,nz/nl)}}
+// The rider's body from the game's own model (rest pose, every piece rigid to one bone): drawn by moving each piece
+// with its bone, so it follows every pose. Falls back to plain limbs until the model is loaded.
+async function loadRiderModel(){
+  if(V3.riderModel||V3.riderModelLoading) return; V3.riderModelLoading=true;
+  try{const m=await api("/api/rider-model"), tri=b64f32(m.tris), tb=atob(m.bones), pos=[], bone=[];
+    for(let i=0;i<tri.length;i++) pos.push(tri[i]); for(let i=0;i<tb.length;i++) bone.push(tb.charCodeAt(i));
+    const f=b64f32(m.patches), tmp=[]; for(let p=0,k=0;p+48<=f.length;p+=48,k++){tmp.length=0; patchCorners(Array.from(f.subarray(p,p+48)),5,tmp); for(const v of tmp) pos.push(v); for(let i=0;i<tmp.length/3;i++) bone.push(m.patchBones[k])}
+    const Wr=[]; for(let b=0;b<pose.parents.length;b++){const par=pose.parents[b]; Wr[b]=par<0?[...pose.rest[b]]:[0,1,2].map(i=>Wr[par][i]+pose.rest[b][i])}
+    V3.riderModel={pos:new Float32Array(pos),bone:Uint8Array.from(bone),rest:Wr}; drawFigures()}catch(e){V3.riderModelLoading=false}}
+function riderSkin(R,W){ // [torso, head, arms, legs] triangles, x y z u v nx ny nz per corner
+  const M=V3.riderModel, G=[[],[],[],[]], n=M.bone.length;
+  const tf=i=>{const b=M.bone[i], d=[M.pos[i*3]-M.rest[b][0],M.pos[i*3+1]-M.rest[b][1],M.pos[i*3+2]-M.rest[b][2]], r=qrot(R.R[b],d), P=R.P[b]; return W([P[0]+r[0],P[1]+r[1],P[2]+r[2]])};
+  for(let i=0;i+2<n;i+=3){const b=M.bone[i], g=G[b>=23?3:b>=7?2:b>=4?1:0], a=tf(i), c=tf(i+1), d=tf(i+2);
+    const e1=[c[0]-a[0],c[1]-a[1],c[2]-a[2]], e2=[d[0]-a[0],d[1]-a[1],d[2]-a[2]]; let nx=e1[1]*e2[2]-e1[2]*e2[1], ny=e1[2]*e2[0]-e1[0]*e2[2], nz=e1[0]*e2[1]-e1[1]*e2[0]; const l=Math.hypot(nx,ny,nz)||1;
+    for(const q of [a,c,d]) g.push(q[0],q[1],q[2],0,0,nx/l,ny/l,nz/l)}
+  return G}
 function riderGroups(R,at){
   const sad=at.saddlecentre||[0,.78,-.26], o=[sad[0]+R.shift[0],sad[1]+R.shift[1],sad[2]+R.shift[2]];
   const W=p=>[-(o[0]+p[0]),o[1]+p[1],o[2]+p[2]], body=[],legs=[],arms=[],mark=[];
-  R.P.forEach((p,b)=>{const par=pose.parents[b]; if(par<0||b===13||b===14||b===21||b===22) return; const a=W(R.P[par]), c=W(p);
+  const skin=V3.riderModel&&R.R?riderSkin(R,W):null;
+  if(!skin) R.P.forEach((p,b)=>{const par=pose.parents[b]; if(par<0||b===13||b===14||b===21||b===22) return; const a=W(R.P[par]), c=W(p);
     if(b>=23) boxTris(a,c,.055,legs); else if(b>=7) boxTris(a,c,.04,arms); else boxTris(a,c,b>=4?.075:.12,body)});
   for(const n of ["lhandlecentre","rhandlecentre","lfootpegcentre","rfootpegcentre"]) if(at[n]){const q=[-at[n][0],at[n][1],at[n][2]]; boxTris([q[0],q[1]-.02,q[2]],[q[0],q[1]+.02,q[2]],.03,mark)}
+  if(skin) return [{data:new Float32Array(skin[0]),col:[.78,.33,.2]},{data:new Float32Array(skin[1]),col:[.9,.76,.62]},{data:new Float32Array(skin[2]),col:[.78,.42,.25]},{data:new Float32Array(skin[3]),col:[.25,.4,.75]},{data:new Float32Array(mark),col:[1,.45,.1]}];
   return [{data:new Float32Array(body),col:[.85,.8,.7]},{data:new Float32Array(legs),col:[.25,.4,.75]},{data:new Float32Array(arms),col:[.85,.6,.4]},{data:new Float32Array(mark),col:[1,.45,.1]}]}
 function make3dBox(){
   const box=document.createElement("div"); box.style.cssText="margin:8px 0 14px";
-  const t=document.createElement("div"); t.style.color="#8d96a0"; t.textContent="3D view: drag to turn, scroll to zoom. Tyres are drawn as plain cylinders of the game's wheel size at the wheel points (their own models can't be read yet)."; box.append(t);
+  const t=document.createElement("div"); t.style.color="#8d96a0"; t.textContent="3D view: drag to turn, scroll to zoom. Tyres and curved body parts are drawn from the game's own models in plain colours (the straps and small pieces are textured). (old note: tyres were cylinders: can't be read yet)."; box.append(t);
   const cv=document.createElement("canvas"); cv.width=820; cv.height=430; cv.style.cssText="cursor:grab;max-width:100%"; box.append(cv); V3.cv=cv; V3.gl=null; V3.meshes=null; V3.tex={}; V3.rider=null;
   let down=null; cv.onpointerdown=e=>{down=[e.clientX,e.clientY]; cv.setPointerCapture(e.pointerId)}; cv.onpointerup=()=>down=null;
   cv.onpointermove=e=>{if(!down) return; V3.yaw-=(e.clientX-down[0])*.01; V3.pitch=Math.max(-1.2,Math.min(1.4,V3.pitch+(e.clientY-down[1])*.01)); down=[e.clientX,e.clientY]; draw3d()};
