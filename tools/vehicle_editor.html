@@ -536,10 +536,19 @@ async function loadRiderModel(){
     for(let i=0;i<tri.length;i++) pos.push(tri[i]); for(let i=0;i<tb.length;i++) bone.push(tb.charCodeAt(i));
     const f=b64f32(m.patches), tmp=[]; for(let p=0,k=0;p+48<=f.length;p+=48,k++){tmp.length=0; patchCorners(Array.from(f.subarray(p,p+48)),5,tmp); for(const v of tmp) pos.push(v); for(let i=0;i<tmp.length/3;i++) bone.push(m.patchBones[k])}
     const Wr=[]; for(let b=0;b<pose.parents.length;b++){const par=pose.parents[b]; Wr[b]=par<0?[...pose.rest[b]]:[0,1,2].map(i=>Wr[par][i]+pose.rest[b][i])}
-    V3.riderModel={pos:new Float32Array(pos),bone:Uint8Array.from(bone),rest:Wr}; drawFigures()}catch(e){V3.riderModelLoading=false}}
+    // Soft joints: each piece is rigid to one bone, so near a joint a vertex also follows the neighbouring bone, up to half
+    // way (the neighbouring piece does the same from its side), which closes the gaps at elbows, knees and hips.
+    const nv=bone.length, b2=new Int8Array(nv).fill(-1), wt=new Float32Array(nv), R=.085, kids=[];
+    for(let b=0;b<pose.parents.length;b++) (kids[pose.parents[b]]=kids[pose.parents[b]]||[]).push(b);
+    const near=new Set([13,14,21,22]);
+    for(let i=0;i<nv;i++){const b=bone[i], d=J=>Math.hypot(pos[i*3]-J[0],pos[i*3+1]-J[1],pos[i*3+2]-J[2]); let best=0,who=-1;
+      const tryJ=(o,J)=>{if(o<0||near.has(o)||near.has(b)) return; const w=.5*(1-d(J)/R); if(w>best){best=w;who=o}};
+      tryJ(pose.parents[b],Wr[b]); for(const c of kids[b]||[]) tryJ(c,Wr[c]); b2[i]=who; wt[i]=who<0?0:best}
+    V3.riderModel={pos:new Float32Array(pos),bone:Uint8Array.from(bone),rest:Wr,b2,wt}; drawFigures()}catch(e){V3.riderModelLoading=false}}
 function riderSkin(R,W){ // [torso, head, arms, legs] triangles, x y z u v nx ny nz per corner
   const M=V3.riderModel, G=[[],[],[],[]], n=M.bone.length;
-  const tf=i=>{const b=M.bone[i], d=[M.pos[i*3]-M.rest[b][0],M.pos[i*3+1]-M.rest[b][1],M.pos[i*3+2]-M.rest[b][2]], r=qrot(R.R[b],d), P=R.P[b]; return W([P[0]+r[0],P[1]+r[1],P[2]+r[2]])};
+  const one=(i,b)=>{const d=[M.pos[i*3]-M.rest[b][0],M.pos[i*3+1]-M.rest[b][1],M.pos[i*3+2]-M.rest[b][2]], r=qrot(R.R[b],d), P=R.P[b]; return [P[0]+r[0],P[1]+r[1],P[2]+r[2]]};
+  const tf=i=>{let a=one(i,M.bone[i]); const o=M.b2[i]; if(o>=0){const c=one(i,o), w=M.wt[i]; a=[a[0]+(c[0]-a[0])*w,a[1]+(c[1]-a[1])*w,a[2]+(c[2]-a[2])*w]} return W(a)};
   for(let i=0;i+2<n;i+=3){const b=M.bone[i], g=G[b>=23?3:b>=7?2:b>=4?1:0], a=tf(i), c=tf(i+1), d=tf(i+2);
     const e1=[c[0]-a[0],c[1]-a[1],c[2]-a[2]], e2=[d[0]-a[0],d[1]-a[1],d[2]-a[2]]; let nx=e1[1]*e2[2]-e1[2]*e2[1], ny=e1[2]*e2[0]-e1[0]*e2[2], nz=e1[0]*e2[1]-e1[1]*e2[0]; const l=Math.hypot(nx,ny,nz)||1;
     for(const q of [a,c,d]) g.push(q[0],q[1],q[2],0,0,nx/l,ny/l,nz/l)}

@@ -215,5 +215,5 @@ them in plain colours (`rom_patches` in `track_editor.py`, `/api/model/<vehicle>
 `MALE1.bas` (arms out): the centroid of the vertices of each bone lies on that bone's rest joint. Every piece is rigid to
 one bone (6 bones in the indexed mesh: 4, 13, 21, 23, 24, 28; 17 bones for the patches), so a posed rider is
 `bone world position + bone rotation * (vertex - bone rest position)`. The Rider pose page does this for the 3D view.
-Not decoded: textures (the colour ramp of the uv), softer joints (no vertex is shared between bones, so there are small
+Not decoded: textures (the colour ramp of the uv), softer joints in the file (no vertex is shared between bones; the Studio closes the gaps itself: within 8.5 cm of a joint a vertex follows the neighbouring bone up to half way, so both sides meet in the middle; small
 gaps at elbows and knees), the second `.shm` shape.
