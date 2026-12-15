@@ -73,9 +73,65 @@ const LABEL={MASS:"Mass",FRICTION:"Friction",HARDNESS:"Hardness",AIRRESISTANCE:"
  BRAKECURVE:"Brake by speed",SLIDESCALECURVE:"Slide by speed",STEERRATECURVE:"Steering by speed",
  PRELOAD0MPH:"Jump charge at a stand",PRELOAD100MPH:"Jump charge at 100 mph",WHEELIETORQUE0MPH:"Wheelie power at a stand",WHEELIETORQUE100MPH:"Wheelie power at 100 mph",
  INAIRGRAVUPSCALE:"Gravity going up",INAIRGRAVDOWNSCALE:"Gravity coming down",LANDINGSTABMAX:"Landing steadying"};
+
+// ---- Quick tune: a few plain sliders that move the right raw numbers together (100% = the game's own) ----------------
+// Each slider multiplies the listed settings, starting from the game's own numbers, so 100% is always "as the game has it"
+// and you can still open the full lists to fine-tune. [setting, which of its numbers (all if missing)]
+const TUNES=[
+ {id:"power",name:"Engine power",hint:"How hard it pulls at any speed.",set:[["ENGINETORQUEMAX"]]},
+ {id:"top",name:"Top speed",hint:"The gearing: higher runs out of speed later.",set:[["GEARMULTIPLIER"]]},
+ {id:"brake",name:"Braking",hint:"How hard the brakes bite.",set:[["BRAKEFORCEMAX"]]},
+ {id:"steer",name:"Steering speed",hint:"How quickly the bars turn. (Steering angle is under Handling.)",set:[["STEERRATE"]]},
+ {id:"grip",name:"Grip in corners",hint:"Cornering and sideways grip together. Lower slides more.",set:[["CORNERINGFORCEMAX"],["SIDEFORCEMAX"]]},
+ {id:"weight",name:"Weight",hint:"Heavier is steadier and slower to start and stop.",set:[["MASS"]]},
+ {id:"drag",name:"Air drag",hint:"Resistance that slows it down as it goes faster.",set:[["AIRRESISTANCE"]]},
+ {id:"grav",name:"Gravity in the air",hint:"Pull down while jumping: up and coming down. Higher is a heavier, shorter jump.",set:[["INAIRGRAVUPSCALE"],["INAIRGRAVDOWNSCALE"]]},
+ {id:"spin",name:"Rotation in the air",hint:"How much steering and leaning turn it while airborne.",set:[["INAIRSTEERVELSCALE"],["INAIRLEANSCALE"]]},
+ {id:"jump",name:"Jump charge",hint:"How much power the jump button stores.",set:[["PRELOAD0MPH"],["PRELOAD100MPH"]]},
+ {id:"wheelie",name:"Wheelie power",hint:"How easily the front lifts.",set:[["WHEELIETORQUE0MPH"],["WHEELIETORQUE100MPH"]]},
+ {id:"landing",name:"Landing steadying",hint:"How strongly it levels itself after a jump.",set:[["LANDINGSTABMAX"]]}];
+const tuneItems=t=>t.set.map(([k])=>items.find(i=>i.key===k&&i.wheel===null)).filter(Boolean);
+const flat=v=>v.flat(2).filter(x=>typeof x==="number");
+function tuneAmount(t){ // the slider's position now: the mean of the current numbers over the game's
+  let a=0,b=0; for(const it of tuneItems(t)){const c=flat(it.values), o=flat(it.original); c.forEach((x,i)=>{if(Math.abs(o[i])>1e-9){a+=x/o[i]; b++}})}
+  return b?+(a/b).toFixed(3):1}
+function tuneSet(t,m){
+  for(const it of tuneItems(t)){const o=it.original; it.values=o.map?o.map(x=>typeof x==="number"?+(x*m).toFixed(5):x):o}
+  mark()}
+const TILT_KEY="ENGINETORQUECURVE";
+function tiltAmount(){const it=items.find(i=>i.key===TILT_KEY); if(!it) return 0; const n=it.values.length; if(n<2) return 0; // from the first and last bin's change
+  const r=i=>it.original[i][0]>1e-9?it.values[i][0]/it.original[i][0]:1; return +((r(0)-r(n-1))/2).toFixed(3)}
+function tiltSet(t){const it=items.find(i=>i.key===TILT_KEY); if(!it) return; const n=it.values.length;
+  it.values=it.original.map((r,i)=>[+Math.max(0,r[0]*(1+t*(1-2*i/(n-1)))).toFixed(4)]); mark()}
+function sliderRow(name,hint,min,max,get,set,fmt){
+  const f=document.createElement("div"); f.className="f"; const n=document.createElement("div"); n.className="n"; n.innerHTML=`${name}<small>${hint}</small>`;
+  const v=document.createElement("div"); v.style.cssText="display:flex;gap:10px;align-items:center";
+  const r=document.createElement("input"); r.type="range"; r.min=min; r.max=max; r.step=1; r.style.cssText="width:260px"; r.value=Math.round(get()*100);
+  const num=document.createElement("span"); num.style.cssText="width:70px;font-variant-numeric:tabular-nums"; num.textContent=fmt(get());
+  const back=document.createElement("button"); back.className="reset"; back.textContent="↺"; back.title="Back to the game's"; back.style.cssText="position:static";
+  const paint=()=>{num.textContent=fmt(get()); f.classList.toggle("changed",Math.abs(get()-(fmt.zero??1))>0.0005); drawNavSoon()};
+  r.oninput=()=>{set(r.value/100); paint()}; back.onclick=()=>{set(fmt.zero??1); r.value=Math.round((fmt.zero??1)*100); paint()};
+  v.append(r,num,back); f.append(n,v); paint(); return f}
+let navTimer=0; const drawNavSoon=()=>{clearTimeout(navTimer); navTimer=setTimeout(drawNav,150)};
+const pct=x=>Math.round(x*100)+"%"; pct.zero=1;
+const tiltFmt=x=>(x>0?"+":"")+Math.round(x*100)+"%"; tiltFmt.zero=0;
+function drawTune(main){
+  const h=document.createElement("h2"); h.textContent="Quick tune"; main.append(h);
+  const p=document.createElement("p"); p.className="note"; p.textContent="Each slider moves the right numbers together, from the game's own values for "+current+": 100% is as the game has it. The Copy numbers from box at the top takes everything from another vehicle. Open the other pages for the full lists and graphs. Changes are kept when you press Save."; main.append(p);
+  const bar=document.createElement("div"); bar.style.cssText="display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap";
+  const mk=(t,fn)=>{const b=document.createElement("button"); b.textContent=t; b.onclick=fn; bar.append(b)};
+  mk("All back to the game's",()=>{TUNES.forEach(t=>tuneSet(t,1)); tiltSet(0); drawNav(); draw()});
+  main.append(bar);
+  const pw=document.createElement("div"); pw.className="wheelhead"; pw.textContent="Power and speed"; main.append(pw);
+  const by=Object.fromEntries(TUNES.map(t=>[t.id,t])), row=id=>main.append(sliderRow(by[id].name,by[id].hint,25,200,()=>tuneAmount(by[id]),m=>tuneSet(by[id],m),pct));
+  ["power","top","drag"].forEach(row);
+  main.append(sliderRow("Power low down vs high up","Positive: more pull at low revs and less at high revs; negative: the other way. Changes the engine's curve (see Engine).",-50,50,()=>tiltAmount(),t=>tiltSet(t),tiltFmt));
+  const hd=(t)=>{const d=document.createElement("div"); d.className="wheelhead"; d.textContent=t; main.append(d)};
+  hd("Stopping and turning"); ["brake","steer","grip","weight"].forEach(row);
+  hd("In the air and on the back wheels"); ["grav","spin","jump","wheelie","landing"].forEach(row)}
 const WHEELNAME=["Front left wheel","Front right wheel","Rear left wheel","Rear right wheel"];
 
-let items=[], current="", dirty=false, group=0;
+let items=[], current="", dirty=false, group=-1;
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const isChanged=i=>!same(i.values,i.original);
 function mark(){dirty=true; say("Not saved yet")}
@@ -85,6 +141,8 @@ async function load(name){
   say(v.changed?"This vehicle has your changes.":"As the game has it."); drawNav(); draw()}
 function drawNav(){
   const nav=$("#nav"); nav.textContent="";
+  {const q=document.createElement("button"); q.className=group===-1?"on":""; const n=TUNES.filter(t=>tuneAmount(t)!==1).length+(tiltAmount()?1:0);
+   q.innerHTML=`Quick tune<small>${n?n+" changed":"sliders"}</small>`; q.onclick=()=>{group=-1; $("#find").value=""; drawNav(); draw()}; nav.append(q)}
   GROUPS.forEach((g,i)=>{
     const n=items.filter(s=>groupOf(s)===i&&isChanged(s)).length;
     const b=document.createElement("button"); b.className=i===group?"on":"";
@@ -158,7 +216,17 @@ function curveBox(item){
   cv.onpointerdown=e=>{down=true; cv.setPointerCapture(e.pointerId); set(e)};
   cv.onpointermove=e=>{if(down) set(e); else{const [k]=at(e); tip.textContent=`step ${k+1}: ${item.values[k][0]}  (the game's: ${item.original[k][0]})`}};
   cv.onpointerup=()=>{down=false};
-  wrap.append(cv,tip); paint(); return wrap}
+  const tools=document.createElement("div"); tools.style.cssText="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px";
+  const edit=(label,tip2,fn)=>{const b=document.createElement("button"); b.textContent=label; b.title=tip2; b.style.cssText="padding:2px 8px;font-size:12px";
+    b.onclick=()=>{const v=item.values.map(r=>r[0]), o=fn(v).map(x=>+Math.max(0,x).toFixed(4)); o.forEach((x,k)=>item.values[k][0]=x); paint(); mark(); refreshMark(item)}; tools.append(b)};
+  const mean=v=>v.reduce((a,b)=>a+b,0)/v.length;
+  edit("Raise 10%","Every step 10% higher",v=>v.map(x=>x*1.1)); edit("Lower 10%","Every step 10% lower",v=>v.map(x=>x*0.9));
+  edit("More at the start","Raises the start, lowers the end (the mean stays)",v=>v.map((x,k)=>x*(1+0.15*(1-2*k/(v.length-1)))));
+  edit("More at the end","Raises the end, lowers the start",v=>v.map((x,k)=>x*(1-0.15*(1-2*k/(v.length-1)))));
+  edit("Smooth","Evens out bumps between neighbouring steps",v=>v.map((x,k)=>(v[Math.max(0,k-1)]+2*x+v[Math.min(v.length-1,k+1)])/4));
+  edit("Flatten","Moves every step halfway to the average",v=>{const m=mean(v); return v.map(x=>(x+m)/2)});
+  edit("Steeper","Pushes every step further from the average",v=>{const m=mean(v); return v.map(x=>m+(x-m)*1.25)});
+  wrap.append(cv,tip,tools); paint(); return wrap}
 
 function field(item,showWheel){
   const f=document.createElement("div"); f.className="f"+(isChanged(item)?" changed":""); f.id="f_"+item.id.replace("#","_");
@@ -178,6 +246,7 @@ function field(item,showWheel){
 
 function draw(){
   const main=$("#main"); main.textContent="";
+  if(group===-1&&!$("#find").value.trim()) return drawTune(main);
   if(group===GROUPS.length&&!$("#find").value.trim()) return drawLayout(main);
   if(group===GROUPS.length+1&&!$("#find").value.trim()) return drawCard(main);
   if(group===GROUPS.length+2&&!$("#find").value.trim()) return drawPaint(main);
