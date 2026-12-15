@@ -264,3 +264,12 @@ simply be raised:
 
 So going past eleven means rewriting those page functions (or a paged selector
 that shows eleven at a time and swaps which vehicle each slot stands for).
+
+### Which page is which (found while trying to grow the selector)
+
+- **ATV Select** (the screen with the carousel of pictures and the four rating boxes) is the page class built by `0x00036340`: `0x0004FAD0` (base), `0x00050F30` (copies the profile's unlocked flags into `page+0xC0`, eleven words) and `0x00052D40`. `0x00052100` is its state switch; its case at `0x000521A1` copies the eleven picture widgets from the global table at `0x001D8508` into `page+0x174` (eleven words) and `0x00051C00` lays them out, reading three more eleven-word flag arrays at `+0x150/+0x1B0/+0x210` of the object at `page+0x10C`. Those arrays sit back to back with other fields, so every one of them has to move before a twelfth fits.
+- **The page at `0x00046150`** (made by `0x000360D6`) has the same carousel but is not the one shown for a single race: with the allocator hook logging, a normal run to the ATV Select screen never reaches its `0x00046617` call. It keeps its widgets in `page+0x148` (eleven words) and positions them on a ring with `0x00039DA0(index, count)`; `0x0003A190` (ring angle for vehicle `index`) uses a fixed `2*pi/11` (`0x001B23D0`).
+- The rider select is `0x00060D70` (a carousel of 15).
+- **Picture widgets**: `0x00064AF0` makes the eleven widgets (size 0xEC, constructor `0x0003A190(index)`) into the table at `0x001D8508`; `0x00039200` reads that table by index; `0x00065030` frees it. The table is followed directly by the 24 rider widgets at `0x001D8538`.
+- Profile masks: `0x00014040` builds three of them (`+0x10` 19 things, `+0x18` 24 riders, `+0x14` vehicles, one bit each so at most 32 vehicles); `0x00013940(index)` tests a vehicle's bit; `0x00014770` counts them with a loop of 11.
+- Scripted menu tests are timing-fragile on the Linux harness (the load time varies by tens of seconds). Driving the game with `xdotool` through the keyboard map (Enter = Start, Z = A, arrows = d-pad) and waiting for a log line works.
