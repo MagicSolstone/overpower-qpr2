@@ -808,34 +808,75 @@ function drawWheels(main){
   st.textContent=wheels.changed?"Changed: "+wheels.files.length+" wheel files.":"As the game has them."; main.append(st)}
 
 // ---- paint: the vehicle's texture ------------------------------------------------------------
-let paint=null, paintHue=0, paintImg=null;
-async function loadPaint(){paint=await api("/api/paint/"+encodeURIComponent(current)); paintImg=null; paintHue=0}
-function paintPixels(hue){ // the picture (as shown now) with its colours turned by `hue` degrees
+// The picture is repainted in the browser and sent back as plain pixels. Three kinds of change, applied in this order:
+// "swaps" (click a colour in the picture, choose the colour it becomes: only colours close to the clicked one change,
+// and the shading stays), then all-over turning of the colours, then saturation and brightness.
+let paint=null, paintImg=null, paintHue=0, paintSat=100, paintLight=100, paintSwaps=[], paintPick=null;
+async function loadPaint(){paint=await api("/api/paint/"+encodeURIComponent(current)); paintImg=null; paintHue=0; paintSat=100; paintLight=100; paintSwaps=[]; paintPick=null}
+const clamp8=v=>Math.max(0,Math.min(255,v));
+function rgb2hsl(r,g,b){r/=255;g/=255;b/=255; const mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=(mx+mn)/2; let h=0,s=0;
+  if(mx!==mn){const d=mx-mn; s=l>.5?d/(2-mx-mn):d/(mx+mn); h=mx===r?(g-b)/d+(g<b?6:0):mx===g?(b-r)/d+2:(r-g)/d+4; h/=6} return [h,s,l]}
+function hsl2rgb(h,s,l){ if(!s){const v=l*255; return [v,v,v]}
+  const f=(p,q,t)=>{t=(t%1+1)%1; return t<1/6?p+(q-p)*6*t:t<1/2?q:t<2/3?p+(q-p)*(2/3-t)*6:p}, q=l<.5?l*(1+s):l+s-l*s, p=2*l-q;
+  return [f(p,q,h+1/3)*255,f(p,q,h)*255,f(p,q,h-1/3)*255]}
+const hex2rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)), rgb2hex=c=>"#"+c.map(v=>Math.round(v).toString(16).padStart(2,"0")).join("");
+function applySwap(p,sw){ // colours near sw.from become sw.to: hue and saturation taken over, the light/dark shading kept
+  const [,fs,fl]=rgb2hsl(...sw.from), [th,ts,tl]=rgb2hsl(...sw.to), lim=Math.max(1,sw.tol/100*441.7);
+  for(let i=0;i<p.length;i+=4){ if(!p[i+3]) continue;
+    const dr=p[i]-sw.from[0], dg=p[i+1]-sw.from[1], db=p[i+2]-sw.from[2], d=Math.sqrt(dr*dr+dg*dg+db*db); if(d>=lim) continue;
+    const w=Math.min(1,(1-d/lim)*2), [,s,l]=rgb2hsl(p[i],p[i+1],p[i+2]),
+      n=hsl2rgb(th, fs<.08?ts:Math.min(1,s*ts/fs), Math.max(0,Math.min(1,l+(tl-fl))));
+    for(let k=0;k<3;k++) p[i+k]=clamp8(p[i+k]+(n[k]-p[i+k])*w)}}
+function paintPixels(pending){ // the picture as it will be saved (pending: the swap being set up, shown but not yet applied)
   const c=document.createElement("canvas"); c.width=paint.width; c.height=paint.height; const g=c.getContext("2d"); g.drawImage(paintImg,0,0,paint.width,paint.height);
-  const d=g.getImageData(0,0,c.width,c.height), p=d.data, a=hue*Math.PI/180, co=Math.cos(a), si=Math.sin(a);
-  if(hue) for(let i=0;i<p.length;i+=4){const r=p[i],g2=p[i+1],b=p[i+2];
-    p[i]=Math.max(0,Math.min(255,r*(.213+co*.787-si*.213)+g2*(.715-co*.715-si*.715)+b*(.072-co*.072+si*.928)));
-    p[i+1]=Math.max(0,Math.min(255,r*(.213-co*.213+si*.143)+g2*(.715+co*.285+si*.140)+b*(.072-co*.072-si*.283)));
-    p[i+2]=Math.max(0,Math.min(255,r*(.213-co*.213-si*.787)+g2*(.715-co*.715+si*.715)+b*(.072+co*.928+si*.072)))}
+  const d=g.getImageData(0,0,c.width,c.height), p=d.data;
+  for(const sw of paintSwaps.concat(pending?[pending]:[])) applySwap(p,sw);
+  const a=paintHue*Math.PI/180, co=Math.cos(a), si=Math.sin(a), sat=paintSat/100, lit=paintLight/100;
+  if(paintHue||paintSat!==100||paintLight!==100) for(let i=0;i<p.length;i+=4){let r=p[i],g2=p[i+1],b=p[i+2];
+    if(paintHue){const R=r*(.213+co*.787-si*.213)+g2*(.715-co*.715-si*.715)+b*(.072-co*.072+si*.928),
+      G=r*(.213-co*.213+si*.143)+g2*(.715+co*.285+si*.140)+b*(.072-co*.072-si*.283),
+      B=r*(.213-co*.213-si*.787)+g2*(.715-co*.715+si*.715)+b*(.072+co*.928+si*.072); r=R; g2=G; b=B}
+    const y=.299*r+.587*g2+.114*b;
+    p[i]=clamp8((y+(r-y)*sat)*lit); p[i+1]=clamp8((y+(g2-y)*sat)*lit); p[i+2]=clamp8((y+(b-y)*sat)*lit)}
   g.putImageData(d,0,0); return {c,d}}
 function loadImage(src){return new Promise((ok,no)=>{const i=new Image(); i.onload=()=>ok(i); i.onerror=()=>no(new Error("could not read that picture")); i.src=src})}
 async function drawPaint(main){
   if(!paint){loadPaint().then(draw); return}
   if(!paintImg){paintImg=await loadImage("/api/paint-png/"+encodeURIComponent(current)+"?t="+Date.now()); return draw()}
   const h=document.createElement("h2"); h.textContent="Paint"; main.append(h);
-  const p=document.createElement("p"); p.className="note"; p.textContent=`The picture every part of this vehicle is painted from (${paint.file}, ${paint.width}x${paint.height}). Save it as a PNG, repaint it in any picture editor, and choose it again here. Or turn all its colours with the slider. Keep the shapes where they are: the model's parts point at places in this picture.`;
+  const p=document.createElement("p"); p.className="note"; p.textContent=`The picture every part of this vehicle is painted from (${paint.file}, ${paint.width}x${paint.height}). To recolour something: click it in the picture, choose the colour it should become, and press "Apply this colour". Or save the picture as a PNG, repaint it in any picture editor, and choose it again here. Keep the shapes where they are: the model's parts point at places in this picture.`;
   main.append(p);
-  const {c}=paintPixels(paintHue); c.style.cssText="max-width:100%;width:512px;border:1px solid #444;background:#222;image-rendering:auto"; main.append(c);
+  const cvHost=document.createElement("div"); main.append(cvHost);
+  let cv=null, snap=null; // snap: the picture without the pending swap, to read the clicked colour from
+  const refresh=()=>{ const {c}=paintPixels(paintPick&&paintPick.to?paintPick:null); c.style.cssText="max-width:100%;width:512px;border:1px solid #444;background:#222;image-rendering:auto;cursor:crosshair";
+    c.onclick=pickAt; cv=c; cvHost.replaceChildren(c); if(!snap) snap=paintPixels(null).d};
+  const pickAt=e=>{ const r=cv.getBoundingClientRect(), x=Math.floor((e.clientX-r.left)/r.width*paint.width), y=Math.floor((e.clientY-r.top)/r.height*paint.height), i=(y*paint.width+x)*4;
+    snap=paintPixels(null).d; const from=[snap.data[i],snap.data[i+1],snap.data[i+2]];
+    paintPick={from,to:[...from],tol:paintPick?paintPick.tol:25}; panel()};
+  const panel_=document.createElement("div"); panel_.style.cssText="margin:10px 0;padding:8px;border:1px solid #2a2f36;border-radius:4px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"; main.append(panel_);
+  function panel(){ panel_.replaceChildren();
+    if(!paintPick){const t=document.createElement("span"); t.className="h"; t.textContent="Click a colour in the picture to change it."; panel_.append(t)}
+    else{
+      const sw=(label,col)=>{const s=document.createElement("span"); s.style.cssText="display:inline-flex;align-items:center;gap:5px"; const b=document.createElement("span"); b.style.cssText="width:22px;height:22px;border:1px solid #666;background:"+rgb2hex(col); s.append(label,b); return s};
+      const intoSwatch=sw(" into ",paintPick.to);
+      const to=document.createElement("input"); to.type="color"; to.value=rgb2hex(paintPick.to); to.oninput=()=>{paintPick.to=hex2rgb(to.value); intoSwatch.lastChild.style.background=to.value; refresh()};
+      const tol=document.createElement("input"); tol.type="range"; tol.min=3; tol.max=100; tol.value=paintPick.tol; tol.title="How different from the clicked colour may still change: small keeps to that exact colour, large takes in similar ones"; tol.oninput=()=>{paintPick.tol=+tol.value; refresh()};
+      const ap=document.createElement("button"); ap.textContent="Apply this colour"; ap.onclick=()=>{paintSwaps.push(paintPick); paintPick=null; snap=null; say("Not saved yet"); panel(); refresh(); drawNav()};
+      const no=document.createElement("button"); no.textContent="Cancel"; no.onclick=()=>{paintPick=null; panel(); refresh()};
+      const tl=document.createElement("label"); tl.append("Reach ",tol);
+      panel_.append(sw("Change ",paintPick.from),intoSwatch,to,tl,ap,no)}
+    if(paintSwaps.length){const un=document.createElement("button"); un.textContent="Undo last ("+paintSwaps.length+")"; un.onclick=()=>{paintSwaps.pop(); snap=null; panel(); refresh()}; panel_.append(un)}}
   const row=document.createElement("div"); row.style.cssText="margin:10px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap";
+  const slider=(label,min,max,get,set)=>{const s=document.createElement("input"); s.type="range"; s.min=min; s.max=max; s.value=get(); s.oninput=()=>{set(+s.value); snap=null; refresh()}; const l=document.createElement("label"); l.append(label,s); return l};
   const dl=document.createElement("a"); dl.href="/api/paint-png/"+encodeURIComponent(current); dl.download=current+"_paint.png"; dl.textContent="Save as PNG"; dl.className="btn";
-  const up=document.createElement("input"); up.type="file"; up.accept="image/*"; up.onchange=async()=>{const f=up.files[0]; if(!f)return; try{paintImg=await loadImage(URL.createObjectURL(f)); paintHue=0; say("Picture loaded. Save it to use it in the game."); draw()}catch(e){say(e.message)}};
-  const hs=document.createElement("input"); hs.type="range"; hs.min=-180; hs.max=180; hs.value=paintHue; hs.oninput=()=>{paintHue=+hs.value; draw()};
-  const hl=document.createElement("label"); hl.append("Turn colours ",hs);
+  const up=document.createElement("input"); up.type="file"; up.accept="image/*"; up.onchange=async()=>{const f=up.files[0]; if(!f)return; try{paintImg=await loadImage(URL.createObjectURL(f)); paintHue=0; paintSat=100; paintLight=100; paintSwaps=[]; paintPick=null; say("Picture loaded. Save it to use it in the game."); draw()}catch(e){say(e.message)}};
   const sv=document.createElement("button"); sv.className="primary"; sv.textContent="Save paint"; sv.onclick=savePaint;
   const rs=document.createElement("button"); rs.textContent="Back to the original paint"; rs.onclick=async()=>{await api("/api/paint/"+encodeURIComponent(current),{reset:true}); paint=null; say("Original paint is back."); drawNav(); draw()};
-  row.append(dl,up,hl,sv,rs); main.append(row)}
+  row.append(slider("Turn all colours ",-180,180,()=>paintHue,v=>paintHue=v),slider("Saturation ",0,200,()=>paintSat,v=>paintSat=v),slider("Brightness ",30,170,()=>paintLight,v=>paintLight=v));
+  const row2=document.createElement("div"); row2.style.cssText=row.style.cssText; row2.append(dl,up,sv,rs); main.append(row,row2);
+  panel(); refresh()}
 async function savePaint(){
-  try{const {d}=paintPixels(paintHue); let s=""; const p=d.data; for(let i=0;i<p.length;i+=8192) s+=String.fromCharCode.apply(null,p.subarray(i,i+8192));
+  try{const {d}=paintPixels(null); let s=""; const p=d.data; for(let i=0;i<p.length;i+=8192) s+=String.fromCharCode.apply(null,p.subarray(i,i+8192));
     await api("/api/paint/"+encodeURIComponent(current),{width:paint.width,height:paint.height,rgba:btoa(s)});
     paint=null; await loadPaint(); drawNav(); draw(); say("Paint saved. Quit to the menu and pick the vehicle again in the game.")}
   catch(e){say("Not saved: "+e.message)}}
