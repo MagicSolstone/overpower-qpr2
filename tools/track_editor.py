@@ -848,14 +848,35 @@ def patches_b64(patches):
     return base64.b64encode(struct.pack("<%df" % len(flat), *flat)).decode()
 
 
-def wheel_patches():
-    """The tyre rubber of the road wheel models (left front, left rear, right rear; the right front is the left mirrored)."""
+def road_wheels():
+    """{key: file} of the road wheel models in use (left front, left rear, right rear; the right front is the left
+    mirrored): your own where you have replaced them."""
     out = {}
     for key, name in (("fl", "road_wheel_front_left"), ("rl", "road_wheel_rear_left"), ("rr", "road_wheel_rear_right")):
         f = MODS / "Cars" / "Generic" / (name + ".rom")
         f = f if f.is_file() else CARS / "Generic" / (name + ".rom")
-        out[key] = patches_b64(rom_patches(f.read_bytes())) if f.is_file() else ""
+        if f.is_file():
+            out[key] = f
     return out
+
+
+def wheel_patches():
+    """The tyre rubber of the road wheel models."""
+    return {key: patches_b64(rom_patches(f.read_bytes())) for key, f in road_wheels().items()}
+
+
+def textured_meshes(data):
+    """The triangle meshes of a vehicle or wheel model, each with its texture's name (x y z u v per corner)."""
+    names = rom_textures(data)
+    meshes = []
+    for tex, tris, verts in vehicles.car_parts(data):
+        flat = []
+        for tri in tris:
+            for i in tri:
+                flat += [*verts[i][0], *verts[i][1]]
+        meshes.append({"tex": names[tex] if 0 <= tex < len(names) else "",
+                       "data": base64.b64encode(struct.pack("<%df" % len(flat), *flat)).decode()})
+    return meshes
 
 
 _RIDER = {}
@@ -900,20 +921,13 @@ def vehicle_model(name):
         if not rom.is_file():
             continue
         data = rom.read_bytes()
-        names = rom_textures(data)
-        meshes = []
-        for tex, tris, verts in vehicles.car_parts(data):
-            flat = []
-            for tri in tris:
-                for i in tri:
-                    flat += [*verts[i][0], *verts[i][1]]
-            meshes.append({"tex": names[tex] if 0 <= tex < len(names) else "",
-                           "data": base64.b64encode(struct.pack("<%df" % len(flat), *flat)).decode()})
-        parts.append({"part": part, "point": point, "meshes": meshes, "patches": patches_b64(rom_patches(data))})
+        parts.append({"part": part, "point": point, "meshes": textured_meshes(data),
+                      "patches": patches_b64(rom_patches(data))})
     items = {i["id"]: i["values"] for i in load_vehicle(name)["items"]}
     wheels = [{"offset": items.get("WHEELOFFSET#%d" % k, [0, 0, 0]), "radius": items.get("WHEELRADIUS#%d" % k, [0.25])[0],
                "width": items.get("WHEELWIDTH#%d" % k, [0.3])[0]} for k in range(4)]
-    return {"parts": parts, "wheels": wheels, "wheelPatches": wheel_patches()}
+    return {"parts": parts, "wheels": wheels, "wheelPatches": wheel_patches(),
+            "wheelMeshes": {key: textured_meshes(f.read_bytes()) for key, f in road_wheels().items()}}
 
 
 def vehicle_texture(name, tex):

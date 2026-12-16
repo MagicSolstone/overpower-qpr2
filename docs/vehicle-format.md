@@ -139,12 +139,16 @@ mudguard and wheel files.
 
 ## 3D view in the Studio
 
-`Parts and layout` shows a WebGL view of the whole vehicle: every readable mesh with its real textures (the
-vehicle's picture, `GEN_components`, ...), each part at its point, drag to turn, scroll to zoom. Endpoints:
-`/api/model/<vehicle>` (meshes as float32: x y z u v per triangle corner, plus wheel sizes from the params) and
-`/api/tex/<vehicle>/<texture>` (a PNG of any of its textures). Not drawn: the mudguards and the tyre/hub models
-(their files use another layout), so tyres are plain cylinders of the params' radius and width at the wheel points
-(front: `flwheelcentre`, `frwheelcentre`; rear: `rwheelcentre` plus and minus the rear WHEELOFFSET x). The game
+The Vehicles screen opens on a picture of every vehicle; choosing one opens its settings, and **All vehicles**
+goes back. The pictures and the live view in `Parts and layout` are one renderer (`renderVehicle` in
+`tools/vehicle_editor.html`): every readable mesh with its real textures (the vehicle's picture,
+`GEN_components`, ...), each part at its point. Endpoints: `/api/model/<vehicle>` (meshes as float32: x y z u v
+per triangle corner, the wheel sizes from the params, and the road wheel models) and
+`/api/tex/<vehicle>/<texture>` (a PNG of any of its textures). A wheel is its rubber (curved patches, plain
+dark) and its textured sidewall and hub meshes, from your own wheel files where you have replaced them; without
+a readable model it is a plain cylinder of the params' radius and width. Wheels go at the wheel points (front:
+`flwheelcentre`, `frwheelcentre`; rear: `rwheelcentre` plus and minus the rear WHEELOFFSET x). The curved body
+parts are drawn in plain colours. The game
 probably places wheels from the `WHEELOFFSET` params instead (front x is 0.5 there, 0.37 in the points).
 
 ## Part .rom layout, solved (all 129 vehicle roms walk to the exact end of file)
