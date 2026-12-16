@@ -40,6 +40,10 @@
 #define PICTURES 0x001D8508u          /* eleven picture widgets */
 #define RING_STEP 0x001B23D0u         /* float: 2*pi/11 */
 
+uint32_t Vehicles_BaseNameOf(uint32_t guest_name);
+int Vehicles_ExtraOf(uint32_t guest_name);
+const char *Vehicles_ExtraName(int extra);
+uint32_t Vehicles_BaseNumber(int extra);
 uint32_t Vehicles_GuestCall(void (*function)(void), uint32_t self, int count, const uint32_t *args);
 int Vehicles_Count(void);
 
@@ -211,6 +215,17 @@ void Vehicles_SelectExtras(void)
         gcall(sub_00057E60, carousel, 2, args);
         g_esp = saved_esp;
     }
+    /* The strip's pictures are the cells of one sheet in the game's data (11 cells), so an
+     * item from 11 on would show an empty cell: it takes its base vehicle's cell, the
+     * texture rectangle (four floats at +0x30 of the item's sprite, +0x70 of the item). */
+    for (i = BASE_COUNT; i < n; i++) {
+        uint32_t items = MEM32(carousel + 0xB8u), base = Vehicles_BaseNumber((int)i - BASE_COUNT);
+        uint32_t from = MEM32(MEM32(items + base * 4u) + 0x70u), to = MEM32(MEM32(items + i * 4u) + 0x70u), k;
+        if (!from || !to)
+            continue;
+        for (k = 0x30u; k < 0x40u; k += 4u)
+            MEM32(to + k) = MEM32(from + k);
+    }
     if (debug_on())
         fprintf(stderr, "[VEHICLES] ATV select page %08X: %u vehicles in the carousel\n", page, n);
 }
@@ -230,8 +245,6 @@ void decomp_00039200(void)
     g_esp += 4u;
 }
 
-uint32_t Vehicles_BaseNameOf(uint32_t guest_name);
-
 /* The text table's key lookup, ecx = the table (class at 0x001BAD3C, method +4):
  * the id of the text whose key is the name, -1 when there is none. The keys are
  * sorted by their first letter; 0x001CB088 holds where each letter starts, 0x001CB0F0
@@ -250,13 +263,52 @@ static int32_t text_key_id(uint32_t table, uint32_t name)
     return -1;
 }
 
+/* The text of a new vehicle: the table's text array (table+4, one pointer per key, in
+ * the order of the keys) is copied into a bigger one with the new names added, and
+ * the id of a new vehicle's key is the count plus its number among the new ones. The
+ * text is plain 8-bit characters like the game's, in capitals. A reload
+ * of the table puts a new array there, which is noticed and extended again. */
+static uint32_t s_text_array;
+
+static int32_t extra_text_id(uint32_t table, int extra)
+{
+    uint32_t count = MEM32(table + 0x10u), array = MEM32(table + 4u), i, size;
+    if (array != s_text_array) {
+        uint32_t n = (uint32_t)(MAX_VEHICLES - BASE_COUNT), bytes = (count + n) * 4u, extended;
+        extended = gcall(sub_0012B267, 0, 1, &bytes);
+        if (!extended)
+            return -1;
+        memcpy(XBOX_PTR(extended), XBOX_PTR(array), count * 4u);
+        memset((uint8_t *)XBOX_PTR(extended) + count * 4u, 0, n * 4u);
+        MEM32(table + 4u) = extended;
+        s_text_array = extended;
+        array = extended;
+    }
+    i = count + (uint32_t)extra;
+    if (!MEM32(array + i * 4u)) {
+        const char *name = Vehicles_ExtraName(extra);
+        uint32_t len = (uint32_t)strlen(name), k, at;
+        size = len + 1u;
+        at = gcall(sub_0012B267, 0, 1, &size);
+        if (!at)
+            return -1;
+        for (k = 0; k <= len; k++) {
+            char c = name[k] >= 'a' && name[k] <= 'z' ? (char)(name[k] - 32) : name[k];
+            ((uint8_t *)XBOX_PTR(at))[k] = (uint8_t)c;
+        }
+        MEM32(array + i * 4u) = at;
+    }
+    return (int32_t)i;
+}
+
 /* 0x0006B060 */
 void decomp_0006B060(void)
 {
-    uint32_t table = g_ecx, name = ARG(0), base;
+    uint32_t table = g_ecx, name = ARG(0);
     int32_t id = text_key_id(table, name);
-    if (id < 0 && (base = Vehicles_BaseNameOf(name)) != 0)
-        id = text_key_id(table, base);
+    int extra;
+    if (id < 0 && (extra = Vehicles_ExtraOf(name)) >= 0)
+        id = extra_text_id(table, extra);
     g_eax = (uint32_t)id;
     g_esp += 8u;
 }

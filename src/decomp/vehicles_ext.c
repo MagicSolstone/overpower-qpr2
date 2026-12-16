@@ -167,6 +167,35 @@ uint32_t Vehicles_BaseNameOf(uint32_t guest_name)
     return 0;
 }
 
+/* Which new vehicle (0-based, so its number is 11 + that) a guest name string is, or -1. */
+int Vehicles_ExtraOf(uint32_t guest_name)
+{
+    int i;
+    read_list();
+    for (i = 0; i < s_extra; i++)
+        if (!strcmp((const char *)XBOX_PTR(guest_name), s_name[i]))
+            return i;
+    return -1;
+}
+
+/* The name given to new vehicle `extra`. */
+const char *Vehicles_ExtraName(int extra)
+{
+    return extra >= 0 && extra < s_extra ? s_name[extra] : "";
+}
+
+/* The number (0..10) of the vehicle new vehicle `extra` is made like, or 0 when its base is not found. */
+uint32_t Vehicles_BaseNumber(int extra)
+{
+    uint32_t b, table = MEM32(NAME_TABLE), count = MEM32(NAME_COUNT);
+    for (b = 0; b < count; b++) {
+        uint32_t n = MEM32(table + b * 8u + 4u);
+        if (n && extra >= 0 && extra < s_extra && !strcmp((const char *)XBOX_PTR(n), s_base[extra]))
+            return MEM32(table + b * 8u);
+    }
+    return 0;
+}
+
 /* The name the table gives an index (its entry's text), or 0. */
 static uint32_t table_name(uint32_t index)
 {
