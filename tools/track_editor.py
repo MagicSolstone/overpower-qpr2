@@ -1227,6 +1227,87 @@ def original_riders(disc=None):
     return [(m.group(1), m.group(2)) for m in re.finditer(r'<([A-Za-z0-9_]+) mAvailable="[^"]*"[^>]*?mModelFilename="([^"]+)"', text)]
 
 
+# ---- an added rider's own ratings and bio ----------------------------------------------------
+# "Name.field=value" lines in rider_stats.txt, read by src/decomp/rider_ext.c over what the base's element gave.
+# field: (the Riders.xml attribute, lowest, highest); text fields have no range.
+RIDER_STATS = {"skill": ("mSkillRating", 1, 7), "ability": ("mAbility", 1, 5), "technique": ("mTechnique", 1, 5),
+               "aggression": ("mAggression", 1, 5), "strength": ("mStrength", 1, 5), "born": ("mBirthDate",),
+               "weight": ("mWeight", 1, 999), "height": ("mHeight", 1, 120), "from": ("mResidence",)}
+RIDER_TEXT = 40                           # the longest birth date or home town kept
+
+
+def stats_file():
+    return RIDERS_FILE.with_name("rider_stats.txt")
+
+
+def read_rider_stats():
+    out = {}
+    if stats_file().is_file():
+        for line in stats_file().read_text("utf-8").splitlines():
+            key, eq, value = line.partition("=")
+            name, dot, field = key.partition(".")
+            if eq and dot and field in RIDER_STATS:
+                out.setdefault(name, {})[field] = value
+    return out
+
+
+def write_rider_stats(stats):
+    text = "".join("%s.%s=%s\n" % (name, field, value) for name, own in stats.items() for field, value in own.items())
+    if text:
+        stats_file().parent.mkdir(parents=True, exist_ok=True)
+        stats_file().write_text(text, "utf-8")
+    else:
+        stats_file().unlink(missing_ok=True)
+
+
+def base_stats(base):
+    """What the game's Riders.xml says of one of its riders, under the names used here."""
+    text = (DISC / "Setup" / "Riders.xml").read_text("utf-8", "replace")
+    element = re.search(r"<%s [^>]*>.*?</%s>" % (re.escape(base), re.escape(base)), text, re.S)
+    out = {}
+    for field, (attribute, *limits) in RIDER_STATS.items():
+        found = element and re.search(r'\b%s="([^"]*)"' % attribute, element.group(0))
+        if found:
+            out[field] = int(found.group(1)) if limits else found.group(1).strip()
+    return out
+
+
+def rider_stats(name, base, stats=None):
+    """The values the game will use for an added rider, and whether any are its own."""
+    own = (read_rider_stats() if stats is None else stats).get(name, {})
+    values = base_stats(base)
+    for field, value in own.items():
+        values[field] = int(value) if len(RIDER_STATS[field]) > 1 else value
+    return {"stats": values, "ownStats": bool(own)}
+
+
+def rider_stats_save(name, sent):
+    copies = read_rider_copies()
+    if name not in copies:
+        raise ValueError("only riders you added can have their own ratings")
+    stats = read_rider_stats()
+    stats.pop(name, None)
+    if not sent.get("reset"):
+        own, base = {}, base_stats(copies[name])
+        for field, (_, *limits) in RIDER_STATS.items():
+            if field not in sent:
+                continue
+            if limits:
+                value = int(sent[field])
+                if not limits[0] <= value <= limits[1]:
+                    raise ValueError("%s goes from %d to %d" % (field, *limits))
+            else:
+                value = str(sent[field]).strip()
+                if not value or len(value) > RIDER_TEXT or not (value.isascii() and value.isprintable()):
+                    raise ValueError("%s: 1 to %d plain letters" % ("birth date" if field == "born" else "home town", RIDER_TEXT))
+            if value != base.get(field):
+                own[field] = value
+        if own:
+            stats[name] = own
+    write_rider_stats(stats)
+    return rider_stats(name, copies[name], stats)
+
+
 def read_rider_copies(path=None):
     out, path = {}, path or RIDERS_FILE
     if path.is_file():
@@ -1252,7 +1333,7 @@ def write_rider_copies(copies):
 
 def list_riders():
     return {"originals": [{"name": n, "model": m} for n, m in original_riders()],
-            "copies": [{"name": k, "base": b, "new": is_new_rider(k), **rider_look(k)}
+            "copies": [{"name": k, "base": b, "new": is_new_rider(k), **rider_look(k), **rider_stats(k, b)}
                        for k, b in read_rider_copies().items()],
             "max": MAX_RIDER_COPIES, "newBase": NEW_RIDER_BASE}
 
@@ -1405,6 +1486,7 @@ def delete_rider_copy(name):
     rider_icon_file(name).unlink(missing_ok=True)
     del copies[name]
     write_rider_copies(copies)
+    write_rider_stats({k: v for k, v in read_rider_stats().items() if k != name})
     remove_rider_shape(name)
     folder = MODS / "Characters" / name
     if folder.is_dir():
@@ -2735,6 +2817,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(skin_save(unquote(self.path[len("/api/rider-skin/"):]), changes))
             if self.path.startswith("/api/rider-icon/"):
                 return self.reply(icon_save(unquote(self.path[len("/api/rider-icon/"):]), changes))
+            if self.path.startswith("/api/rider-stats/"):
+                return self.reply(rider_stats_save(unquote(self.path[len("/api/rider-stats/"):]), changes))
             if self.path == "/api/rider-new":
                 return self.reply(new_rider(changes["name"]))
             if self.path == "/api/rider-copy":

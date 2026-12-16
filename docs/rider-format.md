@@ -246,14 +246,41 @@ is one; `riders.txt` has the same `Name=Base` line as for a copy and the game's 
 - The player can then import a shape with its picture, and a face, as for any added rider. The plain figure has
   no picture to paint, so a picture only comes in with a model.
 - "Back to the plain figure" and "Blank face" go back to these, never to the base rider's look.
-- Still the base's: ability, technique, aggression, strength and skill level; the bio panel (birth date, height,
-  weight, race history); male/female; unlocked from the start. The animations and skeleton are the base's too.
-  The podium uses its own models (`RiderPodium*`), so do not expect the new shape there.
+- Still the base's until changed (next section): ability, technique, aggression, strength, skill level and the
+  bio panel. Always the base's: male/female, unlocked from the start, the animations and the skeleton. The podium
+  uses its own models (`RiderPodium*`), so do not expect the new shape there.
 - The limit is 8 added riders in all, new ones and copies together (the profile's unlock mask has 32 bits and
   the game has 24 riders).
 
 Tested in the Linux game: a plain new rider and one with the imported wizard and its own face, on Rider Select,
 in the bio panel and in a Dunes Lagoon race. Not tested: Windows, podium, trick animations.
+
+## Ratings and bio of its own
+
+An added rider (new or copy) can have its own skill level (1 to 7), ability, technique, aggression and strength
+(1 to 5), birth date, height (inches), weight (pounds) and home town. "Ratings and bio" under the rider on the
+Riders page writes `mods/files/rider_stats.txt`, one `Name.field=value` line per value that differs from the
+base's (`skill`, `ability`, `technique`, `aggression`, `strength`, `born`, `height`, `weight`, `from`). The rider
+manager's constructor reads the base's element into the record as before, then `own_stats` in
+`src/decomp/rider_ext.c` writes these over it. The base rider's record is not touched. It needs a game binary
+built with this code; an older one ignores the file.
+
+**Tricks.** Each trick in `Setup\Tricks.xml` has `mLevel` 1 to 7 (four at each level). The trick code
+(`0x00028340`) drops a trick whose level is above the rider object's skill (`+0x64`), which the single race sets
+from the record's skill (`0x00025D90`). So skill 7 gives every trick from the start. Career mode uses the
+profile's own rider and its own skill level, not these records.
+
+**Animations (not built).** There is no per-rider set to choose from: every rider, computer ones included, plays
+the same 59 clips from the table in `default.xbe` (`animation-format.md`). Riders' `.bas` files are only rest
+poses. A rider with animations of their own would need (1) a second set of clip files, made or edited from the
+shared ones (the Rider pose page edits the three riding poses), (2) those loaded into slots beside the 59, and
+(3) a code change where the clip is picked, so it chooses by the rider being drawn and not by id alone. Step 3
+has not been located in a form that knows the rider.
+
+**Tested / not tested.** Linux harness: the game read the overrides and an added rider with skill 1 showed as
+"Newbie" on Rider Select. Not yet checked in game: the edited bio panel, a race with the overrides, a high-level
+trick being performed, the textured wizard. **Known fault, present without this change:** opening the trick book
+(Y) on an added rider stays on the loading picture and does not go back (seen with the previous binary too).
 
 ## Not done
 

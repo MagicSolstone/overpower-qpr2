@@ -18,6 +18,10 @@
  *     model of the copy's own (see own_model), its screen name is the copy's own name
  *     (see Text_KeyId in vehicle_select.c).
  *
+ * An added rider may have ratings and bio of its own instead of the base's: "Name.field=value"
+ * lines in rider_stats.txt in the mods' files folder (see own_stats). The game lets a rider do a
+ * trick when the skill rating is at least the trick's level (Tricks.xml, 1 to 7).
+ *
  * The list of copies is "Name=Base" lines (" icon" after the base: the copy has a face of its own): QPR2_EXTRA_RIDERS for a test (comma separated),
  * else the file riders.txt in the mods' files folder (RECOMP_FILE_OVERLAY), which the
  * Vehicle Studio writes. */
@@ -257,6 +261,59 @@ static void own_model(uint32_t record, int extra)
     fprintf(stderr, "[RIDERS] %s has a model of its own\n", name);
 }
 
+/* Gives the record a text of its own: a string object (begin, end, capacity). */
+static void set_text(uint32_t string, const char *value)
+{
+    uint32_t len = (uint32_t)strlen(value), at = guest_alloc(len + 1u);
+    if (!at)
+        return;
+    strcpy((char *)XBOX_PTR(at), value);
+    MEM32(string) = at;
+    MEM32(string + 4u) = at + len + 1u;
+    MEM32(string + 8u) = at + len + 1u;
+}
+
+/* A copy's own ratings and bio, written over what was read from its base's element. A line is
+ * "Name.field=value"; a number outside the field's range is brought into it. */
+static void own_stats(uint32_t record, int extra)
+{
+    static const struct { const char *field; uint32_t at; int low, high; } NUMBERS[] = {
+        { "skill", 0x18, 1, 7 },      { "ability", 0x4C, 1, 5 },  { "technique", 0x50, 1, 5 },
+        { "aggression", 0x54, 1, 5 }, { "strength", 0x58, 1, 5 }, { "weight", 0x2C, 1, 999 },
+        { "height", 0x30, 1, 120 },
+    };
+    const char *folder = getenv("RECOMP_FILE_OVERLAY");
+    char path[512], line[256];
+    size_t n = strlen(s_name[extra]), k;
+    FILE *f;
+    if (!folder || !*folder)
+        return;
+    snprintf(path, sizeof path, "%s/rider_stats.txt", folder);
+    f = fopen(path, "r");
+    if (!f)
+        return;
+    while (fgets(line, sizeof line, f)) {
+        char *field = line + n + 1, *value;
+        line[strcspn(line, "\r\n")] = 0;
+        if (strncmp(line, s_name[extra], n) || line[n] != '.' || !(value = strchr(field, '=')))
+            continue;
+        *value++ = 0;
+        if (!strcmp(field, "born"))
+            set_text(record + 0x1Cu, value);
+        else if (!strcmp(field, "from"))
+            set_text(record + 0x38u, value);
+        else
+            for (k = 0; k < sizeof NUMBERS / sizeof NUMBERS[0]; k++)
+                if (!strcmp(field, NUMBERS[k].field)) {
+                    int v = atoi(value);
+                    v = v < NUMBERS[k].low ? NUMBERS[k].low : v > NUMBERS[k].high ? NUMBERS[k].high : v;
+                    MEM32(record + NUMBERS[k].at) = (uint32_t)v;
+                    fprintf(stderr, "[RIDERS] %s: own %s %d\n", s_name[extra], field, v);
+                }
+    }
+    fclose(f);
+}
+
 /* The sort of the order list (what 0x000A3B00 did for 24, and still does for the
  * game's 24; the copies keep their place behind them). The list starts as 0, 1, 2, ...
  * and a selection sort puts the riders in rising order of
@@ -348,8 +405,10 @@ void decomp_000A41D0(void)
             gcall(sub_000A4070, record, 2, args);
             args[0] = 0;
             gcall(sub_000F7590, doc, 1, args);
-            if (i >= BASE_COUNT)
+            if (i >= BASE_COUNT) {
                 own_model(record, (int)i - BASE_COUNT);
+                own_stats(record, (int)i - BASE_COUNT);
+            }
         }
     }
     MEM32(self + tail_at()) = 0x40A00000u;  /* 5.0: the default of mStrengthRestoreTime */

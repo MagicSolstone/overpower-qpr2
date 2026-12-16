@@ -310,7 +310,7 @@ function drawRiders(main){
   main.append(note("Riders you add show up after the game's own on the Rider Select page. The game can hold "+riders.max+" of them, new ones and copies together."));
   const own=line(), ownName=named(); ownName.id="new-rider-name";
   own.append(ownName,add("New rider","/api/rider-new",()=>({name:ownName.value}),"Made. Give it a shape and a face below."));
-  main.append(own,note("A new rider starts as a plain grey figure with a blank face. The game needs one of its own riders underneath, so a new rider has "+riders.newBase.replace(/_/g," ")+"'s ratings and bio details, is unlocked from the start, and is not the one shown on the podium."));
+  main.append(own,note("A new rider starts as a plain grey figure with a blank face. The game needs one of its own riders underneath, so a new rider starts with "+riders.newBase.replace(/_/g," ")+"'s ratings and bio (change them below), is unlocked from the start, and is not the one shown on the podium."));
   const row=line(), nm=named();
   const sel=document.createElement("select"); for(const r of riders.originals){const o=document.createElement("option"); o.value=r.name; o.textContent=r.name.replace(/_/g," ")+" ("+r.model+")"; sel.append(o)}
   row.append("Or copy one of the game's:",sel,nm,add("Copy this rider","/api/rider-copy",()=>({base:sel.value,name:nm.value}),"Copied. Start the game to see it on Rider Select."));
@@ -323,8 +323,26 @@ function drawRiders(main){
     const t=document.createElement("span"); t.textContent=c.name+(c.new?" (new rider)":" (copy of "+c.base.replace(/_/g," ")+")");
     const d=document.createElement("button"); d.textContent="Delete";
     d.onclick=async()=>{if(!confirm("Delete the rider "+c.name+"?")) return; try{await api("/api/rider-delete/"+encodeURIComponent(c.name),{}); await loadRiders(); drawNav(); draw()}catch(e){say(e.message)}};
-    r.append(t,d); main.append(r); main.append(riderLook(c)); riderShape(main,c)}
+    r.append(t,d); main.append(r); main.append(riderLook(c)); riderShape(main,c); riderStats(main,c)}
 }
+// An added rider's own ratings and bio (rider_stats.txt; src/decomp/rider_ext.c). The base rider keeps its own.
+function riderStats(main,c){
+  const box=document.createElement("details"); box.style.margin="6px 0 16px";
+  const sum=document.createElement("summary"); sum.textContent="Ratings and bio"+(c.ownStats?" (its own)":" ("+c.base.replace(/_/g," ")+"'s)"); box.append(sum);
+  const inputs={}, grid=document.createElement("div"); grid.style.cssText="display:grid;grid-template-columns:max-content max-content;gap:6px 12px;margin:8px 0;align-items:center";
+  for(const [key,label,low,high] of [["skill","Skill level (1 to 7)",1,7],["ability","Ability",1,5],["technique","Technique",1,5],["aggression","Aggression",1,5],["strength","Strength",1,5],["born","Birth date"],["height","Height in inches",1,120],["weight","Weight in pounds",1,999],["from","Home town"]]){
+    const l=document.createElement("label"); l.textContent=label; const i=document.createElement("input");
+    if(low){i.type="number"; i.min=low; i.max=high; i.style.width="80px"} else i.maxLength=40;
+    i.value=c.stats[key]??""; i.id="stat-"+c.name+"-"+key; l.htmlFor=i.id; inputs[key]=i; grid.append(l,i)}
+  const send=async(body,done)=>{try{await api("/api/rider-stats/"+encodeURIComponent(c.name),body); await loadRiders(); draw(); say(done)}catch(e){say("Not saved: "+e.message)}};
+  const keep=document.createElement("button"); keep.textContent="Save ratings and bio";
+  keep.onclick=()=>send(Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value])),"Saved. Start the game again to see it.");
+  const best=document.createElement("button"); best.textContent="Highest of everything"; best.title="Skill 7 (every trick) and 5 in each rating. Press Save to keep it.";
+  best.onclick=()=>{for(const [k,v] of [["skill",7],["ability",5],["technique",5],["aggression",5],["strength",5]]) inputs[k].value=v};
+  const back=document.createElement("button"); back.textContent="Use "+c.base.replace(/_/g," ")+"'s"; back.onclick=()=>send({reset:true},"Back to "+c.base.replace(/_/g," ")+"'s ratings and bio.");
+  const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;flex-wrap:wrap"; row.append(keep,best,...(c.ownStats?[back]:[]));
+  const p=document.createElement("p"); p.className="note"; p.textContent="The skill level decides the tricks: a rider can do every trick whose level is no higher, so 7 gives all of them from the start.";
+  box.append(p,grid,row); main.append(box)}
 // A copy's own look: its skin (the picture the model is painted with, saved out, edited in any
 // paint program and brought back) and its face in the strip on the Rider Select page.
 function picker(label,use){
