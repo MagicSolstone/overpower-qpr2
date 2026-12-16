@@ -116,7 +116,7 @@ packet log:
 | --- | --- |
 | `Licensed\TrackN.wav` replaced by 48 kHz stereo 16-bit PCM | played as the race songs; 4608 frames per packet, peak equal to the test tone, no ADPCM |
 | `Music\FrontEnd\FrontEnd.wav` replaced by **44.1 kHz mono PCM** | played; menu music loops; 9216 frames per packet |
-| `Setup\Music.xml` replaced, `FileName="Custom\A1"` ... | `Custom\A7.wav` etc. opened through the overlay in a shuffled order; formats of 44.1 and 48 kHz stereo mixed in one race |
+| `Setup\Music.xml` replaced, `FileName="Custom\A1"` ... | `Custom\A7.wav` etc. opened through the overlay in a shuffled order (but see section 3a: with the mixer as it was then, the second song's rate was played wrong) |
 | Music.xml with a ninth entry | **never played** (the profile bit field has eight bits); no crash |
 
 So the game's reader accepts a canonical PCM WAV (44-byte header) of any rate
@@ -127,6 +127,55 @@ files with extra chunks, tiny files.
 
 Disk size is the cost of PCM: 11.5 MB a minute at 48 kHz stereo (a four-minute
 song is 46 MB, eight of them 370 MB; the originals are a quarter of that).
+
+### 3a. One stream, one format record (found while building step 1)
+
+The game keeps **one stream object for the whole race playlist** and, when it
+opens the next song, rewrites the WAVEFORMAT it gave at creation (tag,
+channels, rate, bits) in place. The mixer used to copy the format once, at
+creation, so a playlist that changed format played the later songs wrongly
+(ADPCM bytes read as PCM: full-scale noise; another rate: wrong pitch). That
+never showed with the licensed songs, which are all 48 kHz stereo ADPCM. The
+mixer now reads the record again at each packet (`format_of` in
+`audio_game.c`) and reopens its stream if the channel count changes. Measured:
+in one race a PCM 44.1 kHz stereo song, a PCM 48 kHz stereo song and the
+licensed ADPCM song followed each other; each packet's decoded format matched
+the record (1065 of 1065 packets), no noise, no crash. *Not measured:* what is
+heard at the exact switch (the game reads ahead up to three packets; a format
+change could mis-decode part of a packet at the boundary; the log shows normal
+peaks there).
+
+## 3b. Music packs: the format (step 1, built)
+
+A pack is plain files in the mods `files` folder:
+
+```
+files\music.txt          one line per song:  Artist | Title | name
+files\Custom\<name>.wav  16-bit PCM WAV, mono or stereo
+```
+
+- Line 1 replaces the game's song 1, line 2 song 2, ..., up to 8. A line with
+  just `-` keeps that song. Songs after the last line stay licensed. `#` lines
+  and empty lines are ignored.
+- `name`: 1 to 22 letters, digits, `_` or `-`, unique in the pack (so
+  `Custom\<name>` fits the game's 30-byte slot).
+- The WAV must be canonical: `RIFF`, a 16-byte `fmt ` chunk (PCM, 16 bits),
+  then `data`, nothing else; mono or stereo; 8000 to 48000 Hz (the standard
+  rates); at least four stream packets (73728 bytes). Nothing is converted
+  until step 2.
+- `tools\music_pack.py check FILES` reports problems; `build FILES` also writes
+  `FILES\Setup\Music.xml`, which the overlay serves in place of the disc's.
+  The generated file is the game's own `Music.xml` (read from
+  `$QPR2_HOME/game/ATV/Setup`, or `--original`) with only the replaced songs'
+  `ArtistName`, `SongName` and `FileName` changed, so retail text never enters
+  the repository and unreplaced songs keep their licensed entry. Text is
+  written with double quotes and `&amp; &lt; &gt; &quot;` escapes.
+- Tests: `tools\test_music_pack.py` (made-up files).
+- Linux race test, packet log: slots 1, 2, 3, 6, 7, 8 replaced (titles with
+  `&`, `"` and `<>`), 4 kept, 5 locked: the game parsed the file, played the
+  six PCM songs and the licensed song 4 in a shuffled order, mixed formats
+  included (3a). Not tested: the Playlist page showing the titles, a song
+  slot that is locked, Windows.
 
 ## 4. Routes compared
 

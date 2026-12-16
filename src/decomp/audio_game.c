@@ -482,11 +482,13 @@ void AudioGame_SetPosition(void)
 typedef struct {
     uint32_t slot;                      /* where the stream pointer is kept */
     uint32_t tag, channels, bits, rate;
+    uint32_t wfx;                       /* the WAVEFORMAT the game gave, for the log */
 } StreamFormat;
 
 typedef struct {
     uint32_t object;                    /* the game's music object */
     int stream;                         /* in the mixer */
+    uint32_t channels;                  /* the stream was opened with */
 } Music;
 
 static StreamFormat s_formats[16];
@@ -512,6 +514,7 @@ void AudioGame_StreamCreate(void)
     if (!f)
         f = &s_formats[s_format_next++ % 16];
     f->slot = slot;
+    f->wfx = format;
     f->tag = MEM32(format) & 0xFFFF;
     f->channels = MEM32(format) >> 16;
     f->rate = MEM32(format + 4);
@@ -519,12 +522,24 @@ void AudioGame_StreamCreate(void)
     UNLOCK();
 }
 
+/* The game keeps one stream for a whole playlist and rewrites the WAVEFORMAT
+ * it gave at creation each time it opens the next file (measured, docs/
+ * music-format.md), so the format is read again here: a playlist may mix
+ * licensed ADPCM songs with PCM ones of another rate. */
 static const StreamFormat *format_of(uint32_t object)
 {
     int i;
     for (i = 0; i < 16; i++)
-        if (s_formats[i].slot == object + MUSIC_STREAM)
-            return &s_formats[i];
+        if (s_formats[i].slot == object + MUSIC_STREAM) {
+            StreamFormat *f = &s_formats[i];
+            if (f->wfx) {
+                f->tag = MEM32(f->wfx) & 0xFFFF;
+                f->channels = MEM32(f->wfx) >> 16;
+                f->rate = MEM32(f->wfx + 4);
+                f->bits = MEM32(f->wfx + 14) & 0xFFFF;
+            }
+            return f;
+        }
     return NULL;
 }
 
@@ -598,11 +613,17 @@ void AudioGame_StreamPacket(void)
         frames = PACKET_BYTES / (2 * f->channels);
     }
     m = music_of(object);
+    if (m && frames && m->channels != f->channels) {    /* the next song has another layout */
+        AudioMixer_StreamClose(m->stream);
+        m->stream = 0;
+        m = NULL;
+    }
     if (!m && frames)
         for (i = 0; i < AUDIO_STREAMS && !m; i++)
             if (!s_music[i].stream) {
                 s_music[i].object = object;
                 s_music[i].stream = AudioMixer_StreamOpen(f->channels);
+                s_music[i].channels = f->channels;
                 if (s_music[i].stream)
                     m = &s_music[i];
                 if (m && s_log)
@@ -616,8 +637,10 @@ void AudioGame_StreamPacket(void)
             for (k = 0; k < n; k++)
                 if (abs(samples[k]) > peak)
                     peak = abs(samples[k]);
-            fprintf(stderr, "[SOUND] music %08x packet %u: tag %x, %u frames, peak %d\n",
-                    object, index, f->tag, frames, peak);
+            fprintf(stderr, "[SOUND] music %08x packet %u: tag %x, %u frames, peak %d;"
+                            " the game's format record now says tag %x, %u channel(s), %u Hz\n",
+                    object, index, f->tag, frames, peak, MEM32(f->wfx) & 0xFFFF,
+                    MEM32(f->wfx) >> 16, MEM32(f->wfx + 4));
         }
         set_music(m, f);
         AudioMixer_StreamPush(m->stream, samples, frames);
