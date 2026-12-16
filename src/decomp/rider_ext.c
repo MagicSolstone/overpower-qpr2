@@ -279,8 +279,8 @@ static void own_stats(uint32_t record, int extra)
 {
     static const struct { const char *field; uint32_t at; int low, high; } NUMBERS[] = {
         { "skill", 0x18, 1, 7 },      { "ability", 0x4C, 1, 5 },  { "technique", 0x50, 1, 5 },
-        { "aggression", 0x54, 1, 5 }, { "strength", 0x58, 1, 5 }, { "weight", 0x2C, 1, 999 },
-        { "height", 0x30, 1, 120 },
+        { "aggression", 0x54, 1, 5 }, { "strength", 0x58, 1, 5 }, { "weight", 0x30, 1, 999 },
+        { "height", 0x2C, 1, 120 },
     };
     const char *folder = getenv("RECOMP_FILE_OVERLAY");
     char path[512], line[256];

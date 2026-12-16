@@ -52,7 +52,7 @@ The record, as logged (24 riders; the offsets are in the record):
 | +4 | availability: 0 unlocked, 1 locked (human), 3 locked (never an AI) |
 | +8 | **model name** as a string object holding the text (`Male10`, `Female5`): the model folder, see below |
 | +0x18 | skill rating (1 to 7) |
-| +0x1C | birth date text; +0x2C weight, +0x30 height; +0x34 is male |
+| +0x1C | birth date text; +0x2C height, +0x30 weight; +0x34 is male |
 | +0x38 | residence text |
 | +0x48, +0x5C | the rider's own number |
 | +0x4C ... +0x58 | ability, technique, aggression, strength |
@@ -277,10 +277,20 @@ shared ones (the Rider pose page edits the three riding poses), (2) those loaded
 (3) a code change where the clip is picked, so it chooses by the rider being drawn and not by id alone. Step 3
 has not been located in a form that knows the rider.
 
-**Tested / not tested.** Linux harness: the game read the overrides and an added rider with skill 1 showed as
-"Newbie" on Rider Select. Not yet checked in game: the edited bio panel, a race with the overrides, a high-level
-trick being performed, the textured wizard. **Known fault, present without this change:** opening the trick book
-(Y) on an added rider stays on the loading picture and does not go back (seen with the previous binary too).
+**Tested (Linux harness).** Edited skill, ratings, birth date, height, weight and home town on Rider Select and
+in the bio panel; a skill 1 rider showed as "Newbie", a skill 7 one as "Master"; a Dunes Lagoon race with the
+skill 7 rider, in which the trick code read skill 7; the textured wizard on Rider Select, in the trick book and
+in the race. Not tested: a high-level trick actually performed in the air, Windows.
+
+## The trick book and added riders
+
+`0x00039300` (the trick book's figure) and `0x00062180` take the rider widget from the 24-slot table
+`0x001D8538` by the chosen number. For an added rider that read past the table and the page stayed on its
+loading picture. Both are listed in `src/decomp/traces.def`, so the lifter wraps them (the build lifts again
+when that file changes), and `Riders_BorrowSlot` / `Riders_ReturnSlot` in `src/decomp/rider_select.c` put the
+added rider's widget in its base rider's slot for the call, then put both back. Tested: the trick book opens
+and closes for an original rider, two copies and two new riders. Other pages that index the same table
+(multiplayer, profile, career) do not offer added riders and were not changed.
 
 ## Not done
 
