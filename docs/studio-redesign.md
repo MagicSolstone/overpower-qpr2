@@ -1,6 +1,6 @@
 # Studio redesign: plan
 
-Agreed layout: the "Studio redesign mock-up" (Library, Vehicles, Riders). Steps 1 to 3 are built.
+Agreed layout: the "Studio redesign mock-up" (Library, Vehicles, Riders). Steps 1 to 4 are built.
 
 ## Goal
 
@@ -49,6 +49,9 @@ done one after another.
    only rebuilds what still came from it. A copied vehicle keeps its notes. Files chosen directly on those screens
    are not added to the library. Checked in a browser on Windows; not tried in the game or from a release package.
 4. **Music in the library.** Songs listed and played there, and chosen for the soundtrack.
+   *Built:* the Library holds songs and plays them; every Music row has a play button and "From library"
+   (docs/music-format.md, "Playing songs, and songs in the Library"). `tools/test_music_studio.py` covers it.
+   Checked in a browser on Windows; not tried in the game or from a release package.
 5. **Vehicles and Riders layouts.** Tabs and a preview that stays put (vehicles); the four steps (riders).
 6. **Easier starting points.** Download an existing part or wheel as `.obj` for Blender; one-click backup and restore.
 

@@ -54,6 +54,14 @@ canvas.riderview{width:100%;aspect-ratio:4/5;cursor:grab;touch-action:none}canva
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0 0}.row .lab{min-width:120px;color:#8d96a0}
 .looks{display:flex;gap:16px;flex-wrap:wrap}.look{display:flex;flex-direction:column;gap:5px}.look img{object-fit:contain;background:#000;border:1px solid #2a2f36}.look .row{margin:0;max-width:260px;gap:6px}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px 12px}.stats label{display:flex;flex-direction:column;gap:3px;color:#8d96a0}.stats input{width:100%}
+#main>.panel{max-width:980px;margin-bottom:12px}
+.song{display:grid;grid-template-columns:34px 76px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-top:1px solid #23272d}
+.song .songlabel{color:#8d96a0}.songwhat{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}.songwhat input{flex:1 1 130px;min-width:0}.songwhat small{flex-basis:100%;color:#7d8791}.songwhat small:empty{display:none}
+.songacts{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:330px}
+button.play{width:34px;height:34px;padding:0;border-radius:50%}button.play.on{background:#f08020;border-color:#f08020;color:#111}
+.playbar{position:fixed;left:94px;right:16px;bottom:12px;display:flex;gap:12px;align-items:center;background:#1b1f25;border:1px solid #f08020;border-radius:10px;padding:8px 12px;z-index:5}
+.playbar[hidden]{display:none}body:has(.playbar:not([hidden])) #main{padding-bottom:90px}.playbar b{min-width:120px;max-width:40%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.playbar audio{flex:1;height:34px}
+@media(max-width:900px){.song{grid-template-columns:34px 1fr}.songlabel,.songwhat,.songacts{grid-column:2}.songacts{justify-content:flex-start}}
 </style></head><body>
 <div id="head">
   <button id="back" class="vehicle" title="Choose another vehicle">&#8249; All vehicles</button>
@@ -202,112 +210,92 @@ async function loadMusic(){ music=await api("/api/music") }
 function readFileBase64(file){
   return new Promise((ok,bad)=>{const r=new FileReader(); r.onload=()=>ok(String(r.result).split(",")[1]||""); r.onerror=()=>bad(new Error("could not read the file")); r.readAsDataURL(file)});
 }
+// One player for the whole page, outside #main so that redrawing the lists does not stop the song.
+let player=null, playing="";
+function playBar(){
+  if(player) return player;
+  const bar=el("div","playbar"), name=el("b"), audio=el("audio"), close=el("button","","\u2715");
+  audio.controls=true; close.title="Stop and close the player"; bar.append(name,audio,close); bar.hidden=true; document.body.append(bar);
+  const stop=()=>{audio.pause(); audio.removeAttribute("src"); audio.load(); playing=""; bar.hidden=true; marks()};
+  const marks=()=>{for(const b of document.querySelectorAll("button.play")){const on=b.dataset.song===playing&&!audio.paused; b.textContent=on?"\u275a\u275a":"\u25b6"; b.classList.toggle("on",on)}};
+  close.onclick=stop; audio.onplay=audio.onpause=audio.onended=marks;
+  audio.onerror=()=>{if(audio.getAttribute("src")){say("That song could not be played here."); stop()}};
+  return player={bar,name,audio,marks,stop}}
+function playButton(which,label){
+  const b=el("button","play","\u25b6"); b.dataset.song=which; b.title="Play "+label; b.setAttribute("aria-label","Play "+label);
+  b.onclick=()=>{const P=playBar(); if(playing===which){P.audio.paused?P.audio.play():P.audio.pause(); return}
+    playing=which; P.name.textContent=label; P.bar.hidden=false; P.audio.src="/api/music-play/"+which.split("/").map(encodeURIComponent).join("/");
+    P.audio.play().catch(()=>{})};
+  return b}
+// every change on this page: send it, read the lists again, say what happened
+async function musicSend(url,body,done){
+  try{music=await api(url,body); say(done); draw(); return true}catch(e){say("Not done: "+e.message); return false}}
+const SAVED="Saved. Start the game to hear it.";
+const songNames=file=>{const stem=file.replace(/\.[^.]*$/,""), cut=stem.indexOf(" - ");
+  return {artist:(cut>0?stem.slice(0,cut):"").trim().slice(0,60)||"Unknown artist",title:(cut>0?stem.slice(cut+3):stem).trim().slice(0,60)||"Untitled"}};
+// "Choose file" and "From library": send(what) gets {file,data} or {library}
+function songSource(label,send,fromFile){
+  const pick=el("input"); pick.type="file"; pick.accept=".wav,.ogg,.mp3,.flac"; pick.hidden=true;
+  const choose=el("button","",label); choose.onclick=()=>pick.click();
+  pick.onchange=async()=>{const f=pick.files[0]; if(!f) return; say("Saving "+f.name+"...");
+    try{await send({file:f.name,data:await readFileBase64(f),...(fromFile?songNames(f.name):{})})}catch(e){say("Not done: "+e.message)} pick.value=""};
+  const lib=libPick.select("song","From library...",name=>{say("Putting "+name+" in..."); send({library:name})});
+  return [choose,pick,lib]}
+// artist and title of one of your songs, saved as soon as they are changed
+function songFields(s,save){
+  const make=(value,label)=>{const i=el("input"); i.value=value; i.maxLength=60; i.placeholder=label; i.setAttribute("aria-label",label); return i};
+  const ar=make(s.artist,"Artist"), ti=make(s.title,"Title");
+  ar.onchange=ti.onchange=()=>save({artist:ar.value,title:ti.value});
+  return [ar,ti]}
+function songRow(parent,play,label){
+  const row=el("div","song"), name=el("span","songlabel",label), what=el("div","songwhat"), acts=el("div","songacts");
+  row.append(play||el("span","noplay"),name,what,acts); parent.append(row); return {what,acts}}
 function drawMusic(main){
   if(!music){loadMusic().then(draw); return}
-  const h=document.createElement("h2"); h.textContent="Music"; main.append(h);
-  const p=document.createElement("p"); p.className="note";
-  p.innerHTML="The game plays its eight songs in a shuffled order during a race. Put your own song in a slot to play it instead of the game's song. Choose a <b>.wav, .ogg, .mp3 or .flac</b> file; it is copied into your mods folder (<code>Custom</code>), so the original can stay where it is. Songs from .ogg, .mp3 and .flac files are decoded the first time the game plays them (a short pause once; the result is kept). A slot you leave alone keeps the game's song.";
-  main.append(p);
-  const w=document.createElement("p"); w.className="note"; w.style.color="#e0b050";
-  w.textContent="Slot 5: the game keeps its own fifth song locked until it is found in career mode. A song of your own in slot 5 plays anyway; your career is not changed.";
-  main.append(w);
-  const q=document.createElement("p"); q.className="note"; q.textContent="Only songs you are allowed to use belong here. Start the game after saving: the new list is read when it starts.";
-  main.append(q);
-  if(!music.game){const e=document.createElement("p"); e.className="note"; e.textContent="The game's own song list was not found in your game folder; slot names below show only your songs."; main.append(e)}
+  main.append(el("h2","","Music"),el("p","note","The songs a race plays, in a shuffled order. Put your own in place of one of the game's eight, or add more. Keep songs you use often in the Library, then choose them here. Start the game after a change: the list is read when it starts. Only songs you are allowed to use belong here."));
+  if(!music.game) main.append(el("p","note","The game's own song list was not found in your game folder."));
+  const slots=panel(main,"The game's eight");
   for(const s of music.slots){
-    const box=document.createElement("div"); box.style.cssText="border:1px solid #444;border-radius:6px;padding:8px 10px;margin:8px 0";
-    const t=document.createElement("div"); t.style.fontWeight="bold"; t.textContent="Slot "+s.slot; box.append(t);
-    const g=document.createElement("div"); g.className="note";
-    g.textContent="Game's song: "+(s.original?(s.original.artist+" - "+s.original.title):"(unknown)")+(s.mine?"   (replaced)":"");
-    box.append(g);
-    const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px";
-    const ar=document.createElement("input"); ar.placeholder="Artist"; ar.maxLength=60; ar.value=s.mine?s.mine.artist:"";
-    const ti=document.createElement("input"); ti.placeholder="Title"; ti.maxLength=60; ti.value=s.mine?s.mine.title:"";
-    const fl=document.createElement("span"); fl.className="note";
-    fl.textContent=s.mine?(s.mine.missing?"file missing: "+s.mine.file:"File: "+s.mine.file):"No song file chosen";
-    const pick=document.createElement("input"); pick.type="file"; pick.accept=".wav,.ogg,.mp3,.flac"; pick.style.display="none";
-    const choose=document.createElement("button"); choose.textContent=s.mine?"Choose another file":"Choose song file";
-    choose.onclick=()=>pick.click();
-    pick.onchange=async()=>{
-      const f=pick.files[0]; if(!f) return;
-      if(!ar.value.trim()||!ti.value.trim()){say("Type the artist and the title first, then choose the file."); pick.value=""; return}
-      try{say("Saving "+f.name+"..."); const data=await readFileBase64(f);
-        music=await api("/api/music-song",{slot:s.slot,artist:ar.value,title:ti.value,file:f.name,data}); say("Saved. Start the game to hear it."); drawNav(); draw()}
-      catch(e){say(e.message); pick.value=""}};
-    row.append(ar,ti,choose,pick);
-    if(s.mine){
-      const save=document.createElement("button"); save.textContent="Save artist and title";
-      save.onclick=async()=>{try{music=await api("/api/music-song",{slot:s.slot,artist:ar.value,title:ti.value}); say("Saved."); drawNav(); draw()}catch(e){say(e.message)}};
-      const back=document.createElement("button"); back.textContent="Back to the game's song";
-      back.onclick=async()=>{if(!confirm("Remove your song from slot "+s.slot+"? Its copy in the Custom folder is deleted.")) return;
-        try{music=await api("/api/music-reset",{slot:s.slot}); say("Slot "+s.slot+" plays the game's song again."); drawNav(); draw()}catch(e){say(e.message)}};
-      row.append(save,back);
-    }
-    box.append(row,fl); main.append(box);
-  }
+    const game=s.original?s.original.artist+" - "+s.original.title:"the game's song";
+    const mine=s.mine, play=mine?(mine.missing?null:playButton("file/"+mine.name,mine.artist+" - "+mine.title)):(s.original?playButton("slot/"+s.slot,game+" (first 30 seconds)"):null);
+    const {what,acts}=songRow(slots,play,"Slot "+s.slot);
+    const send=body=>musicSend("/api/music-song",{slot:s.slot,...body},SAVED);
+    if(mine){
+      what.append(...songFields(mine,send),el("small","",(mine.missing?"File missing: "+mine.file:"Yours, in place of "+game)));
+      const back=el("button","","Use the game's"); back.onclick=()=>{if(confirm("Take your song out of slot "+s.slot+"? Its copy in the Custom folder is deleted (a Library song stays in the Library).")) musicSend("/api/music-reset",{slot:s.slot},"Slot "+s.slot+" plays the game's song again.")};
+      acts.append(...songSource("Change file...",send,false),back)}
+    else{what.append(el("span","",game),el("small","",s.slot===5?"The game keeps this one locked until it is found in career mode; a song of yours here plays anyway.":""));
+      acts.append(...songSource("Replace with file...",send,true))}}
   drawMusicExtras(main);
   drawMusicPlaces(main);
-}
+  playBar().marks()}
 function drawMusicExtras(main){
-  const h=document.createElement("h3"); h.textContent="Extra songs"+(music.extras.length?" ("+music.extras.length+")":""); main.append(h);
-  const p=document.createElement("p"); p.className="note";
-  p.textContent="Add as many more songs as you like. They join the game's songs and yours in the shuffled race playlist and replace nothing. Extra songs are always on: the game's Playlist options only list the eight above. If every one of those eight is switched off, no extra song plays either. A file named \"Artist - Title\" fills in both.";
-  main.append(p);
-  const pick=document.createElement("input"); pick.type="file"; pick.multiple=true; pick.accept=".wav,.ogg,.mp3,.flac"; pick.style.display="none";
-  const add=document.createElement("button"); add.textContent="Add songs"; add.onclick=()=>pick.click();
+  const box=panel(main,"More songs"+(music.extras.length?" ("+music.extras.length+")":""));
+  box.append(el("p","note","As many as you like. They join the eight in the race playlist and replace nothing. The game's Playlist options only list the eight; with all eight switched off, no extra song plays either."));
+  for(const s of music.extras){
+    const {what,acts}=songRow(box,s.missing?null:playButton("file/"+s.name,s.artist+" - "+s.title),"Extra");
+    what.append(...songFields(s,body=>musicSend("/api/music-song",{extra:s.name,...body},"Saved.")),...(s.missing?[el("small","","File missing: "+s.file)]:[]));
+    const gone=el("button","","Remove"); gone.onclick=()=>{if(confirm("Remove this extra song? Its copy in the Custom folder is deleted (a Library song stays in the Library).")) musicSend("/api/music-reset",{extra:s.name},"Removed.")};
+    acts.append(gone)}
+  const pick=el("input"); pick.type="file"; pick.multiple=true; pick.accept=".wav,.ogg,.mp3,.flac"; pick.hidden=true;
+  const add=el("button","primary","Add files..."); add.onclick=()=>pick.click();
   pick.onchange=async()=>{
     let added=0; const refused=[];
     for(const f of [...pick.files]){
-      const stem=f.name.replace(/\.[^.]*$/,""), cut=stem.indexOf(" - ");
-      const artist=(cut>0?stem.slice(0,cut):"Unknown artist").trim().slice(0,60)||"Unknown artist";
-      const title=(cut>0?stem.slice(cut+3):stem).trim().slice(0,60)||"Untitled";
-      try{say("Saving "+f.name+"..."); const data=await readFileBase64(f);
-        music=await api("/api/music-song",{extra:null,artist,title,file:f.name,data}); added++}
-      catch(e){refused.push(e.message.includes(f.name)?e.message:f.name+": "+e.message)}
-    }
-    say("Added "+added+" song(s)."+(refused.length?" Not added: "+refused.join("; "):" Start the game to hear them.")); drawNav(); draw()};
-  main.append(add,pick);
-  for(const s of music.extras){
-    const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0";
-    const ar=document.createElement("input"); ar.placeholder="Artist"; ar.maxLength=60; ar.value=s.artist;
-    const ti=document.createElement("input"); ti.placeholder="Title"; ti.maxLength=60; ti.value=s.title;
-    const fl=document.createElement("span"); fl.className="note"; fl.textContent=(s.missing?"file missing: ":"File: ")+s.file;
-    const save=document.createElement("button"); save.textContent="Save artist and title";
-    save.onclick=async()=>{try{music=await api("/api/music-song",{extra:s.name,artist:ar.value,title:ti.value}); say("Saved."); drawNav(); draw()}catch(e){say(e.message)}};
-    const gone=document.createElement("button"); gone.textContent="Remove";
-    gone.onclick=async()=>{if(!confirm("Remove this extra song? Its copy in the Custom folder is deleted.")) return;
-      try{music=await api("/api/music-reset",{extra:s.name}); say("Removed."); drawNav(); draw()}catch(e){say(e.message)}};
-    row.append(ar,ti,save,gone,fl); main.append(row);
-  }
-}
+      try{say("Saving "+f.name+"..."); music=await api("/api/music-song",{extra:null,...songNames(f.name),file:f.name,data:await readFileBase64(f)}); added++}
+      catch(e){refused.push(e.message.includes(f.name)?e.message:f.name+": "+e.message)}}
+    draw(); say("Added "+added+" song(s)."+(refused.length?" Not added: "+refused.join("; "):" Start the game to hear them."))};
+  const row=el("div","row"); row.append(add,pick,libPick.select("song","Add from library...",name=>musicSend("/api/music-song",{extra:null,library:name},"Added "+name+". Start the game to hear it.")));
+  box.append(row)}
 function drawMusicPlaces(main){
-  const h=document.createElement("h3"); h.textContent="Menu and level music"; main.append(h);
-  const p=document.createElement("p"); p.className="note";
-  p.textContent="Replace the music of the menus or of a level. Level music is the music that belongs to a level, not the race playlist above: during races the game normally plays the playlist, so you may hear level music only when every playlist song is switched off. The Stadium music is for the stadium events.";
-  main.append(p);
+  const box=panel(main,"Menu and level music");
+  box.append(el("p","note","The music of the menus and of each level, not the race playlist: in a race the game normally plays the playlist, so level music is heard only when every playlist song is off. Stadium music is for the stadium events."));
   for(const s of music.places){
-    const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0";
-    const n=document.createElement("b"); n.textContent=s.label; n.style.minWidth="9em";
-    const fl=document.createElement("span"); fl.className="note";
-    fl.textContent=s.mine?(s.mine.missing?"file missing: "+s.mine.file:"Your file: "+s.mine.file):"The game's own music";
-    const pick=document.createElement("input"); pick.type="file"; pick.accept=".wav,.ogg,.mp3,.flac"; pick.style.display="none";
-    const choose=document.createElement("button"); choose.textContent=s.mine?"Choose another file":"Choose song file";
-    choose.onclick=()=>pick.click();
-    pick.onchange=async()=>{
-      const f=pick.files[0]; if(!f) return;
-      try{say("Saving "+f.name+"..."); const data=await readFileBase64(f);
-        music=await api("/api/music-song",{place:s.place,file:f.name,data}); say("Saved. Start the game to hear it."); drawNav(); draw()}
-      catch(e){say(e.message); pick.value=""}};
-    row.append(n,choose,pick);
-    if(s.mine){
-      const back=document.createElement("button"); back.textContent="Back to the game's music";
-      back.onclick=async()=>{if(!confirm("Remove your music from "+s.label+"? Its copy in the Custom folder is deleted unless something else uses it.")) return;
-        try{music=await api("/api/music-reset",{place:s.place}); say(s.label+": the game's own music again."); drawNav(); draw()}catch(e){say(e.message)}};
-      row.append(back);
-    }
-    row.append(fl); main.append(row);
-  }
-}
+    const mine=s.mine, {what,acts}=songRow(box,mine?(mine.missing?null:playButton("file/"+mine.name,mine.file)):playButton("place/"+s.place,s.label+", the game's (first 30 seconds)"),s.label);
+    what.append(el("span","",mine?(mine.missing?"File missing: "+mine.file:mine.file):"The game's own music"));
+    const send=body=>musicSend("/api/music-song",{place:s.place,...body},SAVED);
+    acts.append(...songSource(mine?"Change file...":"Replace with file...",send,false));
+    if(mine){const back=el("button","","Use the game's"); back.onclick=()=>{if(confirm("Put the game's own music back for "+s.label+"?")) musicSend("/api/music-reset",{place:s.place},"Back to the game's music.")}; acts.append(back)}}}
 
 // Riders: copies of the game's riders. riders.txt in the mods folder lists them; the game adds each after the
 // original riders on the Rider Select page (docs/rider-format.md). It keeps the base's stats, picture and model.
@@ -533,7 +521,7 @@ function field(item,showWheel){
 
 function draw(){
   const main=$("#main"), was=main.scrollTop; main.textContent="";
-  if(riderOpen) queueMicrotask(()=>{main.scrollTop=was});             // a change on a rider's page stays where it was
+  if(riderOpen||STUDIO_SECTION==="music") queueMicrotask(()=>{main.scrollTop=was});             // a change on a rider's page stays where it was
   if(group===-1&&!$("#find").value.trim()) return drawTune(main);
   if(group===GROUPS.length&&!$("#find").value.trim()) return drawLayout(main);
   if(group===GROUPS.length+1&&!$("#find").value.trim()) return drawCard(main);

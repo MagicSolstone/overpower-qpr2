@@ -123,4 +123,34 @@ expect(code == 200 and r["extras"] == [] and r["slots"][1]["mine"], "extras remo
 code, r = call("/api/music-reset", {"slot": 2})
 expect(not os.path.exists(os.path.join(files, "music.txt")) and not os.listdir(os.path.join(files, "Custom")),
        "no files left after removing everything")
+
+# songs in the Library (docs/studio-redesign.md, step 4)
+first, second = wav_bytes(), wav_bytes(frames=70000)
+code, r = call("/api/library-add", {"name": "Tune", "file": "Some Band - Some Tune.wav", "data": b64(first)})
+item = next(i for i in call("/api/library")[1]["items"] if i["name"] == "Tune")
+expect(code == 200 and (item["kind"], item["artist"], item["title"], item["music"]) == ("song", "Some Band", "Some Tune", []),
+       "a song imported into the Library takes artist and title from its file name")
+code, r = call("/api/library-add", {"name": "Bad", "file": "bad.wav", "data": b64(wav_bytes(bits=8))})
+expect(code == 400 and "bad.wav" in r["error"], "a song the game could not play is refused")
+code, r = call("/api/music-song", {"slot": 2, "library": "Tune"})
+expect(code == 200 and r["slots"][1]["mine"]["title"] == "Some Tune", "a Library song goes into a slot with its text")
+code, r = call("/api/music-song", {"extra": None, "library": "Tune"})
+code, r = call("/api/music-song", {"place": "menu", "library": "Tune"})
+item = next(i for i in call("/api/library")[1]["items"] if i["name"] == "Tune")
+expect(item["music"] == ["Music: slot 2", "Music: extra song Some Tune", "Music: Menus"], "the Library says where a song is used")
+code, r = call("/api/library-add", {"name": "Tune", "file": "new.wav", "data": b64(second), "replace": True})
+held = os.listdir(os.path.join(files, "Custom"))
+expect(code == 200 and len(r["music"]) == 3 and len(held) == 3
+       and all(open(os.path.join(files, "Custom", f), "rb").read() == second for f in held),
+       "a replaced Library song is replaced everywhere it was used")
+mine = call("/api/music")[1]["slots"][1]["mine"]
+req = urllib.request.Request(base + "/api/music-play/file/" + mine["name"], None, {"Range": "bytes=4-11"})
+part = urllib.request.urlopen(req)
+expect(part.status == 206 and part.read() == second[4:12], "a part of a song can be asked for, to jump about in it")
+block = b"\0\0\0\0" * 2 + b"\x77" * 64
+adpcm = (b"RIFF" + struct.pack("<I", 0) + b"WAVEfmt " + struct.pack("<IHHIIHHHH", 20, 0x69, 2, 48000, 54000, 72, 4, 2, 64) +
+         b"data" + struct.pack("<I", 72 * 10) + block * 10)
+plain = te.xbox_adpcm_wav(adpcm, 30)
+expect(len(plain) == 44 + 10 * 64 * 4 and struct.unpack_from("<h", plain, len(plain) - 2)[0] > 1000,
+       "the game's Xbox ADPCM becomes a plain WAV")
 print("all passed" if all(res) else "FAILED"); sys.exit(0 if all(res) else 1)

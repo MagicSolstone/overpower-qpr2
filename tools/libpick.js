@@ -26,7 +26,7 @@
     if(use.type==="shape"&&use.picture) body.picture={width:512,height:512,rgba:rgba(await image(use.picture),512,512,false)};
     return call("/api/library-apply",body)}
 
-  // a drop-down of the library's models or pictures; choosing one calls pick(name)
+  // a drop-down of the library's models, pictures or songs; choosing one calls pick(name)
   function select(kind,label,pick){
     const s=document.createElement("select"); s.setAttribute("aria-label",label); s.add(new Option(label,""));
     call("/api/library-names").then(list=>{

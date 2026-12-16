@@ -22,6 +22,8 @@ button.danger{color:#ff9b8f}
 .card span{padding:8px 10px;display:block}.card small,.muted{color:#9aa3ad}
 h2{margin:0;font-size:16px}
 #big{width:100%;height:170px;background:#101317;border-radius:8px;display:block;object-fit:contain;flex:none}
+aside audio,#big:is(audio){width:100%;height:54px;flex:none}
+.card .note-art{height:110px;display:flex;align-items:center;justify-content:center;font-size:44px;background:#101317;color:#f08020}
 aside label{display:flex;justify-content:space-between;align-items:center;gap:8px}
 aside label select,aside label input[type=number]{width:150px}
 </style></head><body>
@@ -29,13 +31,13 @@ aside label select,aside label input[type=number]{width:150px}
   <input id="find" placeholder="Search the library" aria-label="Search the library">
   <span id="status" role="status"></span>
   <button id="import" class="primary">Import files</button>
-  <input id="files" type="file" multiple accept=".glb,.gltf,.obj,.png,.jpg,.jpeg" hidden>
+  <input id="files" type="file" multiple accept=".glb,.gltf,.obj,.png,.jpg,.jpeg,.wav,.ogg,.mp3,.flac" hidden>
 </div>
 <script src="/shell.js"></script>
 <script src="/libpick.js"></script>
 <main>
   <div class="row" id="chips"></div>
-  <div id="drop">Drop .glb, .gltf, .obj, .png or .jpg files here. Import once, then use them again.</div>
+  <div id="drop">Drop models (.glb, .gltf, .obj), pictures (.png, .jpg) or songs (.wav, .ogg, .mp3, .flac) here. Import once, then use them again. A song named "Artist - Title" fills in both.</div>
   <div id="grid"></div>
 </main>
 <aside id="detail"></aside>
@@ -71,23 +73,25 @@ function paint(cv,m){
     g.fillStyle=g.strokeStyle=`rgb(${light},${Math.round(light*0.86)},${Math.round(light*0.7)})`;
     g.beginPath(); for(const q of [a,b,c]) g.lineTo(cv.width/2+q[0]*s, cv.height/2-q[1]*s); g.closePath(); g.fill(); g.stroke()}
 }
+const KIND={model:"Model",picture:"Picture",song:"Song"};
 function thumb(i,id){
+  if(i.kind==="song") return id?make("audio",{controls:true,src:address(i),id}):make("div",{className:"note-art",textContent:"\u266a"});
   if(i.kind==="picture") return make("img",{src:address(i),alt:i.name,id:id||""});
   const cv=make("canvas",{width:340,height:id?340:220,id:id||""}); cv.setAttribute("role","img"); cv.setAttribute("aria-label","Shape of "+i.name);
   mesh(i.name).then(m=>paint(cv,m)).catch(e=>say(i.name+": "+e.message));
   return cv}
 
-const places=i=>[...(i.kind==="picture"?i.shapes.map(n=>"shape "+n):i.maps.map(n=>"map "+n)),...i.uses.map(u=>u.label)];
+const places=i=>[...(i.kind==="picture"?i.shapes.map(n=>"shape "+n):i.maps.map(n=>"map "+n)),...i.uses.map(u=>u.label),...i.music];
 const uses=i=>{const n=places(i).length; return n?"used in "+n+" place"+(n>1?"s":""):i.onMaps&&i.kind==="model"?"ready for maps":"not used yet"};
 function draw(){
   const chips=$("#chips"); chips.textContent="";
-  for(const [k,label] of [["all","All"],["model","Models"],["picture","Pictures"]]){
+  for(const [k,label] of [["all","All"],["model","Models"],["picture","Pictures"],["song","Songs"]]){
     const b=make("button",{textContent:label,className:"chip"+(kind===k?" on":"")}); b.onclick=()=>{kind=k; draw()}; chips.append(b)}
   const q=$("#find").value.trim().toLowerCase(), grid=$("#grid"); grid.textContent="";
   const shown=items.filter(i=>(kind==="all"||i.kind===kind)&&i.name.toLowerCase().includes(q));
   for(const i of shown){
     const b=make("button",{className:"card"+(i.name===picked?" on":"")},thumb(i),
-      make("span",{},make("b",{textContent:i.name}),make("br"),make("small",{textContent:(i.kind==="model"?"Model":"Picture")+" · "+uses(i)})));
+      make("span",{},make("b",{textContent:i.name}),make("br"),make("small",{textContent:KIND[i.kind]+" · "+uses(i)})));
     b.onclick=()=>{picked=i.name; draw()}; grid.append(b)}
   if(!shown.length) grid.append(make("p",{className:"muted",textContent:items.length?"Nothing matches.":"Nothing here yet."}));
   detail()}
@@ -98,7 +102,9 @@ function detail(){
   if(!i){box.append(make("p",{className:"muted",textContent:"Choose something to see where it is used."})); return}
   box.append(make("h2",{textContent:i.name}),thumb(i,"big"));
   box.append(make("div",{className:"muted",textContent:i.builtin?"Model · built in: the Studio does not have the file it was made from"
-    :(i.kind==="model"?"Model":"Picture")+" · "+i.file.split(".").pop().toUpperCase()+" · added "+i.added}));
+    :KIND[i.kind]+" · "+i.file.split(".").pop().toUpperCase()+" · added "+i.added}));
+  if(i.kind==="song"){box.append(make("div",{textContent:i.artist+" - "+i.title}));
+    box.append(make("div",{className:"muted",textContent:"Put it in the game on the Music screen, with From library."}))}
   if(i.kind==="model"){const size=make("div",{className:"muted"}); box.append(size);
     mesh(i.name).then(m=>{size.textContent=m.triangles+" triangles · "+m.size[0]+" wide, "+m.size[1]+" high, "+m.size[2]+" long (metres)"}).catch(()=>{})}
   const used=places(i);
@@ -106,7 +112,7 @@ function detail(){
   if(i.kind==="model"&&!i.builtin) box.append(useForm(i));
   if(i.kind==="model"&&i.onMaps) box.append(make("div",{className:"muted",textContent:"Place it on Maps: it is under My shapes in the object list."}));
   if(!i.builtin) box.append(make("a",{href:address(i),download:i.name+"."+i.file.split(".").pop(),textContent:"Download the file",style:"color:#f4a259"}));
-  if(!i.builtin){const file=make("input",{type:"file",accept:i.kind==="model"?".glb,.gltf,.obj":".png,.jpg,.jpeg",hidden:true});
+  if(!i.builtin){const file=make("input",{type:"file",accept:{model:".glb,.gltf,.obj",picture:".png,.jpg,.jpeg",song:".wav,.ogg,.mp3,.flac"}[i.kind],hidden:true});
     const swap=make("button",{textContent:"Replace the file...",title:"Everything that uses it is built again with the new file"});
     swap.onclick=()=>file.click(); file.onchange=()=>{if(file.files[0]) replace(i,file.files[0])}; box.append(swap,file)}
   const gone=make("button",{textContent:"Delete",className:"danger"}); gone.onclick=()=>remove(i); box.append(gone)}
@@ -141,10 +147,11 @@ async function reshape(name){
   const surface=v==="own"?{own:true,colour:"#a0a0a0"}:v.startsWith("p:")?await squarePicture(v.slice(2)):{game:v.slice(2)};
   await api("/api/library-use",{name,scale:s.scale||1,solid:s.solid!==false,surface})}
 async function replace(i,f){
+  let music=[];
   try{say("Replacing "+i.name+"...");
-    await api("/api/library-add",{name:i.name,file:f.name,data:await readData(f),replace:true}); await load()}
+    music=(await api("/api/library-add",{name:i.name,file:f.name,data:await readData(f),replace:true})).music; await load()}
   catch(e){say(e.message); return}
-  const now=items.find(x=>x.name===i.name), failed=[]; let done=0;
+  const now=items.find(x=>x.name===i.name), failed=[]; let done=music.length;
   const again=async(label,act)=>{say("Building "+label+" again..."); try{await act(); done++}catch(e){failed.push(label+": "+e.message)}};
   if(now.kind==="model"&&now.onMaps) await again("the map shape",()=>reshape(now.name));
   for(const shape of now.kind==="picture"?now.shapes:[]) await again("shape "+shape,()=>reshape(shape));
@@ -162,6 +169,7 @@ async function remove(i){
 async function importFiles(files){
   const done=[], refused=[];
   for(const f of files){
+    // the server reads a song's "Artist - Title" from the file's name, so that goes along whole
     let name=f.name.replace(/\.[^.]*$/,"").replace(/[^A-Za-z0-9 _-]+/g," ").trim().slice(0,23)||"Import";
     try{say("Importing "+f.name+"...");
       const data=await readData(f);

@@ -1,7 +1,8 @@
 """The Studio's library (docs/studio-redesign.md): your own source files, kept as you gave them, so that one import can
 be used in more than one place. It lives beside the built mod files, never among them: the game does not read it.
 
-    mods/library/<name>/item.json   {"kind": "model" | "picture", "file": "source.glb", "added": "2026-12-16"}
+    mods/library/<name>/item.json   {"kind": "model" | "picture" | "song", "file": "source.glb", "added": "2026-12-16"}
+                                    a song also has "artist" and "title"
     mods/library/<name>/source.*    the file as imported
     mods/library/uses.json          where each item is in use on vehicles and riders, so a replaced file can be
                                     built in again: {slot: {"item": name, "type": ..., settings}}
@@ -9,10 +10,13 @@ be used in more than one place. It lives beside the built mod files, never among
 import datetime
 import json
 import math
+import os
 import shutil
+import tempfile
 
 import meshio
 import models
+import music_pack
 import rider_mesh
 
 MODEL_TYPES = (".glb", ".gltf", ".obj")
@@ -57,7 +61,31 @@ def kind_of(filename, data):
         if not data.startswith(PICTURE_TYPES[suffix]):
             raise ValueError(f"{filename} is not really a {suffix[1:]} picture")
         return "picture", suffix
-    raise ValueError("the library takes .glb, .gltf, .obj, .png and .jpg files")
+    if suffix in music_pack.KINDS:
+        check_song(filename, data, suffix)
+        return "song", suffix
+    raise ValueError("the library takes .glb, .gltf, .obj, .png, .jpg, .wav, .ogg, .mp3 and .flac files")
+
+
+def check_song(filename, data, suffix):
+    """Refuse a song the game could not play, with the same checks as the soundtrack (music_pack.py)."""
+    with tempfile.TemporaryDirectory() as where:
+        path = os.path.join(where, "song" + suffix)
+        with open(path, "wb") as f:
+            f.write(data)
+        problems = (music_pack.check_wav(path) if suffix == ".wav" else music_pack.check_compressed(path, suffix))
+    if problems:
+        raise ValueError(problems[0].replace(path, filename))
+
+
+def song_text(filename, old=None):
+    """(artist, title) for a file named "Artist - Title"; without the dash, what the item had before, else the name."""
+    stem = filename.rsplit(".", 1)[0]
+    artist, dash, title = stem.partition(" - ")
+    if not dash and old and old.get("title"):
+        return old["artist"], old["title"]
+    artist, title = (artist, title) if dash else ("Unknown artist", stem)
+    return artist.strip()[:60] or "Unknown artist", title.strip()[:60] or "Untitled"
 
 
 def add(folder, name, filename, data, replace=False):
@@ -72,8 +100,10 @@ def add(folder, name, filename, data, replace=False):
     where = folder / name
     where.mkdir(parents=True, exist_ok=True)
     (where / ("source" + suffix)).write_bytes(data)
-    (where / "item.json").write_text(json.dumps({"kind": kind, "file": "source" + suffix,
-                                                 "added": datetime.date.today().isoformat()}, indent=1), "utf-8")
+    about = {"kind": kind, "file": "source" + suffix, "added": datetime.date.today().isoformat()}
+    if kind == "song":
+        about["artist"], about["title"] = song_text(filename, old)
+    (where / "item.json").write_text(json.dumps(about, indent=1), "utf-8")
     return name
 
 

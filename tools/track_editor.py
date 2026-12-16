@@ -519,6 +519,113 @@ def library_apply(wanted):
     return report
 
 
+def music_holding(data):
+    """Where the soundtrack holds exactly this song: [(kind, key, label)]. Found by comparing the files, so there is
+    no record to fall out of date."""
+    def same(name, ext):
+        path = music_file(name, ext)
+        return bool(path) and os.path.getsize(path) == len(data) and Path(path).read_bytes() == data
+    found = [("slot", i + 1, "Music: slot %d" % (i + 1)) for i, s in enumerate(read_music()) if s and same(s[2], s[3])]
+    found += [("extra", s[2], "Music: extra song %s" % s[1]) for s in read_extras() if same(s[2], s[3])]
+    found += [("place", k, "Music: " + PLACE_LABELS[k]) for k, v in read_places().items() if same(*v)]
+    return found
+
+
+def library_add(name, filename, data, replace=False):
+    """Import a file. A replaced song goes into the soundtrack again wherever the old one was."""
+    old = lib.items(LIBRARY).get(lib.clean_name(name).lower())
+    held = music_holding(old["path"].read_bytes()) if replace and old and old["kind"] == "song" else []
+    name = lib.add(LIBRARY, name, filename, data, replace)
+    for kind, key, _ in held:
+        item = lib.get(LIBRARY, name)
+        file_name = name + item["path"].suffix
+        if kind == "place":
+            set_music_place(key, file_name, data)
+        elif kind == "slot":
+            song = read_music()[key - 1]
+            set_music_song(key, song[0], song[1], file_name, data)
+        else:                                       # an extra song is known by its file: swap it for a new one
+            song = next(s for s in read_extras() if s[2] == key)
+            remove_music_extra(key)
+            set_music_extra(None, song[0], song[1], file_name, data)
+    return {"name": name, "music": [label for _, _, label in held]}
+
+
+def music_from_library(wanted):
+    """A request naming a library song, filled out as if the file had been sent."""
+    item = lib.get(LIBRARY, wanted["library"])
+    if item["kind"] != "song":
+        raise ValueError(f"{item['name']} is not a song")
+    return dict(wanted, file=item["name"] + item["path"].suffix, data=item["path"].read_bytes(),
+                artist=wanted.get("artist") or item["artist"], title=wanted.get("title") or item["title"])
+
+
+def xbox_adpcm_wav(data, seconds):
+    """The start of one of the game's songs (Xbox ADPCM) as a plain 16-bit WAV a browser can play."""
+    channels, rate = struct.unpack_from("<HI", data, 22)
+    if data[:4] != b"RIFF" or struct.unpack_from("<H", data, 20)[0] != 0x69 or channels not in (1, 2):
+        raise ValueError("this song is in a form the Studio cannot play")
+    at = data.index(b"data", 12) + 8
+    block = 36 * channels
+    blocks = min((len(data) - at) // block, seconds * rate // 64)
+    steps = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88,
+             97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658,
+             724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660,
+             4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818,
+             18500, 20350, 22385, 24623, 27086, 29794, 32767]
+    moves = (-1, -1, -1, -1, 2, 4, 6, 8)
+    out = [0] * (blocks * 64 * channels)
+    for b in range(blocks):
+        start = at + b * block
+        for c in range(channels):
+            value, index = struct.unpack_from("<hB", data, start + 4 * c)
+            index = min(index, 88)
+            to = b * 64 * channels + c
+            for group in range(8):                  # 4 bytes of one channel, then 4 of the next
+                word = start + 4 * channels + (group * channels + c) * 4
+                for byte in data[word:word + 4]:
+                    for nibble in (byte & 15, byte >> 4):
+                        step = steps[index]
+                        delta = step >> 3
+                        if nibble & 4:
+                            delta += step
+                        if nibble & 2:
+                            delta += step >> 1
+                        if nibble & 1:
+                            delta += step >> 2
+                        value = max(-32768, value - delta) if nibble & 8 else min(32767, value + delta)
+                        index = max(0, min(88, index + moves[nibble & 7]))
+                        out[to] = value
+                        to += channels
+    pcm = struct.pack("<%dh" % len(out), *out)
+    return (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " +
+            struct.pack("<IHHIIHH", 16, 1, channels, rate, rate * channels * 2, channels * 2, 16) +
+            b"data" + struct.pack("<I", len(pcm)) + pcm)
+
+
+@functools.lru_cache(maxsize=4)
+def original_preview(kind, key):
+    """The first seconds of the game's own song for a slot (its number) or a place."""
+    if kind == "slot":
+        songs = original_music()
+        name = songs[music_slot(key)]["file"] + ".wav"
+    else:
+        name = music_pack.PLACES[music_place(key)]
+    return xbox_adpcm_wav(DISC.parent.joinpath(*name.split("\\")).read_bytes(), PREVIEW_SECONDS)
+
+
+def music_play(which):
+    """(bytes, type) to play: file/<name> one of your songs, slot/<n> or place/<key> the game's own."""
+    kind, _, key = which.partition("/")
+    if kind in ("slot", "place"):
+        return original_preview(kind, key), AUDIO_KINDS[".wav"]
+    for name, ext in music_users(read_music(), read_places(), read_extras()):
+        path = music_file(name, ext) if name == key else None
+        if path:
+            return Path(path).read_bytes(), AUDIO_KINDS[os.path.splitext(path)[1].lower()]
+    raise ValueError("there is no such song")
+
+
 def library_names():
     return [{"name": i["name"], "kind": i["kind"]} for i in sorted(lib.items(LIBRARY).values(),
                                                                    key=lambda i: i["name"].lower())]
@@ -535,6 +642,9 @@ def library_list():
         found.append({"name": item["name"], "kind": item["kind"], "file": item["file"], "added": item.get("added"),
                       "builtin": False, "onMaps": ours, "maps": placed[key] if ours else [],
                       "settings": {k: shape["about"].get(k) for k in ("scale", "surface", "solid")} if ours else {},
+                      "artist": item.get("artist"), "title": item.get("title"),
+                      "music": [label for _, _, label in music_holding(item["path"].read_bytes())]
+                               if item["kind"] == "song" else [],
                       "uses": [dict(u, label=use_label(u)) for u in used
                                if key in (u["item"].lower(), str(u.get("picture", "")).lower())],
                       "shapes": sorted(e["label"] for e in shapes.values()
@@ -543,7 +653,7 @@ def library_list():
             del shapes[key]
     for key, shape in shapes.items():
         found.append({"name": shape["label"], "kind": "model", "builtin": True, "onMaps": True, "maps": placed[key],
-                      "shapes": [], "uses": []})
+                      "shapes": [], "uses": [], "music": []})
     return sorted(found, key=lambda i: i["name"].lower())
 
 
@@ -1981,6 +2091,8 @@ MUSIC_FILE = MODS / "music.txt"
 MUSIC_SONGS = MODS / music_pack.FOLDER
 MUSIC_XML = MODS / "Setup" / "Music.xml"
 MUSIC_UPLOAD_LIMIT = 200 << 20       # bytes of request body for one song (a WAV is about 10 MB a minute)
+PREVIEW_SECONDS = 30                 # how much of one of the game's own songs the Studio plays
+AUDIO_KINDS = {".wav": "audio/wav", ".ogg": "audio/ogg", ".mp3": "audio/mpeg", ".flac": "audio/flac"}
 
 
 def original_music():
@@ -2026,7 +2138,7 @@ def music_file(name, ext):
 
 def music_entry(name, ext):
     path = music_file(name, ext)
-    return {"file": os.path.basename(path) if path else name + (ext or ""), "missing": path is None}
+    return {"name": name, "file": os.path.basename(path) if path else name + (ext or ""), "missing": path is None}
 
 
 def list_music():
@@ -2039,7 +2151,7 @@ def list_music():
     mine = read_places()
     places = [{"place": k, "label": PLACE_LABELS[k], "mine": music_entry(*mine[k]) if k in mine else None}
               for k in music_pack.PLACES]
-    extras = [dict(artist=s[0], title=s[1], name=s[2], **music_entry(s[2], s[3])) for s in read_extras()]
+    extras = [dict(artist=s[0], title=s[1], **music_entry(s[2], s[3])) for s in read_extras()]
     return {"slots": slots, "places": places, "extras": extras, "game": bool(originals), "folder": str(MUSIC_SONGS)}
 
 
@@ -2979,6 +3091,29 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def reply_audio(self, data, kind):
+        """A song, whole or the part asked for: a player needs parts to jump about in it."""
+        first, last, status = 0, len(data) - 1, 200
+        asked = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+        if asked and (asked[1] or asked[2]):
+            first = int(asked[1]) if asked[1] else max(0, len(data) - int(asked[2]))
+            last = min(int(asked[2]), last) if asked[1] and asked[2] else last
+            if first > last:
+                return self.reply({"error": "no such part"}, status=416)
+            status = 206
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(last - first + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        if status == 206:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (first, last, len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(data[first:last + 1])
+        except (BrokenPipeError, ConnectionError):
+            pass                                    # the player stopped listening
+
     def local(self):
         """Refuse requests made by other web sites through your browser."""
         hosts = (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
@@ -3040,6 +3175,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(rider_icon_png(unquote(self.path[len("/api/rider-icon-png/"):].split("?")[0])), "image/png")
             if self.path == "/api/music":
                 return self.reply(list_music())
+            if self.path.startswith("/api/music-play/"):
+                return self.reply_audio(*music_play(unquote(self.path[len("/api/music-play/"):].split("?")[0])))
             if self.path.startswith("/api/vehicle/"):
                 return self.reply(load_vehicle(unquote(self.path[len("/api/vehicle/"):])))
             if self.path.startswith("/api/layout/"):
@@ -3074,6 +3211,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(library_preview(unquote(self.path[len("/api/library-mesh/"):])))
             if self.path.startswith("/api/library-file/"):
                 item = lib.get(LIBRARY, unquote(self.path[len("/api/library-file/"):].split("?")[0]))
+                if item["kind"] == "song":
+                    return self.reply_audio(item["path"].read_bytes(), AUDIO_KINDS[item["path"].suffix])
                 kind = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}.get(
                     item["path"].suffix, "application/octet-stream")
                 return self.reply(item["path"].read_bytes(), kind)
@@ -3102,13 +3241,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "refused"}, status=403)
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if length > (MUSIC_UPLOAD_LIMIT if self.path == "/api/music-song" else 32 << 20):
+            if length > (MUSIC_UPLOAD_LIMIT if self.path in ("/api/music-song", "/api/library-add") else 32 << 20):
                 return self.reply({"error": "too large"}, status=400)
             changes = json.loads(self.rfile.read(length) or b"{}")
             if self.path == "/api/library-add":
-                return self.reply({"name": lib.add(LIBRARY, changes["name"], str(changes["file"]),
-                                                   base64.b64decode(changes["data"]),
-                                                   bool(changes.get("replace")))})
+                return self.reply(library_add(changes["name"], str(changes["file"]),
+                                              base64.b64decode(changes["data"]), bool(changes.get("replace"))))
             if self.path == "/api/library-apply":
                 return self.reply(library_apply(changes))
             if self.path == "/api/library-use":
@@ -3156,16 +3294,18 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith("/api/vehicle-delete/"):
                 return self.reply(delete_copy(unquote(self.path[len("/api/vehicle-delete/"):])))
             if self.path == "/api/music-song":
+                if changes.get("library"):
+                    changes = music_from_library(changes)
+                elif changes.get("data"):
+                    changes["data"] = base64.b64decode(changes["data"])
+                file_name, data = changes.get("file", ""), changes.get("data") or None
                 if "place" in changes:
-                    return self.reply(set_music_place(changes["place"], changes.get("file", ""),
-                                                      base64.b64decode(changes["data"]) if changes.get("data") else None))
+                    return self.reply(set_music_place(changes["place"], file_name, data))
                 if "extra" in changes:
                     return self.reply(set_music_extra(changes["extra"], changes.get("artist"), changes.get("title"),
-                                                      changes.get("file", ""),
-                                                      base64.b64decode(changes["data"]) if changes.get("data") else None))
+                                                      file_name, data))
                 return self.reply(set_music_song(changes["slot"], changes.get("artist"), changes.get("title"),
-                                                 changes.get("file", ""),
-                                                 base64.b64decode(changes["data"]) if changes.get("data") else None))
+                                                 file_name, data))
             if self.path == "/api/music-reset":
                 if "extra" in changes:
                     return self.reply(remove_music_extra(changes["extra"]))

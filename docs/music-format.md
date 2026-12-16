@@ -292,6 +292,18 @@ file dialog. Not tested: the game playing a pack made by the page (the same
 files were played in step 1 and 2 tests), large uploads (tens of MB) through
 the page, Windows, other browsers.
 
+### Playing songs, and songs in the Library
+
+Every row of the Music screen has a play button; one player at the bottom of the window plays it. Your songs play
+whole (`/api/music-play/file/<name>`, with byte ranges so the player can jump). The game's own are Xbox ADPCM, which
+a browser cannot play, so `/api/music-play/slot/<n>` and `/place/<key>` turn the first 30 seconds into 16-bit PCM on
+the way out; nothing is written to disk. The game's song files are in `Licensed\` and `Music\`, beside `ATV\`.
+
+The Library takes `.wav`, `.ogg`, `.mp3` and `.flac` too, checked as the soundtrack checks them, with artist and
+title read from a name like "Artist - Title". Each Music row has **From library**. Where a Library song is in use is
+found by comparing files, so no record can fall out of date; replacing its file in the Library puts the new one in
+the same places.
+
 ## 3e. Menu and level music, and the locked song (step 4, built)
 
 ### Menu and level music
