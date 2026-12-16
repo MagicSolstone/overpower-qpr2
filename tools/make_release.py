@@ -25,7 +25,7 @@ SHIPPED = ("START-HERE.txt", "LICENSE", "THIRD-PARTY.md", "start.cmd", "install-
            "tools/setup_from_iso.py", "tools/qpr2_icon.py", "tools/xiso.py", "tools/linux_support.py", "tools/track_editor.py", "tools/music_pack.py",
            "tools/track_editor.html", "tools/editor3d.js", "tools/models.py",
            "tools/terrain.py", "tools/blank_map.py", "tools/tiled.py", "tools/tiled.js", "tools/track_data.py", "tools/track_view.py", "tools/modpack.py",
-           "tools/vehicles.py", "tools/vehicle_editor.html", "tools/meshio.py", "tools/anim.py", "tools/romwalk.py")
+           "tools/vehicles.py", "tools/vehicle_editor.html", "tools/meshio.py", "tools/anim.py", "tools/romwalk.py", "tools/rider_mesh.py")
 # game data, programs and pictures never belong in a release
 FORBIDDEN = (".xbe", ".iso", ".xiso", ".exe", ".dll", ".bog", ".rom", ".row", ".aid",
              ".kdt", ".bmp", ".png", ".jpg", ".bin", ".zip", ".bad", ".bah", ".qpr2")

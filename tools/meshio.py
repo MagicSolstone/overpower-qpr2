@@ -27,13 +27,17 @@ def _normals(pos, tris):
     return [tuple(n) for n in out]
 
 
-def read_obj(text):
+def read_obj(text, info=None):
+    """info: a list that gets one (object name, material) per triangle; .obj materials carry no colour here (None)."""
+    name = ""
     points, coords, norms, verts, tris, seen = [], [], [], [], [], {}
     for line in text.splitlines():
         w = line.split()
         if not w:
             continue
-        if w[0] == "v" and len(w) >= 4:
+        if w[0] in ("o", "g"):
+            name = " ".join(w[1:])
+        elif w[0] == "v" and len(w) >= 4:
             points.append((float(w[1]), float(w[2]), float(w[3])))
         elif w[0] == "vt" and len(w) >= 3:
             coords.append((float(w[1]), 1.0 - float(w[2])))
@@ -52,6 +56,8 @@ def read_obj(text):
                 corner.append(seen[key])
             for i in range(1, len(corner) - 1):
                 tris.append((corner[0], corner[i], corner[i + 1]))
+                if info is not None:
+                    info.append((name, None))
     if not tris:
         raise ValueError("the .obj has no faces")
     return _finish([v[0] for v in verts], [v[2] for v in verts], [v[1] for v in verts], tris)
@@ -97,7 +103,9 @@ def _mul(a, b):
     return [sum(a[k * 4 + r] * b[c * 4 + k] for k in range(4)) for c in range(4) for r in range(4)]
 
 
-def read_gltf(doc, blob):
+def read_gltf(doc, blob, info=None):
+    """info: a list that gets one (node name, material) per triangle; a material is None or
+    {"colour": linear (r, g, b), "image": the picture file's bytes or None}."""
     def buffer(i):
         b = doc["buffers"][i]
         uri = b.get("uri")
@@ -119,6 +127,21 @@ def read_gltf(doc, blob):
         for i in range(a["count"]):
             rows.append(struct.unpack_from("<%d%s" % (width, fmt), data, start + i * stride))
         return rows
+
+    def material(index):
+        if index is None:
+            return None
+        pbr = doc["materials"][index].get("pbrMetallicRoughness", {})
+        image = None
+        if "baseColorTexture" in pbr:
+            source = doc["images"][doc["textures"][pbr["baseColorTexture"]["index"]]["source"]]
+            if "bufferView" in source:
+                view = doc["bufferViews"][source["bufferView"]]
+                start = view.get("byteOffset", 0)
+                image = bytes(buffer(view["buffer"])[start:start + view["byteLength"]])
+            elif source.get("uri", "").startswith("data:"):
+                image = base64.b64decode(source["uri"].split(",", 1)[1])
+        return {"colour": tuple(pbr.get("baseColorFactor", [1, 1, 1, 1])[:3]), "image": image}
 
     pos, nor, uvs, tris = [], [], [], []
 
@@ -152,6 +175,8 @@ def read_gltf(doc, blob):
                     idx = list(range(len(p)))
                 for i in range(0, len(idx) - 2, 3):
                     tris.append((base + idx[i], base + idx[i + 1], base + idx[i + 2]))
+                    if info is not None:
+                        info.append((node.get("name", ""), material(prim.get("material"))))
         for child in node.get("children", []):
             walk(child, m)
 
@@ -166,7 +191,7 @@ def read_gltf(doc, blob):
     return _finish(pos, nor, uvs, tris)
 
 
-def read_glb(data):
+def read_glb(data, info=None):
     if data[:4] != b"glTF":
         raise ValueError("not a .glb file")
     at, doc, blob = 12, None, b""
@@ -180,17 +205,17 @@ def read_glb(data):
         at += 8 + length
     if doc is None:
         raise ValueError("no model data in the .glb")
-    return read_gltf(doc, blob)
+    return read_gltf(doc, blob, info)
 
 
-def read_any(name, data):
+def read_any(name, data, info=None):
     lower = name.lower()
     if lower.endswith(".obj"):
-        return read_obj(data.decode("utf-8", "replace"))
+        return read_obj(data.decode("utf-8", "replace"), info)
     if lower.endswith(".glb"):
-        return read_glb(data)
+        return read_glb(data, info)
     if lower.endswith(".gltf"):
-        return read_gltf(json.loads(data.decode("utf-8")), b"")
+        return read_gltf(json.loads(data.decode("utf-8")), b"", info)
     raise ValueError("use a .obj, .glb or .gltf file")
 
 
