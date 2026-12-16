@@ -309,6 +309,27 @@ def refit(kdt):
     walk(0)
 
 
+def cover(kdt, points, margin=30.0):
+    """Grow the collision tree's outer box sideways until it holds every point
+    (the placed objects); True if it grew. The game makes its grid of objects,
+    cells of 30 m, from that one box, and an object outside the grid froze the
+    first physics step (docs\\bigger-maps.md). The disc's tracks all hold their
+    objects; new ground smaller than the old world did not."""
+    start = 4 + 92 * struct.unpack_from("<I", kdt)[0]
+    box = list(struct.unpack_from("<6f", kdt, start + 4 + 24))
+    grown = list(box)
+    for point in points:
+        for axis in (0, 2):
+            if point[axis] < box[axis]:
+                grown[axis] = min(grown[axis], point[axis] - margin)
+            if point[axis] > box[axis + 3]:
+                grown[axis + 3] = max(grown[axis + 3], point[axis] + margin)
+    if grown == box:
+        return False
+    struct.pack_into("<6f", kdt, start + 4 + 24, *grown)
+    return True
+
+
 # kind of table: (bytes per record, header offset of its count, reader)
 TABLES = {"box": (SIZE, 0x18, boxes), "object": (128, 0x24, objects)}
 

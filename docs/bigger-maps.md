@@ -11,8 +11,8 @@ Dunes1 in Single Race. **Nothing was run on Windows.**
   ground raced at 60 fps, with 16 to 64 m between height points.
 - **Detail is the problem.** The game has a 48 MB heap, and every ground cell costs
   about 0.5 KB of it. 256 x 256 cells almost fills it; 512 x 512 does not fit.
-- **There is a bug today:** some shipped ground sizes hang the race (below). Fix that
-  before adding sizes.
+- **A freeze found on the way is fixed:** new ground smaller than the old world froze
+  the race at its start (below).
 
 ## Where "256 to 1024 m, 128 x 128 cells" comes from
 
@@ -86,31 +86,52 @@ out of 49,664 KB.
 | 8192 m, draw distance 4000 | 128 (64 m) | 3.2 MB | 5.7 MB | 39.5 MB | raced, 60 fps; one frame showed the ground partly missing under the quad (not looked into) |
 | 4096 m | 256 (16 m) | 12 MB | 23 MB | 48.4 MB | raced, 60 fps, 1.2 MB to spare |
 | 1024 m | 512 (2 m) | 48 MB | 92 MB | | **out of memory** asking for 48.8 MB (the `.kdt`) |
-| 512 m, Studio placement | 128 (4 m) | 3.2 MB | 5.7 MB | | **hang** (below) |
-| 256 m and 1024 m centred on the start | 128 | 3.2 MB | 5.7 MB | | **hang** |
-| 1024 m centred on the start | 256 | 12 MB | 23 MB | 48.4 MB | **hang** |
+| 512 m, Studio placement | 128 (4 m) | 3.2 MB | 5.7 MB | 39.5 MB | froze; races with the fix below |
+| 256 m and 1024 m centred on the start | 128 | 3.2 MB | 5.7 MB | | froze; race with the fix |
+| 1024 m centred on the start | 256 | 12 MB | 23 MB | 48.4 MB | froze (not run again since the fix) |
 
 The quads were driven only for seconds, within about 600 m of the start. Far corners,
 edges, long rays across the map and computer riders over a long route were not tested.
 
-### The hang
+### The freeze (fixed)
 
-The race loads, then no frame follows: the first physics step never finishes (sampled
-in the object-pair pass `0x000709B0`; on one 256 m run, in the guest memory allocator,
-which points to memory corruption). Each ground that hung leaves part of Dunes1's
-original route and objects outside the new ground; each that covers them raced. That
-is a correlation, **the cause is not known**. Ruled out: a cycle in the object lists,
-and the grid's record pool running out (enlarging it did not help).
+The race loaded, then no frame followed: the first physics step never finished. It
+hit the Studio's default 512 m ground on a Dunes1 copy, and 256 m and 1024 m placed
+on the start.
 
-It was seen only on Linux with a private build of the current tree, and not on a
-release build or on Windows. "512 m, Studio placement" is the Studio's default size
-on a Dunes1 copy, so users can probably meet it.
+**Cause.** The game makes its world grid from the collision file's outer box, and new
+ground shrinks that box to the ground. The old track's objects stay where they were,
+so many end up outside the grid. Shown with the Studio's 512 m map (204 of 514
+objects outside), one change at a time:
+
+| Change | Result |
+|---|---|
+| none | freezes |
+| AI line points moved inside the ground | freezes |
+| checkpoints and respawns moved inside | freezes |
+| outside objects removed | races |
+| only those with a solid surface (`.ink`, 82) removed | freezes |
+| only those without one (122: plants, fences, signs) removed | races |
+| **nothing moved, only the outer box enlarged to hold every object** | **races** |
+
+All 19 disc tracks keep every object inside their box. Why an object outside the grid
+stops the step, and why only those without a solid surface, is **not known**.
+
+**Fix (Studio).** Every Save grows the collision file's outer box sideways to hold
+every placed object (`track_data.cover`, `track_editor.cover_objects`), with 30 m to
+spare. Nothing is moved or removed. It also covers an object dragged far outside an
+original track. **A custom track that already freezes is repaired by opening it and
+pressing Save once**; a pack already shared has to be saved and packed again.
+
+After the fix these raced at the same time on the Linux harness: 256 m, 512 m,
+1024 m (both placements), 4096 m, and an already frozen 512 m map saved once. Not
+tried: Windows, other tracks than Dunes1, other modes than Single Race.
 
 ## Physics and riders
 
 Physics runs on floats and a fixed step, so size alone changes nothing. What changes:
 
-- The grid above: objects outside the collision root box are not in it at all.
+- The grid above: it must hold every object (the freeze above).
 - New ground has walls around its edge; below the ground there is nothing.
 - Computer riders follow the `.aid` line wherever it goes. A long circuit needs a
   longer line (points about 16 m apart on the disc), drawn or generated in the Studio.
@@ -149,7 +170,7 @@ project of its own.
 
 | # | Step | Cost | Risk |
 |---|---|---|---|
-| 1 | Find and fix the hang. Until then, have the Studio's checker refuse ground that leaves objects, route or AI line outside it | M (checker alone: S) | cause unknown |
+| 1 | Freeze on small ground: **done** (Studio side) | | tracks saved before the fix need one Save |
 | 2 | `terrain.collision`: heights' max and min once; indexed ground meshes (about 4 x smaller) | S to M | the game's model reader must accept shared vertices (the disc's models are indexed) |
 | 3 | Offer 2 km and 4 km: `SIZES`, the page, checker, draw distance default, editor far plane | S | coarse ground; far corners untested |
 | 4 | Raise the two grid limits with a hook on `0x00071530` and its caller | S | memory per object; test with thousands of objects |

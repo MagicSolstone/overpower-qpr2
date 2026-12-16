@@ -1847,6 +1847,17 @@ def load(key):
             "shades": ["#" + track_view.shade(normal, kind).hex() for _, normal, kind in mesh]}
 
 
+def cover_objects(target):
+    """After any change: the collision file's outer box must hold every object,
+    or the race freezes (track_data.cover). True if the file was rewritten."""
+    row = target.find(row_path(target.base)).read_bytes()
+    kdt = bytearray(target.find(kdt_path(target.base)).read_bytes())
+    if not track_data.cover(kdt, [o["position"] for o in track_data.objects(row)]):
+        return False
+    target.write(kdt_path(target.base), kdt)
+    return True
+
+
 def use_loose_files():
     """The game only looks for loose files when user.xml says so, from start."""
     text = (GAME / "user.xml").read_text("latin-1")
@@ -1918,6 +1929,8 @@ def save(key, changes):
     if driving:
         target.write(aid_path(base), driving)
         done.append(str(aid_path(base)))
+    if cover_objects(target) and str(kdt_path(base)) not in done:
+        done.append(str(kdt_path(base)))
     if done:
         use_loose_files()
     return done
