@@ -235,6 +235,26 @@ animations; replays; the podium (it has its own models); the dirt building up on
 two imported riders at once; more than 3890 triangles. The strip picture at the bottom of Rider Select is still the
 base's, as are the rider's stats.
 
+## A new rider (not shown as a copy)
+
+"New rider" on the Riders page asks for a name only. Underneath it is a copy, because the game can only add a
+rider that stands on one of its own: the base is always `Cletus_Jones` (`NEW_RIDER_BASE` in
+`tools/track_editor.py`). What is new at the start is the look: the mannequin itself in one grey as the shape, and
+a grey head-and-shoulders face. A marker file, `mods/files/Characters/<Name>/new_rider.txt`, tells the Studio it
+is one; `riders.txt` has the same `Name=Base` line as for a copy and the game's code is unchanged.
+
+- The player can then import a shape with its picture, and a face, as for any added rider. The plain figure has
+  no picture to paint, so a picture only comes in with a model.
+- "Back to the plain figure" and "Blank face" go back to these, never to the base rider's look.
+- Still the base's: ability, technique, aggression, strength and skill level; the bio panel (birth date, height,
+  weight, race history); male/female; unlocked from the start. The animations and skeleton are the base's too.
+  The podium uses its own models (`RiderPodium*`), so do not expect the new shape there.
+- The limit is 8 added riders in all, new ones and copies together (the profile's unlock mask has 32 bits and
+  the game has 24 riders).
+
+Tested in the Linux game: a plain new rider and one with the imported wizard and its own face, on Rider Select,
+in the bio panel and in a Dunes Lagoon race. Not tested: Windows, podium, trick animations.
+
 ## Not done
 
 * Copies in the **other** pages that choose a rider (multiplayer, profile, career, the champ pages): they keep

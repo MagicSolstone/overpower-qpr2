@@ -1218,6 +1218,7 @@ def delete_copy(name):
 RIDERS_FILE = MODS / "riders.txt"        # "Name=Base" lines: the rider copies the game adds (src/decomp/rider_ext.c)
 RIDER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,23}")
 MAX_RIDER_COPIES = 8                      # the profile's unlock mask has 32 bits: 24 riders + 8
+NEW_RIDER_BASE = "Cletus_Jones"           # whom a "new rider" stands on: unlocked from the start, middling stats
 
 
 def original_riders(disc=None):
@@ -1251,8 +1252,9 @@ def write_rider_copies(copies):
 
 def list_riders():
     return {"originals": [{"name": n, "model": m} for n, m in original_riders()],
-            "copies": [{"name": k, "base": b, **rider_look(k)} for k, b in read_rider_copies().items()],
-            "max": MAX_RIDER_COPIES}
+            "copies": [{"name": k, "base": b, "new": is_new_rider(k), **rider_look(k)}
+                       for k, b in read_rider_copies().items()],
+            "max": MAX_RIDER_COPIES, "newBase": NEW_RIDER_BASE}
 
 
 def copy_rider(base, name):
@@ -1268,12 +1270,50 @@ def copy_rider(base, name):
     if name.lower() in [r.lower() for r in riders] + [c.lower() for c in copies]:
         raise ValueError("there is already a rider called " + name)
     if len(copies) >= MAX_RIDER_COPIES:
-        raise ValueError("the game can hold %d rider copies" % MAX_RIDER_COPIES)
+        raise ValueError("the game can hold %d added riders (new ones and copies together)" % MAX_RIDER_COPIES)
     copy_rider_files(riders[base], name)
     copies[name] = base
     write_rider_copies(copies)
     use_loose_files()
     return {"name": name, "base": base}
+
+
+# ---- a new rider: not shown as anyone's copy -----------------------------------------------
+# The game can only add a rider that stands on one of its own (docs/rider-format.md), so a new rider is a copy of
+# NEW_RIDER_BASE that starts with a plain shape and face. The marker file in its folder says which it is.
+def new_marker(name):
+    return MODS / "Characters" / name / "new_rider.txt"
+
+
+def is_new_rider(name):
+    return new_marker(name).is_file()
+
+
+def plain_shape(name):
+    """The mannequin itself in one grey, as the rider's shape."""
+    rider_mesh.import_model(DISC / "Characters" / rider_copy_model(name), MODS, name, "plain.obj",
+                            rider_mannequin().encode(), (1, 1, bytes((150, 150, 150))), keep=True)
+
+
+def plain_face():
+    """A grey head and shoulders on a dark ground, as RGBA."""
+    out = bytearray()
+    for y in range(MUG):
+        for x in range(MUG):
+            head = (x - 31.5) ** 2 + (y - 24) ** 2 < 13 ** 2
+            shoulders = ((x - 31.5) / 24) ** 2 + ((y - 64) / 24) ** 2 < 1
+            out += bytes((150, 150, 150, 255) if head or shoulders else (40, 44, 52, 255))
+    return bytes(out)
+
+
+def new_rider(name):
+    made = copy_rider(NEW_RIDER_BASE, name)
+    name = made["name"]
+    new_marker(name).parent.mkdir(parents=True, exist_ok=True)
+    new_marker(name).write_text("A new rider made in the Studio; it stands on %s.\n" % NEW_RIDER_BASE, "utf-8")
+    plain_shape(name)
+    icon_save(name, {"rgba": base64.b64encode(plain_face()).decode()})
+    return {"name": name}
 
 
 def copy_rider_files(model, name, replace=False):
@@ -1339,6 +1379,9 @@ def has_shape(name):
 def reset_rider_shape(name):
     model = rider_copy_model(name)
     remove_rider_shape(name)
+    if is_new_rider(name):
+        plain_shape(name)
+        return {"reset": True}
     copy_rider_files(model, name, replace=True)
     for stem in rider_textures(name):                    # a skin given before the shape goes back on
         if skin_file(name, stem).is_file():
@@ -1528,10 +1571,10 @@ def write_rider_icons(copies):
 def icon_save(name, sent):
     rider_model_of(name)
     path = rider_icon_file(name)
-    if sent.get("reset"):
+    if sent.get("reset") and not is_new_rider(name):
         path.unlink(missing_ok=True)
     else:
-        rgba = base64.b64decode(sent["rgba"])
+        rgba = plain_face() if sent.get("reset") else base64.b64decode(sent["rgba"])
         if len(rgba) != MUG * MUG * 4:
             raise ValueError("the face must be %d x %d" % (MUG, MUG))
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -2692,6 +2735,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(skin_save(unquote(self.path[len("/api/rider-skin/"):]), changes))
             if self.path.startswith("/api/rider-icon/"):
                 return self.reply(icon_save(unquote(self.path[len("/api/rider-icon/"):]), changes))
+            if self.path == "/api/rider-new":
+                return self.reply(new_rider(changes["name"]))
             if self.path == "/api/rider-copy":
                 return self.reply(copy_rider(str(changes["base"]), changes["name"]))
             if self.path.startswith("/api/rider-delete/"):

@@ -206,7 +206,7 @@ class Copy(unittest.TestCase):
         for path, data in (("Setup/Riders.xml",
                             b'<Cletus_Jones mAvailable="1" mAvailability="Unlocked" mModelFilename="Male11"/>'),
                            ("Characters/Male11/Male11.rom", template()), ("Characters/Male11/Male11.bas", bas),
-                           ("Characters/Male11/male11.bog", skin), ("FrontEnd/Characters/Male11.rom", template()),
+                           ("Characters/Male1/MALE1.bas", bas), ("Characters/Male11/male11.bog", skin), ("FrontEnd/Characters/Male11.rom", template()),
                            ("FrontEnd/RiderMugs.bog", models.write_bog(bytes(512 * 256 * 3), 512, 256))):
             (disc / path).parent.mkdir(parents=True, exist_ok=True)
             (disc / path).write_bytes(data)
@@ -226,6 +226,24 @@ class Copy(unittest.TestCase):
     def shape(self):
         data = base64.b64encode(box_obj([("body", (0, 0, 0), (0.3, 0.5, 0.1))])).decode()
         return track_editor.import_rider_shape("Wizard", {"file": "w.obj", "data": data})
+
+    def test_new_rider(self):
+        track_editor.new_rider("Merlin")
+        look = track_editor.list_riders()["copies"][0]
+        self.assertEqual((look["new"], look["shape"], look["textures"], look["icon"]), (True, True, [], True))
+        self.assertEqual((self.files / "riders.txt").read_text(), "Merlin=Cletus_Jones icon\n")
+        rom = self.files / "Characters" / "Merlin" / "Merlin.rom"
+        plain = rom.read_bytes()
+        track_editor.import_rider_shape("Merlin", {"file": "w.obj", "data": base64.b64encode(
+            box_obj([("body", (0, 0, 0), (0.3, 0.5, 0.1))])).decode()})
+        self.assertNotEqual(rom.read_bytes(), plain)
+        track_editor.reset_rider_shape("Merlin")                      # the plain figure, never the base's look
+        self.assertEqual(rom.read_bytes(), plain)
+        track_editor.icon_save("Merlin", {"reset": True})
+        self.assertTrue(track_editor.list_riders()["copies"][0]["icon"])
+        track_editor.delete_rider_copy("Merlin")
+        left = [p.relative_to(self.files).as_posix() for p in self.files.rglob("*") if p.is_file()]
+        self.assertEqual([p for p in left if p != "user.xml"], [])
 
     def test_skin_face_and_shape_together(self):
         track_editor.copy_rider("Cletus_Jones", "Wizard")

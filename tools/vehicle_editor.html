@@ -174,7 +174,7 @@ function drawNav(){
   rp.innerHTML=`Rider pose<small>${pose&&Object.values(pose.files).some(f=>f.changed)?"changed":""}</small>`;
   rp.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+3; $("#find").value=""; await loadPose(); drawNav(); draw()}; nav.append(rp);
   const rd=document.createElement("button"); rd.className=group===GROUPS.length+4?"on":""; rd.style.marginTop="10px";
-  rd.innerHTML=`Riders<small>${riders?riders.copies.length+" copies":""}</small>`;
+  rd.innerHTML=`Riders<small>${riders?riders.copies.length+" added":""}</small>`;
   rd.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+4; $("#find").value=""; await loadRiders(); drawNav(); draw()}; nav.append(rd);
   const mu=document.createElement("button"); mu.className=group===GROUPS.length+5?"on":"";
   mu.innerHTML=`Music<small>${music?[...music.slots,...music.places].filter(x=>x.mine).length+music.extras.length+" of your own":""}</small>`;
@@ -302,23 +302,27 @@ async function loadRiders(){ riders=await api("/api/riders") }
 function drawRiders(main){
   if(!riders){loadRiders().then(draw); return}
   const h=document.createElement("h2"); h.textContent="Riders"; main.append(h);
-  const p=document.createElement("p"); p.className="note";
-  p.textContent="Make a copy of one of the game's riders. It shows up after the original riders on the Rider Select page, with the name you give it, the same stats, and a copy of the same model. You can give a copy its own face, skin or shape below. Up to "+riders.max+" copies.";
-  main.append(p);
-  const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap";
+  const note=text=>{const p=document.createElement("p"); p.className="note"; p.textContent=text; return p};
+  const line=()=>{const d=document.createElement("div"); d.style.cssText="display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap"; return d};
+  const named=()=>{const i=document.createElement("input"); i.placeholder="New rider's name"; i.maxLength=24; return i};
+  const add=(label,url,body,done)=>{const b=document.createElement("button"); b.textContent=label;
+    b.onclick=async()=>{try{await api(url,body()); say(done); await loadRiders(); drawNav(); draw()}catch(e){say(e.message)}}; return b};
+  main.append(note("Riders you add show up after the game's own on the Rider Select page. The game can hold "+riders.max+" of them, new ones and copies together."));
+  const own=line(), ownName=named(); ownName.id="new-rider-name";
+  own.append(ownName,add("New rider","/api/rider-new",()=>({name:ownName.value}),"Made. Give it a shape and a face below."));
+  main.append(own,note("A new rider starts as a plain grey figure with a blank face. The game needs one of its own riders underneath, so a new rider has "+riders.newBase.replace(/_/g," ")+"'s ratings and bio details, is unlocked from the start, and is not the one shown on the podium."));
+  const row=line(), nm=named();
   const sel=document.createElement("select"); for(const r of riders.originals){const o=document.createElement("option"); o.value=r.name; o.textContent=r.name.replace(/_/g," ")+" ("+r.model+")"; sel.append(o)}
-  const nm=document.createElement("input"); nm.placeholder="New rider's name"; nm.maxLength=24;
-  const go=document.createElement("button"); go.textContent="Copy this rider";
-  go.onclick=async()=>{try{await api("/api/rider-copy",{base:sel.value,name:nm.value}); say("Copied. Start the game to see it on Rider Select."); await loadRiders(); drawNav(); draw()}catch(e){say(e.message)}};
-  row.append(sel,nm,go); main.append(row);
+  row.append("Or copy one of the game's:",sel,nm,add("Copy this rider","/api/rider-copy",()=>({base:sel.value,name:nm.value}),"Copied. Start the game to see it on Rider Select."));
+  main.append(row);
   riderShapeHelp(main);
-  const h2=document.createElement("h3"); h2.textContent="Your copies"; main.append(h2);
+  const h2=document.createElement("h3"); h2.textContent="Your riders"; main.append(h2);
   if(!riders.copies.length){const e=document.createElement("p"); e.className="note"; e.textContent="None yet."; main.append(e)}
   for(const c of riders.copies){
     const r=document.createElement("div"); r.style.cssText="display:flex;gap:10px;align-items:center;margin:4px 0";
-    const t=document.createElement("span"); t.textContent=c.name+" (copy of "+c.base.replace(/_/g," ")+")";
+    const t=document.createElement("span"); t.textContent=c.name+(c.new?" (new rider)":" (copy of "+c.base.replace(/_/g," ")+")");
     const d=document.createElement("button"); d.textContent="Delete";
-    d.onclick=async()=>{if(!confirm("Delete the rider copy "+c.name+"?")) return; try{await api("/api/rider-delete/"+encodeURIComponent(c.name),{}); await loadRiders(); drawNav(); draw()}catch(e){say(e.message)}};
+    d.onclick=async()=>{if(!confirm("Delete the rider "+c.name+"?")) return; try{await api("/api/rider-delete/"+encodeURIComponent(c.name),{}); await loadRiders(); drawNav(); draw()}catch(e){say(e.message)}};
     r.append(t,d); main.append(r); main.append(riderLook(c)); riderShape(main,c)}
 }
 // A copy's own look: its skin (the picture the model is painted with, saved out, edited in any
@@ -344,7 +348,7 @@ function riderLook(c){
   const done="Saved. Start the game (or quit to the menu) to see it.";
   card("Face in the rider strip"+(c.icon?"":" (the base rider's)"),"/api/rider-icon-png/"+who+"?t="+now,64,
     picker("Change face...",img=>riderChange("/api/rider-icon/"+who,{rgba:pixels(img,64,64,true)},done)),
-    ...(c.icon?[button("Base rider's face",()=>riderChange("/api/rider-icon/"+who,{reset:true},done))]:[]));
+    ...(c.icon?[button(c.new?"Blank face":"Base rider's face",()=>riderChange("/api/rider-icon/"+who,{reset:true},done))]:[]));
   for(const tx of c.textures){
     const url="/api/rider-skin-png/"+who+"/"+encodeURIComponent(tx.name);
     const out=document.createElement("a"); out.href=url; out.download=c.name+"_"+tx.name+".png"; out.textContent="Export skin"; out.className="btn";
@@ -352,13 +356,13 @@ function riderLook(c){
       out,
       picker("Import skin...",img=>riderChange("/api/rider-skin/"+who,{texture:tx.name,width:tx.width,height:tx.height,rgba:pixels(img,tx.width,tx.height,false)},done)),
       ...(tx.changed?[button("Original",()=>riderChange("/api/rider-skin/"+who,{texture:tx.name,reset:true},done))]:[]))}
-  if(c.shape){const note=document.createElement("p"); note.className="note"; note.textContent="Skin: the imported shape has its own picture. Go back to the base's shape to change the skin (a skin you gave before comes back with it)."; box.append(note)}
+  if(c.shape){const note=document.createElement("p"); note.className="note"; note.textContent=c.new?"Skin: the picture comes with the shape. Choose a model and its picture below (the plain figure itself cannot be painted).":"Skin: the imported shape has its own picture. Go back to the base's shape to change the skin (a skin you gave before comes back with it)."; box.append(note)}
   return box}
 
-// A new shape for a copy, from a Blender model (tools/rider_mesh.py, docs/rider-format.md).
+// A new shape for an added rider, from a Blender model (tools/rider_mesh.py, docs/rider-format.md).
 function riderShapeHelp(main){
   const p=document.createElement("p"); p.className="note";
-  p.textContent="A copy can have a completely new shape, such as a wizard. Model it standing, arms straight out to the sides, facing the front (Blender's front view), then export .glb (or .obj) with Y up. It can have up to 4000 triangles and one picture, or plain material colours. The easiest way: download the mannequin, build your character around it without moving it, and leave \"as built\" ticked. An object named head, chest, hips, r_hand, l_foot and so on follows that bone whole.";
+  p.textContent="A rider you added can have a completely new shape, such as a wizard. Model it standing, arms straight out to the sides, facing the front (Blender's front view), then export .glb (or .obj) with Y up. It can have up to 4000 triangles and one picture, or plain material colours. The easiest way: download the mannequin, build your character around it without moving it, and leave \"as built\" ticked. An object named head, chest, hips, r_hand, l_foot and so on follows that bone whole.";
   const a=document.createElement("a"); a.textContent="Download the mannequin (.obj)"; a.href="/api/rider-mannequin.obj"; a.download="mannequin.obj";
   main.append(p,a)}
 function riderShape(main,c){
@@ -380,8 +384,8 @@ function riderShape(main,c){
       say(c.name+" has the new shape ("+res.triangles+" triangles). Start the game to see it."+(res.notes.length?" Note: "+res.notes.join("; ")+".":""))}
     catch(e){say(e.message); go.disabled=false}};
   r.append("Model",model,"Picture (optional)",picture,keepLabel,tall,turnLabel,go);
-  if(c.shape){const back=document.createElement("button"); back.textContent="Back to "+c.base.replace(/_/g," ")+"'s shape";
-    back.onclick=async()=>{try{await api("/api/rider-shape-reset/"+encodeURIComponent(c.name),{}); await loadRiders(); draw(); say(c.name+" looks like "+c.base.replace(/_/g," ")+" again.")}catch(e){say(e.message)}}; r.append(back)}
+  if(c.shape){const back=document.createElement("button"); back.textContent=c.new?"Back to the plain figure":"Back to "+c.base.replace(/_/g," ")+"'s shape";
+    back.onclick=async()=>{try{await api("/api/rider-shape-reset/"+encodeURIComponent(c.name),{}); await loadRiders(); draw(); say(c.new?c.name+" is the plain figure again.":c.name+" looks like "+c.base.replace(/_/g," ")+" again.")}catch(e){say(e.message)}}; r.append(back)}
   main.append(r)}
 
 // A wheel is in two places: its number in "Wheels and suspension" (WHEELOFFSET) and its point in "Parts and layout".
