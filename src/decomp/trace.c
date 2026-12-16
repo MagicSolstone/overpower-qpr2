@@ -51,8 +51,13 @@ static void words(uint32_t object)
     fprintf(stderr, "\n");
 }
 
+/* The wrapper is also how two rider functions are helped (rider_select.c). */
+void Riders_BorrowSlot(uint32_t va);
+void Riders_ReturnSlot(uint32_t va);
+
 void qpr2_trace_enter(uint32_t va)
 {
+    Riders_BorrowSlot(va);
     if (!tracing())
         return;
     if ((va == 0x000A1340u || va == 0x0007EC80u) && s_racer_count)
@@ -74,6 +79,7 @@ void qpr2_trace_leave(uint32_t va)
 {
     unsigned i;
 
+    Riders_ReturnSlot(va);
     if (!tracing() || va != 0x0007EC80u || s_object < 0x10000u || s_object > 0x03F00000u)
         return;
     fprintf(stderr, "[TRACE] #%u frame %u leave %08X changed:", ++s_seq, s_frame, va);

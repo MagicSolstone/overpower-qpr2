@@ -52,7 +52,7 @@ The record, as logged (24 riders; the offsets are in the record):
 | +4 | availability: 0 unlocked, 1 locked (human), 3 locked (never an AI) |
 | +8 | **model name** as a string object holding the text (`Male10`, `Female5`): the model folder, see below |
 | +0x18 | skill rating (1 to 7) |
-| +0x1C | birth date text; +0x2C weight, +0x30 height; +0x34 is male |
+| +0x1C | birth date text; +0x2C height, +0x30 weight; +0x34 is male |
 | +0x38 | residence text |
 | +0x48, +0x5C | the rider's own number |
 | +0x4C ... +0x58 | ability, technique, aggression, strength |
@@ -234,6 +234,63 @@ in a race.
 animations; replays; the podium (it has its own models); the dirt building up on an imported shape over a long race;
 two imported riders at once; more than 3890 triangles. The strip picture at the bottom of Rider Select is still the
 base's, as are the rider's stats.
+
+## A new rider (not shown as a copy)
+
+"New rider" on the Riders page asks for a name only. Underneath it is a copy, because the game can only add a
+rider that stands on one of its own: the base is always `Cletus_Jones` (`NEW_RIDER_BASE` in
+`tools/track_editor.py`). What is new at the start is the look: the mannequin itself in one grey as the shape, and
+a grey head-and-shoulders face. A marker file, `mods/files/Characters/<Name>/new_rider.txt`, tells the Studio it
+is one; `riders.txt` has the same `Name=Base` line as for a copy and the game's code is unchanged.
+
+- The player can then import a shape with its picture, and a face, as for any added rider. The plain figure has
+  no picture to paint, so a picture only comes in with a model.
+- "Back to the plain figure" and "Blank face" go back to these, never to the base rider's look.
+- Still the base's until changed (next section): ability, technique, aggression, strength, skill level and the
+  bio panel. Always the base's: male/female, unlocked from the start, the animations and the skeleton. The podium
+  uses its own models (`RiderPodium*`), so do not expect the new shape there.
+- The limit is 8 added riders in all, new ones and copies together (the profile's unlock mask has 32 bits and
+  the game has 24 riders).
+
+Tested in the Linux game: a plain new rider and one with the imported wizard and its own face, on Rider Select,
+in the bio panel and in a Dunes Lagoon race. Not tested: Windows, podium, trick animations.
+
+## Ratings and bio of its own
+
+An added rider (new or copy) can have its own skill level (1 to 7), ability, technique, aggression and strength
+(1 to 5), birth date, height (inches), weight (pounds) and home town. "Ratings and bio" under the rider on the
+Riders page writes `mods/files/rider_stats.txt`, one `Name.field=value` line per value that differs from the
+base's (`skill`, `ability`, `technique`, `aggression`, `strength`, `born`, `height`, `weight`, `from`). The rider
+manager's constructor reads the base's element into the record as before, then `own_stats` in
+`src/decomp/rider_ext.c` writes these over it. The base rider's record is not touched. It needs a game binary
+built with this code; an older one ignores the file.
+
+**Tricks.** Each trick in `Setup\Tricks.xml` has `mLevel` 1 to 7 (four at each level). The trick code
+(`0x00028340`) drops a trick whose level is above the rider object's skill (`+0x64`), which the single race sets
+from the record's skill (`0x00025D90`). So skill 7 gives every trick from the start. Career mode uses the
+profile's own rider and its own skill level, not these records.
+
+**Animations (not built).** There is no per-rider set to choose from: every rider, computer ones included, plays
+the same 59 clips from the table in `default.xbe` (`animation-format.md`). Riders' `.bas` files are only rest
+poses. A rider with animations of their own would need (1) a second set of clip files, made or edited from the
+shared ones (the Rider pose page edits the three riding poses), (2) those loaded into slots beside the 59, and
+(3) a code change where the clip is picked, so it chooses by the rider being drawn and not by id alone. Step 3
+has not been located in a form that knows the rider.
+
+**Tested (Linux harness).** Edited skill, ratings, birth date, height, weight and home town on Rider Select and
+in the bio panel; a skill 1 rider showed as "Newbie", a skill 7 one as "Master"; a Dunes Lagoon race with the
+skill 7 rider, in which the trick code read skill 7; the textured wizard on Rider Select, in the trick book and
+in the race. Not tested: a high-level trick actually performed in the air, Windows.
+
+## The trick book and added riders
+
+`0x00039300` (the trick book's figure) and `0x00062180` take the rider widget from the 24-slot table
+`0x001D8538` by the chosen number. For an added rider that read past the table and the page stayed on its
+loading picture. Both are listed in `src/decomp/traces.def`, so the lifter wraps them (the build lifts again
+when that file changes), and `Riders_BorrowSlot` / `Riders_ReturnSlot` in `src/decomp/rider_select.c` put the
+added rider's widget in its base rider's slot for the call, then put both back. Tested: the trick book opens
+and closes for an original rider, two copies and two new riders. Other pages that index the same table
+(multiplayer, profile, career) do not offer added riders and were not changed.
 
 ## Not done
 

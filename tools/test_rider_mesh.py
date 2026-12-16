@@ -206,7 +206,8 @@ class Copy(unittest.TestCase):
         for path, data in (("Setup/Riders.xml",
                             b'<Cletus_Jones mAvailable="1" mAvailability="Unlocked" mModelFilename="Male11"/>'),
                            ("Characters/Male11/Male11.rom", template()), ("Characters/Male11/Male11.bas", bas),
-                           ("Characters/Male11/male11.bog", skin), ("FrontEnd/Characters/Male11.rom", template()),
+                           ("Characters/Male1/MALE1.bas", bas), ("Characters/Male11/male11.bog", skin),
+                           ("Setup/Riders.xml", b'<Cletus_Jones mAvailable="1" mModelFilename="Male11" mSkillRating="3" mResidence="WV"><Characteristics mAbility="1"/></Cletus_Jones>'), ("FrontEnd/Characters/Male11.rom", template()),
                            ("FrontEnd/RiderMugs.bog", models.write_bog(bytes(512 * 256 * 3), 512, 256))):
             (disc / path).parent.mkdir(parents=True, exist_ok=True)
             (disc / path).write_bytes(data)
@@ -226,6 +227,43 @@ class Copy(unittest.TestCase):
     def shape(self):
         data = base64.b64encode(box_obj([("body", (0, 0, 0), (0.3, 0.5, 0.1))])).decode()
         return track_editor.import_rider_shape("Wizard", {"file": "w.obj", "data": data})
+
+    def test_own_ratings_and_bio(self):
+        track_editor.new_rider("Merlin")
+        stats = self.files / "rider_stats.txt"
+        base = track_editor.list_riders()["copies"][0]
+        self.assertFalse(base["ownStats"])
+        saved = track_editor.rider_stats_save("Merlin", {"skill": 7, "ability": 5, "from": "Camelot, UK"})
+        self.assertEqual((saved["stats"]["skill"], saved["stats"]["from"], saved["ownStats"]), (7, "Camelot, UK", True))
+        self.assertIn("Merlin.skill=7\n", stats.read_text("utf-8"))
+        for wrong in ({"skill": 8}, {"ability": 0}, {"born": "x" * 41}, {"from": "a\nb"}):
+            with self.assertRaises(ValueError):
+                track_editor.rider_stats_save("Merlin", wrong)
+        with self.assertRaises(ValueError):
+            track_editor.rider_stats_save("Cletus_Jones", {"skill": 7})
+        track_editor.rider_stats_save("Merlin", {"reset": True})
+        self.assertFalse(stats.exists())
+        track_editor.rider_stats_save("Merlin", {"skill": 7})
+        track_editor.delete_rider_copy("Merlin")
+        self.assertFalse(stats.exists())
+
+    def test_new_rider(self):
+        track_editor.new_rider("Merlin")
+        look = track_editor.list_riders()["copies"][0]
+        self.assertEqual((look["new"], look["shape"], look["textures"], look["icon"]), (True, True, [], True))
+        self.assertEqual((self.files / "riders.txt").read_text(), "Merlin=Cletus_Jones icon\n")
+        rom = self.files / "Characters" / "Merlin" / "Merlin.rom"
+        plain = rom.read_bytes()
+        track_editor.import_rider_shape("Merlin", {"file": "w.obj", "data": base64.b64encode(
+            box_obj([("body", (0, 0, 0), (0.3, 0.5, 0.1))])).decode()})
+        self.assertNotEqual(rom.read_bytes(), plain)
+        track_editor.reset_rider_shape("Merlin")                      # the plain figure, never the base's look
+        self.assertEqual(rom.read_bytes(), plain)
+        track_editor.icon_save("Merlin", {"reset": True})
+        self.assertTrue(track_editor.list_riders()["copies"][0]["icon"])
+        track_editor.delete_rider_copy("Merlin")
+        left = [p.relative_to(self.files).as_posix() for p in self.files.rglob("*") if p.is_file()]
+        self.assertEqual([p for p in left if p != "user.xml"], [])
 
     def test_skin_face_and_shape_together(self):
         track_editor.copy_rider("Cletus_Jones", "Wizard")

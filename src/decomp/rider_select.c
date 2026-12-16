@@ -18,6 +18,9 @@
  *     table, 24.. in s_widgets) and the entry hook of 0x00065030 frees the rest;
  *   - every call of the ring functions that passes the game's 24 gets N (entry hooks);
  *   - the carousel is told N items (entry hook of 0x00057B40 from 0x0005F883);
+ *   - the trick book reads the widget table by the chosen rider's number, in 0x00039300 (its
+ *     figure) and 0x00062180; around those two calls an added rider's widget takes its base
+ *     rider's place in the table and the number says so (Riders_BorrowSlot),
  *   - the page's 24-iteration loops cannot run longer, so the entry hook of the allocator
  *     at the call that follows them (return address 0x0005F938) does what the loops would
  *     have done for riders 24.. : the same widget calls and the same carousel call. */
@@ -139,6 +142,38 @@ void decomp_00064A70(void)
         fprintf(stderr, "[RIDERS] %u rider widgets made\n", n);
     g_eax = 1;
     g_esp += 4u;
+}
+
+/* 0x00039300 (the trick book's figure: the number at this+0xDC) and 0x00062180 (the number
+ * at [this+0x140]+0x40) take TABLE[number], which ends at 24: an added rider's number read
+ * what followed the table, and the trick book never left its loading picture. Both are in
+ * traces.def, so the lifter wraps them and calls these before and after. */
+static uint32_t s_lent_field, s_lent_number, s_lent_slot, s_lent_widget;
+
+void Riders_BorrowSlot(uint32_t va)
+{
+    uint32_t field, number;
+    if (va != 0x00039300u && va != 0x00062180u)
+        return;
+    field = va == 0x00039300u ? g_ecx + 0xDCu : MEM32(g_ecx + 0x140u) + 0x40u;
+    number = MEM32(field);
+    if (number < BASE_COUNT || number >= MAX_RIDERS || !s_widgets[number])
+        return;
+    s_lent_field = field;
+    s_lent_number = number;
+    s_lent_slot = Riders_BaseNumber((int)number - BASE_COUNT);
+    s_lent_widget = MEM32(TABLE + s_lent_slot * 4u);
+    MEM32(TABLE + s_lent_slot * 4u) = s_widgets[number];
+    MEM32(field) = s_lent_slot;
+}
+
+void Riders_ReturnSlot(uint32_t va)
+{
+    if (!s_lent_field || (va != 0x00039300u && va != 0x00062180u))
+        return;
+    MEM32(TABLE + s_lent_slot * 4u) = s_lent_widget;
+    MEM32(s_lent_field) = s_lent_number;
+    s_lent_field = 0;
 }
 
 /* Called from the entry hook of 0x00065030, which frees the 24 in the table: free the rest. */
