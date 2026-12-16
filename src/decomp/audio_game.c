@@ -610,6 +610,15 @@ void AudioGame_StreamPacket(void)
                                     " %u Hz\n", object, f->channels, f->rate);
             }
     if (m && frames) {
+        if (s_log) {                    /* what the game's reader handed over (docs/music-format.md) */
+            int peak = 0;
+            uint32_t n = frames * f->channels, k;
+            for (k = 0; k < n; k++)
+                if (abs(samples[k]) > peak)
+                    peak = abs(samples[k]);
+            fprintf(stderr, "[SOUND] music %08x packet %u: tag %x, %u frames, peak %d\n",
+                    object, index, f->tag, frames, peak);
+        }
         set_music(m, f);
         AudioMixer_StreamPush(m->stream, samples, frames);
         /* zero bytes are silence in both formats */

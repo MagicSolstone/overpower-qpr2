@@ -1,0 +1,259 @@
+# Music: how the game plays it, and how to add your own songs
+
+Survey of 2026-12-15. Nothing here is game data; names, sizes and addresses
+were read from the user's own disc copy and from runs. Addresses are in the
+original program (`default.xbe`) as the recomp names them. **Result in one
+line: the music is plain WAV files read through the same file path as
+everything else, so your own songs can already be played with no change to
+the game's code. What is missing is a converter, a way to name the songs, and
+(for more than eight songs) a code change.**
+
+## What was run, and what was not
+
+Run (Linux harness, Xvfb, SDL dummy audio, so nothing was *heard*; the sound
+of a song was judged from the packets the game hands to the mixer):
+
+1. The game with `QPR2_MUSIC_DEBUG=1 QPR2_SOUND_LOG=1` through the menus into a
+   race (`RECOMP_PAD_SCRIPT`), original files: which files open, in what order,
+   with what call arguments.
+2. The same with test tones (16-bit PCM WAV, made with Python) placed in the
+   mod files folder as `Licensed\Track1..8.wav` and a 44.1 kHz mono
+   `Music\FrontEnd\FrontEnd.wav`.
+3. The same with a replacement `Setup\Music.xml` that names nine songs
+   `Custom\A1` to `Custom\A9` (alternating 44.1 and 48 kHz stereo PCM tones).
+
+Not run: Windows (the music code is shared with Linux, the output side is
+XAudio2 there; not run on Windows), real listening, the Playlist options page
+(the screen where the player switches songs on and off), the "New Music Track
+Found" screen, a song that is very short or very long, a WAV with extra chunks
+(`LIST`) or a non-canonical header, a `FileName` longer than 29 characters, a
+full career, more than one player. Statements about those are marked
+*(inferred)*.
+
+## 1. Where the music is, and its format
+
+Three kinds of file, all on the disc root beside `ATV\`, none in the archive:
+
+| Kind | Files | Used for |
+| --- | --- | --- |
+| Licensed songs | `Licensed\Track1.wav` to `Track8.wav` (9 to 14 MB each) | the race playlist |
+| Level music | `Music\<Level>\<Level>1.wav` for Dunes, Forest, Glacier, Indust, Swamp (24 to 30 MB), `Music\Stadium\Stadium.wav` (160 KB, mono 8 kHz) | fallback when the playlist is empty; the other Sound.xml names (`...2`, `...3`) are not on the disc |
+| Menu music | `Music\FrontEnd\FrontEnd.wav` (7 MB) | all menus |
+
+Format: RIFF WAVE, **Xbox ADPCM** (format tag `0x69`, 4 bits, block 72 bytes
+for stereo, 48 kHz stereo; mono 8 kHz for Stadium). No `.xwb`/`.xsb` banks, no
+WMA, nothing streamed from a container. (The game's *sound effects* are in
+banks under `Sound\`; they are not part of this.)
+
+Two small data files tell the game about them (both are in the archive
+`ATV.bad`, extracted to `ATV\Setup\`):
+
+- `Setup\Music.xml`: `<Track1> ... <Track8>` elements, each with `ArtistName`,
+  `SongName`, `FileName` (path without `.wav`, backslash) and `LevelSpecific`
+  (`LevelSpecific` is not read by the game: the string is not in the program).
+  The loader (`0x000AE300`) formats `Track%d` for 1, 2, 3, ... and stops at the
+  first number that has no element, so **the list is not limited to eight by
+  the XML reader**.
+- `Setup\Sound.xml`, `<Music>` section: per level a list of `TrackSection
+  name="MUSIC\DUNES\DUNES1"` entries (what plays when no playlist song is
+  chosen), plus `FrontEnd` and `DefaultTrack`. Names are in the same
+  `...\NAME` form, `.wav` is appended by the game.
+
+The game asks the disc first (`D:\Setup\Music.xml`, which fails on a plain
+disc) and then falls back to the archive. That first ask is what the file
+overlay answers, so **a mod can replace `Setup\Music.xml` and `Sound.xml`
+like any other Setup file** (tested for `Music.xml`).
+
+## 2. How the game chooses and starts a song
+
+Measured with the new log (`QPR2_MUSIC_DEBUG=1`, see Settings below) and read
+in the lifted code:
+
+- **Menus.** `sub_000B0290` ("start music", sound manager singleton
+  `0x1DA878`) is called from the menu code with no song: it creates a track
+  object for the `FrontEnd` entry of Sound.xml. Seen: one call at start,
+  `FrontEnd.wav` opens, it loops.
+- **Race.** `sub_0009F5C0` (race set-up) first builds the shuffled playlist
+  with `sub_000AF360` and then calls `sub_000B04C0` ("race music") with the
+  list (pointer in the Sound.xml config object `0x1DA86C + 0x1CC`, count at
+  `+0x1D0`).
+  - `sub_000AF360` reads the player's profile bits (`13960` tests a bit,
+    `13980` counts the set bits of an **8-bit** mask), takes the `FileName`
+    string of each enabled `Music.xml` entry (copied into a **30-byte slot**
+    each) and shuffles them with the game's random number object (`0x1CEFD8`,
+    `sub_000CE0A0`). *(read, not stepped through)*
+  - If the player has no song enabled the game plays the level entry of
+    Sound.xml instead (`sub_00015610` then `sub_000B04C0`). *(inferred; not
+    seen, because the default profile has songs on)*
+- **Next song.** One stream object (`0x89C50`, 0x174 bytes, vtable
+  `0x1BF634`) is kept and fed the songs in turn: when a file ends the game
+  opens the next name of the list. Seen in one race: seven different songs in a
+  random order, then the first one again (a no-repeat shuffle that wraps).
+  Which songs appear changes from run to run.
+- **Which are in the list.** Seven of the eight, in every full list seen; the
+  eighth (`Track5`) was always missing. The default profile keeps one song
+  locked until it is found in the career (the strings "New Music Track Found",
+  "mMusicTracksLockedOut" in the program, and the profile saves `Track%d`,
+  `PlaylistOption%d`). *(inferred: the missing one is the locked one)*
+- **Playback.** The stream object reads the file in packets of `0x4800` bytes
+  into three buffers and hands each to a DirectSound stream
+  (`DirectSoundCreateStream` at `0x13FAFF`, which gets the file's own WAVEFORMAT).
+  The project's mixer already hooks exactly this (`src/decomp/audio_game.c`:
+  `AudioGame_StreamCreate/Packet/Pump/Destroy`), decodes ADPCM or **16-bit PCM**
+  packets and blanks the original. Volume and pitch are read from the object
+  (`+0x0C` millibels, `+0x14`), the game's music level and `QPR2_MUSIC_VOLUME`
+  scale it.
+- **Volume settings.** `mMusicVol` per platform in `Sound.xml` (Xbox 1.0), the
+  in-game level, the launcher's music percentage. No per-song volume exists.
+
+## 3. Serving your own song
+
+`RECOMP_FILE_OVERLAY` (the mods `files` folder) answers the disc path first,
+for any file under the disc root. Measured, Linux, with the mixer's music
+packet log:
+
+| Test | Result |
+| --- | --- |
+| `Licensed\TrackN.wav` replaced by 48 kHz stereo 16-bit PCM | played as the race songs; 4608 frames per packet, peak equal to the test tone, no ADPCM |
+| `Music\FrontEnd\FrontEnd.wav` replaced by **44.1 kHz mono PCM** | played; menu music loops; 9216 frames per packet |
+| `Setup\Music.xml` replaced, `FileName="Custom\A1"` ... | `Custom\A7.wav` etc. opened through the overlay in a shuffled order; formats of 44.1 and 48 kHz stereo mixed in one race |
+| Music.xml with a ninth entry | **never played** (the profile bit field has eight bits); no crash |
+
+So the game's reader accepts a canonical PCM WAV (44-byte header) of any rate
+the mixer resamples, mono or stereo, 16 bits. Nothing else is needed for a song
+to *play*. Not shown: 8-bit or 24-bit or float WAV (the mixer does not take
+them: `AudioGame_StreamPacket` handles tag 1 with 16 bits and tag `0x69` only),
+files with extra chunks, tiny files.
+
+Disk size is the cost of PCM: 11.5 MB a minute at 48 kHz stereo (a four-minute
+song is 46 MB, eight of them 370 MB; the originals are a quarter of that).
+
+## 4. Routes compared
+
+**A. Convert ahead of time, serve with the overlay (data only).**
+A tool turns an OGG/MP3/FLAC/WAV into a 16-bit PCM WAV and writes `Music.xml`.
+No game code. Limits: eight songs, replacing the licensed list; locked slot(s).
+Decoding needs a library the Python side does not have (see section 5).
+
+**B. Decode when the game opens the file (in the recomp).** The path
+translation (`kernel_path.c`, where the overlay and the vehicle resolver
+already sit) asks "does `Custom\A1.wav` exist?"; a new resolver hook lets the
+title answer "no, but `A1.ogg` does": decode it once to a cache file (PCM, or
+better Xbox ADPCM) and serve that. The user drops `.ogg` and `.mp3`, no
+conversion step, no 370 MB in the mod folder (cache is in the user data
+folder, can be cleared). It is the same overlay mechanism; the added piece is
+the decoder and the cache.
+
+**C. More than eight songs.** Needs the playlist code: the profile's 8-bit
+mask, the Playlist options page (8 fixed buttons *(inferred from
+`PlaylistOption%d` and the 8 counted bits)*), the 30-byte name slots. Two ways:
+(i) extend all of it (large, touches the profile format and a menu page);
+(ii) leave the 8 and *append* extra songs to the shuffled list after
+`sub_000AF360` builds it (a title hook with the list's layout above; extras
+always on, no UI, still no locked-out problem). (ii) is small but needs an
+exit hook or a replacement of `sub_000AF360`, which the entry-hook style
+used so far does not give; a `DECOMP()` replacement has to reproduce the
+function (890 bytes).
+
+**D. Bypass the game's list and drive the mixer directly.** Ignore the game's
+object, play a folder of songs from the mixer on our own schedule. Rejected: the
+game's timing, pause, fade-out at the finish and the volume sliders all go
+through the stream object, and the mixer has no notion of "race" or "menu".
+
+## 5. Decoder licences (checked against the projects' own notices)
+
+| Library | Formats | Licence |
+| --- | --- | --- |
+| `stb_vorbis` (nothings/stb) | OGG Vorbis | public domain (or MIT, user's choice) |
+| `dr_mp3`, `dr_flac`, `dr_wav` (mackron/dr_libs) | MP3, FLAC, WAV | public domain (or MIT-0) |
+| `minimp3` (lieff) | MP3 | CC0 |
+| FFmpeg / libmpg123 / libvorbis | (many) | LGPL/GPL: **avoid** bundling |
+
+Single-file C, all fit the MIT licence of the project and the "no GPL" rule
+for the recomp. Decoder source must be checked in with its licence text next
+to it (`third_party`/`external`, not game data). Opus, AAC and WMA are not
+covered (Opus would add `opusfile` + `libopus`, BSD, but is a bigger step).
+Verify the version's notice when it is added: this survey did not fetch them.
+
+## 6. Recommended design
+
+Do A and B together as one feature, "Music packs", in the order below; leave C
+(ii) for after people have used it.
+
+1. **Pack format** (data only, in the mods `files` folder, so the launcher's
+   existing mod packing and the file overlay carry it): `files\Music\Custom\<name>.wav`
+   or `.ogg/.mp3/.flac` for each song, and `files\music.txt`, one line per
+   song: `<Artist>|<Title>|<file name>` (eight at most), like the `vehicles.txt`
+   / `riders.txt` files. Names are letters, digits, `_`, up to 24 characters
+   (the game copies the `FileName` into a 30-byte slot, `Custom\` plus `.wav` is
+   not counted *(inferred, not tested)*).
+2. **`Music.xml` is generated**, not hand-written: the title (or the Studio)
+   turns `music.txt` into the `Setup\Music.xml` the overlay serves; slots not
+   given keep the licensed song, so a pack of three songs replaces three.
+   (An empty `music.txt` entry could remove a slot; the shuffle needs at least
+   one song, which the original profile already guarantees.)
+3. **Decoder and cache** (route B) in the title: `src/decomp/music_files.c`
+   with a resolver registered the same way as the vehicle resolver (a small
+   patch to `kernel_path.c`, `patches\xboxrecomp-music-resolver.patch`):
+   on a request for `X.wav` that is missing but `X.ogg|mp3|flac` exists (or
+   `X.wav` exists but has a header the mixer cannot take: float, 24-bit,
+   extra chunks), decode with the libraries above, write a canonical 16-bit
+   PCM WAV (or Xbox ADPCM, see below) to `<user data>\music-cache\<hash>.wav`
+   and serve that. Key the cache on size + modification time + decoder version.
+4. **Studio page "Music"** (Vehicle Studio style): pick files, type artist and
+   title, order, "Test" plays the file in the mixer outside a race, writes
+   `music.txt`. Warn on songs over 10 minutes, mono 8-bit, and so on.
+5. **Level music** is the same mechanism with a different list: `Sound.xml`
+   `<Music>` names, so the pack may also replace `Music\<Level>\...` and
+   `Music\FrontEnd\FrontEnd.wav` (tested for the front end). One extra
+   line type in `music.txt` (`frontend|...`, `level:dunes|...`).
+6. **Unlock** the song slots (so a custom song in the locked slot plays):
+   inspect `mMusicTracksLockedOut` in the profile first (instrument: log the
+   mask when the playlist is built, `sub_000AF360`), then either a title hook
+   that forces the mask or a note to the user. Do not change before the log
+   shows which bit.
+7. **Later, only if asked:** more than eight songs (route C ii), a "now playing"
+   line, loudness normalisation at conversion (songs differ by 10 dB; the
+   mixer has one music level), Xbox ADPCM in the cache (a quarter of the size;
+   the mixer has the decoder, the encoder is about 100 lines).
+
+## 7. Cost
+
+| Step | Work | Notes |
+| --- | --- | --- |
+| 1 + 2 (pack format, generated Music.xml, WAV only) | about a day | no decoder, no patch; testable on Linux like this survey |
+| 3 (decoder, resolver patch, cache) | 2 to 3 days | patch to `kernel_path.c` for both the Windows and POSIX halves (the overlay patch has both); decoder licences; a test that decodes known files |
+| 4 (Studio page) | 1 to 2 days | needs steps 1 to 3; Tk, like the other pages |
+| 5 (level and front end lists) | half a day | same code path |
+| 6 (unlock) | half a day after the log | one profile mask |
+| C (ii), more than eight | 2 to 4 days | list layout, an exit hook or a replacement of `sub_000AF360`, tests with 12 songs |
+
+## 8. Risks
+
+- **Disk and load time:** PCM is large; 3 needs the cache. Decoding a
+  four-minute OGG takes well under a second on a modern CPU *(typical for
+  stb_vorbis, not measured here)*; it is done when the game opens the file, so
+  the first start of a song may stall a frame. Decode ahead at launcher start
+  to be safe.
+- **Heap writes from long names:** `FileName` is copied into a 30-byte slot
+  *(read, not tested)*; the generator must refuse long names.
+- **Locked slot:** a song in the locked slot is silent until the career
+  unlocks it. A user would see "my song 5 never plays".
+- **Unknown reader behaviour** with non-canonical WAVs: write canonical
+  headers only; never serve the user's file untouched.
+- **Windows output** (XAudio2) is the same mixer code, not run for this survey.
+- **Copyright:** the pack carries the user's own songs; the repository and the
+  release must never contain songs (same rule as game data). Say so in the
+  Studio page.
+- **Profile format:** extending past eight songs changes what the game saves;
+  an old save must still load.
+
+## 9. Settings added by the survey
+
+| Variable | Meaning |
+| --- | --- |
+| `QPR2_MUSIC_DEBUG` | `1` logs the game's music functions as `[MUSIC] ...` (start, stop, race set-up, track object, stream object, Music.xml load) with the object and the first stack arguments (and text where an argument points at text). With `QPR2_SOUND_LOG=1` each music packet is logged with its tag, frames and peak. |
+
+Code: `src/decomp/music_debug.c` (entry hooks, generated into
+`src/render/d3d_hooks.c` by `tools/gen_d3d_hooks.py`), and a packet line in
+`audio_game.c` under the existing `QPR2_SOUND_LOG`. No behaviour changes.
