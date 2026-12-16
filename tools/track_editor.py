@@ -403,18 +403,33 @@ def request_play(key):
 
 # ---- vehicles: physics in Cars\\<Name>\\<Name>.params ---------------------------------
 CARS = DISC / "Cars"
-EXTRA_FILE = MODS / "vehicles.txt"      # "Name=Base" lines: the copies the game adds (src/decomp/vehicles_ext.c)
+EXTRA_FILE = MODS / "vehicles.txt"      # "Name=Base [unlock=Other]" lines: the copies the game adds (src/decomp/vehicles_ext.c)
+
+
+def read_extra_lines():
+    """{copy: (the game's vehicle it was made from, the vehicle that must be unlocked first or "")}"""
+    out = {}
+    if EXTRA_FILE.is_file():
+        for line in EXTRA_FILE.read_text("utf-8").splitlines():
+            name, _, rest = line.partition("=")
+            words = rest.split()
+            if name.strip() and words:
+                needs = [w[7:] for w in words[1:] if w.startswith("unlock=")]
+                out[name.strip()] = (words[0], needs[0] if needs else "")
+    return out
 
 
 def read_extra():
     """{copy: the game's vehicle it was made from}"""
-    out = {}
-    if EXTRA_FILE.is_file():
-        for line in EXTRA_FILE.read_text("utf-8").splitlines():
-            name, _, base = line.partition("=")
-            if name.strip() and base.strip():
-                out[name.strip()] = base.strip()
-    return out
+    return {k: v[0] for k, v in read_extra_lines().items()}
+
+
+def write_extra(lines):
+    """Write the copies list back ({copy: (base, unlock)}); no copies, no file."""
+    if lines:
+        EXTRA_FILE.write_text("".join("%s=%s%s\n" % (k, b, " unlock=" + u if u else "") for k, (b, u) in lines.items()), "utf-8")
+    else:
+        EXTRA_FILE.unlink(missing_ok=True)
 
 
 def all_vehicles():
@@ -996,8 +1011,19 @@ def read_cards():
     return json.loads(CARD_FILE.read_text("utf-8")) if CARD_FILE.is_file() else {}
 
 
+def unlock_choices(name):
+    """The vehicles a copy can wait for: every other vehicle, but not one that waits for this copy."""
+    copies = read_extra_lines()
+
+    def waits_for(other, target, depth=0):
+        needs = copies.get(other, ("", ""))[1]
+        return depth < 40 and bool(needs) and (needs == target or waits_for(needs, target, depth + 1))
+    return [v for v in all_vehicles() if v != name and not waits_for(v, name)]
+
+
 def vehicle_card(name):
     vehicle_path(name)
+    copies = read_extra_lines()
     setup = (CARDS_SETUP).read_text("latin-1")
     m = re.search(r"<%s [^>]*>\s*<Characteristics ([^/]*)/>" % origin(name), setup)
     original = {k: int(v) for k, v in re.findall(r'(\w+)="(\d+)"', m.group(1))}
@@ -1006,17 +1032,23 @@ def vehicle_card(name):
     return {"name": own.get("name") or shown or name, "nameOriginal": shown or name,
             "menuModel": own.get("menuModel", ""),
             "nameEditable": name in NAME_LINES,
-            "ratings": {**original, **own.get("ratings", {})}, "ratingsOriginal": original}
+            "ratings": {**original, **own.get("ratings", {})}, "ratingsOriginal": original,
+            "isCopy": name in copies, "unlock": copies.get(name, ("", ""))[1],
+            "unlockChoices": unlock_choices(name) if name in copies else []}
 
 
 def write_cards():
     """Rebuild the loose VehicleSetup.xml and string files from everything saved."""
     cards = read_cards()
     setup = CARDS_SETUP.read_text("latin-1")
-    copies = read_extra()
+    lines = read_extra_lines()
+    copies = {k: v[0] for k, v in lines.items()}
     for name, base in copies.items():                   # a copy is its base's element under its own name
         m = re.search(r"[ \t]*<%s [^>]*>.*?</%s>\r?\n?" % (base, base), setup, re.S)
         block = m.group(0).replace("<%s " % base, "<%s " % name).replace("</%s>" % base, "</%s>" % name)
+        # the game's own unlock field: a copy is open unless it waits for another vehicle
+        # (a copy of a locked vehicle would otherwise start as locked as its base)
+        block = re.sub(r'mAvailability="[^"]*"', 'mAvailability="%s"' % ("LockedHuman" if lines[name][1] else "Unlocked"), block, count=1)
         setup = setup.replace("</Root>", block + "</Root>") if block.endswith("\n") else setup.replace("</Root>", block + "\r\n</Root>")
     for name, card in cards.items():
         for key, value in card.get("ratings", {}).items():
@@ -1072,6 +1104,13 @@ def save_card(name, sent):
     changed = {k: v for k, v in ratings.items() if v != card["ratingsOriginal"].get(k)}
     if changed:
         entry["ratings"] = changed
+    if "unlock" in sent and name in read_extra():
+        wanted = str(sent["unlock"] or "")
+        if wanted and wanted not in unlock_choices(name):
+            raise ValueError("a copy cannot wait for itself, or for a copy that waits for it")
+        lines = read_extra_lines()
+        lines[name] = (lines[name][0], wanted)
+        write_extra(lines)
     if entry:
         cards[name] = entry
     else:
@@ -1124,8 +1163,9 @@ def copy_vehicle(base, name):
             target = folder / renamed(f.name, old, name)
             if f.is_file() and not target.exists():
                 shutil.copy2(f, target)
-    with EXTRA_FILE.open("a", encoding="utf-8", newline="") as out:
-        out.write("%s=%s\n" % (name, game))
+    lines = read_extra_lines()
+    lines[name] = (game, "")
+    write_extra(lines)
     cards, riders = read_cards(), read_riders()
     if base in cards:
         cards[name] = json.loads(json.dumps(cards[base]))
@@ -1145,11 +1185,8 @@ def delete_copy(name):
     extra = read_extra()
     if name not in extra:
         raise ValueError("only copies you made can be deleted")
-    kept = {k: v for k, v in extra.items() if k != name}
-    if kept:
-        EXTRA_FILE.write_text("".join("%s=%s\n" % kv for kv in kept.items()), "utf-8")
-    else:
-        EXTRA_FILE.unlink(missing_ok=True)
+    kept = {k: (v[0], "" if v[1] == name else v[1]) for k, v in read_extra_lines().items() if k != name}   # whoever waited for it is open now
+    write_extra(kept)
     folder = MODS / "Cars" / name
     if folder.is_dir():
         shutil.rmtree(folder)

@@ -905,9 +905,16 @@ function drawCard(main){
   sel.innerHTML="<option value=''>its own</option>"+vehicleNames.filter(x=>x!==current).map(x=>`<option${card.menuModel===x?" selected":""}>${x}</option>`).join("");
   sel.onchange=()=>{card.menuModel=sel.value; mark()};
   const mh=document.createElement("div"); mh.className="h"; mh.textContent="Shows another vehicle's model there. The race parts are on the Parts and layout page."; mv.append(sel,mh); mm.append(mn,mv); main.append(mm);
+  if(card.isCopy){ // when this copy becomes available: the game's own lock, kept in the player's save through the other vehicle's unlock
+    const uf=document.createElement("div"); uf.className="f"+(card.unlock?" changed":""); const un=document.createElement("div"); un.className="n"; un.textContent="Available";
+    const uv=document.createElement("div"); const us=document.createElement("select");
+    us.innerHTML="<option value=''>Unlocked from the start</option>"+card.unlockChoices.map(x=>`<option value="${x}"${card.unlock===x?" selected":""}>Unlocked when ${x} is</option>`).join("");
+    us.onchange=()=>{card.unlock=us.value; mark(); draw()};
+    const uh=document.createElement("div"); uh.className="h"; uh.textContent="Until then the vehicle select screen shows it locked, with the message UNLOCK "+(card.unlock||"...").toUpperCase()+" FIRST. When the other vehicle is unlocked in the player's game (by whatever unlocks it there), this one is too.";
+    uv.append(us,uh); uf.append(un,uv); main.append(uf)}
   const s=document.createElement("button"); s.className="primary"; s.style.marginTop="12px"; s.textContent="Save menu card"; s.onclick=saveCard; main.append(s)}
 async function saveCard(){
-  try{await api("/api/card/"+encodeURIComponent(current),{name:card.name,ratings:card.ratings,menuModel:card.menuModel||""}); await loadCard(); drawNav(); draw(); say("Menu card saved. In the game, quit to the menu and look at the vehicle select screen.")}
+  try{await api("/api/card/"+encodeURIComponent(current),{name:card.name,ratings:card.ratings,menuModel:card.menuModel||"",...(card.isCopy?{unlock:card.unlock||""}:{})}); await loadCard(); drawNav(); draw(); say("Menu card saved. In the game, quit to the menu and look at the vehicle select screen.")}
   catch(e){say("Not saved: "+e.message)}}
 let vehicleNames=[];
 async function save(){
