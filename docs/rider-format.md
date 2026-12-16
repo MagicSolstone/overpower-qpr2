@@ -162,9 +162,13 @@ The Riders page shows each copy's face and skin, with export (PNG) and import.
 
 ### Studio
 
-Vehicle Studio, page "Riders": the 24 originals in a list, a name, "Copy this rider", and the copies with Delete
-(`/api/riders`, `/api/rider-copy`, `/api/rider-delete/<name>` in `tools/track_editor.py`; names: letter first, letters,
-digits and `_`, up to 24).
+The Riders screen shows every rider you added as a picture, standing and painted as a race would draw it, with
+forms to make a new one or copy one of the game's. Choosing one opens its page: the figure (drag to turn) beside
+**Face**, **Skin**, **Shape** and **Ratings and bio**. Typed ratings are kept until saved, under the red unsaved
+flag. Endpoints: `/api/riders`, `/api/rider-new`, `/api/rider-copy`, `/api/rider-delete/<name>`,
+`/api/rider-view/<name>` (the model's meshes, flat and curved, each with its picture's name) and
+`/api/rider-tex/<name>/<picture>` (opaque: the alpha is shine). Names: letter first, letters, digits and `_`, up
+to 24. The pictures do not show the second (mud) layer.
 
 ### Tested (Linux harness, December 2026)
 

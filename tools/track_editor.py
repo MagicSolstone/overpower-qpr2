@@ -843,6 +843,35 @@ def rom_patches(data):
     return out
 
 
+def _bezier_weights(steps):
+    """For each point of a (steps+1) x (steps+1) grid on a patch, the weight of each of its 16 control points."""
+    line = [((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3)
+            for t in (i / steps for i in range(steps + 1))]
+    return [[u * v for u in line[i] for v in line[j]] for i in range(steps + 1) for j in range(steps + 1)]
+
+
+def curved_meshes(data, steps=6):
+    """The curved surfaces of a .rom as triangle meshes like textured_meshes. A patch's 16 texture places (u v pairs,
+    floats 52 to 83 of its block) follow its control points, so they bend the same way."""
+    names, weights, out = rom_textures(data), _bezier_weights(steps), {}
+    for at, h, _ in romwalk.walk(data)[0]:
+        base = at + 48 + 12 * h[5]
+        for p in range(max(0, h[6])):
+            f = struct.unpack_from("<168f", data, base + 672 * p)
+            if not all(math.isfinite(v) and abs(v) < 5 for v in f[3:51]):
+                continue
+            grid = [[sum(w * v for w, v in zip(ws, values))
+                     for values in (f[3:19], f[19:35], f[35:51], f[52:84:2], f[53:84:2])] for ws in weights]
+            flat = out.setdefault(names[h[1]] if 0 <= h[1] < len(names) else "", [])
+            for i in range(steps):
+                for j in range(steps):
+                    a = i * (steps + 1) + j
+                    for k in (a, a + 1, a + steps + 1, a + 1, a + steps + 2, a + steps + 1):
+                        flat += grid[k]
+    return [{"tex": tex, "data": base64.b64encode(struct.pack("<%df" % len(flat), *flat)).decode()}
+            for tex, flat in out.items()]
+
+
 def patches_b64(patches):
     flat = [v for pts, _ in patches for v in pts]
     return base64.b64encode(struct.pack("<%df" % len(flat), *flat)).decode()
@@ -921,8 +950,7 @@ def vehicle_model(name):
         if not rom.is_file():
             continue
         data = rom.read_bytes()
-        parts.append({"part": part, "point": point, "meshes": textured_meshes(data),
-                      "patches": patches_b64(rom_patches(data))})
+        parts.append({"part": part, "point": point, "meshes": textured_meshes(data) + curved_meshes(data)})
     items = {i["id"]: i["values"] for i in load_vehicle(name)["items"]}
     wheels = [{"offset": items.get("WHEELOFFSET#%d" % k, [0, 0, 0]), "radius": items.get("WHEELRADIUS#%d" % k, [0.25])[0],
                "width": items.get("WHEELWIDTH#%d" % k, [0.3])[0]} for k in range(4)]
@@ -1870,6 +1898,40 @@ def rider_icon_png(name):
     number = [n for n, _ in original_riders()].index(read_rider_copies()[name])     # XML order is the game's order
     _, _, sheet = decode_texture((DISC / "FrontEnd" / MUGS).read_bytes())
     return png(MUG, MUG, mug_cell(number, sheet))
+
+
+# ---- a rider standing, for the Studio's pictures ----------------------------------------------
+def rider_base_model(name):
+    """The model folder behind a rider: an added one's base, or one of the game's own."""
+    model = dict(original_riders()).get(read_rider_copies().get(name, name))
+    if not model:
+        raise ValueError("no such rider")
+    return model
+
+
+def rider_view(name):
+    """The model a race would draw: its meshes, flat and curved, each with its picture's name."""
+    model = rider_base_model(name)
+    own = MODS / "Characters" / name / (name + ".rom")
+    if not (name in read_rider_copies() and own.is_file()):
+        own = next(f for f in (DISC / "Characters" / model).iterdir() if f.name.lower() == model.lower() + ".rom")
+    data = own.read_bytes()
+    return {"meshes": textured_meshes(data) + curved_meshes(data)}
+
+
+def rider_texture(name, tex):
+    """A picture a rider's model names, found where a race finds it. Opaque: its alpha is shine (see skin_save)."""
+    model = rider_base_model(name)
+    characters = MODS / "Characters"
+    for folder in (characters / model, characters / "GEN", characters / name,
+                   DISC / "Characters" / model, DISC / "Characters" / "GEN"):
+        for f in folder.iterdir() if folder.is_dir() else ():
+            if f.name.lower() == tex.lower() + ".bog":
+                width, height, rgba = decode_texture(f.read_bytes())
+                rgba = bytearray(rgba)
+                rgba[3::4] = b"\xff" * (width * height)
+                return png(width, height, bytes(rgba))
+    raise ValueError("no such picture")
 
 
 def write_rider_icons(copies):
@@ -2969,6 +3031,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith("/api/rider-skin-png/"):
                 who, _, stem = self.path[len("/api/rider-skin-png/"):].split("?")[0].partition("/")
                 return self.reply(skin_png(unquote(who), unquote(stem)), "image/png")
+            if self.path.startswith("/api/rider-view/"):
+                return self.reply(rider_view(unquote(self.path[len("/api/rider-view/"):].split("?")[0])))
+            if self.path.startswith("/api/rider-tex/"):
+                who, _, stem = self.path[len("/api/rider-tex/"):].split("?")[0].partition("/")
+                return self.reply(rider_texture(unquote(who), unquote(stem)), "image/png")
             if self.path.startswith("/api/rider-icon-png/"):
                 return self.reply(rider_icon_png(unquote(self.path[len("/api/rider-icon-png/"):].split("?")[0])), "image/png")
             if self.path == "/api/music":

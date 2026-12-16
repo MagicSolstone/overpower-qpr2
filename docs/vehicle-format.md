@@ -141,8 +141,10 @@ mudguard and wheel files.
 
 The Vehicles screen opens on a picture of every vehicle; choosing one opens its settings, and **All vehicles**
 goes back. The pictures and the live view in `Parts and layout` are one renderer (`renderVehicle` in
-`tools/vehicle_editor.html`): every readable mesh with its real textures (the vehicle's picture,
-`GEN_components`, ...), each part at its point. Endpoints: `/api/model/<vehicle>` (meshes as float32: x y z u v
+`tools/vehicle_editor.html`): every readable mesh, flat or curved, with its real textures (the vehicle's picture,
+`GEN_components`, ...), each part at its point. A curved surface is a bicubic Bezier patch of 672 bytes: 16
+control points at floats 3 to 50 (x[16], y[16], z[16]), their 16 texture places (u v pairs) at floats 52 to 83;
+the server cuts each into triangles (`curved_meshes` in `tools/track_editor.py`). Endpoints: `/api/model/<vehicle>` (meshes as float32: x y z u v
 per triangle corner, the wheel sizes from the params, and the road wheel models) and
 `/api/tex/<vehicle>/<texture>` (a PNG of any of its textures). A wheel is its rubber (curved patches, plain
 dark) and its textured sidewall and hub meshes, from your own wheel files where you have replaced them; without

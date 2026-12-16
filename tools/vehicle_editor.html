@@ -39,6 +39,21 @@ canvas{background:#0a0c0e;border:1px solid #2a2f36;border-radius:4px;cursor:ns-r
 .wheelpics{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0}
 .wheelpics figure{margin:0;width:200px;background:#13161a;border:1px solid #2a2f36;border-radius:8px;padding:8px;text-align:center}
 .wheelpics img{width:100%;aspect-ratio:1;display:block}
+button.primary:hover{border-color:#fff}
+.riders{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+.car img.figure{aspect-ratio:4/5;background:#3d4550}
+.car .who{display:flex;gap:8px;align-items:center}.car .who img{width:36px;height:36px;aspect-ratio:1}.car .who span{display:flex;flex-direction:column}
+.riderhead{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.riderhead h2{margin:0;font-size:19px}.riderhead small{color:#8d96a0}.riderhead button:last-child{margin-left:auto}
+.riderpage{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}
+.riderside{position:sticky;top:0;width:340px}.riderside .note{font-size:12px;margin-top:6px}
+canvas.riderview{width:100%;aspect-ratio:4/5;cursor:grab;touch-action:none}canvas.riderview:active{cursor:grabbing}
+.panels{display:flex;gap:12px;flex-wrap:wrap;align-items:stretch}.panels>.panel{flex:1 1 320px;max-width:520px}
+.panels.stack{flex:1 1 420px;min-width:0;flex-direction:column}.panels.stack>.panel{flex:none;max-width:760px}
+.panel{background:#13161a;border:1px solid #2a2f36;border-radius:8px;padding:12px 14px}
+.panel h4{margin:0 0 8px;font-size:14px;color:#f0a050}.panel .note{margin:0 0 10px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0 0}.row .lab{min-width:120px;color:#8d96a0}
+.looks{display:flex;gap:16px;flex-wrap:wrap}.look{display:flex;flex-direction:column;gap:5px}.look img{object-fit:contain;background:#000;border:1px solid #2a2f36}.look .row{margin:0;max-width:260px;gap:6px}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px 12px}.stats label{display:flex;flex-direction:column;gap:3px;color:#8d96a0}.stats input{width:100%}
 </style></head><body>
 <div id="head">
   <button id="back" class="vehicle" title="Choose another vehicle">&#8249; All vehicles</button>
@@ -298,50 +313,68 @@ function drawMusicPlaces(main){
 // original riders on the Rider Select page (docs/rider-format.md). It keeps the base's stats, picture and model.
 let riders=null;
 async function loadRiders(){ riders=await api("/api/riders") }
+// Two screens: every added rider as a picture, and one rider's page (riderOpen) with a figure that can be turned.
+let riderOpen=null;
+const ratingDraft={};                   // typed ratings not yet saved, so a redraw does not lose them
+const el=(tag,cls,text)=>{const e=document.createElement(tag); if(cls) e.className=cls; if(text!==undefined) e.textContent=text; return e};
+const riderAbout=c=>c.new?"New rider":"Copy of "+c.base.replace(/_/g," ");
+const riderPictures=new Map();
 function drawRiders(main){
   if(!riders){loadRiders().then(draw); return}
-  const h=document.createElement("h2"); h.textContent="Riders"; main.append(h);
-  const note=text=>{const p=document.createElement("p"); p.className="note"; p.textContent=text; return p};
-  const line=()=>{const d=document.createElement("div"); d.style.cssText="display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap"; return d};
-  const named=()=>{const i=document.createElement("input"); i.placeholder="New rider's name"; i.maxLength=24; return i};
-  const add=(label,url,body,done)=>{const b=document.createElement("button"); b.textContent=label;
-    b.onclick=async()=>{try{await api(url,body()); say(done); await loadRiders(); drawNav(); draw()}catch(e){say(e.message)}}; return b};
-  main.append(note("Riders you add show up after the game's own on the Rider Select page. The game can hold "+riders.max+" of them, new ones and copies together."));
-  const own=line(), ownName=named(); ownName.id="new-rider-name";
-  own.append(ownName,add("New rider","/api/rider-new",()=>({name:ownName.value}),"Made. Give it a shape and a face below."));
-  main.append(own,note("A new rider starts as a plain grey figure with a blank face. The game needs one of its own riders underneath, so a new rider starts with "+riders.newBase.replace(/_/g," ")+"'s ratings and bio (change them below), is unlocked from the start, and is not the one shown on the podium."));
-  const row=line(), nm=named();
-  const sel=document.createElement("select"); for(const r of riders.originals){const o=document.createElement("option"); o.value=r.name; o.textContent=r.name.replace(/_/g," ")+" ("+r.model+")"; sel.append(o)}
-  row.append("Or copy one of the game's:",sel,nm,add("Copy this rider","/api/rider-copy",()=>({base:sel.value,name:nm.value}),"Copied. Start the game to see it on Rider Select."));
-  main.append(row);
-  riderShapeHelp(main);
-  const h2=document.createElement("h3"); h2.textContent="Your riders"; main.append(h2);
-  if(!riders.copies.length){const e=document.createElement("p"); e.className="note"; e.textContent="None yet."; main.append(e)}
-  for(const c of riders.copies){
-    const r=document.createElement("div"); r.style.cssText="display:flex;gap:10px;align-items:center;margin:4px 0";
-    const t=document.createElement("span"); t.textContent=c.name+(c.new?" (new rider)":" (copy of "+c.base.replace(/_/g," ")+")");
-    const d=document.createElement("button"); d.textContent="Delete";
-    d.onclick=async()=>{if(!confirm("Delete the rider "+c.name+"?")) return; try{await api("/api/rider-delete/"+encodeURIComponent(c.name),{}); await loadRiders(); drawNav(); draw()}catch(e){say(e.message)}};
-    r.append(t,d); main.append(r); main.append(riderLook(c)); riderShape(main,c); riderStats(main,c)}
-}
+  const c=riders.copies.find(x=>x.name===riderOpen);
+  if(c) return drawRider(main,c);
+  riderOpen=null;
+  main.append(el("h2","","Riders"),el("p","note","Riders you add show up after the game's own on the Rider Select page. The game can hold "+riders.max+" of them, new ones and copies together. Choose one to change its face, skin, shape and ratings."));
+  const grid=el("div","cars riders"); main.append(grid);
+  for(const r of riders.copies){
+    const b=el("button","car"), img=el("img"), title=el("span","who"), face=el("img"), words=el("span");
+    img.className="figure"; img.alt=r.name; if(riderPictures.has(r.name)) img.src=riderPictures.get(r.name);
+    face.src="/api/rider-icon-png/"+encodeURIComponent(r.name)+"?t="+Date.now(); face.alt="";
+    const mine=[r.shape&&"own shape",r.textures.some(t=>t.changed)&&"own skin",r.ownStats&&"own ratings"].filter(Boolean);
+    words.append(el("b","",r.name),el("small","",riderAbout(r)+(mine.length?" \u00b7 "+mine.join(", "):"")));
+    title.append(face,words); b.append(img,title); b.onclick=()=>openRider(r.name); grid.append(b);
+    riderStill(r.name).then(url=>{riderPictures.set(r.name,url); img.src=url}).catch(()=>{img.alt="no picture"})}
+  if(!riders.copies.length) main.append(el("p","note","No riders of your own yet."));
+  const make=el("div","panels"); main.append(el("h3","","Add a rider"),make);
+  const add=(title,hint,button,url,body,...controls)=>{const box=el("section","panel"), row=el("div","row"), name=el("input");
+    name.placeholder="New rider's name"; name.maxLength=24;
+    const go=el("button","primary",button);
+    go.onclick=async()=>{try{await api(url,body(name.value)); await loadRiders(); openRider(name.value.trim()); say("Made. Give it a face and a shape here, then start the game.")}catch(e){say(e.message)}};
+    name.onkeydown=e=>{if(e.key==="Enter") go.click()};
+    row.append(...controls,name,go); box.append(el("h4","",title),el("p","note",hint),row); make.append(box); return name};
+  add("A new one","A plain grey figure with a blank face, for a shape of your own. It starts with "+riders.newBase.replace(/_/g," ")+"'s ratings and bio, is unlocked from the start, and is not the one shown on the podium.",
+    "Create","/api/rider-new",name=>({name})).id="new-rider-name";
+  const sel=el("select"); for(const r of riders.originals){const o=el("option","",r.name.replace(/_/g," ")+" ("+r.model+")"); o.value=r.name; sel.append(o)}
+  add("A copy of one of the game's","The same face, skin, shape and ratings, each yours to change.","Copy","/api/rider-copy",name=>({base:sel.value,name}),sel)}
+function openRider(name){riderOpen=name; draw(); $("#main").scrollTop=0}
+function drawRider(main,c){
+  const head=el("div","riderhead"), back=el("button","","\u2039 All riders"), del=el("button","","Delete this rider");
+  back.onclick=()=>{riderOpen=null; say(""); draw()};
+  del.onclick=async()=>{if(!confirm("Delete the rider "+c.name+"? This cannot be undone.")) return;
+    try{await api("/api/rider-delete/"+encodeURIComponent(c.name),{}); delete ratingDraft[c.name]; riderPictures.delete(c.name); riderOpen=null; await loadRiders(); draw(); say("Deleted "+c.name+".")}catch(e){say(e.message)}};
+  head.append(back,el("h2","",c.name),el("small","",riderAbout(c)),del);
+  const page=el("div","riderpage"), side=el("div","riderside"), panels=el("div","panels stack");
+  side.append(riderStage(c.name),el("p","note","Drag to turn, scroll to zoom."));
+  page.append(side,panels); main.append(head,page);
+  riderLook(panels,c); riderShape(panels,c); riderStats(panels,c)}
+function panel(parent,title){const box=el("section","panel"); box.append(el("h4","",title)); parent.append(box); return box}
 // An added rider's own ratings and bio (rider_stats.txt; src/decomp/rider_ext.c). The base rider keeps its own.
-function riderStats(main,c){
-  const box=document.createElement("details"); box.style.margin="6px 0 16px";
-  const sum=document.createElement("summary"); sum.textContent="Ratings and bio"+(c.ownStats?" (its own)":" ("+c.base.replace(/_/g," ")+"'s)"); box.append(sum);
-  const inputs={}, grid=document.createElement("div"); grid.style.cssText="display:grid;grid-template-columns:max-content max-content;gap:6px 12px;margin:8px 0;align-items:center";
+function riderStats(parent,c){
+  const base=c.base.replace(/_/g," "), box=panel(parent,"Ratings and bio"+(c.ownStats?" (its own)":" ("+base+"'s)"));
+  const inputs={}, grid=el("div","stats"), draft=ratingDraft[c.name];
   for(const [key,label,low,high] of [["skill","Skill level (1 to 7)",1,7],["ability","Ability",1,5],["technique","Technique",1,5],["aggression","Aggression",1,5],["strength","Strength",1,5],["born","Birth date"],["height","Height in inches",1,120],["weight","Weight in pounds",1,999],["from","Home town"]]){
-    const l=document.createElement("label"); l.textContent=label; const i=document.createElement("input");
-    if(low){i.type="number"; i.min=low; i.max=high; i.style.width="80px"} else i.maxLength=40;
-    i.value=c.stats[key]??""; i.id="stat-"+c.name+"-"+key; l.htmlFor=i.id; inputs[key]=i; grid.append(l,i)}
-  const send=async(body,done)=>{try{await api("/api/rider-stats/"+encodeURIComponent(c.name),body); await loadRiders(); draw(); say(done)}catch(e){say("Not saved: "+e.message)}};
-  const keep=document.createElement("button"); keep.textContent="Save ratings and bio";
+    const l=el("label","",label), i=el("input");
+    if(low){i.type="number"; i.min=low; i.max=high} else i.maxLength=40;
+    i.value=draft?.[key]??c.stats[key]??""; i.id="stat-"+c.name+"-"+key; l.htmlFor=i.id; inputs[key]=i; i.oninput=()=>keepDraft(); l.append(i); grid.append(l)}
+  const keepDraft=()=>{ratingDraft[c.name]=Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value])); say("Ratings not saved yet")};
+  const send=async(body,done)=>{try{await api("/api/rider-stats/"+encodeURIComponent(c.name),body); delete ratingDraft[c.name]; await loadRiders(); draw(); say(done)}catch(e){say("Not saved: "+e.message)}};
+  const keep=el("button","primary","Save ratings and bio");
   keep.onclick=()=>send(Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value])),"Saved. Start the game again to see it.");
-  const best=document.createElement("button"); best.textContent="Highest of everything"; best.title="Skill 7 (every trick) and 5 in each rating. Press Save to keep it.";
-  best.onclick=()=>{for(const [k,v] of [["skill",7],["ability",5],["technique",5],["aggression",5],["strength",5]]) inputs[k].value=v};
-  const back=document.createElement("button"); back.textContent="Use "+c.base.replace(/_/g," ")+"'s"; back.onclick=()=>send({reset:true},"Back to "+c.base.replace(/_/g," ")+"'s ratings and bio.");
-  const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;flex-wrap:wrap"; row.append(keep,best,...(c.ownStats?[back]:[]));
-  const p=document.createElement("p"); p.className="note"; p.textContent="The skill level decides the tricks: a rider can do every trick whose level is no higher, so 7 gives all of them from the start.";
-  box.append(p,grid,row); main.append(box)}
+  const best=el("button","","Highest of everything"); best.title="Skill 7 (every trick) and 5 in each rating. Press Save to keep it.";
+  best.onclick=()=>{for(const [k,v] of [["skill",7],["ability",5],["technique",5],["aggression",5],["strength",5]]) inputs[k].value=v; keepDraft()};
+  const row=el("div","row"); row.append(keep,best);
+  if(c.ownStats){const back=el("button","","Use "+base+"'s"); back.onclick=()=>send({reset:true},"Back to "+base+"'s ratings and bio."); row.append(back)}
+  box.append(el("p","note","The skill level decides the tricks: a rider can do every trick whose level is no higher, so 7 gives all of them from the start."),grid,row)}
 // A copy's own look: its skin (the picture the model is painted with, saved out, edited in any
 // paint program and brought back) and its face in the strip on the Rider Select page.
 function picker(label,use){
@@ -357,45 +390,41 @@ async function fromLibrary(name,use,refresh){
     say(name+" is on. Quit to the menu in the game to see it."+(r.notes&&r.notes.length?" Note: "+r.notes.join("; ")+".":""))}
   catch(e){say("Not done: "+e.message)}}
 const riderFrom=(name,use)=>fromLibrary(name,use,loadRiders);
-function riderLook(c){
-  const box=document.createElement("div"); box.style.cssText="display:flex;gap:22px;flex-wrap:wrap;margin:6px 0 18px";
+function riderLook(parent,c){
   const who=encodeURIComponent(c.name), now=Date.now();
-  const card=(title,src,size,...controls)=>{const d=document.createElement("div"); d.style.cssText="display:flex;flex-direction:column;gap:5px;align-items:flex-start";
-    const t=document.createElement("div"); t.textContent=title; const i=document.createElement("img"); i.src=src; i.alt=title; i.style.cssText="width:"+size+"px;height:"+size+"px;object-fit:contain;background:#000;border:1px solid #2a2f36;image-rendering:auto";
-    const row=document.createElement("div"); row.style.cssText="display:flex;gap:6px;flex-wrap:wrap"; row.append(...controls); d.append(t,i,row); box.append(d)};
-  const button=(label,act)=>{const b=document.createElement("button"); b.textContent=label; b.onclick=act; return b};
   const done="Saved. Start the game (or quit to the menu) to see it.";
-  card("Face in the rider strip"+(c.icon?"":" (the base rider's)"),"/api/rider-icon-png/"+who+"?t="+now,64,
+  const button=(label,act)=>{const b=el("button","",label); b.onclick=act; return b};
+  const card=(into,title,src,size,...controls)=>{const d=el("div","look"), i=el("img"), row=el("div","row");
+    i.src=src; i.alt=title; i.style.width=i.style.height=size+"px"; row.append(...controls); d.append(i,row); if(title) d.prepend(el("div","",title)); into.append(d)};
+  card(panel(parent,"Face in the rider strip"+(c.icon?"":" (the base rider's)")),"","/api/rider-icon-png/"+who+"?t="+now,64,
     picker("Change face...",img=>riderChange("/api/rider-icon/"+who,{rgba:libPick.rgba(img,64,64,true)},done)),
     libPick.select("picture","From library...",n=>riderFrom(n,{type:"face",rider:c.name})),
     ...(c.icon?[button(c.new?"Blank face":"Base rider's face",()=>riderChange("/api/rider-icon/"+who,{reset:true},done))]:[]));
+  const skin=panel(parent,"Skin"), looks=el("div","looks");
+  if(c.shape) skin.append(el("p","note",c.new?"The picture comes with the shape: choose a model and its picture under Shape (the plain figure itself cannot be painted).":"The imported shape has its own picture. Go back to the base's shape to change the skin (a skin you gave before comes back with it)."));
+  else skin.append(el("p","note","Export a picture, paint on it in any paint program, and bring it back."),looks);
   for(const tx of c.textures){
     const url="/api/rider-skin-png/"+who+"/"+encodeURIComponent(tx.name);
-    const out=document.createElement("a"); out.href=url; out.download=c.name+"_"+tx.name+".png"; out.textContent="Export skin"; out.className="btn";
-    card((/hair/i.test(tx.name)?"Hair":"Skin")+" "+tx.width+" x "+tx.height+(tx.changed?" (yours)":""),url+"?t="+now,192,
+    const out=el("a","btn","Export"); out.href=url; out.download=c.name+"_"+tx.name+".png";
+    card(looks,(/hair/i.test(tx.name)?"Hair":"Skin")+" "+tx.width+" x "+tx.height+(tx.changed?" (yours)":""),url+"?t="+now,192,
       out,
-      picker("Import skin...",img=>riderChange("/api/rider-skin/"+who,{texture:tx.name,width:tx.width,height:tx.height,rgba:libPick.rgba(img,tx.width,tx.height,false)},done)),
+      picker("Import...",img=>riderChange("/api/rider-skin/"+who,{texture:tx.name,width:tx.width,height:tx.height,rgba:libPick.rgba(img,tx.width,tx.height,false)},done)),
       libPick.select("picture","From library...",n=>riderFrom(n,{type:"skin",rider:c.name,texture:tx.name,width:tx.width,height:tx.height})),
-      ...(tx.changed?[button("Original",()=>riderChange("/api/rider-skin/"+who,{texture:tx.name,reset:true},done))]:[]))}
-  if(c.shape){const note=document.createElement("p"); note.className="note"; note.textContent=c.new?"Skin: the picture comes with the shape. Choose a model and its picture below (the plain figure itself cannot be painted).":"Skin: the imported shape has its own picture. Go back to the base's shape to change the skin (a skin you gave before comes back with it)."; box.append(note)}
-  return box}
+      ...(tx.changed?[button("Original",()=>riderChange("/api/rider-skin/"+who,{texture:tx.name,reset:true},done))]:[]))}}
 
 // A new shape for an added rider, from a Blender model (tools/rider_mesh.py, docs/rider-format.md).
-function riderShapeHelp(main){
-  const p=document.createElement("p"); p.className="note";
-  p.textContent="A rider you added can have a completely new shape, such as a wizard. Model it standing, arms straight out to the sides, facing the front (Blender's front view), then export .glb (or .obj) with Y up. It can have up to 4000 triangles and one picture, or plain material colours. The easiest way: download the mannequin, build your character around it without moving it, and leave \"as built\" ticked. An object named head, chest, hips, r_hand, l_foot and so on follows that bone whole.";
-  const a=document.createElement("a"); a.textContent="Download the mannequin (.obj)"; a.href="/api/rider-mannequin.obj"; a.download="mannequin.obj";
-  main.append(p,a)}
-function riderShape(main,c){
-  const r=document.createElement("div"); r.style.cssText="display:flex;gap:10px;align-items:center;margin:0 0 14px 16px;flex-wrap:wrap";
-  const model=document.createElement("input"); model.type="file"; model.accept=".obj,.glb,.gltf";
-  const picture=document.createElement("input"); picture.type="file"; picture.accept="image/*";
-  const check=(text,on)=>{const l=document.createElement("label"), box=document.createElement("input"); box.type="checkbox"; box.checked=on; l.append(box," "+text); return [l,box]};
-  const [keepLabel,keep]=check("as built around the mannequin",true), [turnLabel,turn]=check("turn around",false);
-  const height=document.createElement("input"); height.type="number"; height.step="0.05"; height.min="0.5"; height.max="4"; height.placeholder="1.78"; height.style.width="70px";
-  const tall=document.createElement("label"); tall.append("else stand it ",height," m tall");
+function riderShape(parent,c){
+  const box=panel(parent,"Shape"+(c.shape&&!c.new?" (its own)":""));
+  const help=el("p","note","A completely new shape, such as a wizard. Model it standing, arms straight out to the sides, facing the front (Blender's front view), then export .glb (or .obj) with Y up. Up to 4000 triangles and one picture, or plain material colours. The easiest way: download the mannequin, build your character around it without moving it, and leave \"as built\" ticked. An object named head, chest, hips, r_hand, l_foot and so on follows that bone whole. ");
+  const a=el("a","","Download the mannequin (.obj)"); a.href="/api/rider-mannequin.obj"; a.download="mannequin.obj"; help.append(a); box.append(help);
+  const model=el("input"); model.type="file"; model.accept=".obj,.glb,.gltf";
+  const picture=el("input"); picture.type="file"; picture.accept="image/*";
+  const check=(text,on)=>{const l=el("label"), b=el("input"); b.type="checkbox"; b.checked=on; l.append(b," "+text); return [l,b]};
+  const [keepLabel,keep]=check("Built around the mannequin (use as built)",true), [turnLabel,turn]=check("Turn around",false);
+  const height=el("input"); height.type="number"; height.step="0.05"; height.min="0.5"; height.max="4"; height.placeholder="1.78"; height.style.width="70px";
+  const tall=el("label"); tall.append("Otherwise stand it ",height," m tall");
   height.disabled=keep.checked; keep.onchange=()=>{height.disabled=keep.checked};
-  const go=document.createElement("button"); go.textContent="Use this shape";
+  const go=el("button","primary","Use this shape");
   const libModel=libPick.select("model","or from library"), libPicture=libPick.select("picture","or from library");
   libModel.onchange=()=>{if(libModel.value) model.value=""}; model.onchange=()=>{libModel.value=""};
   libPicture.onchange=()=>{if(libPicture.value) picture.value=""}; picture.onchange=()=>{libPicture.value=""};
@@ -412,10 +441,12 @@ function riderShape(main,c){
       const res=await api("/api/rider-shape/"+encodeURIComponent(c.name),sent); await loadRiders(); draw();
       say(c.name+" has the new shape ("+res.triangles+" triangles). Start the game to see it."+(res.notes.length?" Note: "+res.notes.join("; ")+".":""))}
     catch(e){say(e.message); go.disabled=false}};
-  r.append("Model",model,libModel,"Picture (optional)",picture,libPicture,keepLabel,tall,turnLabel,go);
-  if(c.shape){const back=document.createElement("button"); back.textContent=c.new?"Back to the plain figure":"Back to "+c.base.replace(/_/g," ")+"'s shape";
-    back.onclick=async()=>{try{await api("/api/rider-shape-reset/"+encodeURIComponent(c.name),{}); await loadRiders(); draw(); say(c.new?c.name+" is the plain figure again.":c.name+" looks like "+c.base.replace(/_/g," ")+" again.")}catch(e){say(e.message)}}; r.append(back)}
-  main.append(r)}
+  const line=(label,...controls)=>{const row=el("div","row"); row.append(el("span","lab",label),...controls); box.append(row)};
+  line("Model",model,libModel); line("Picture (optional)",picture,libPicture); line("Size",keepLabel,tall,turnLabel);
+  const row=el("div","row"); row.append(go);
+  if(c.shape){const back=el("button","",c.new?"Back to the plain figure":"Back to "+c.base.replace(/_/g," ")+"'s shape");
+    back.onclick=async()=>{try{await api("/api/rider-shape-reset/"+encodeURIComponent(c.name),{}); await loadRiders(); draw(); say(c.new?c.name+" is the plain figure again.":c.name+" looks like "+c.base.replace(/_/g," ")+" again.")}catch(e){say(e.message)}}; row.append(back)}
+  box.append(row)}
 
 // A wheel is in two places: its number in "Wheels and suspension" (WHEELOFFSET) and its point in "Parts and layout".
 // While "keep together" is on, moving one moves the other by the same amount (they sit a fixed distance apart: the
@@ -501,7 +532,8 @@ function field(item,showWheel){
   f.append(n,v); return f}
 
 function draw(){
-  const main=$("#main"); main.textContent="";
+  const main=$("#main"), was=main.scrollTop; main.textContent="";
+  if(riderOpen) queueMicrotask(()=>{main.scrollTop=was});             // a change on a rider's page stays where it was
   if(group===-1&&!$("#find").value.trim()) return drawTune(main);
   if(group===GROUPS.length&&!$("#find").value.trim()) return drawLayout(main);
   if(group===GROUPS.length+1&&!$("#find").value.trim()) return drawCard(main);
@@ -888,18 +920,18 @@ async function load3d(){
   if(V3.model&&V3.name===current) return;
   V3.name=current; V3.model=await api("/api/model/"+encodeURIComponent(current)); V3.meshes=null; V3.tex={}}
 function mat4mul(a,b){const o=new Float32Array(16); for(let i=0;i<4;i++)for(let j=0;j<4;j++){let s=0; for(let k=0;k<4;k++) s+=a[k*4+j]*b[i*4+k]; o[i*4+j]=s} return o}
-function build3d(V3){ // buffers: x y z u v nx ny nz per corner (the game's x is flipped so the picture is not mirrored)
-  const gl=V3.gl, mk=(arr,tex,part,color)=>{const n=arr.length/5, out=new Float32Array(n*8);
-    for(let t=0;t<n;t+=3){const P=[0,1,2].map(k=>[-arr[(t+k)*5],arr[(t+k)*5+1],arr[(t+k)*5+2]]);
-      const u=[P[1][0]-P[0][0],P[1][1]-P[0][1],P[1][2]-P[0][2]], v=[P[2][0]-P[0][0],P[2][1]-P[0][1],P[2][2]-P[0][2]];
-      let nx=u[1]*v[2]-u[2]*v[1], ny=u[2]*v[0]-u[0]*v[2], nz=u[0]*v[1]-u[1]*v[0]; const l=Math.hypot(nx,ny,nz)||1; nx/=l;ny/=l;nz/=l;
-      for(let k=0;k<3;k++){const o=(t+k)*8; out.set([P[k][0],P[k][1],P[k][2],arr[(t+k)*5+3],arr[(t+k)*5+4],nx,ny,nz],o)}}
-    const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,out,gl.STATIC_DRAW); return {buf,n,tex,part,color}};
+function buffer3d(gl,arr,tex,part,color){ // x y z u v nx ny nz per corner (the game's x is flipped so the picture is not mirrored)
+  const n=arr.length/5, out=new Float32Array(n*8);
+  for(let t=0;t<n;t+=3){const P=[0,1,2].map(k=>[-arr[(t+k)*5],arr[(t+k)*5+1],arr[(t+k)*5+2]]);
+    const u=[P[1][0]-P[0][0],P[1][1]-P[0][1],P[1][2]-P[0][2]], v=[P[2][0]-P[0][0],P[2][1]-P[0][1],P[2][2]-P[0][2]];
+    let nx=u[1]*v[2]-u[2]*v[1], ny=u[2]*v[0]-u[0]*v[2], nz=u[0]*v[1]-u[1]*v[0]; const l=Math.hypot(nx,ny,nz)||1; nx/=l;ny/=l;nz/=l;
+    for(let k=0;k<3;k++){const o=(t+k)*8; out.set([P[k][0],P[k][1],P[k][2],arr[(t+k)*5+3],arr[(t+k)*5+4],nx,ny,nz],o)}}
+  const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,out,gl.STATIC_DRAW); return {buf,n,tex,part,color}}
+function build3d(V3){
+  const gl=V3.gl, mk=(arr,tex,part,color)=>buffer3d(gl,arr,tex,part,color);
   const list=[];
   for(const part of V3.model.parts) for(const m of part.meshes) if(m.tex) list.push(mk(b64f32(m.data),m.tex,part,null));
   V3.meshes=list;
-  // the curved parts (body shell, mudguards, ...) as plain-coloured surfaces; the tyres' rubber
-  V3.patches=[]; for(const part of V3.model.parts){const a=patchTris5(part.patches,false); if(a.length){const m=mk(a,"",part,null); m.color=/Mudguard/.test(part.part)?[.42,.43,.5]:[.6,.62,.66]; V3.patches.push(m)}}
   // each wheel: its rubber (curved patches, plain dark) and its textured sidewall and hub
   V3.tyres={}; const wp=V3.model.wheelPatches||{}, wm=V3.model.wheelMeshes||{};
   for(const [key,src,mir] of [["fl","fl",false],["fr","fl",true],["rl","rl",false],["rr","rr",false]]){
@@ -918,6 +950,13 @@ function wheelGeo(r,w){ // a tyre: a cylinder along x, as x y z u v corners
 function draw3d(){ if(V3.cv&&V3.model&&layout) renderVehicle(V3,layout.points) }
 // Draw V3.model with its points into V3.cv: the live view, and the still pictures (which pass their own V3).
 function renderVehicle(V3,points){
+  const at=Object.fromEntries(points.map(q=>[q.name,q.position]));
+  const view=begin3d(V3,V3.only?[0,0,0]:[0,.45,0]); if(!view) return;
+  const {gl,drawMesh,textured}=view;
+  if(!V3.meshes) build3d(V3);
+  drawVehicle(V3,at,gl,drawMesh,textured)}
+// The canvas cleared and the camera looking at tgt: what a vehicle's and a rider's picture both start from.
+function begin3d(V3,tgt){
   const cv=V3.cv;
   if(!V3.gl){const gl=cv.getContext("webgl",{antialias:true,preserveDrawingBuffer:true}); if(!gl){cv.parentNode.textContent="3D view needs WebGL, which this browser does not have."; return} V3.gl=gl;
     const sh=(t,s)=>{const o=gl.createShader(t); gl.shaderSource(o,s); gl.compileShader(o); return o};
@@ -927,9 +966,8 @@ function renderVehicle(V3,points){
     gl.linkProgram(pr); gl.useProgram(pr); V3.pr=pr; gl.enable(gl.DEPTH_TEST);
     const wcol=new Uint8Array([40,40,44,255]), blank=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,blank); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,wcol); V3.blank=blank;
   }
-  const gl=V3.gl; if(!V3.meshes) build3d(V3);
+  const gl=V3.gl;
   gl.viewport(0,0,cv.width,cv.height); gl.clearColor(...(V3.back||[.04,.05,.06]),1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-  const at=Object.fromEntries(points.map(q=>[q.name,q.position])), tgt=V3.only?[0,0,0]:[0,.45,0];
   const cy=Math.cos(V3.yaw), sy=Math.sin(V3.yaw), cp=Math.cos(V3.pitch), sp=Math.sin(V3.pitch);
   const eye=[tgt[0]+V3.dist*sy*cp, tgt[1]+V3.dist*sp, tgt[2]+V3.dist*cy*cp];
   let f=[tgt[0]-eye[0],tgt[1]-eye[1],tgt[2]-eye[2]]; const fl=Math.hypot(...f); f=f.map(v=>v/fl);
@@ -951,12 +989,12 @@ function renderVehicle(V3,points){
       const img=new Image(); img.onload=()=>{gl.bindTexture(gl.TEXTURE_2D,t.gl); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);
         const pot=(img.width&(img.width-1))===0&&(img.height&(img.height-1))===0;
         if(pot){gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)} else {gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)}
-        t.ready=true; done(); if(!V3.still) draw3d()}; img.onerror=()=>done(); img.src="/api/tex/"+encodeURIComponent(V3.name)+"/"+encodeURIComponent(m.tex)+"?t="+Date.now()}
+        t.ready=true; done(); if(!V3.still) (V3.redraw||draw3d)()}; img.onerror=()=>done(); img.src=(V3.texUrl||"/api/tex/")+encodeURIComponent(V3.name)+"/"+encodeURIComponent(m.tex)+"?t="+Date.now()}
     gl.bindTexture(gl.TEXTURE_2D,t.gl); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR); if(!t.ready) gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
     drawMesh(m,o,true,[1,1,1])};
+  return {gl,drawMesh,textured}}
+function drawVehicle(V3,at,gl,drawMesh,textured){
   for(const m of V3.meshes) textured(m,m.part.point&&at[m.part.point]?at[m.part.point]:[0,0,0]);
-  gl.bindTexture(gl.TEXTURE_2D,V3.blank);
-  for(const m of V3.patches||[]){const o=m.part.point&&at[m.part.point]?at[m.part.point]:[0,0,0]; drawMesh(m,o,false,m.color)}
   // tyres: front wheels at their points, the rear pair either side of the rear wheel point
   const rear=at.rwheelcentre||[0,.245,-.7], half=Math.abs(V3.model.wheels[2].offset[0]);
   const spots=[[at.flwheelcentre,0],[at.frwheelcentre,0],[[rear[0]-half,rear[1],rear[2]],1],[[rear[0]+half,rear[1],rear[2]],1]];
@@ -975,19 +1013,43 @@ function renderVehicle(V3,points){
 const studio={cv:document.createElement("canvas"),gl:null,still:true,back:[.24,.27,.31],   // lighter, so black tyres show
   dist:3.4,yaw:2.5,pitch:.32,tex:{}};
 let studioTurn=Promise.resolve();
-function still(name,model,points,view){
+function free3d(V){ // the buffers and pictures of the model last drawn
+  if(!V.gl) return;
+  for(const m of [...(V.meshes||[]),...(V.plain||[]),...Object.values(V.tyres||{}).flatMap(w=>[...w.meshes,...(w.rubber?[w.rubber]:[])])]) V.gl.deleteBuffer(m.buf);
+  for(const t of Object.values(V.tex)) V.gl.deleteTexture(t.gl);
+  V.meshes=V.plain=V.tyres=null; V.tex={}}
+function shot(setup,render){
   const turn=studioTurn.then(async()=>{
-    Object.assign(studio,{yaw:2.5,pitch:.32,dist:3.4,only:null},view,{name,model,meshes:null,tex:{}});
-    studio.cv.width=view.width; studio.cv.height=view.height;
-    renderVehicle(studio,points);                       // asks for the textures
+    Object.assign(studio,{yaw:2.5,pitch:.32,dist:3.4,only:null,texUrl:null,meshes:null,tex:{}},setup);
+    studio.cv.width=setup.width; studio.cv.height=setup.height;
+    render(studio);                                     // asks for the textures
     await Promise.all(Object.values(studio.tex).map(t=>t.done));
-    renderVehicle(studio,points);
-    const url=studio.cv.toDataURL(), gl=studio.gl;
-    for(const m of [...studio.meshes,...studio.patches,...studio.plain,...Object.values(studio.tyres).flatMap(w=>[...w.meshes,...(w.rubber?[w.rubber]:[])])]) gl.deleteBuffer(m.buf);
-    for(const t of Object.values(studio.tex)) gl.deleteTexture(t.gl);
+    render(studio);
+    const url=studio.cv.toDataURL(); free3d(studio);
     return url});
   studioTurn=turn.catch(()=>{});
   return turn}
+const still=(name,model,points,view)=>shot({...view,name,model},V=>renderVehicle(V,points));
+// ---- a standing rider, with its pictures -----------------------------------------------------
+const RIDER_VIEW={texUrl:"/api/rider-tex/",yaw:.45,pitch:.08,dist:2.5};
+function renderRider(V){
+  const view=begin3d(V,[0,-.14,0]); if(!view) return;
+  const {gl,textured}=view;
+  if(!V.meshes) V.meshes=V.model.meshes.filter(m=>m.tex).map(m=>buffer3d(gl,b64f32(m.data),m.tex,null,null));
+  for(const m of V.meshes) textured(m,[0,0,0])}
+const riderStill=async name=>{const model=await api("/api/rider-view/"+encodeURIComponent(name));
+  return shot({...RIDER_VIEW,name,model,width:480,height:600},renderRider)};
+// The turnable one: a single canvas moved into whichever rider's page is open (a page allows few 3D contexts).
+const RV={...RIDER_VIEW,cv:null,gl:null,tex:{},model:null,name:"",redraw:()=>{if(RV.model) renderRider(RV)}};
+function riderStage(name){
+  if(!RV.cv){const cv=RV.cv=el("canvas","riderview"); cv.width=760; cv.height=950; let from=null;
+    cv.onpointerdown=e=>{from=[e.clientX,e.clientY]; cv.setPointerCapture(e.pointerId)}; cv.onpointerup=()=>{from=null};
+    cv.onpointermove=e=>{if(!from) return; RV.yaw-=(e.clientX-from[0])*.01; RV.pitch=Math.max(-1,Math.min(1.2,RV.pitch+(e.clientY-from[1])*.008)); from=[e.clientX,e.clientY]; RV.redraw()};
+    cv.onwheel=e=>{e.preventDefault(); RV.dist=Math.max(.8,Math.min(5,RV.dist*(e.deltaY>0?1.1:.9))); RV.redraw()}}
+  if(RV.name!==name){free3d(RV); RV.model=null; Object.assign(RV,RIDER_VIEW); RV.name=name; if(RV.gl){RV.gl.clearColor(.04,.05,.06,1); RV.gl.clear(RV.gl.COLOR_BUFFER_BIT)}}
+  // fetched again on every redraw of the page: a new skin or shape changes it
+  api("/api/rider-view/"+encodeURIComponent(name)).then(model=>{if(RV.name!==name) return; free3d(RV); RV.model=model; RV.redraw()}).catch(e=>say(e.message));
+  return RV.cv}
 // ---- choosing a vehicle: every one as a picture ------------------------------------------------
 const pictures=new Map();               // the last picture of each, shown while a fresh one is drawn
 async function showGallery(){
@@ -1088,7 +1150,7 @@ function riderGroups(R,at){
   return [{data:new Float32Array(body),col:[.85,.8,.7]},{data:new Float32Array(legs),col:[.25,.4,.75]},{data:new Float32Array(arms),col:[.85,.6,.4]},{data:new Float32Array(mark),col:[1,.45,.1]}]}
 function make3dBox(){
   const box=document.createElement("div"); box.style.cssText="margin:8px 0 14px";
-  const t=document.createElement("div"); t.style.color="#8d96a0"; t.textContent="3D view: drag to turn, scroll to zoom. Tyres and curved body parts are drawn from the game's own models in plain colours (the straps and small pieces are textured). (old note: tyres were cylinders: can't be read yet)."; box.append(t);
+  const t=document.createElement("div"); t.style.color="#8d96a0"; t.textContent="3D view: drag to turn, scroll to zoom. The body and wheels are drawn from the game's own models with their pictures; the tyre rubber is plain."; box.append(t);
   const cv=document.createElement("canvas"); cv.width=820; cv.height=430; cv.style.cssText="cursor:grab;max-width:100%;display:block";
   const ov=document.createElement("canvas"); ov.width=820; ov.height=430; ov.style.cssText="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;background:transparent;border:0";
   const hold=document.createElement("div"); hold.style.cssText="position:relative;display:inline-block;max-width:100%"; hold.append(cv,ov); box.append(hold);
@@ -1262,8 +1324,8 @@ $("#from").onchange=async()=>{const n=$("#from").value; if(!n) return;
     mark(); drawNav(); draw(); say("Copied the numbers from "+n+". Save to keep them.")}catch(e){say(e.message)}
   $("#from").value=""};
 onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==="s"){e.preventDefault(); if(STUDIO_SECTION==="vehicles"&&!document.body.classList.contains("plain")) save()}};
-window.studioUnsaved=()=>dirty||layoutDirty||!!(pose&&Object.values(pose.files).some(f=>f.changedNow));
-onbeforeunload=e=>{if(dirty){e.preventDefault(); e.returnValue=""}};
+window.studioUnsaved=()=>Object.keys(ratingDraft).length>0||dirty||layoutDirty||!!(pose&&Object.values(pose.files).some(f=>f.changedNow));
+onbeforeunload=e=>{if(dirty||Object.keys(ratingDraft).length){e.preventDefault(); e.returnValue=""}};
 async function fillCars(pick){
   const v=(await api("/api/vehicles")).vehicles; vehicles=v; copies=Object.fromEntries(v.filter(x=>x.base).map(x=>[x.name,x.base]));
   for(const id of ["#car","#from"]) $(id).innerHTML=id==="#from"?'<option value="">choose...</option>':"";

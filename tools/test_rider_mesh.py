@@ -304,5 +304,33 @@ class GameRider(unittest.TestCase):
         self.assertGreater(right / len(verts), 0.85)
 
 
+class CurvedSurfaces(unittest.TestCase):
+    def test_patch_becomes_textured_triangles(self):
+        """A flat square patch: the Studio draws it as triangles whose texture places follow the points."""
+        block = [0.0] * 168
+        for a in range(4):
+            for b in range(4):
+                k = a * 4 + b
+                block[3 + k], block[19 + k] = a / 3, b / 3                  # x and y; z stays 0
+                block[52 + 2 * k], block[53 + 2 * k] = b / 3, a / 3         # u follows y, v follows x
+        header = bytearray(0x48)
+        struct.pack_into("<I", header, 0x0C, 1)
+        data = bytes(header) + b"skin".ljust(140, b"\0")
+        mesh = (len(data), (3, 0, 0, -1, -1, 0, 1, 0, 0, -1, -1, -1), None)
+        data += struct.pack("<12i", *mesh[1]) + struct.pack("<168f", *block)
+        real, romwalk.walk = romwalk.walk, lambda _: ([mesh], None, True)
+        try:
+            (made,) = track_editor.curved_meshes(data, steps=2)
+        finally:
+            romwalk.walk = real
+        raw = base64.b64decode(made["data"])
+        corners = [struct.unpack_from("<5f", raw, i) for i in range(0, len(raw), 20)]
+        self.assertEqual((made["tex"], len(corners)), ("skin", 2 * 2 * 6))
+        for x, y, z, u, v in corners:
+            self.assertAlmostEqual(z, 0)
+            self.assertAlmostEqual(u, y, places=5)
+            self.assertAlmostEqual(v, x, places=5)
+
+
 if __name__ == "__main__":
     unittest.main()
