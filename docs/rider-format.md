@@ -138,7 +138,27 @@ When both `Characters\<Name>\` and `FrontEnd\Characters\<Name>.rom` exist in the
 then load those files instead of the base's. Without them it loads the base's. Vehicle Studio's "Copy this rider"
 makes them: the base's files, with the ones named like the model renamed to `<Name>` (the `.bog` keeps its name,
 the model refers to it). Editing that `.bog` does **not** change the rider: pictures are not looked for in the copy's
-folder (see "Where a rider's picture is looked for"). A new shape (below) brings its own picture.
+folder (see "Where a rider's picture is looked for"). A skin (next) or a new shape (below) brings its own picture.
+
+### A skin and a face of its own
+
+The Riders page shows each copy's face and skin, with export (PNG) and import.
+
+* **Skin.** A model names its pictures and the game finds a picture by that name; the Rider Select one in the shared
+  folder `FrontEnd\Characters`. So on the first import the name inside the copy's two `.rom` files is changed to one of
+  the same length that nobody else uses, and the picture is saved under it in `FrontEnd\Characters\` and, for
+  the race, `Characters\<base's model>\`: a race loads the copy's `.rom` from its own folder but its picture from
+  the base model's (seen in the file log; with the picture only in the copy's folder the rider was flat and dark). "Original" changes the name back and removes both. The pictures' alpha is not
+  see-through (it is mostly under 255 on the DXT5 skins; taken to be a shine mask, not verified): the exported PNG
+  leaves it out and import keeps the original's.
+* **Face.** `FrontEnd\RiderMugs.bog` is 8 x 4 cells of 64 pixels; the game uses three rows. A copy's face is drawn in
+  cell 24 + its place in `riders.txt`, its line ends in ` icon`, and `rider_select.c` points the strip item there.
+  The game's three rows stay byte for byte. A locked copy shows the key, as the game's locked riders do.
+* Tried on Linux (Sandy Peaks copy): the new skin on Rider Select and in the race, the face in the strip. Not
+  tried: Windows, a two-picture model (hair) in game.
+* **With an imported shape.** The shape has its own picture, so the page shows no skin cards for that copy and the
+  server refuses a skin import. The skin files stay; going back to the base's shape puts the skin on again. The face
+  works with either. Deleting the copy removes skin, face and shape.
 
 ### Studio
 
@@ -205,7 +225,9 @@ Tests: `py -3 tools\test_rider_mesh.py` (with `QPR2_GAME` set it also measures t
 A wizard of 1424 triangles (hand-made tubes) and one of 3890 triangles (`.glb` with six material colours and a staff
 on `r_hand`), as copies of Cletus Jones: shown and animated on Rider Select, and in a Dunes Lagoon race: sitting,
 leaning with the steering, driving, a jump, a crash and respawn; the staff is on his right. The Studio page: copy,
-import of the mannequin with a picture, and over its API the wizard import, reset and delete.
+import of the mannequin with a picture, and over its API the wizard import, reset and delete. After merging the skin and face work: the wizard with a
+face of its own, and a second copy given a skin, then a shape, then the base's shape again, both on Rider Select and
+in a race.
 
 **Not tested**: Windows; a real Blender export (the test files were written by a script in Blender's layout); a
 `.obj` with a picture or a `.glb` with an embedded picture in the game (unit tests only); trick and celebration

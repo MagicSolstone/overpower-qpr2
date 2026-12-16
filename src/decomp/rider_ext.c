@@ -18,7 +18,7 @@
  *     model of the copy's own (see own_model), its screen name is the copy's own name
  *     (see Text_KeyId in vehicle_select.c).
  *
- * The list of copies is "Name=Base" lines: QPR2_EXTRA_RIDERS for a test (comma separated),
+ * The list of copies is "Name=Base" lines (" icon" after the base: the copy has a face of its own): QPR2_EXTRA_RIDERS for a test (comma separated),
  * else the file riders.txt in the mods' files folder (RECOMP_FILE_OVERLAY), which the
  * Vehicle Studio writes. */
 #include <stdio.h>
@@ -41,6 +41,7 @@
 
 static int s_extra = -1;
 static char s_name[MAX_EXTRA][40], s_base[MAX_EXTRA][40];
+static int s_icon[MAX_EXTRA];
 static uint32_t s_name_at[MAX_EXTRA];       /* the new names, in guest memory */
 
 uint32_t Vehicles_GuestCall(void (*function)(void), uint32_t self, int count, const uint32_t *args);
@@ -66,6 +67,13 @@ static void add_pair(char *item)
     n = strlen(equals);
     while (n && (equals[n - 1] == '\r' || equals[n - 1] == '\n' || equals[n - 1] == ' '))
         equals[--n] = 0;
+    s_icon[s_extra] = 0;
+    if (n > 5 && !strcmp(equals + n - 5, " icon")) {
+        s_icon[s_extra] = 1;
+        for (n -= 5; n && equals[n - 1] == ' '; n--)
+            ;
+        equals[n] = 0;
+    }
     n = strlen(item);
     while (n && item[n - 1] == ' ')
         item[--n] = 0;
@@ -102,6 +110,12 @@ static void read_list(void)
             fclose(f);
         }
     }
+}
+
+/* Whether copy `extra` has a face of its own, in cell 24 + extra of the strip's sheet. */
+int Riders_HasIcon(int extra)
+{
+    return extra >= 0 && extra < s_extra && s_icon[extra];
 }
 
 /* How many riders there are now. */

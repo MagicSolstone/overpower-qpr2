@@ -21,6 +21,7 @@ CaptureFrame *Live_Acquire(void);       /* empty frame, or NULL */
 void Live_Submit(CaptureFrame *frame);
 
 int Live_Alone(void);                   /* the old renderer is not drawing */
+int Live_GroundUnseen(void);            /* Direct3D 11 draws, which shows no ground of our own */
 long Live_Visibility(unsigned test);    /* as Renderer_Visibility */
 
 #endif

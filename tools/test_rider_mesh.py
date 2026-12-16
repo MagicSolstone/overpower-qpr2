@@ -1,6 +1,7 @@
 """rider_mesh: the rider .rom written from a model file, bones, pictures. A made-up skeleton and template stand in
 for the game's, so no game files are needed: py -3 tools\\test_rider_mesh.py
 With QPR2_GAME set (the folder holding ATV), the nearest-bone rule is also measured on the game's own rider."""
+import base64
 import json
 import os
 import struct
@@ -13,6 +14,8 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rider_mesh  # noqa: E402
 import romwalk  # noqa: E402
+import models  # noqa: E402
+import track_editor  # noqa: E402
 
 # The standing skeleton's joints, rounded: enough for bones to be chosen.
 SPINE = {0: (0, -0.04, 0), 1: (0, 0.07, 0.02), 2: (0, 0.27, 0), 3: (0, 0.41, 0), 4: (0, 0.52, 0.03)}
@@ -181,6 +184,70 @@ class Writer(unittest.TestCase):
             self.assertEqual(sorted(p.relative_to(files).as_posix() for p in files.rglob("*") if p.is_file()),
                              ["Characters/GEN/rider_Wizard.bog", "Characters/Wizard/Wizard.rom",
                               "FrontEnd/Characters/Wizard.rom", "FrontEnd/Characters/rider_Wizard.bog"])
+
+
+class Copy(unittest.TestCase):
+    """A rider copy with a skin, a face and a shape of its own, on a made-up game folder."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        root = Path(self.dir.name)
+        self.saved = (track_editor.DISC, track_editor.MODS, track_editor.MODS_HOME, track_editor.RIDERS_FILE,
+                      track_editor.GAME)
+        disc, home = root / "ATV", root / "mods"
+        track_editor.DISC, track_editor.MODS_HOME, track_editor.MODS = disc, home, home / "files"
+        track_editor.RIDERS_FILE = home / "files" / "riders.txt"
+        self.files = home / "files"
+        track_editor.GAME = root                                   # where the game's user.xml is read from
+        (root / "user.xml").write_text('<Root mUseArchive="1"/>', "latin-1")
+        skin = models.write_bog(bytes(64 * 64 * 3), 64, 64)
+        bas = struct.pack("<8sII", b"BAS 1.02", 0, 31) + b"".join(
+            struct.pack("<7fI", 0, 0.05, 0, 0, 0, 0, 1, 1 if i < 30 else 0) for i in range(31))
+        for path, data in (("Setup/Riders.xml",
+                            b'<Cletus_Jones mAvailable="1" mAvailability="Unlocked" mModelFilename="Male11"/>'),
+                           ("Characters/Male11/Male11.rom", template()), ("Characters/Male11/Male11.bas", bas),
+                           ("Characters/Male11/male11.bog", skin), ("FrontEnd/Characters/Male11.rom", template()),
+                           ("FrontEnd/RiderMugs.bog", models.write_bog(bytes(512 * 256 * 3), 512, 256))):
+            (disc / path).parent.mkdir(parents=True, exist_ok=True)
+            (disc / path).write_bytes(data)
+
+    def tearDown(self):
+        track_editor.DISC, track_editor.MODS, track_editor.MODS_HOME, track_editor.RIDERS_FILE, track_editor.GAME = self.saved
+        self.dir.cleanup()
+
+    def named(self):
+        """The picture name in the copy's race model."""
+        return (self.files / "Characters" / "Wizard" / "Wizard.rom").read_bytes()[0x48:0x48 + 64].split(b"\0")[0].decode()
+
+    def skin(self):
+        return track_editor.skin_save("Wizard", {"texture": "male11", "width": 64, "height": 64,
+                                                 "rgba": base64.b64encode(bytes(64 * 64 * 4)).decode()})
+
+    def shape(self):
+        data = base64.b64encode(box_obj([("body", (0, 0, 0), (0.3, 0.5, 0.1))])).decode()
+        return track_editor.import_rider_shape("Wizard", {"file": "w.obj", "data": data})
+
+    def test_skin_face_and_shape_together(self):
+        track_editor.copy_rider("Cletus_Jones", "Wizard")
+        track_editor.icon_save("Wizard", {"rgba": base64.b64encode(bytes(64 * 64 * 4)).decode()})
+        self.skin()
+        own = track_editor.skin_name("Wizard", "male11")
+        self.assertEqual(self.named(), own)
+        self.shape()
+        self.assertEqual(self.named(), "rider_Wizard")
+        look = track_editor.list_riders()["copies"][0]
+        self.assertEqual((look["shape"], look["textures"], look["icon"]), (True, [], True))
+        with self.assertRaises(ValueError):
+            self.skin()
+        track_editor.reset_rider_shape("Wizard")
+        self.assertEqual(self.named(), own)                        # the skin from before is back on
+        look = track_editor.list_riders()["copies"][0]
+        self.assertEqual((look["shape"], look["textures"][0]["changed"]), (False, True))
+        self.skin()                                                # and can be changed again
+        self.shape()
+        track_editor.delete_rider_copy("Wizard")
+        left = [p.relative_to(self.files).as_posix() for p in self.files.rglob("*") if p.is_file()]
+        self.assertEqual([p for p in left if p != "user.xml"], [])
 
 
 @unittest.skipUnless(os.environ.get("QPR2_GAME"), "set QPR2_GAME to measure on the game's rider")

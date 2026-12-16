@@ -188,8 +188,8 @@ C files pass a syntax check with the Windows compiler; **nothing was run on Wind
 
 ### Done: blank maps
 
-**Make a new track > Start from > Blank map** (race or freestyle; 256, 512 or 1024 m;
-any of the seven skies): flat ground of your own, a start grid, ten checkpoints and a
+**Make a new track > Start from > Blank map** (race or freestyle; 256, 512 or 1024 m,
+or one of the large maps below; any of the seven skies): flat ground of your own, a start grid, ten checkpoints and a
 driving line on an oval loop painted as a dirt road. No scenery, objects, water,
 weather or mountains (`tools/blank_map.py`). The settings and textures come from
 Dunes1; its visibility culling is off and its camera boxes and bird places are moved
@@ -202,19 +202,17 @@ ground" never emptied them: 137 of Dunes1's 1133 pieces, and a few on the Forest
 Swamp and Stadium tracks. `track_data.chunks` and `patches` now find them. A track
 saved earlier loses them on its next Save.
 
-### Tiled ground: what works (prototype)
+### Large maps: tiled ground
 
-```powershell
-py -3 tools\make_tiles.py mods\tracks\<a blank map> --size 8192
-```
-
-writes `files\ground.tiles` (rolling country, flat round the loop), sinks the Studio's
-ground models and leaves the game's collision file with only the edge walls, which
-still give the game the size of its world. Physics (`src/render/ground_grid.c`) reads a
+A blank map of **2, 4 or 8 km** is made entirely by the Studio (`tools/tiled.py`): it
+writes `files\ground.tiles` (rolling country, flat round the loop, 2 m between heights),
+moves the Studio's own ground models far underneath and leaves the game's collision
+file with only the edge walls, which still give the game the size of its world. The
+start, ten checkpoints and the driving line are those of a 1 km blank map, in the
+middle. Making an 8 km map takes about 10 s and 51 MB. Physics (`src/render/ground_grid.c`) reads a
 tile the first time it is asked about it, and line tests walk the cells under the line
-instead of the whole rectangle around it. The renderer draws every height within one
-tile of the camera's, every 4th to three tiles, every 8th to six (768 m), flat colours
-by surface.
+instead of the whole rectangle around it. The Vulkan renderer draws it as described
+under "Drawing the tiled ground".
 
 | Map (2 m spacing) | `ground.tiles` | Guest heap peak (of 49,664 KB) | Physics tiles read | Frame rate |
 |---|---|---|---|---|
@@ -229,6 +227,34 @@ it. The guest heap no longer depends on the map's size.
 Only the middle of the map was driven: the game puts a quad back on the track once it
 is a few hundred metres from the route. The computer riders stayed on the flat loop.
 
+### Large maps in the Studio
+
+- **Sculpt** and **Paint** work on the tiles under the brush (brush up to 300 m). A
+  large map is painted with what the game can draw and drive: grass, dirt, loose
+  dirt, sand, loose sand, gravel (rock). Undo and redo cover the strokes. Save writes
+  only the tiles that changed, in place.
+- The 3D view draws every height within two tiles of the point looked at, every 4th to
+  six, and the rest of the map from every 8th point, fetched once (`tools/tiled.js`).
+  Tiles are fetched as they come into view. The zoom goes out to 14 km. The Map view
+  is a picture from the coarse points.
+- Objects, start, checkpoints and driving line are placed and moved anywhere on it, and
+  **Test in game** works as on other tracks.
+- A large map keeps its ground: no blocks, mountains, textures of your own or "back to
+  the original ground". **Copy as** copies the tiles; a shared pack carries them.
+
+Tried in the Studio's page in the desktop app's browser (GeForce RTX 5070), 8 km map:
+a brush step under 1 ms, a picture of the 3D view about 10 ms close up and 3 ms from
+far off, a save of 13 changed tiles with the reload 3 s. Coarse and fine parts of the
+3D view can show small gaps where they meet.
+
+### Renderers
+
+Only **Vulkan** draws the tiled ground. The track is chosen in the game, after the
+renderer has started, so while any installed track is a large map the launcher starts
+Vulkan even if Direct3D 11 is chosen, and says so. If Vulkan will not start (or the
+program is started some other way), a warning box appears when the track loads, before
+the race. Windows only; neither was run on Windows.
+
 ### File format (`ground.tiles`)
 
 Little-endian, metres, y up. Header, 40 bytes: `"QGT1"`, u32 n (cells along a tile,
@@ -241,33 +267,79 @@ be read alone. 8 km at 2 m is 4096 tiles of 12.5 KB.
 
 The game looks for `files\ground.tiles` in the chosen custom track.
 
+### Drawing the tiled ground
+
+**How the game draws its own ground** (read off the draws of Dunes1 and of a blank
+map, Linux harness): a texture, times a vertex colour, times two, then fog blended by
+the distance along the view, from half the draw distance (350 m) to all of it (700 m),
+in the colour `4C4C4C`. New ground from the Studio is lit by the game's shader as well:
+the track's ambient plus sun x max(normal . (-0.175, 0.827, -0.535), 0), over a colour
+the Studio has already shaded. That is why sand on it looks washed out. The original
+ground is mostly drawn with its light already in the vertex colours.
+
+**What ours does** (`ground_mesh.c`, `vulkan/vk_scenery.inc`):
+
+- One disc texture for each kind of surface: sand (10, 11) `Dunes/DU_sand_smooth`,
+  grass (9) `Forest/FO_grass1`, dirt (5, 6) `Swamp/Dry_Mud_track`, anything else
+  `Dunes/DU_newRock_plain`. They are read from the disc as the game reads them, so a
+  custom track that brings a file of that name changes it. Blended across cell edges.
+- No visible repeat: each texture is laid in triangular patches taken from random
+  places in it (nothing in it repeats at any map size), and two sizes of noise make
+  far ground uneven in tone. Steep ground is textured from the sides too, so it does
+  not stretch.
+- Light: the ambient and sun colours of the track, read off the game's lit draws
+  (before the first one is seen: those of Dunes1), on smooth normals. Flat ground
+  comes out as bright as its texture, which is close to the original Dunes sand.
+- Fog: the game's own start, end and colour for the view.
+- Levels of detail: every height within one tile of the camera's, every 4th to three
+  tiles, every 8th to six. Where two levels meet, the finer side's edge is laid on the
+  coarser side's line, so there is no gap. The change can still be seen as a small
+  step when a tile changes level.
+
+Beyond the fog's end the ground is one dark grey, as the game's own would be: on open
+country it shows as a dull band under the sky if ground reaches that far.
+
+| Map (2 m spacing), with the drawing above | Guest heap peak | Frame rate in the race |
+|---|---|---|
+| tiled 2048 m | 19.7 MB of 48 | 59.4 to 60 fps, worst frame 36 ms |
+| tiled 8192 m | 19.7 MB of 48 | 59.2 to 60 fps, worst frame 32 ms |
+
+Frame rates are software drawing on the harness, at 640x480; not a real graphics card.
+Rebuilding the mesh when the camera enters a new tile (328,704 vertices) took
+10 to 30 ms (median 13), on the drawing thread; the textures add about 8 MB of
+graphics memory.
+
+Seen and not explained: one far rider drawn solid black in one frame of one run.
+The flyover before the race can pass under a hill on a tiled map (it is laid for
+flat ground).
+
 ### Stage plan
 
 | # | Stage | State |
 |---|---|---|
 | 1 | Blank map | done |
-| 2 | Tiled physics ground, file format, coarse drawing | prototype done |
-| 3 | Renderer (below) | not started |
-| 4 | Studio: create a tiled map, edit it tile by tile (load and redraw only the tiles in view), paint, place objects on it | not started |
+| 2 | Tiled physics ground, file format | prototype done |
+| 3 | Renderer: textures, light, fog, joined levels of detail | done for Vulkan; see below |
+| 4 | Studio: create a tiled map, edit it tile by tile, paint, place objects on it | done |
 | 5 | Races across it: draw a long route, driving line and checkpoints following the hills; respawns; lap times | not started |
 | 6 | Objects at scale: the 1024 limits of the world grid (above), objects kept per tile | not started |
 
 ### Renderer work remaining
 
-- The game's textures, blended as the Studio does, in place of flat colours.
-- The game's light, sun colour, fog and draw distance. Ours has a fixed light, no fog
-  and a fixed 768 m.
-- Shadows of quads and riders on our ground (none are drawn).
-- Where two levels of detail meet there can be cracks, and the change is a visible
-  step: skirts or morphing.
+- **Direct3D 11.** Our Direct3D 11 renderer (`renderer.c`, the launcher's "Direct3D 11")
+  draws no ground of ours at all, so a large map is run on Vulkan instead (above).
+  The older renderer (`world_layer.c`) draws it in flat colours by surface, without
+  textures or fog; it was not run.
+- Shadows of quads and riders: the game's skid marks show on our ground; its shadows
+  were not looked for or checked.
 - One buffer per tile, made off the drawing thread and culled to the view. Now the
-  whole near ground (about 330,000 vertices) is rebuilt and uploaded, waiting for the
-  GPU, each time the camera enters another tile. No hitch showed in the frame times
-  here; not measured on a real GPU.
+  whole near ground is rebuilt and uploaded, waiting for the GPU, each time the camera
+  enters another tile.
 - Split screen: one set of tiles is kept, so two cameras over different tiles would
   rebuild it at every view. Not tried.
-- The older Direct3D 11 renderer draws the same buffer; not tried.
-- Dust, spray and tyre tracks on our ground: not looked at.
+- Levels of detail change as a step: morphing.
+- Dust and spray on our ground: not looked at.
+- Which textures a large map uses cannot be chosen: one for each kind of surface.
 
 ## Looking at it again
 

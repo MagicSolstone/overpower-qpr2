@@ -55,7 +55,12 @@ static const char SHADER[] =
 "  o.position = float4(screen.x * 2 / target.x - clip.w, clip.w - screen.y * 2 / target.y,\n"
 "                      screen.z * target.z, clip.w);\n"
 "  float light = 0.55 + 0.45 * saturate(dot(n, normalize(float3(0.4, 0.8, 0.3))));\n"
-"  o.colour = (m.tinted > 0 ? at.colour : m.colour) * light;\n"
+"  float3 own = m.colour;\n"
+"  if (m.tinted > 1.5)   /* textured ground: here only its surfaces' colours */\n"
+"    own = m.colour.x * float3(0.72, 0.60, 0.38) + m.colour.y * float3(0.34, 0.52, 0.22)\n"
+"        + m.colour.z * float3(0.52, 0.38, 0.24)\n"
+"        + saturate(1 - m.colour.x - m.colour.y - m.colour.z) * float3(0.5, 0.5, 0.5);\n"
+"  o.colour = (m.tinted > 0 && m.tinted < 1.5 ? at.colour : own) * light;\n"
 "  return o;\n"
 "}\n"
 "float4 ps_main(Out i) : SV_Target { return float4(i.colour, 1); }\n";
@@ -143,7 +148,7 @@ static int ready(void)
 
 static void scene_draw(const float (*constants)[4], int position_kind, int writes_depth, int blended)
 {
-    s_scenery->look(&s_camera, constants, position_kind == 1, writes_depth, blended);
+    s_scenery->look(&s_camera, constants, position_kind == 1, 0, writes_depth, blended, NULL);
 }
 
 static void draw(const NvGpuLayerTarget *target)

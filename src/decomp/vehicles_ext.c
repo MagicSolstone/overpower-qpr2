@@ -14,7 +14,9 @@
  *     files are looked up as cars\<name>\<name>.params and so on.
  *
  * The list of new vehicles is "Name=Base" lines, each optionally followed by
- * " unlock=Other" (the vehicle that has to be unlocked first; see read_list). */
+ * " unlock=Other" (the vehicle that has to be unlocked first) and then by
+ * " title=Text" (what the screens call it, when not its name; spaces allowed, so
+ * it is last on the line; see add_pair). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +36,7 @@
 
 static int s_extra = -1;
 static char s_name[MAX_EXTRA][40], s_base[MAX_EXTRA][40], s_unlock[MAX_EXTRA][40];   /* s_unlock: "unlock=" requirement, or "" */
+static char s_title[MAX_EXTRA][40];         /* "title=": the name on the screens, or "" */
 static uint32_t s_name_at[MAX_EXTRA];       /* the new names, in guest memory */
 
 static uint32_t guest_call(void (*function)(void), uint32_t self, int count, const uint32_t *args)
@@ -86,13 +89,22 @@ static void add_pair(char *item)
         return;
     snprintf(s_name[s_extra], sizeof s_name[0], "%s", item);
     s_unlock[s_extra][0] = 0;
-    {                                       /* "Base unlock=Other": unlocked once Other is */
+    s_title[s_extra][0] = 0;
+    {                                       /* "Base unlock=Other title=Text" */
         char *space = strpbrk(equals, " \t");
         if (space) {
-            char *req = strstr(space, "unlock=");
-            *space = 0;
-            if (req)
+            char *req, *title;
+            *space++ = 0;
+            title = strstr(space, "title=");
+            if (title) {                    /* the rest of the line */
+                snprintf(s_title[s_extra], sizeof s_title[0], "%s", title + 6);
+                *title = 0;
+            }
+            req = strstr(space, "unlock=");
+            if (req) {
+                req[7 + strcspn(req + 7, " \t")] = 0;
                 snprintf(s_unlock[s_extra], sizeof s_unlock[0], "%s", req + 7);
+            }
         }
     }
     snprintf(s_base[s_extra], sizeof s_base[0], "%s", equals);
@@ -231,6 +243,12 @@ int Vehicles_ExtraOf(uint32_t guest_name)
 const char *Vehicles_ExtraName(int extra)
 {
     return extra >= 0 && extra < s_extra ? s_name[extra] : "";
+}
+
+/* What the screens call new vehicle `extra`: its "title=", else its name. */
+const char *Vehicles_ExtraTitle(int extra)
+{
+    return extra >= 0 && extra < s_extra && s_title[extra][0] ? s_title[extra] : Vehicles_ExtraName(extra);
 }
 
 /* The number (0..10) of the vehicle new vehicle `extra` is made like, or 0 when its base is not found. */

@@ -8,14 +8,24 @@
 #ifndef QPR2_SCENERY_H
 #define QPR2_SCENERY_H
 
+#include <stdint.h>
+
 /* As the shaders declare them. */
 typedef struct { float position[3], height, yaw, colour[3]; } SceneryInstance;
 typedef struct { float position[3], pad0, normal[3], pad1, colour[3], tinted; } SceneryVertex;
+/* `tinted`: 0 the vertex's own colour, 1 the instance's, or this for textured
+ * ground, `colour` then being the shares of sand, grass and dirt. */
+#define SCENERY_TEXTURED 2.0f
 
 /* One view of the game's, as far as its draws have shown it. Start with zeros. */
 typedef struct {
     int sky, known;
     float rows[16], scale[3], offset[3];    /* c96..c99, c58, c59 */
+    /* The game's fog: it shows saturate(w * fog[0] + fog[1]) of a point's own
+     * colour and the rest of fog_colour, w being the distance along the view. */
+    float fog[2], fog_colour[3];
+    /* The track's light, as the game's lit draws carry it (any one scale). */
+    float ambient[3], sun[3];
 } SceneryCamera;
 
 typedef struct {
@@ -31,12 +41,13 @@ typedef struct {
 
 typedef struct {
     /* Each depth-tested draw on screen. `world`: its shader places points with
-     * the matrix in c96..c99. */
-    void (*look)(SceneryCamera *camera, const float (*constants)[4], int world,
-                 int writes_depth, int blended);
+     * the matrix in c96..c99. `lit`: it lights them with c101 to c103. `fog`:
+     * the draw's fog colour (ARGB), or NULL if it has no fog or is not known. */
+    void (*look)(SceneryCamera *camera, const float (*constants)[4], int world, int lit,
+                 int writes_depth, int blended, const uint32_t *fog);
     /* What to draw in this view; 0 while the camera is unknown or there is
      * nothing for this track. */
-    int (*data)(const SceneryCamera *camera, SceneryData *out);
+    int (*data)(SceneryCamera *camera, SceneryData *out);    /* also fills its light */
 } Scenery;
 
 /* Always there: a custom track may bring ground of its own. */

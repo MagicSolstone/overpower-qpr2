@@ -1,16 +1,25 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>QPR2 vehicle editor</title>
+<html lang="en"><head><meta charset="utf-8"><title>QPR2 Studio: vehicles</title>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:#0d0f12;color:#d8dde3;font:13px/1.4 "Segoe UI",system-ui,sans-serif}
 body{display:grid;grid-template-columns:220px 1fr;grid-template-rows:46px 1fr}
 #head{grid-column:1/3;display:flex;align-items:center;gap:10px;padding:0 12px;background:#13161a;border-bottom:1px solid #23272d}
-#head b{font-size:15px}#head b span{color:#f08020}
+  /* the two studios' switch: the same on both pages (track_editor.html, vehicle_editor.html), so it stays put */
+  #studios{display:flex;align-items:center;gap:10px;margin-right:8px;white-space:nowrap;font:13px "Segoe UI",system-ui,sans-serif}
+  #studios b{font-size:15px}#studios b span{color:#f08020}
+  #studios nav{display:flex;border:1px solid #f08020;border-radius:5px;overflow:hidden}
+  #studios a,#studios strong{width:118px;padding:4px 0;text-align:center;text-decoration:none;font-weight:600}
+  #studios a{color:#f0a860;background:#1b1f25}#studios a:hover{background:#2c2317}
+  #studios strong{color:#111;background:#f08020}
 select,input,button{font:inherit;color:#d8dde3;background:#0a0c0e;border:1px solid #2a2f36;border-radius:4px;padding:4px 7px}
 button{cursor:pointer;background:#1b1f25}button:hover{border-color:#f08020}
 button.primary{background:#f08020;color:#111;border-color:#f08020;font-weight:600}
-#status{margin-left:auto;color:#f0a050}
+#head label,#head button{white-space:nowrap}
+#head select{max-width:150px}#head input{min-width:0;width:130px}
+#status{margin-left:auto;color:#f0a050;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 a{color:#7fb4ff;text-decoration:none}
+a.btn{display:inline-block;padding:4px 7px;background:#1b1f25;color:#d8dde3;border:1px solid #2a2f36;border-radius:4px}a.btn:hover{border-color:#f08020}
 #nav{background:#13161a;border-right:1px solid #23272d;overflow:auto;padding:8px}
 #nav button{display:flex;justify-content:space-between;width:100%;margin:0 0 4px;text-align:left}
 #nav button.on{background:#f08020;color:#111;border-color:#f08020}
@@ -29,7 +38,10 @@ canvas{background:#0a0c0e;border:1px solid #2a2f36;border-radius:4px;cursor:ns-r
 #tip{color:#8d96a0;font-size:12px;margin-top:3px}
 </style></head><body>
 <div id="head">
-  <b>QPR2 <span>Vehicle Studio</span></b>
+  <div id="studios"><b>QPR2 <span>Studio</span></b><nav>
+    <a href="/" title="Track Studio: build and change maps">Tracks</a>
+    <strong aria-current="page">Vehicles &amp; more</strong>
+  </nav></div>
   <label>Vehicle <select id="car"></select></label>
   <label>Copy numbers from <select id="from"><option value="">choose...</option></select></label>
   <button id="save" class="primary" title="Ctrl+S">Save</button>
@@ -37,7 +49,6 @@ canvas{background:#0a0c0e;border:1px solid #2a2f36;border-radius:4px;cursor:ns-r
   <button id="copy" title="Make a new vehicle that starts as a copy of this one: it gets its own place on the vehicle select screen">Copy this vehicle...</button>
   <button id="delcopy" title="Remove this copy and its files" hidden>Delete this copy</button>
   <input id="find" placeholder="search settings" size="18">
-  <a href="/">Track Studio</a>
   <span id="status"></span>
 </div>
 <div id="nav"></div>
@@ -292,7 +303,7 @@ function drawRiders(main){
   if(!riders){loadRiders().then(draw); return}
   const h=document.createElement("h2"); h.textContent="Riders"; main.append(h);
   const p=document.createElement("p"); p.className="note";
-  p.textContent="Make a copy of one of the game's riders. It shows up after the original riders on the Rider Select page, with the name you give it, the same stats and picture, and a copy of the same model that you can change. Up to "+riders.max+" copies.";
+  p.textContent="Make a copy of one of the game's riders. It shows up after the original riders on the Rider Select page, with the name you give it, the same stats, and a copy of the same model. You can give a copy its own face, skin or shape below. Up to "+riders.max+" copies.";
   main.append(p);
   const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap";
   const sel=document.createElement("select"); for(const r of riders.originals){const o=document.createElement("option"); o.value=r.name; o.textContent=r.name.replace(/_/g," ")+" ("+r.model+")"; sel.append(o)}
@@ -308,8 +319,41 @@ function drawRiders(main){
     const t=document.createElement("span"); t.textContent=c.name+" (copy of "+c.base.replace(/_/g," ")+")";
     const d=document.createElement("button"); d.textContent="Delete";
     d.onclick=async()=>{if(!confirm("Delete the rider copy "+c.name+"?")) return; try{await api("/api/rider-delete/"+encodeURIComponent(c.name),{}); await loadRiders(); drawNav(); draw()}catch(e){say(e.message)}};
-    r.append(t,d); main.append(r); riderShape(main,c)}
+    r.append(t,d); main.append(r); main.append(riderLook(c)); riderShape(main,c)}
 }
+// A copy's own look: its skin (the picture the model is painted with, saved out, edited in any
+// paint program and brought back) and its face in the strip on the Rider Select page.
+function picker(label,use){
+  const file=document.createElement("input"); file.type="file"; file.accept="image/*"; file.style.display="none";
+  const b=document.createElement("button"); b.textContent=label; b.onclick=()=>file.click();
+  file.onchange=async()=>{const f=file.files[0]; if(f){try{await use(await createImageBitmap(f))}catch(e){say("Not done: "+e.message)}} file.value=""};
+  const s=document.createElement("span"); s.append(b,file); return s}
+function pixels(img,w,h,crop){ // the picture at w x h as base64 RGBA; crop: fill the shape and cut off what does not fit
+  const c=document.createElement("canvas"); c.width=w; c.height=h; const x=c.getContext("2d"); x.fillStyle="#000"; x.fillRect(0,0,w,h);
+  if(crop){const k=Math.max(w/img.width,h/img.height); x.drawImage(img,(w-img.width*k)/2,(h-img.height*k)/2,img.width*k,img.height*k)}
+  else x.drawImage(img,0,0,w,h);
+  const d=x.getImageData(0,0,w,h).data; let s=""; for(let i=0;i<d.length;i+=32768) s+=String.fromCharCode(...d.subarray(i,i+32768)); return btoa(s)}
+async function riderChange(url,body,done){ say("Saving..."); await api(url,body); await loadRiders(); drawNav(); draw(); say(done)}
+function riderLook(c){
+  const box=document.createElement("div"); box.style.cssText="display:flex;gap:22px;flex-wrap:wrap;margin:6px 0 18px";
+  const who=encodeURIComponent(c.name), now=Date.now();
+  const card=(title,src,size,...controls)=>{const d=document.createElement("div"); d.style.cssText="display:flex;flex-direction:column;gap:5px;align-items:flex-start";
+    const t=document.createElement("div"); t.textContent=title; const i=document.createElement("img"); i.src=src; i.alt=title; i.style.cssText="width:"+size+"px;height:"+size+"px;object-fit:contain;background:#000;border:1px solid #2a2f36;image-rendering:auto";
+    const row=document.createElement("div"); row.style.cssText="display:flex;gap:6px;flex-wrap:wrap"; row.append(...controls); d.append(t,i,row); box.append(d)};
+  const button=(label,act)=>{const b=document.createElement("button"); b.textContent=label; b.onclick=act; return b};
+  const done="Saved. Start the game (or quit to the menu) to see it.";
+  card("Face in the rider strip"+(c.icon?"":" (the base rider's)"),"/api/rider-icon-png/"+who+"?t="+now,64,
+    picker("Change face...",img=>riderChange("/api/rider-icon/"+who,{rgba:pixels(img,64,64,true)},done)),
+    ...(c.icon?[button("Base rider's face",()=>riderChange("/api/rider-icon/"+who,{reset:true},done))]:[]));
+  for(const tx of c.textures){
+    const url="/api/rider-skin-png/"+who+"/"+encodeURIComponent(tx.name);
+    const out=document.createElement("a"); out.href=url; out.download=c.name+"_"+tx.name+".png"; out.textContent="Export skin"; out.className="btn";
+    card((/hair/i.test(tx.name)?"Hair":"Skin")+" "+tx.width+" x "+tx.height+(tx.changed?" (yours)":""),url+"?t="+now,192,
+      out,
+      picker("Import skin...",img=>riderChange("/api/rider-skin/"+who,{texture:tx.name,width:tx.width,height:tx.height,rgba:pixels(img,tx.width,tx.height,false)},done)),
+      ...(tx.changed?[button("Original",()=>riderChange("/api/rider-skin/"+who,{texture:tx.name,reset:true},done))]:[]))}
+  if(c.shape){const note=document.createElement("p"); note.className="note"; note.textContent="Skin: the imported shape has its own picture. Go back to the base's shape to change the skin (a skin you gave before comes back with it)."; box.append(note)}
+  return box}
 
 // A new shape for a copy, from a Blender model (tools/rider_mesh.py, docs/rider-format.md).
 function riderShapeHelp(main){

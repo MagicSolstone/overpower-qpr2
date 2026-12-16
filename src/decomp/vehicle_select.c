@@ -42,7 +42,7 @@
 
 uint32_t Vehicles_BaseNameOf(uint32_t guest_name);
 int Vehicles_ExtraOf(uint32_t guest_name);
-const char *Vehicles_ExtraName(int extra);
+const char *Vehicles_ExtraTitle(int extra);
 uint32_t Vehicles_BaseNumber(int extra);
 uint32_t Vehicles_GuestCall(void (*function)(void), uint32_t self, int count, const uint32_t *args);
 int Vehicles_Count(void);
@@ -327,7 +327,7 @@ void decomp_0006B060(void)
     int32_t id = text_key_id(table, name);
     int extra;
     if (id < 0 && (extra = Vehicles_ExtraOf(name)) >= 0)
-        id = extra_text_id(table, extra, Vehicles_ExtraName(extra));
+        id = extra_text_id(table, extra, Vehicles_ExtraTitle(extra));
     else if (id < 0 && (extra = Riders_ExtraOf(name)) >= 0)
         id = extra_text_id(table, RIDER_SLOT0 + extra, Riders_ExtraName(extra));
     g_eax = (uint32_t)id;
@@ -397,7 +397,8 @@ void Vehicles_LockedText(void)
     if (required < 0)
         return;
     text = (char *)XBOX_PTR(page + 0x194u);
-    snprintf(text, 128, "UNLOCK %s FIRST", Vehicles_NameOf(required));
+    snprintf(text, 128, "UNLOCK %s FIRST", required >= BASE_COUNT ? Vehicles_ExtraTitle(required - BASE_COUNT)
+                                                                   : Vehicles_NameOf(required));
     for (k = 0; text[k]; k++)
         if (text[k] >= 'a' && text[k] <= 'z')
             text[k] = (char)(text[k] - 32);
