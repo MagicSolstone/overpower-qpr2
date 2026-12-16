@@ -88,8 +88,9 @@ const View3D = (() => {
     const eye = [cam.x - f[0] * cam.dist, cam.y - f[1] * cam.dist, cam.z - f[2] * cam.dist];
     return {f, r, u, eye};
   }
+  const large = () => !!(track && track.terrain && track.terrain.tiled);
   function viewMatrix(a, aspect) {
-    const near = 0.5, far = 6000, sx = 1 / (FOV * aspect), sy = 1 / FOV;
+    const near = large() ? 1.5 : 0.5, far = large() ? 30000 : 6000, sx = 1 / (FOV * aspect), sy = 1 / FOV;
     const k = (far + near) / (far - near), m = -2 * far * near / (far - near);
     const out = new Float32Array(16);
     for (let i = 0; i < 3; i++) {
@@ -122,7 +123,9 @@ const View3D = (() => {
 
   // ---- the ground ---------------------------------------------------------
   function terrainHeight(x, z) {
-    const t = track.terrain, step = t.size / CELLS, row = CELLS + 1;
+    const t = track.terrain;
+    if (t.tiled) return Tiled.height(x, z);
+    const step = t.size / CELLS, row = CELLS + 1;
     const gx = (x - t.x) / step, gz = (z - t.z) / step;
     if (gx < 0 || gz < 0 || gx > CELLS || gz > CELLS) return null;
     const i = Math.min(CELLS - 1, Math.floor(gx)), k = Math.min(CELLS - 1, Math.floor(gz));
@@ -143,7 +146,7 @@ const View3D = (() => {
     const r = ray(x, y);
     if (track.terrain) {
       let before = 0;
-      for (let t = 1; t < 3000; t += Math.max(1, t * 0.01)) {
+      for (let t = 1; t < (large() ? 30000 : 3000); t += Math.max(1, t * 0.01)) {
         const h = terrainHeight(r.o[0] + r.d[0] * t, r.o[2] + r.d[2] * t);
         if (h !== null && r.o[1] + r.d[1] * t < h) {
           let low = before, high = t;
@@ -197,7 +200,7 @@ const View3D = (() => {
   function buildGround() {
     drop(ground); ground = []; groundStale = false;
     const t = track.terrain;
-    if (!t) return;
+    if (!t || t.tiled) return;                  // a large map is drawn by tiles
     const step = t.size / CELLS, row = CELLS + 1, groups = t.textures.map(() => []);
     for (let k = 0; k < CELLS; k++) for (let i = 0; i < CELLS; i++) {
       const out = groups[t.paint[k * CELLS + i]] || groups[0];
@@ -219,6 +222,64 @@ const View3D = (() => {
       }
     }
     ground = groups.map((data, n) => data.length ? {...buffer(data), image: terrainTexture(t.textures[n])} : null).filter(Boolean);
+  }
+
+  // ---- a large map's ground, by tiles ---------------------------------------
+  // Tiles near the point looked at are drawn with every height, further ones with
+  // every fourth, and the rest of the map from the coarse picture, in blocks.
+  const NEAR = 2, MIDDLE = 6, BLOCK = 8;
+  let detailed = new Map(), blocks = new Map();        // tile or block number -> buffers
+  function dropTiles() {
+    for (const m of detailed.values()) drop(m.parts);
+    for (const m of blocks.values()) drop(m.parts);
+    detailed = new Map(); blocks = new Map();
+  }
+  const buffers = groups => [...groups].map(([game, data]) => ({...buffer(data), image: terrainTexture({game})}));
+  function drawTiles(identity, lit) {
+    const map = Tiled.map;
+    if (!map) return;
+    const s = map.spec, side = Tiled.N * s.spacing, across = map.tiles;
+    const fx = Math.floor((cam.x - s.x) / side), fz = Math.floor((cam.z - s.z) / side);
+    const covered = new Set();
+    let budget = 4, more = false;              // tiles built in one picture
+    const reach = cam.dist > 1500 ? -1 : MIDDLE;
+    for (let tz = Math.max(0, fz - reach); tz <= Math.min(across - 1, fz + reach); tz++)
+      for (let tx = Math.max(0, fx - reach); tx <= Math.min(across - 1, fx + reach); tx++) {
+        const t = Tiled.tile(tx, tz);
+        if (!t) continue;                      // on its way
+        const step = Math.max(Math.abs(tx - fx), Math.abs(tz - fz)) <= NEAR ? 1 : 4;
+        let m = detailed.get(t.at);
+        if (!m || m.step !== step || m.version !== map.versions[t.at]) {
+          if (budget > 0) {
+            budget--;
+            if (m) drop(m.parts);
+            m = {step, version: map.versions[t.at], parts: buffers(Tiled.tileTriangles(t, step))};
+            detailed.set(t.at, m);
+          } else more = true;
+        }
+        if (!m) continue;
+        covered.add(t.at);
+        for (const part of m.parts) paint(part, identity, lit);
+      }
+    for (const [at, m] of detailed) if (!covered.has(at)) { drop(m.parts); detailed.delete(at) }
+    for (let bz = 0; bz * BLOCK < across; bz++) for (let bx = 0; bx * BLOCK < across; bx++) {
+      const tiles = [];
+      let sum = 0;
+      for (let tz = bz * BLOCK; tz < Math.min(across, (bz + 1) * BLOCK); tz++)
+        for (let tx = bx * BLOCK; tx < Math.min(across, (bx + 1) * BLOCK); tx++) {
+          const at = tz * across + tx;
+          if (!covered.has(at)) { tiles.push(at); sum += map.versions[at] }
+        }
+      const key = bz * 64 + bx, sign = tiles.join() + ":" + sum;
+      let m = blocks.get(key);
+      if (!m || m.sign !== sign) {
+        if (m) drop(m.parts);
+        m = {sign, parts: buffers(Tiled.farTriangles(tiles))};
+        blocks.set(key, m);
+      }
+      for (const part of m.parts) paint(part, identity, lit);
+    }
+    if (more) requestAnimationFrame(redraw);
   }
 
   // ---- models ------------------------------------------------------------
@@ -278,13 +339,14 @@ const View3D = (() => {
     gl.useProgram(program);
     gl.uniformMatrix4fv(loc.view, false, viewMatrix(a, w / h));
     gl.uniform3fv(loc.eye, a.eye); gl.uniform3fv(loc.haze, sky);
-    gl.uniform3fv(loc.fog, env ? env.fog : [250, 1650, 0.75]);
+    gl.uniform3fv(loc.fog, fogNow(env));
     const identity = modelMatrix([0, 0, 0], UPRIGHT, ONE), white = [1, 1, 1, 1];
     if (env) drawSky(a, env);
     // new ground replaces the original scenery, also before it is saved
     const lit = [...terrainLight, 1];                  // the track's lighting on its ground
     if (!track.terrain) for (const part of world) paint(part, identity, lit);
     for (const part of ground) paint(part, identity, lit);
+    if (large()) drawTiles(identity, lit);
     const chosen = new Set(selection());
     for (const b of track.boxes) {
       if (b.kind !== "object" || !shown.has("object")) continue;
@@ -322,6 +384,8 @@ const View3D = (() => {
     if (tool === "sculpt" || tool === "paint") drawBrush(identity);
     labels();
   }
+  // a large map is looked at from far off: the track's fog would hide it
+  const fogNow = env => large() ? [1500, 14000, 0.7] : env ? env.fog : [250, 1650, 0.75];
   // ---- sky, fog and water, as the track's settings describe them ----------------
   let terrainLight = [1, 1, 1];
   let sheet = null, atmoOn = true, skyFile = null, skyParts = [];
@@ -357,7 +421,7 @@ const View3D = (() => {
     const matrix = modelMatrix([a.eye[0], a.eye[1] + 0.3 * 2500 + env.offset * 0.2, a.eye[2]], UPRIGHT, [2500, 2500, 2500]);
     for (const part of skyParts) paint(part, matrix, [1, 1, 1, 1]);
     gl.enable(gl.DEPTH_TEST);
-    gl.uniform3fv(loc.fog, env.fog);
+    gl.uniform3fv(loc.fog, fogNow(env));
   }
   // the game's "waterbox" volumes: a see-through sheet at their top
   function drawWater(env) {
@@ -699,6 +763,12 @@ const View3D = (() => {
   function stroke(dt) {
     const t = track.terrain, at = groundHit(...mouse);
     if (!at) return;
+    if (t.tiled) {
+      const done = Tiled.brush(at[0], at[2], {tool, mode: brush.mode, radius: brush.radius,
+        strength: brush.strength, kind: brush.texture}, dt, held.level);
+      if (done) dirty = true;
+      redraw(); return;
+    }
     const step = t.size / CELLS, row = CELLS + 1, R = brush.radius;
     const from = v => Math.max(0, Math.floor((v - R) / step)), to = (v, top) => Math.min(top, Math.ceil((v + R) / step));
     if (tool === "paint") {
@@ -737,7 +807,9 @@ const View3D = (() => {
     if ((tool === "sculpt" || tool === "paint") && track.terrain) {
       const at = groundHit(...mouse);
       if (!at) return;
-      remember(); held = {stroke: true, level: at[1], time: performance.now()};
+      remember();
+      if (track.terrain.tiled) { past[past.length - 1].tiles = new Map(); Tiled.record(past[past.length - 1].tiles) }
+      held = {stroke: true, level: at[1], time: performance.now()};
       stroke(0.05); return;
     }
     if (tool === "place" && placing) {
@@ -901,12 +973,13 @@ const View3D = (() => {
       over.oncontextmenu = e => e.preventDefault();
       over.onwheel = e => {
         e.preventDefault();
-        cam.dist = Math.max(4, Math.min(2500, cam.dist * Math.exp(e.deltaY * 0.0012))); redraw();
+        cam.dist = Math.max(4, Math.min(large() ? 14000 : 2500, cam.dist * Math.exp(e.deltaY * 0.0012))); redraw();
       };
       addEventListener("keydown", e => { if (!e.ctrlKey && !(e.altKey && e.key.startsWith("Arrow")) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) keys.add(e.key.toLowerCase()) });
       addEventListener("keyup", e => keys.delete(e.key.toLowerCase()));
       addEventListener("blur", () => keys.clear());
       addEventListener("resize", redraw);
+      Tiled.onArrived(redraw);
       requestAnimationFrame(tick);
       return true;
     },
@@ -917,7 +990,7 @@ const View3D = (() => {
       const mine = ++generation;
       drop(world); world = []; skyFile = null;
       for (const m of meshes.values()) drop(m.parts);
-      meshes.clear(); groundStale = true; redraw();
+      meshes.clear(); groundStale = true; dropTiles(); redraw();
       if (!keepCamera) {
         const start = track.boxes.find(b => b.kind === "grid") || track.boxes[0];
         if (start) {

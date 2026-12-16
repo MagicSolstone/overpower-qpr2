@@ -67,6 +67,7 @@ static volatile LONG s_gone;            /* window closed or the card failed */
 
 static unsigned s_width, s_height;      /* of what we draw into */
 static volatile LONG s_vulkan;          /* it draws, not Direct3D */
+static volatile LONG s_direct3d;        /* Direct3D 11 draws the game's window */
 
 #ifdef _WIN32
 static ID3D11Device *s_device;
@@ -102,6 +103,11 @@ static volatile LONG s_alone;           /* the old renderer has stopped */
 int Live_Alone(void)
 {
     return s_alone;
+}
+
+int Live_GroundUnseen(void)
+{
+    return s_direct3d;
 }
 
 /* The old renderer builds dozens of shaders ahead of time on many threads, which
@@ -734,6 +740,7 @@ static DWORD WINAPI draw_thread(LPVOID unused)
 #endif
     }
     fprintf(stderr, "[LIVE] drawing with %s\n", s_vulkan ? "Vulkan" : "Direct3D 11");
+    InterlockedExchange(&s_direct3d, !s_vulkan && set("QPR2_LIVE_ONLY"));
     /* Only Vulkan puts a picture on screen without the game's own flip. */
     output = s_vulkan ? (unsigned)Rates_Output() : 0;
     if (output)

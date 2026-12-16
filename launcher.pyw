@@ -92,7 +92,8 @@ PAGES = (
         dict(choice("renderer", "Renderer", "ours",
                "Vulkan is the main renderer and the only one with the extra effects and "
                "frame rates above 60. Direct3D 11 is for a graphics card or driver that "
-               "cannot run Vulkan; it plays at 60 without the extras.",
+               "cannot run Vulkan; it plays at 60 without the extras. While a large map "
+               "(2 km and up) is installed, Vulkan is used all the same.",
                ("Vulkan", "ours", {"QPR2_LIVE_ONLY": "1", "QPR2_RENDERER": "vulkan"}),
                ("Direct3D 11", "direct3d", {"QPR2_LIVE_ONLY": "1", "QPR2_RENDERER": "d3d11"})),
              hidden=not WINDOWS),
@@ -465,6 +466,21 @@ def refresh_path():
     os.environ["PATH"] = os.pathsep.join(parts)
 
 
+def large_maps():
+    """Whether any installed track is a large map: only Vulkan draws their ground."""
+    for base in (os.path.join(DATA, "mods", "tracks"), os.path.join(ROOT, "mods", "tracks")):
+        if os.path.isdir(base):
+            if any(os.path.isfile(os.path.join(base, t, "files", "ground.tiles")) for t in os.listdir(base)):
+                return True
+    return False
+
+
+def vulkan_for_large_maps(choices):
+    """Direct3D 11 is chosen but cannot be what starts: the track is picked in
+    the game, after the renderer has started."""
+    return choices["renderer"] != "ours" and large_maps()
+
+
 def game_environment(choices):
     env = dict(os.environ)
     env.setdefault("RECOMP_USB_PADS", str(controllers()))
@@ -486,6 +502,8 @@ def game_environment(choices):
             env[s["env"]] = str(value)
     if choices["renderer"] != "ours":       # only Vulkan draws the extra pictures
         env["QPR2_FRAME_RATE"] = env["QPR2_PHYSICS_RATE"] = "60"
+    if vulkan_for_large_maps(choices):
+        env["QPR2_RENDERER"] = "vulkan"
     if env["RECOMP_RENDER_SCALE"] == "auto":
         env["RECOMP_RENDER_SCALE"] = str(auto_scale(screen_lines()))
     for name in [n for n in env if n.startswith("SDL_") and env[n] == ""]:
@@ -1334,7 +1352,7 @@ class Launcher:
             return
         if PREBUILT:
             self.start("play", [os.path.join(RECOMP, "build-clean-v1", "Release", GAME)],
-                       "Playing. The first start on a PC is slow for a few minutes.",
+                       self.playing("Playing. The first start on a PC is slow for a few minutes."),
                        dict(player_environment(self.choices),
                             **({"QPR2_TRACK_PICK": self.pick} if self.pick else {})),
                        cwd=RECOMP, log=GAME_LOG)
@@ -1342,9 +1360,15 @@ class Launcher:
         self.start("play", [shutil.which("powershell") or "powershell", "-NoProfile",
                             "-ExecutionPolicy", "Bypass", "-File",
                             os.path.join(RECOMP, "rebuild-and-run.ps1"), "-Mode", "Play"],
-                   "Starting the game. The first start on a PC is slow for a few minutes.",
+                   self.playing("Starting the game. The first start on a PC is slow for a few minutes."),
                    dict(game_environment(self.choices),
                         **({"QPR2_TRACK_PICK": self.pick} if self.pick else {})))
+
+    def playing(self, message):
+        if vulkan_for_large_maps(self.choices):
+            return ("Using Vulkan, not Direct3D 11: you have a large map, and only Vulkan draws its ground. "
+                    + message)
+        return message
 
     def open_editor(self):
         """Starts the map editor's own small web server and opens its page."""

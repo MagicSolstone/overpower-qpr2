@@ -8,7 +8,7 @@
  *   "QGR1", u32 columns, u32 rows (of heights), f32 x0, f32 z0, f32 spacing,
  *   u32 surface, f32 heights[rows][columns] (NaN: no ground).
  *
- * QGT1 (tools\make_tiles.py): tiles, read as they are first asked about.
+ * QGT1 (tools\tiled.py): tiles, read as they are first asked about.
  *   header, 40 bytes: "QGT1", u32 n (cells along a tile), u32 tiles_x,
  *   u32 tiles_z, f32 x0, f32 z0, f32 spacing, f32 y0, f32 y_step, u32 0
  *   then u32 offset[tiles_z][tiles_x] from the start of the file (0: no tile),

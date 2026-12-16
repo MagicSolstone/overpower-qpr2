@@ -1,17 +1,33 @@
-"""The tiled ground: make_tiles.py writes a file, ground_test.c reads it with the
+"""The tiled ground: this writes files, ground_test.c reads them with the
 game's own code and checks the queries. Needs a C compiler on PATH (cc or gcc;
 on Windows run it in WSL), else it is skipped. py -3 tools\\test_ground_tiles.py"""
 import math
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
+from array import array
 from pathlib import Path
-
-import make_tiles
 
 ROOT = Path(__file__).resolve().parent.parent
 CC = shutil.which("cc") or shutil.which("gcc")
+
+
+def write(path, tiles_x, tiles_z, x0, z0, spacing, height, surface, n):
+    """A small tiled ground of any shape: height(column, row) in metres, surface(column, row) of a cell."""
+    head = struct.pack("<4s3I5fI", b"QGT1", n, tiles_x, tiles_z, x0, z0, spacing, 0.0, 1 / 64, 0)
+    at = len(head) + 4 * tiles_x * tiles_z
+    size = 2 * (n + 1) ** 2 + n * n
+    with open(path, "wb") as f:
+        f.write(head)
+        f.write(array("I", (at + size * i for i in range(tiles_x * tiles_z))).tobytes())
+        for tz in range(tiles_z):
+            for tx in range(tiles_x):
+                f.write(array("h", (round(height(c, r) * 64) for r in range(tz * n, (tz + 1) * n + 1)
+                                    for c in range(tx * n, (tx + 1) * n + 1))).tobytes())
+                f.write(bytes(surface(c, r) for r in range(tz * n, (tz + 1) * n)
+                              for c in range(tx * n, (tx + 1) * n)))
 
 
 class Tiles(unittest.TestCase):
@@ -19,7 +35,7 @@ class Tiles(unittest.TestCase):
     def test_queries(self):
         with tempfile.TemporaryDirectory() as folder:
             ground = Path(folder) / "ground.tiles"
-            make_tiles.write(ground, 3, 2, -24.0, -16.0, 2.0, lambda c, r: c / 4 + r / 8,
+            write(ground, 3, 2, -24.0, -16.0, 2.0, lambda c, r: c / 4 + r / 8,
                              lambda c, r: r // 8 * 3 + c // 8 + 1, n=8)
             data = bytearray(ground.read_bytes())
             data[40 + 4 * 5:40 + 4 * 6] = bytes(4)          # no last tile
@@ -32,7 +48,7 @@ class Tiles(unittest.TestCase):
                             "-lm", "-o", str(program)], check=True)
             # hills of mixed surfaces, big enough for every level of detail
             big = Path(folder) / "big.tiles"
-            make_tiles.write(big, 16, 16, -128.0, -128.0, 1.0,
+            write(big, 16, 16, -128.0, -128.0, 1.0,
                              lambda c, r: 6 * math.sin(c / 5) * math.cos(r / 7) + c / 16,
                              lambda c, r: (5, 9, 10)[(c // 11 + r // 13) % 3], n=8)
             done = subprocess.run([str(program), str(ground), str(big)], capture_output=True, text=True)

@@ -1,5 +1,5 @@
 /* Which ground of our own the chosen track has: ground.tiles in a custom track's
- * files folder (tools\make_tiles.py), else <track>.ground in the QPR2_SCENERY
+ * files folder (tools\tiled.py), else <track>.ground in the QPR2_SCENERY
  * folder (tools\make_ground.py). The collision functions answer the game's
  * questions about it (recomp_glue.c) and scenery.c draws it. */
 #ifndef QPR2_OWN_GROUND_H
