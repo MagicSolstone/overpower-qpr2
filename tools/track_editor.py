@@ -13,6 +13,7 @@ Everything in mods\\ is made from game data: keep it out of the repo.
 """
 import base64
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -428,9 +429,14 @@ def read_extra():
 
 
 def write_extra(lines):
-    """Write the copies list back ({copy: (base, unlock)}); no copies, no file."""
+    """Write the copies list back ({copy: (base, unlock)}); no copies, no file.
+    A copy's own menu name (Menu card page) goes last on its line: the game reads it there."""
     if lines:
-        EXTRA_FILE.write_text("".join("%s=%s%s\n" % (k, b, " unlock=" + u if u else "") for k, (b, u) in lines.items()), "utf-8")
+        cards = read_cards()
+        titles = {k: cards.get(k, {}).get("name") for k in lines}
+        EXTRA_FILE.write_text("".join("%s=%s%s%s\n" % (k, b, " unlock=" + u if u else "",
+                                                       " title=" + titles[k] if titles[k] else "")
+                                      for k, (b, u) in lines.items()), "utf-8")
     else:
         EXTRA_FILE.unlink(missing_ok=True)
 
@@ -1034,7 +1040,7 @@ def vehicle_card(name):
     shown = NAME_LINES.get(name) and (DISC / "Strings" / "Strings_USA.txt").read_bytes().split(b"\r\n")[NAME_LINES[name] - 1].decode("latin-1")
     return {"name": own.get("name") or shown or name, "nameOriginal": shown or name,
             "menuModel": own.get("menuModel", ""),
-            "nameEditable": name in NAME_LINES,
+            "nameEditable": name in NAME_LINES or name in copies,
             "ratings": {**original, **own.get("ratings", {})}, "ratingsOriginal": original,
             "isCopy": name in copies, "unlock": copies.get(name, ("", ""))[1],
             "unlockChoices": unlock_choices(name) if name in copies else []}
@@ -1045,6 +1051,8 @@ def write_cards():
     cards = read_cards()
     setup = CARDS_SETUP.read_text("latin-1")
     lines = read_extra_lines()
+    if lines:
+        write_extra(lines)                              # with the copies' menu names
     copies = {k: v[0] for k, v in lines.items()}
     for name, base in copies.items():                   # a copy is its base's element under its own name
         m = re.search(r"[ \t]*<%s [^>]*>.*?</%s>\r?\n?" % (base, base), setup, re.S)
@@ -1172,6 +1180,7 @@ def copy_vehicle(base, name):
     cards, riders = read_cards(), read_riders()
     if base in cards:
         cards[name] = json.loads(json.dumps(cards[base]))
+        cards[name].pop("name", None)                   # two vehicles with one name could not be told apart
         CARD_FILE.write_text(json.dumps(cards, indent=1), "utf-8")
     if base in riders:
         riders[name] = riders[base]
@@ -1220,22 +1229,26 @@ def read_rider_copies():
         for line in RIDERS_FILE.read_text("utf-8").splitlines():
             if "=" in line:
                 k, b = line.split("=", 1)
-                if k.strip() and b.strip():
-                    out[k.strip()] = b.strip()
+                b = b.strip().removesuffix(" icon").strip()     # see write_rider_copies
+                if k.strip() and b:
+                    out[k.strip()] = b
     return out
 
 
 def write_rider_copies(copies):
+    """"Name=Base" lines; " icon" after the base says the copy has a face of its own in the sheet."""
     if copies:
         MODS.mkdir(parents=True, exist_ok=True)
-        RIDERS_FILE.write_text("".join("%s=%s\n" % kv for kv in copies.items()), "utf-8")
+        RIDERS_FILE.write_text("".join("%s=%s%s\n" % (k, b, " icon" if rider_icon_file(k).is_file() else "")
+                                       for k, b in copies.items()), "utf-8")
     else:
         RIDERS_FILE.unlink(missing_ok=True)
+    write_rider_icons(copies)
 
 
 def list_riders():
     return {"originals": [{"name": n, "model": m} for n, m in original_riders()],
-            "copies": [{"name": k, "base": b} for k, b in read_rider_copies().items()],
+            "copies": [{"name": k, "base": b, **rider_look(k)} for k, b in read_rider_copies().items()],
             "max": MAX_RIDER_COPIES}
 
 
@@ -1270,6 +1283,7 @@ def copy_rider(base, name):
                 shutil.copy2(shown / (model + ext), MODS / "FrontEnd" / "Characters" / (name + ext))
     copies[name] = base
     write_rider_copies(copies)
+    use_loose_files()
     return {"name": name, "base": base}
 
 
@@ -1277,6 +1291,10 @@ def delete_rider_copy(name):
     copies = read_rider_copies()
     if name not in copies:
         raise ValueError("only copies you made can be deleted")
+    for stem in rider_textures(name):
+        skin_file(name, stem).unlink(missing_ok=True)
+        (MODS / "FrontEnd" / "Characters" / (skin_name(name, stem) + ".bog")).unlink(missing_ok=True)
+    rider_icon_file(name).unlink(missing_ok=True)
     del copies[name]
     write_rider_copies(copies)
     folder = MODS / "Characters" / name
@@ -1285,6 +1303,174 @@ def delete_rider_copy(name):
     for ext in (".rom", ".bas"):
         (MODS / "FrontEnd" / "Characters" / (name + ext)).unlink(missing_ok=True)
     return {"deleted": name}
+
+
+# ---- a rider copy's own skin and face ---------------------------------------------------------
+# A model names its pictures, and the game finds a picture by that name (the Rider Select one in the
+# shared folder FrontEnd\\Characters). So a copy with a skin of its own has the name inside its two
+# models changed to one nobody else uses, of the same length, and the picture saved under it.
+MUGS = "RiderMugs.bog"               # FrontEnd: the strip's faces, 8 x 4 cells; the last row is empty
+MUG = 64                             # pixels along a face
+
+
+def rider_model_of(name):
+    copies = read_rider_copies()
+    if name not in copies:
+        raise ValueError("only copies you made can be changed")
+    return dict(original_riders())[copies[name]]
+
+
+def rider_textures(name):
+    """The names of the pictures the copy's model is painted with (the game's names)."""
+    return sorted(f.stem for f in (DISC / "Characters" / rider_model_of(name)).glob("*.bog"))
+
+
+def skin_name(rider, stem):
+    n = int(hashlib.md5(("%s/%s" % (rider.lower(), stem.lower())).encode()).hexdigest(), 16)
+    digits = ""
+    while len(digits) < 11:
+        n, d = divmod(n, 36)
+        digits += "0123456789abcdefghijklmnopqrstuvwxyz"[d]
+    return ("z" + digits)[:len(stem)].ljust(len(stem), "_")
+
+
+def skin_original(name, stem):
+    if stem not in rider_textures(name):
+        raise ValueError("this rider has no such picture")
+    return DISC / "Characters" / rider_model_of(name) / (stem + ".bog")
+
+
+def skin_file(name, stem):
+    """Where a race looks for a copy's picture: the folder of the model it was copied from, not the
+    copy's own (seen in the file log). The name is the copy's alone, so the original is untouched."""
+    return MODS / "Characters" / rider_model_of(name) / (skin_name(name, stem) + ".bog")
+
+
+def rider_models(name):
+    return [MODS / "Characters" / name / (name + ".rom"), MODS / "FrontEnd" / "Characters" / (name + ".rom")]
+
+
+def rename_picture(rom, old, new):
+    """Change the picture name `old` to `new` (same length) wherever the model file holds it."""
+    data = rom.read_bytes()
+    changed, count = re.subn(rb"(?<![A-Za-z0-9_])" + re.escape(old.encode()) + rb"\x00", new.encode() + b"\x00",
+                             data, flags=re.I)
+    if count:
+        rom.write_bytes(changed)
+    return count or new.encode() + b"\x00" in data
+
+
+def skin_save(name, sent):
+    stem = str(sent.get("texture", ""))
+    original = skin_original(name, stem)
+    new = skin_name(name, stem)
+    front = MODS / "FrontEnd" / "Characters" / (new + ".bog")
+    models_of_copy = rider_models(name)
+    if not all(m.is_file() for m in models_of_copy):
+        raise ValueError("this copy has no model of its own; delete it and copy the rider again")
+    if sent.get("reset"):
+        for rom in models_of_copy:
+            rename_picture(rom, new, stem)
+        skin_file(name, stem).unlink(missing_ok=True)
+        front.unlink(missing_ok=True)
+        return {"saved": True}
+    rgba, width, height = bytearray(base64.b64decode(sent["rgba"])), int(sent["width"]), int(sent["height"])
+    # the game's alpha is not see-through but how parts of the skin shine: the exported picture
+    # leaves it out (an editor would lose the colour under it), so it comes from the original
+    w, h, was = decode_texture(original.read_bytes())
+    if (width, height) != (w, h) or len(rgba) != w * h * 4:
+        raise ValueError("the picture must be %dx%d" % (w, h))
+    rgba[3::4] = was[3::4]
+    rgba = bytes(rgba)
+    race = vehicles.encode_bog(original.read_bytes(), rgba, width, height)
+    shown = DISC / "FrontEnd" / "Characters" / (stem + ".bog")
+    try:                                    # the menu's own copy of the picture, when it is the same size
+        menu = vehicles.encode_bog(shown.read_bytes(), rgba, width, height) if shown.is_file() else race
+    except ValueError:
+        menu = race
+    for rom in models_of_copy:
+        if not rename_picture(rom, stem, new):
+            raise ValueError("the model does not name the picture " + stem)
+    skin_file(name, stem).parent.mkdir(parents=True, exist_ok=True)
+    skin_file(name, stem).write_bytes(race)
+    front.parent.mkdir(parents=True, exist_ok=True)
+    front.write_bytes(menu)
+    use_loose_files()
+    return {"saved": True}
+
+
+def skin_png(name, stem):
+    original = skin_original(name, stem)
+    own = skin_file(name, stem)
+    width, height, rgba = decode_texture((own if own.is_file() else original).read_bytes())
+    rgba = bytearray(rgba)
+    rgba[3::4] = b"\xff" * (width * height)                # see skin_save
+    return png(width, height, bytes(rgba))
+
+
+def rider_icon_file(name):
+    return MODS_HOME / "rider_icons" / (name + ".rgba")
+
+
+def mug_cell(number, rgba):
+    """The 64 x 64 pixels of cell `number` of the face sheet."""
+    x, y = number % 8 * MUG, number // 8 * MUG
+    return b"".join(rgba[((y + row) * 8 * MUG + x) * 4:][:MUG * 4] for row in range(MUG))
+
+
+def rider_look(name):
+    textures = []
+    for stem in rider_textures(name):
+        width, height, _ = decode_texture(skin_original(name, stem).read_bytes())
+        textures.append({"name": stem, "width": width, "height": height, "changed": skin_file(name, stem).is_file()})
+    return {"textures": textures, "icon": rider_icon_file(name).is_file()}
+
+
+def rider_icon_png(name):
+    """The copy's face: its own, else its base rider's cell of the game's sheet."""
+    rider_model_of(name)
+    if rider_icon_file(name).is_file():
+        return png(MUG, MUG, rider_icon_file(name).read_bytes())
+    number = [n for n, _ in original_riders()].index(read_rider_copies()[name])     # XML order is the game's order
+    _, _, sheet = decode_texture((DISC / "FrontEnd" / MUGS).read_bytes())
+    return png(MUG, MUG, mug_cell(number, sheet))
+
+
+def write_rider_icons(copies):
+    """The game's face sheet with each own face in the empty last row (cell 24 + the copy's place)."""
+    target = MODS / "FrontEnd" / MUGS
+    own = [(i, rider_icon_file(k)) for i, k in enumerate(copies) if rider_icon_file(k).is_file()]
+    if not own:
+        target.unlink(missing_ok=True)
+        return
+    template = (DISC / "FrontEnd" / MUGS).read_bytes()
+    width, height, rgba = decode_texture(template)
+    sheet = bytearray(rgba)
+    for i, path in own:
+        face = path.read_bytes()
+        for row in range(MUG):
+            at = ((3 * MUG + row) * width + i * MUG) * 4
+            sheet[at:at + MUG * 4] = face[row * MUG * 4:(row + 1) * MUG * 4]
+    made = vehicles.encode_bog(template, bytes(sheet), width, height)
+    keep = 40 + 128 + (3 * MUG // 4) * (width // 4) * 8      # DXT1: the game's three rows stay byte for byte
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(template[:keep] + made[keep:])
+
+
+def icon_save(name, sent):
+    rider_model_of(name)
+    path = rider_icon_file(name)
+    if sent.get("reset"):
+        path.unlink(missing_ok=True)
+    else:
+        rgba = base64.b64decode(sent["rgba"])
+        if len(rgba) != MUG * MUG * 4:
+            raise ValueError("the face must be %d x %d" % (MUG, MUG))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(rgba)
+    write_rider_copies(read_rider_copies())
+    use_loose_files()
+    return {"saved": True}
 
 
 # ---- Music: songs of your own in the race playlist (docs/music-format.md) ----
@@ -2241,6 +2427,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"vehicles": list_vehicles()})
             if self.path == "/api/riders":
                 return self.reply(list_riders())
+            if self.path.startswith("/api/rider-skin-png/"):
+                who, _, stem = self.path[len("/api/rider-skin-png/"):].split("?")[0].partition("/")
+                return self.reply(skin_png(unquote(who), unquote(stem)), "image/png")
+            if self.path.startswith("/api/rider-icon-png/"):
+                return self.reply(rider_icon_png(unquote(self.path[len("/api/rider-icon-png/"):].split("?")[0])), "image/png")
             if self.path == "/api/music":
                 return self.reply(list_music())
             if self.path.startswith("/api/vehicle/"):
@@ -2351,6 +2542,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(remove_music_extra(changes["extra"]))
                 return self.reply(reset_music_place(changes["place"]) if "place" in changes
                                   else reset_music_slot(changes["slot"]))
+            if self.path.startswith("/api/rider-skin/"):
+                return self.reply(skin_save(unquote(self.path[len("/api/rider-skin/"):]), changes))
+            if self.path.startswith("/api/rider-icon/"):
+                return self.reply(icon_save(unquote(self.path[len("/api/rider-icon/"):]), changes))
             if self.path == "/api/rider-copy":
                 return self.reply(copy_rider(str(changes["base"]), changes["name"]))
             if self.path.startswith("/api/rider-delete/"):

@@ -40,6 +40,7 @@
 
 int Riders_Count(void);
 uint32_t Riders_BaseNumber(int extra);
+int Riders_HasIcon(int extra);
 uint32_t Vehicles_GuestCall(void (*function)(void), uint32_t self, int count, const uint32_t *args);
 
 static uint32_t s_widgets[MAX_RIDERS];  /* the rider widgets of riders 24.. */
@@ -212,12 +213,30 @@ void Riders_SelectExtras(void)
     }
     /* The strip's pictures are the cells of one sheet in the game's data (24 cells), so an
      * item from 24 on would show an empty cell: it takes its base rider's cell, the
-     * texture rectangle (four floats at +0x30 of the item's sprite, +0x70 of the item). */
+     * texture rectangle (four floats at +0x30 of the item's sprite, +0x70 of the item).
+     * A copy with a face of its own has it in the sheet's empty fourth row (the Studio
+     * draws it there): the cell of the same column in the first row, moved down by three
+     * times the step from item 0 to item 8 (the sheet has eight cells a row). */
     for (i = BASE_COUNT; i < n; i++) {
         uint32_t items = MEM32(carousel + 0xB8u), base = Riders_BaseNumber((int)i - BASE_COUNT);
         uint32_t from = MEM32(MEM32(items + base * 4u) + 0x70u), to = MEM32(MEM32(items + i * 4u) + 0x70u), k;
         if (!from || !to)
             continue;
+        if (Riders_HasIcon((int)i - BASE_COUNT)) {
+            uint32_t top = MEM32(MEM32(items) + 0x70u), next = MEM32(MEM32(items + 8u * 4u) + 0x70u);
+            uint32_t column = MEM32(MEM32(items + (i - BASE_COUNT) * 4u) + 0x70u);
+            if (top && next && column) {
+                for (k = 0x30u; k < 0x40u; k += 4u) {
+                    float a, b, at;
+                    memcpy(&a, XBOX_PTR(top + k), 4);
+                    memcpy(&b, XBOX_PTR(next + k), 4);
+                    memcpy(&at, XBOX_PTR(column + k), 4);
+                    at += 3.0f * (b - a);
+                    memcpy(XBOX_PTR(to + k), &at, 4);
+                }
+                continue;
+            }
+        }
         for (k = 0x30u; k < 0x40u; k += 4u)
             MEM32(to + k) = MEM32(from + k);
     }

@@ -139,6 +139,23 @@ then load those files instead of the base's. Without them it loads the base's. V
 makes them: the base's files, with the ones named like the model renamed to `<Name>` (the `.bog` keeps its name,
 the model refers to it). Textures can then be edited with the existing texture tools.
 
+### A skin and a face of its own
+
+The Riders page shows each copy's face and skin, with export (PNG) and import.
+
+* **Skin.** A model names its pictures and the game finds a picture by that name; the Rider Select one in the shared
+  folder `FrontEnd\Characters`. So on the first import the name inside the copy's two `.rom` files is changed to one of
+  the same length that nobody else uses, and the picture is saved under it in `FrontEnd\Characters\` and, for
+  the race, `Characters\<base's model>\`: a race loads the copy's `.rom` from its own folder but its picture from
+  the base model's (seen in the file log; with the picture only in the copy's folder the rider was flat and dark). "Original" changes the name back and removes both. The pictures' alpha is not
+  see-through (it is mostly under 255 on the DXT5 skins; taken to be a shine mask, not verified): the exported PNG
+  leaves it out and import keeps the original's.
+* **Face.** `FrontEnd\RiderMugs.bog` is 8 x 4 cells of 64 pixels; the game uses three rows. A copy's face is drawn in
+  cell 24 + its place in `riders.txt`, its line ends in ` icon`, and `rider_select.c` points the strip item there.
+  The game's three rows stay byte for byte. A locked copy shows the key, as the game's locked riders do.
+* Tried on Linux (Sandy Peaks copy): the new skin on Rider Select and in the race, the face in the strip. Not
+  tried: Windows, a two-picture model (hair) in game.
+
 ### Studio
 
 Vehicle Studio, page "Riders": the 24 originals in a list, a name, "Copy this rider", and the copies with Delete
@@ -158,7 +175,7 @@ copy in the race, a saved profile with a copy chosen, the other rider pages, com
 
 * Copies in the **other** pages that choose a rider (multiplayer, profile, career, the champ pages): they keep
   their 24. A copy can only be chosen on the Rider Select page, which every single-race flow uses.
-* Per-rider texture or colour editing in the Studio: the copy's files are there to edit, but there is no page for it.
+* A new mesh of its own (only the picture on the base's model can be changed).
 * A copy of a copy (the base must be one of the 24).
 * Unlock requirements of a copy of its own (it follows its base).
 * Computer riders: the race chooses the opponents' numbers from the original 24.
