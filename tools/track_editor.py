@@ -48,6 +48,7 @@ TRACKS = MODS_HOME / "tracks"
 MODELS = MODS_HOME / "models"        # your own shapes
 PREFABS = MODS_HOME / "prefabs"      # groups of objects kept for any map: one .json each
 PAGE = Path(__file__).with_name("track_editor.html")
+SHELL_SCRIPT = Path(__file__).with_name("shell.js")   # the menu every screen shares
 VEHICLE_PAGE = Path(__file__).with_name("vehicle_editor.html")
 SCRIPT = Path(__file__).with_name("editor3d.js")
 TILED_SCRIPT = Path(__file__).with_name("tiled.js")
@@ -2666,8 +2667,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "refused"}, status=403)
         if self.path == "/":
             return self.reply(PAGE.read_bytes(), "text/html; charset=utf-8")
-        if self.path == "/vehicles":
+        if self.path in ("/vehicles", "/riders", "/music"):   # one page, three sections
             return self.reply(VEHICLE_PAGE.read_bytes(), "text/html; charset=utf-8")
+        if self.path == "/shell.js":
+            return self.reply(SHELL_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/editor3d.js":
             return self.reply(SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/tiled.js":

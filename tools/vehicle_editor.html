@@ -3,15 +3,10 @@
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:#0d0f12;color:#d8dde3;font:13px/1.4 "Segoe UI",system-ui,sans-serif}
-body{display:grid;grid-template-columns:220px 1fr;grid-template-rows:46px 1fr}
-#head{grid-column:1/3;display:flex;align-items:center;gap:10px;padding:0 12px;background:#13161a;border-bottom:1px solid #23272d}
-  /* the two studios' switch: the same on both pages (track_editor.html, vehicle_editor.html), so it stays put */
-  #studios{display:flex;align-items:center;gap:10px;margin-right:8px;white-space:nowrap;font:13px "Segoe UI",system-ui,sans-serif}
-  #studios b{font-size:15px}#studios b span{color:#f08020}
-  #studios nav{display:flex;border:1px solid #f08020;border-radius:5px;overflow:hidden}
-  #studios a,#studios strong{width:118px;padding:4px 0;text-align:center;text-decoration:none;font-weight:600}
-  #studios a{color:#f0a860;background:#1b1f25}#studios a:hover{background:#2c2317}
-  #studios strong{color:#111;background:#f08020}
+body{display:grid;grid-template-columns:78px 220px 1fr;grid-template-rows:auto 1fr}
+/* Riders and Music have no vehicle: no list of settings, and none of the vehicle's buttons */
+body.plain{grid-template-columns:78px 1fr}body.plain #nav,body.plain #head .vehicle{display:none}
+#head{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:46px;padding:6px 12px;background:#13161a;border-bottom:1px solid #23272d}
 select,input,button{font:inherit;color:#d8dde3;background:#0a0c0e;border:1px solid #2a2f36;border-radius:4px;padding:4px 7px}
 button{cursor:pointer;background:#1b1f25}button:hover{border-color:#f08020}
 button.primary{background:#f08020;color:#111;border-color:#f08020;font-weight:600}
@@ -38,19 +33,16 @@ canvas{background:#0a0c0e;border:1px solid #2a2f36;border-radius:4px;cursor:ns-r
 #tip{color:#8d96a0;font-size:12px;margin-top:3px}
 </style></head><body>
 <div id="head">
-  <div id="studios"><b>QPR2 <span>Studio</span></b><nav>
-    <a href="/" title="Track Studio: build and change maps">Tracks</a>
-    <strong aria-current="page">Vehicles &amp; more</strong>
-  </nav></div>
-  <label>Vehicle <select id="car"></select></label>
-  <label>Copy numbers from <select id="from"><option value="">choose...</option></select></label>
-  <button id="save" class="primary" title="Ctrl+S">Save</button>
-  <button id="revert" title="Put back the game's own numbers for this vehicle">Back to the game's vehicle</button>
-  <button id="copy" title="Make a new vehicle that starts as a copy of this one: it gets its own place on the vehicle select screen">Copy this vehicle...</button>
-  <button id="delcopy" title="Remove this copy and its files" hidden>Delete this copy</button>
-  <input id="find" placeholder="search settings" size="18">
+  <label class="vehicle">Vehicle <select id="car"></select></label>
+  <label class="vehicle">Copy numbers from <select id="from"><option value="">choose...</option></select></label>
+  <button id="save" class="vehicle primary" title="Ctrl+S">Save</button>
+  <button id="revert" class="vehicle" title="Put back the game's own numbers for this vehicle">Back to the game's vehicle</button>
+  <button id="copy" class="vehicle" title="Make a new vehicle that starts as a copy of this one: it gets its own place on the vehicle select screen">Copy this vehicle...</button>
+  <button id="delcopy" class="vehicle" title="Remove this copy and its files" hidden>Delete this copy</button>
+  <input id="find" class="vehicle" placeholder="search settings" size="18">
   <span id="status"></span>
 </div>
+<script src="/shell.js"></script>
 <div id="nav"></div>
 <div id="main"></div>
 <script>
@@ -153,6 +145,7 @@ async function load(name){
   const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false; layout=null; layoutDirty=false; card=null; paint=null;
   say(v.changed?"This vehicle has your changes.":"As the game has it."); drawNav(); draw()}
 function drawNav(){
+  if(STUDIO_SECTION!=="vehicles") return;
   const nav=$("#nav"); nav.textContent="";
   {const q=document.createElement("button"); q.className=group===-1?"on":""; const n=TUNES.filter(t=>tuneAmount(t)!==1).length+(tiltAmount()?1:0);
    q.innerHTML=`Quick tune<small>${n?n+" changed":"sliders"}</small>`; q.onclick=()=>{group=-1; $("#find").value=""; drawNav(); draw()}; nav.append(q)}
@@ -173,12 +166,7 @@ function drawNav(){
   const rp=document.createElement("button"); rp.className=group===GROUPS.length+3?"on":"";
   rp.innerHTML=`Rider pose<small>${pose&&Object.values(pose.files).some(f=>f.changed)?"changed":""}</small>`;
   rp.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+3; $("#find").value=""; await loadPose(); drawNav(); draw()}; nav.append(rp);
-  const rd=document.createElement("button"); rd.className=group===GROUPS.length+4?"on":""; rd.style.marginTop="10px";
-  rd.innerHTML=`Riders<small>${riders?riders.copies.length+" added":""}</small>`;
-  rd.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+4; $("#find").value=""; await loadRiders(); drawNav(); draw()}; nav.append(rd);
-  const mu=document.createElement("button"); mu.className=group===GROUPS.length+5?"on":"";
-  mu.innerHTML=`Music<small>${music?[...music.slots,...music.places].filter(x=>x.mine).length+music.extras.length+" of your own":""}</small>`;
-  mu.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+5; $("#find").value=""; await loadMusic(); drawNav(); draw()}; nav.append(mu);}
+}
 
 // Music: your own songs in the race playlist. The eight slots are the game's eight songs; a song file you choose
 // is copied into the mods Custom folder and saved with its artist and title (music.txt, then the game's Music.xml;
@@ -1191,7 +1179,7 @@ $("#from").onchange=async()=>{const n=$("#from").value; if(!n) return;
     for(const i of items){const o=by[i.id]; if(o&&i.key!=="NWHEELS") i.values=JSON.parse(JSON.stringify(o.values))}
     mark(); drawNav(); draw(); say("Copied the numbers from "+n+". Save to keep them.")}catch(e){say(e.message)}
   $("#from").value=""};
-onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==="s"){e.preventDefault(); save()}};
+onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==="s"){e.preventDefault(); if(STUDIO_SECTION==="vehicles") save()}};
 onbeforeunload=e=>{if(dirty){e.preventDefault(); e.returnValue=""}};
 async function fillCars(pick){
   const v=(await api("/api/vehicles")).vehicles; copies=Object.fromEntries(v.filter(x=>x.base).map(x=>[x.name,x.base]));
@@ -1207,5 +1195,7 @@ $("#copy").onclick=async()=>{ if(dirty&&!confirm("Discard unsaved changes?")) re
 $("#delcopy").onclick=async()=>{ if(!confirm("Delete "+current+" and all its files? This cannot be undone.")) return;
   try{await api("/api/vehicle-delete/"+encodeURIComponent(current),{}); const n=await fillCars(); await load(n); $("#car").value=n; showCopyButtons(); say("Deleted.")}catch(e){say(e.message)}};
 (async()=>{
+  if(STUDIO_SECTION!=="vehicles"){ // Riders and Music: the same screens as before, under their own address
+    document.body.classList.add("plain"); group=GROUPS.length+(STUDIO_SECTION==="riders"?4:5); draw(); return}
   const first=await fillCars(); await load(first); showCopyButtons()})().catch(e=>say(e.message));
 </script></body></html>

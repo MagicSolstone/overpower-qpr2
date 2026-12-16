@@ -1,6 +1,6 @@
 # Studio redesign: plan
 
-Agreed layout: the "Studio redesign mock-up" (Library, Vehicles, Riders). Nothing below is built yet.
+Agreed layout: the "Studio redesign mock-up" (Library, Vehicles, Riders). Step 1 is built.
 
 ## Goal
 
@@ -28,6 +28,9 @@ done one after another.
 1. **The frame.** One page shell: left menu, top bar (name, Save, Undo, status), shared styles and controls. The
    existing screens move inside it unchanged. The vehicle page is split into Vehicles, Riders and Music.
    *Done when:* everything the two pages did is reachable and works, and old addresses still open the right section.
+   *Built:* `tools/shell.js` draws the name and the section menu on every screen. `/riders` and `/music` serve the vehicle
+   page, which shows only that section. The menu has no Library entry until step 2. Undo stays on Maps only, the one
+   screen that has it. Checked in a browser with the Studio run on Windows; not tried from a release package.
 2. **Library: models and pictures.** `mods/library/`, its index, import by drag and drop, thumbnails, "used in",
    and delete with a warning. Maps' own shapes appear in it.
    *Done when:* a model imported once can be placed on two maps.

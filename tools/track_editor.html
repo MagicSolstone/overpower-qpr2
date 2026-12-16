@@ -4,16 +4,9 @@
 <title>QPR2 Studio: tracks</title>
 <style>
   html,body{margin:0;height:100%;background:#0d0f12;color:#ddd;font:13px system-ui,sans-serif;overflow:hidden}
-  body{display:grid;grid-template-columns:58px 1fr 340px;grid-template-rows:46px 1fr}
+  body{display:grid;grid-template-columns:78px 58px 1fr 340px;grid-template-rows:46px 1fr}
   main{position:relative;min-height:0;overflow:hidden}
   #head{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:0 12px;background:#0a0c0e;border-bottom:1px solid #22272d;min-width:0}
-  /* the two studios' switch: the same on both pages (track_editor.html, vehicle_editor.html), so it stays put */
-  #studios{display:flex;align-items:center;gap:10px;margin-right:8px;white-space:nowrap;font:13px "Segoe UI",system-ui,sans-serif}
-  #studios b{font-size:15px}#studios b span{color:#f08020}
-  #studios nav{display:flex;border:1px solid #f08020;border-radius:5px;overflow:hidden}
-  #studios a,#studios strong{width:118px;padding:4px 0;text-align:center;text-decoration:none;font-weight:600}
-  #studios a{color:#f0a860;background:#1b1f25}#studios a:hover{background:#2c2317}
-  #studios strong{color:#111;background:#f08020}
   #head label{display:flex;gap:6px;margin:0;grid-template-columns:none}
   #head select{max-width:190px}
   #head .sep{width:1px;height:22px;background:#2b3037;margin:0 4px}
@@ -83,10 +76,6 @@
 </style>
 <div id="keys"><div class="panel"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="font-size:16px">Shortcuts</h2><button id="keysclose">Close</button></div><div class="cols"></div></div></div>
 <header id="head">
-  <div id="studios"><b>QPR2 <span>Studio</span></b><nav>
-    <strong aria-current="page">Tracks</strong>
-    <a href="/vehicles" title="Vehicle Studio: vehicles, riders and music">Vehicles &amp; more</a>
-  </nav></div>
   <label>Track <select id="track"></select></label>
   <button id="maps" title="All your maps and the originals: open, copy to another mode, rename, delete">Map library</button>
   <span class="sep"></span>
@@ -98,6 +87,7 @@
   <div id="status"></div>
   <button id="keysbtn" title="Every shortcut (F1 or ?)">Keys <kbd>?</kbd></button>
 </header>
+<script src="/shell.js"></script>
 <nav id="rail">
   <button data-tool="select" class="on" title="Pick, move and edit things (1)"><b>&#8598;</b>Edit<kbd>1</kbd></button>
   <button data-tool="route" title="Add race checkpoints (2)"><b>&#9873;</b>Route<kbd>2</kbd></button>
