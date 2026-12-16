@@ -52,7 +52,7 @@ expect('FileName="Custom\\My_Song"' in xml and 'FileName="Licensed\\Track2"' in 
        "Music.xml built from the game's own, other slots kept")
 code, r = call("/api/music-song", {"slot": 3, "artist": "A", "title": "B", "file": "x.ogg", "data": b64(OGG)})
 expect(code == 200 and r["slots"][2]["mine"]["file"] == "x.ogg" and r["slots"][1]["mine"] is None, "an OGG goes into slot 3")
-expect(open(os.path.join(mods, "files", "music.txt")).read().splitlines()[2:3] == ["-"], "slot 2 kept with a dash")
+expect(open(os.path.join(mods, "files", "music.txt")).read().splitlines()[3:4] == ["-"], "slot 2 kept with a dash")
 code, r = call("/api/music-song", {"slot": 3, "artist": "New Artist", "title": "New Title"})
 expect(code == 200 and r["slots"][2]["mine"]["artist"] == "New Artist" and r["slots"][2]["mine"]["file"] == "x.ogg", "text edit keeps the file")
 code, r = call("/api/music-song", {"slot": 4, "artist": "A", "title": "B", "file": "My Song.wav", "data": b64(wav_bytes())})
@@ -73,4 +73,31 @@ expect(code == 200 and r["slots"][0]["mine"] is None and not os.path.exists(os.p
 code, r = call("/api/music-reset", {"slot": 3}); code, r = call("/api/music-reset", {"slot": 4})
 expect(not os.path.exists(os.path.join(mods, "files", "music.txt")) and not os.path.exists(os.path.join(mods, "files", "Setup", "Music.xml")),
        "with no songs left music.txt and the generated Music.xml are gone")
+# menu and level music
+files = os.path.join(mods, "files")
+code, r = call("/api/music")
+expect([p["place"] for p in r["places"]][:2] == ["menu", "dunes"] and all(p["mine"] is None for p in r["places"]), "seven places listed")
+code, r = call("/api/music-song", {"place": "menu", "file": "tune.wav", "data": b64(wav_bytes())})
+expect(code == 200 and r["places"][0]["mine"]["file"] == "tune.wav" and not os.path.exists(os.path.join(files, "Setup", "Music.xml")),
+       "menu music saved, no Music.xml for it")
+expect("menu = tune.wav" in open(os.path.join(files, "music.txt")).read(), "place line written")
+code, r = call("/api/music-song", {"slot": 1, "artist": "A", "title": "B", "file": "tune.ogg", "data": b64(OGG)})
+expect(code == 200 and r["slots"][0]["mine"]["file"] == "tune_2.ogg" and r["places"][0]["mine"]["file"] == "tune.wav",
+       "a slot does not take the menu's name")
+expect(os.path.exists(os.path.join(files, "Setup", "Music.xml")), "slot song brings Music.xml")
+code, r = call("/api/music-song", {"place": "menu", "file": "tune.ogg", "data": b64(OGG)})
+expect(code == 200 and sorted(os.listdir(os.path.join(files, "Custom"))) == sorted(["tune_2.ogg", r["places"][0]["mine"]["file"]]),
+       "replacing the menu's song leaves no old file")
+expect(r["places"][0]["mine"]["file"] != "tune.wav" and not os.path.exists(os.path.join(files, "Custom", "tune.wav")), "old WAV gone")
+for what, body in (("unknown place refused", {"place": "moon", "file": "a.wav", "data": b64(wav_bytes())}),
+                   ("place without a file refused", {"place": "swamp"}),
+                   ("bad file for a place refused", {"place": "swamp", "file": "a.ogg", "data": b64(b"RIFF" + b"\0" * 6000)})):
+    code, r = call("/api/music-song", body)
+    expect(code == 400 and "error" in r, what)
+code, r = call("/api/music-reset", {"slot": 1})
+expect(code == 200 and r["places"][0]["mine"] and not os.path.exists(os.path.join(files, "Setup", "Music.xml"))
+       and os.path.exists(os.path.join(files, "music.txt")), "menu music stays when the last slot song goes")
+code, r = call("/api/music-reset", {"place": "menu"})
+expect(code == 200 and not os.path.exists(os.path.join(files, "music.txt")) and not os.listdir(os.path.join(files, "Custom")),
+       "everything gone after the last one")
 print("all passed" if all(res) else "FAILED"); sys.exit(0 if all(res) else 1)

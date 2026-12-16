@@ -166,7 +166,7 @@ function drawNav(){
   rd.innerHTML=`Riders<small>${riders?riders.copies.length+" copies":""}</small>`;
   rd.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+4; $("#find").value=""; await loadRiders(); drawNav(); draw()}; nav.append(rd);
   const mu=document.createElement("button"); mu.className=group===GROUPS.length+5?"on":"";
-  mu.innerHTML=`Music<small>${music?music.slots.filter(x=>x.mine).length+" of your own":""}</small>`;
+  mu.innerHTML=`Music<small>${music?[...music.slots,...music.places].filter(x=>x.mine).length+" of your own":""}</small>`;
   mu.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+5; $("#find").value=""; await loadMusic(); drawNav(); draw()}; nav.append(mu);}
 
 // Music: your own songs in the race playlist. The eight slots are the game's eight songs; a song file you choose
@@ -219,6 +219,35 @@ function drawMusic(main){
       row.append(save,back);
     }
     box.append(row,fl); main.append(box);
+  }
+  drawMusicPlaces(main);
+}
+function drawMusicPlaces(main){
+  const h=document.createElement("h3"); h.textContent="Menu and level music"; main.append(h);
+  const p=document.createElement("p"); p.className="note";
+  p.textContent="Replace the music of the menus or of a level. Level music is the music that belongs to a level, not the race playlist above: during races the game normally plays the playlist, so you may hear level music only when every playlist song is switched off. The Stadium music is for the stadium events.";
+  main.append(p);
+  for(const s of music.places){
+    const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0";
+    const n=document.createElement("b"); n.textContent=s.label; n.style.minWidth="9em";
+    const fl=document.createElement("span"); fl.className="note";
+    fl.textContent=s.mine?(s.mine.missing?"file missing: "+s.mine.file:"Your file: "+s.mine.file):"The game's own music";
+    const pick=document.createElement("input"); pick.type="file"; pick.accept=".wav,.ogg,.mp3,.flac"; pick.style.display="none";
+    const choose=document.createElement("button"); choose.textContent=s.mine?"Choose another file":"Choose song file";
+    choose.onclick=()=>pick.click();
+    pick.onchange=async()=>{
+      const f=pick.files[0]; if(!f) return;
+      try{say("Saving "+f.name+"..."); const data=await readFileBase64(f);
+        music=await api("/api/music-song",{place:s.place,file:f.name,data}); say("Saved. Start the game to hear it."); drawNav(); draw()}
+      catch(e){say(e.message); pick.value=""}};
+    row.append(n,choose,pick);
+    if(s.mine){
+      const back=document.createElement("button"); back.textContent="Back to the game's music";
+      back.onclick=async()=>{if(!confirm("Remove your music from "+s.label+"? Its copy in the Custom folder is deleted unless something else uses it.")) return;
+        try{music=await api("/api/music-reset",{place:s.place}); say(s.label+": the game's own music again."); drawNav(); draw()}catch(e){say(e.message)}};
+      row.append(back);
+    }
+    row.append(fl); main.append(row);
   }
 }
 
