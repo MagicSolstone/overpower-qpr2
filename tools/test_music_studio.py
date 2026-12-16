@@ -100,4 +100,27 @@ expect(code == 200 and r["places"][0]["mine"] and not os.path.exists(os.path.joi
 code, r = call("/api/music-reset", {"place": "menu"})
 expect(code == 200 and not os.path.exists(os.path.join(files, "music.txt")) and not os.listdir(os.path.join(files, "Custom")),
        "everything gone after the last one")
+# extra songs: any number, beside the eight slots
+for n in range(10):
+    code, r = call("/api/music-song", {"extra": None, "artist": "E", "title": "Extra %d" % n, "file": "extra.wav", "data": b64(wav_bytes())})
+names = [e["name"] for e in r["extras"]]
+expect(code == 200 and len(names) == 10 and len(set(names)) == 10, "ten extra songs added under names of their own")
+expect(open(os.path.join(files, "music.txt")).read().count("\n+ E |") == 10 and not os.path.exists(os.path.join(files, "Setup", "Music.xml")),
+       "extras written as + lines, no Music.xml for them")
+code, r = call("/api/music-song", {"slot": 2, "artist": "A", "title": "B", "file": "extra.wav", "data": b64(wav_bytes())})
+expect(code == 200 and r["slots"][1]["mine"]["file"] not in [e["file"] for e in r["extras"]] and len(r["extras"]) == 10,
+       "a slot save keeps the extras and takes its own name")
+code, r = call("/api/music-song", {"extra": names[3], "artist": "New", "title": "Text"})
+expect(code == 200 and r["extras"][3]["artist"] == "New" and r["extras"][3]["file"] == names[3] + ".wav", "extra text edit")
+for what, body in (("bad file not added", {"extra": None, "artist": "A", "title": "B", "file": "a.ogg", "data": b64(b"RIFF" + b"\0" * 6000)}),
+                   ("unknown extra refused", {"extra": "nothing", "artist": "A", "title": "B"}),
+                   ("extra without a file refused", {"extra": None, "artist": "A", "title": "B"})):
+    code, r = call("/api/music-song", body)
+    expect(code == 400 and "error" in r, what)
+for name in names:
+    code, r = call("/api/music-reset", {"extra": name})
+expect(code == 200 and r["extras"] == [] and r["slots"][1]["mine"], "extras removed, the slot song stays")
+code, r = call("/api/music-reset", {"slot": 2})
+expect(not os.path.exists(os.path.join(files, "music.txt")) and not os.listdir(os.path.join(files, "Custom")),
+       "no files left after removing everything")
 print("all passed" if all(res) else "FAILED"); sys.exit(0 if all(res) else 1)

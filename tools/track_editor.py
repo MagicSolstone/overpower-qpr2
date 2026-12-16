@@ -1287,7 +1287,8 @@ def delete_rider_copy(name):
 
 # ---- Music: songs of your own in the race playlist (docs/music-format.md) ----
 # The pack is files\music.txt, one "Artist | Title | name.ext" line per song (a "-" keeps the game's song of that
-# slot) and the song files in files\Custom. Menu and level music are lines such as "menu = name.ext". Saving writes music.txt and then has tools/music_pack.py make
+# slot) and the song files in files\Custom. "+ Artist | Title | name.ext" lines are extra songs, any number, added
+# to the race playlist. Menu and level music are lines such as "menu = name.ext". Saving writes music.txt and then has tools/music_pack.py make
 # files\Setup\Music.xml from the game's own Music.xml, exactly as `music_pack.py build` does.
 MUSIC_FILE = MODS / "music.txt"
 MUSIC_SONGS = MODS / music_pack.FOLDER
@@ -1315,6 +1316,11 @@ def read_music():
     if MUSIC_FILE.is_file():
         songs = music_pack.read_list(str(MUSIC_FILE))[0]
     return (songs + [None] * music_pack.MAX_SONGS)[:music_pack.MAX_SONGS]
+
+
+def read_extras():
+    """Your extra songs: a list of (artist, title, name, ext)."""
+    return music_pack.read_extras(str(MUSIC_FILE))[0] if MUSIC_FILE.is_file() else []
 
 
 def read_places():
@@ -1346,25 +1352,32 @@ def list_music():
     mine = read_places()
     places = [{"place": k, "label": PLACE_LABELS[k], "mine": music_entry(*mine[k]) if k in mine else None}
               for k in music_pack.PLACES]
-    return {"slots": slots, "places": places, "game": bool(originals), "folder": str(MUSIC_SONGS)}
+    extras = [dict(artist=s[0], title=s[1], name=s[2], **music_entry(s[2], s[3])) for s in read_extras()]
+    return {"slots": slots, "places": places, "extras": extras, "game": bool(originals), "folder": str(MUSIC_SONGS)}
 
 
-def save_music(songs, places):
+def save_music(songs, places, extras):
     """Write music.txt, then the game's Music.xml for it with the same code as tools/music_pack.py."""
     while songs and songs[-1] is None:
         songs = songs[:-1]
     if not songs:
         MUSIC_XML.unlink(missing_ok=True)       # only ever written from music.txt, so the game's own is served again
-    if not songs and not places:
+    if not songs and not places and not extras:
         MUSIC_FILE.unlink(missing_ok=True)
         return
     MODS.mkdir(parents=True, exist_ok=True)
     lines = ["-" if s is None else "%s | %s | %s%s" % (s[0], s[1], s[2], s[3] or "") for s in songs]
+    lines += ["+ %s | %s | %s%s" % (s[0], s[1], s[2], s[3] or "") for s in extras]
     lines += ["%s = %s%s" % (k, places[k][0], places[k][1] or "") for k in music_pack.PLACES if k in places]
+    before = MUSIC_FILE.read_bytes() if MUSIC_FILE.is_file() else None
     MUSIC_FILE.write_text("# Written by the Studio's Music page. Artist | Title | file in Custom (\"-\" keeps the game's song);\n"
                           "# menu = file and the like replace menu and level music\n" + "\n".join(lines) + "\n", "utf-8")
     problems = music_pack.build(str(MODS), str(DISC / "Setup" / "Music.xml"))
     if problems:
+        if before is None:                      # a refused list is not kept
+            MUSIC_FILE.unlink()
+        else:
+            MUSIC_FILE.write_bytes(before)
         raise ValueError("; ".join(problems))
 
 
@@ -1382,17 +1395,17 @@ def music_slot(value):
     return slot - 1
 
 
-def music_users(songs, places):
+def music_users(songs, places, extras):
     """Every (name, ext) that music.txt asks for."""
-    return [(s[2], s[3]) for s in songs if s] + list(places.values())
+    return [(s[2], s[3]) for s in songs if s] + [(s[2], s[3]) for s in extras] + list(places.values())
 
 
-def music_clean(songs, places, old):
-    """Delete a replaced song's file, unless a slot or place still uses it."""
+def music_clean(songs, places, extras, old):
+    """Delete a replaced song's file, unless a slot, extra song or place still uses it."""
     if not old:
         return
     path = music_file(*old)
-    if path and not any(music_file(*u) == path for u in music_users(songs, places)):
+    if path and not any(music_file(*u) == path for u in music_users(songs, places, extras)):
         Path(path).unlink(missing_ok=True)
 
 
@@ -1432,24 +1445,63 @@ def set_music_song(slot, artist, title, file_name, data):
     """Put a song file in a slot (copied into the Custom folder) or, with no file, change the text of the slot's song."""
     index = music_slot(slot)
     artist, title = music_text(artist, "the artist"), music_text(title, "the title")
-    songs, places = read_music(), read_places()
+    songs, places, extras = read_music(), read_places(), read_extras()
     old = songs[index]
     if data is None:
         if not old:
             raise ValueError("choose a song file first")
         songs[index] = (artist, title, old[2], old[3])
-        save_music(songs, places)
+        save_music(songs, places, extras)
         return list_music()
     held = (old[2], old[3]) if old else None
-    others = music_users(songs[:index] + songs[index + 1:], places)
+    others = music_users(songs[:index] + songs[index + 1:], places, extras)
     name, ext = store_song(file_name, data, others, held)
     songs[index] = (artist, title, name, ext)
     try:
-        save_music(songs, places)
+        save_music(songs, places, extras)
     except ValueError:
         (MUSIC_SONGS / (name + ext)).unlink(missing_ok=True)
         raise
-    music_clean(songs, places, held)
+    music_clean(songs, places, extras, held)
+    return list_music()
+
+
+def music_extra(extras, value):
+    """The position of the extra song with this name."""
+    for i, song in enumerate(extras):
+        if song[2] == value:
+            return i
+    raise ValueError("there is no such extra song")
+
+
+def set_music_extra(name, artist, title, file_name, data):
+    """With name None, add the file as a new extra song; else change that extra song's text (no file)."""
+    artist, title = music_text(artist, "the artist"), music_text(title, "the title")
+    songs, places, extras = read_music(), read_places(), read_extras()
+    if name is not None:
+        index = music_extra(extras, name)
+        extras[index] = (artist, title, extras[index][2], extras[index][3])
+        save_music(songs, places, extras)
+        return list_music()
+    if data is None:
+        raise ValueError("choose a song file first")
+    if len(extras) >= music_pack.MAX_EXTRAS:
+        raise ValueError("the game takes %d extra songs" % music_pack.MAX_EXTRAS)
+    stored, ext = store_song(file_name, data, music_users(songs, places, extras), None)
+    extras.append((artist, title, stored, ext))
+    try:
+        save_music(songs, places, extras)
+    except ValueError:
+        (MUSIC_SONGS / (stored + ext)).unlink(missing_ok=True)
+        raise
+    return list_music()
+
+
+def remove_music_extra(name):
+    songs, places, extras = read_music(), read_places(), read_extras()
+    old = extras.pop(music_extra(extras, name))
+    save_music(songs, places, extras)
+    music_clean(songs, places, extras, (old[2], old[3]))
     return list_music()
 
 
@@ -1464,33 +1516,33 @@ def set_music_place(place, file_name, data):
     place = music_place(place)
     if data is None:
         raise ValueError("choose a song file first")
-    songs, places = read_music(), read_places()
+    songs, places, extras = read_music(), read_places(), read_extras()
     old = places.pop(place, None)
-    name, ext = store_song(file_name, data, music_users(songs, places), old)
+    name, ext = store_song(file_name, data, music_users(songs, places, extras), old)
     places[place] = (name, ext)
     try:
-        save_music(songs, places)
+        save_music(songs, places, extras)
     except ValueError:
         (MUSIC_SONGS / (name + ext)).unlink(missing_ok=True)
         raise
-    music_clean(songs, places, old)
+    music_clean(songs, places, extras, old)
     return list_music()
 
 
 def reset_music_slot(slot):
     index = music_slot(slot)
-    songs, places = read_music(), read_places()
+    songs, places, extras = read_music(), read_places(), read_extras()
     old, songs[index] = songs[index], None
-    save_music(songs, places)
-    music_clean(songs, places, (old[2], old[3]) if old else None)
+    save_music(songs, places, extras)
+    music_clean(songs, places, extras, (old[2], old[3]) if old else None)
     return list_music()
 
 
 def reset_music_place(place):
-    songs, places = read_music(), read_places()
+    songs, places, extras = read_music(), read_places(), read_extras()
     old = places.pop(music_place(place), None)
-    save_music(songs, places)
-    music_clean(songs, places, old)
+    save_music(songs, places, extras)
+    music_clean(songs, places, extras, old)
     return list_music()
 
 
@@ -2219,10 +2271,16 @@ class Handler(BaseHTTPRequestHandler):
                 if "place" in changes:
                     return self.reply(set_music_place(changes["place"], changes.get("file", ""),
                                                       base64.b64decode(changes["data"]) if changes.get("data") else None))
+                if "extra" in changes:
+                    return self.reply(set_music_extra(changes["extra"], changes.get("artist"), changes.get("title"),
+                                                      changes.get("file", ""),
+                                                      base64.b64decode(changes["data"]) if changes.get("data") else None))
                 return self.reply(set_music_song(changes["slot"], changes.get("artist"), changes.get("title"),
                                                  changes.get("file", ""),
                                                  base64.b64decode(changes["data"]) if changes.get("data") else None))
             if self.path == "/api/music-reset":
+                if "extra" in changes:
+                    return self.reply(remove_music_extra(changes["extra"]))
                 return self.reply(reset_music_place(changes["place"]) if "place" in changes
                                   else reset_music_slot(changes["slot"]))
             if self.path == "/api/rider-copy":

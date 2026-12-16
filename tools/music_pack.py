@@ -13,6 +13,15 @@ game's profile keeps eight on/off bits). A line holding just `-` keeps that
 song as it is. Songs after the last line keep the licensed ones. Lines
 starting with # and empty lines are ignored.
 
+Extra songs, as many as you like, are lines that start with `+`, anywhere in
+the file:
+
+    + Artist | Title | name
+
+They replace nothing: the game adds them to the race playlist and shuffles the
+whole list. They are always on (the game's Playlist options only know the
+eight) and need no Music.xml.
+
 Menu and level music are replaced by lines of their own, anywhere in the file:
 
     menu = name            also dunes, forest, glacier, indust, swamp, stadium
@@ -46,6 +55,7 @@ MAX_SONGS = 8
 MAX_NAME = 22        # the game copies "Custom\<name>" into a 30-byte slot
 FOLDER = "Custom"
 KINDS = (".wav", ".ogg", ".mp3", ".flac")
+MAX_EXTRAS = 1000    # the game side's guard (src/decomp/music_extra.c)
 RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
 # place lines, and the disc file each replaces (src/decomp/music_files.c has the same list)
 PLACES = {"menu": r"Music\FrontEnd\FrontEnd.wav", "dunes": r"Music\Dunes\Dunes1.wav",
@@ -100,34 +110,54 @@ def read_places(path):
     return places, problems
 
 
+def parse_song(line, number, problems):
+    """(artist, title, name, ext) from 'Artist | Title | name', or None; problems are added to the list."""
+    parts = [p.strip() for p in line.split("|")]
+    if len(parts) != 3 or not all(parts):
+        problems.append(f"music.txt line {number}: want Artist | Title | name")
+        return None
+    artist, title, name = parts
+    name, ext = split_name(name)
+    if name_problem(name):
+        problems.append(f"music.txt line {number}: {name_problem(name)}")
+    for what, text in (("artist", artist), ("title", title)):
+        if len(text) > 60 or any(ord(c) < 32 for c in text):
+            problems.append(f"music.txt line {number}: {what} is too long or has control characters")
+    return artist, title, name, ext
+
+
+def read_extras(path):
+    """[(artist, title, name, ext)] from the '+' lines, and a list of problems."""
+    extras, problems = [], []
+    with open(path, encoding="utf-8-sig") as f:
+        for number, line in enumerate(f, 1):
+            line = line.strip()
+            if line.startswith("+"):
+                song = parse_song(line[1:], number, problems)
+                if song:
+                    extras.append(song)
+    if len(extras) > MAX_EXTRAS:
+        problems.append(f"music.txt has {len(extras)} extra songs; the game takes {MAX_EXTRAS}")
+    return extras, problems
+
+
 def read_list(path):
-    """[(artist, title, name, ext) or None for a kept song] and a list of problems."""
+    """The eight slots' lines: [(artist, title, name, ext) or None for a kept song] and a list of problems."""
     songs, problems = [], []
     with open(path, encoding="utf-8-sig") as f:
         for number, line in enumerate(f, 1):
             line = line.strip()
-            if not line or line.startswith("#") or is_place_line(line):
+            if not line or line.startswith(("#", "+")) or is_place_line(line):
                 continue
             if line == "-":
                 songs.append(None)
                 continue
-            parts = [p.strip() for p in line.split("|")]
-            if len(parts) != 3 or not all(parts):
-                problems.append(f"music.txt line {number}: want Artist | Title | name")
-                songs.append(None)
-                continue
-            artist, title, name = parts
-            name, ext = split_name(name)
-            if name_problem(name):
-                problems.append(f"music.txt line {number}: {name_problem(name)}")
-            for what, text in (("artist", artist), ("title", title)):
-                if len(text) > 60 or any(ord(c) < 32 for c in text):
-                    problems.append(f"music.txt line {number}: {what} is too long or has control characters")
-            songs.append((artist, title, name, ext))
+            songs.append(parse_song(line, number, problems))
     if len(songs) > MAX_SONGS:
-        problems.append(f"music.txt has {len(songs)} songs; the game has room for {MAX_SONGS}")
-    names = [s[2].lower() for s in songs if s]
-    for n in set(names):
+        problems.append(f"music.txt has {len(songs)} songs; the game has room for {MAX_SONGS} "
+                        "(start further lines with + to add them as extra songs)")
+    names = [s[2].lower() for s in songs + read_extras(path)[0] if s]
+    for n in sorted(set(names)):
         if names.count(n) > 1:
             problems.append(f"name '{n}' is used twice")
     return songs, problems
@@ -200,8 +230,9 @@ def check(files):
         return [], [f"{listing} not found"]
     songs, problems = read_list(listing)
     places, place_problems = read_places(listing)
-    problems += place_problems
-    wanted = [(s[2], s[3]) for s in songs if s] + list(places.values())
+    extras, extra_problems = read_extras(listing)
+    problems += place_problems + extra_problems
+    wanted = [(s[2], s[3]) for s in songs if s] + [(s[2], s[3]) for s in extras] + list(places.values())
     for name, ext in dict.fromkeys(wanted):
         path, kind = find_song(files, name, ext)
         if not path:
@@ -210,7 +241,7 @@ def check(files):
             problems += check_wav(path)
         else:
             problems += check_compressed(path, kind)
-    if not any(songs) and not places:
+    if not any(songs) and not places and not extras:
         problems.append("music.txt has no song")
     return songs, problems
 
@@ -256,7 +287,7 @@ def build(files, original=None):
         return problems
     target = os.path.join(files, "Setup", "Music.xml")
     if not any(songs) and not os.path.isfile(target):
-        return []                       # menu and level music need no Music.xml
+        return []                       # extra, menu and level music need no Music.xml
     path = find_original(original)
     if not path:
         return ["the game's own Setup\\Music.xml was not found; give it with --original"]

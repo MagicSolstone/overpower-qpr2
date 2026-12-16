@@ -15,9 +15,16 @@
 
 int MusicFiles_Resolve(const char *relative, char *out, size_t size);
 unsigned MusicFiles_ReplacedSlots(void);
+void MusicFiles_Extras(void (*each)(const char *, void *), void *context);
 
 /* the runtime's registration point; not needed here */
 void xbox_set_file_resolver(int (*resolver)(const char *, char *, size_t)) { (void)resolver; }
+
+static void print_extra(const char *name, void *context)
+{
+    (void)context;
+    printf("extra %s\n", name);
+}
 
 int main(int argc, char **argv)
 {
@@ -30,6 +37,10 @@ int main(int argc, char **argv)
         FILE *f;
         if (!strcmp(argv[i], "slots")) {   /* the playlist slots the pack's Music.xml takes over */
             printf("slots -> 0x%02x\n", MusicFiles_ReplacedSlots());
+            continue;
+        }
+        if (!strcmp(argv[i], "extras")) {  /* the pack's extra songs that can play */
+            MusicFiles_Extras(print_extra, NULL);
             continue;
         }
         timespec_get(&a, TIME_UTC);

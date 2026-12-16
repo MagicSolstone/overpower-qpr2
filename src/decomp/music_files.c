@@ -7,6 +7,9 @@
  * the file overlay serves the cache file (the runtime asks through
  * xbox_set_file_resolver, patches/xboxrecomp-file-resolver.patch).
  *
+ * A line "+ Artist | Title | name" is an extra song: not one of the eight
+ * slots, but added to the race playlist by music_extra.c.
+ *
  * Menu and level music are the disc's own files, which music.txt replaces with
  * lines such as "menu = name": the runtime asks for the disc path and gets the
  * pack's file, so neither Music.xml nor Sound.xml has to change.
@@ -456,43 +459,155 @@ static int resolve_place(const char *folder, const char *place, char *out, size_
     return 0;
 }
 
-/* The slot (1 to 8) a pack name has in music.txt, 0 when unknown. Same
- * reading as tools/music_pack.py: blank and # lines skipped, "-" keeps a slot. */
-static int slot_of(const char *folder, const char *name)
+static const char *const s_kinds[] = {".wav", ".ogg", ".mp3", ".flac"};
+
+/* The song name of a playlist line "... | name[.ext]", its extension removed.
+ * 0 when there is none or it is not 1 to 22 letters, digits, _ or - (what fits
+ * the game's 30-byte "Custom\\<name>"). ext gets the extension's place in
+ * s_kinds, -1 without one. */
+static int line_name(const char *line, char *name, size_t size, int *ext)
+{
+    const char *p = strrchr(line, '|');
+    size_t n, i;
+
+    if (!p)
+        return 0;
+    p++;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    n = strcspn(p, " \t\r\n");
+    *ext = -1;
+    for (i = 0; i < 4; i++) {
+        size_t e = strlen(s_kinds[i]);
+        if (n > e && !strncasecmp(p + n - e, s_kinds[i], e)) {
+            n -= e;
+            *ext = (int)i;
+            break;
+        }
+    }
+    if (!n || n > 22 || n >= size)
+        return 0;
+    for (i = 0; i < n; i++)
+        if (!isalnum((unsigned char)p[i]) && p[i] != '_' && p[i] != '-')
+            return 0;
+    memcpy(name, p, n);
+    name[n] = 0;
+    return 1;
+}
+
+/* Call each(line, slot, context) for the playlist lines of music.txt until it
+ * returns non-zero: slot is 1, 2, ... for the lines of the eight slots and 0
+ * for a "+" line (an extra song). Same reading as tools/music_pack.py: blank,
+ * # and place lines skipped, "-" keeps a slot. */
+static void playlist_lines(const char *folder, int (*each)(const char *, int, void *), void *context)
 {
     char path[1024], line[512];
     FILE *f;
-    int slot = 0, found = 0;
+    int slot = 0, first = 1, stop = 0;
 
     snprintf(path, sizeof path, "%s%cmusic.txt", folder, SEP);
     f = fopen(path, "r");
     if (!f)
-        return 0;
-    while (!found && fgets(line, sizeof line, f)) {
-        char *p = line, *last;
-        size_t n;
-        if (!slot && !found && !strncmp(p, "\xEF\xBB\xBF", 3))
+        return;
+    while (!stop && fgets(line, sizeof line, f)) {
+        char *p = line;
+        if (first && !strncmp(p, "\xEF\xBB\xBF", 3))
             p += 3;                                 /* a byte order mark */
+        first = 0;
         while (*p == ' ' || *p == '\t')
             p++;
         if (*p == '#' || *p == '\r' || *p == '\n' || !*p || is_place_line(p))
             continue;
-        slot++;
-        last = strrchr(p, '|');
-        if (!last)
-            continue;
-        last++;
-        while (*last == ' ') last++;
-        n = strcspn(last, " \t\r\n");
-        if (n > 4 && (!strncasecmp(last + n - 4, ".wav", 4) || !strncasecmp(last + n - 4, ".ogg", 4) ||
-                      !strncasecmp(last + n - 4, ".mp3", 4)))
-            n -= 4;                                 /* the name may carry the file's extension */
-        else if (n > 5 && !strncasecmp(last + n - 5, ".flac", 5))
-            n -= 5;
-        found = strlen(name) == n && !strncasecmp(last, name, n);
+        stop = each(p, *p == '+' ? 0 : ++slot, context);
     }
     fclose(f);
-    return found && slot <= 8 ? slot : 0;
+}
+
+typedef struct {
+    const char *name;
+    int slot, extras, found_slot, found_extra;
+} Wanted;
+
+static int match_line(const char *line, int slot, void *context)
+{
+    Wanted *w = context;
+    char name[64];
+    int ext;
+
+    if (!slot)
+        w->extras++;
+    if (!line_name(line, name, sizeof name, &ext) || strcasecmp(name, w->name))
+        return 0;
+    if (slot && slot <= 8)
+        w->found_slot = slot;
+    else if (!slot)
+        w->found_extra = w->extras;
+    return w->found_slot || w->found_extra;
+}
+
+/* A file the game's reader takes: 'fmt ' then 'data', 16-bit PCM, mono or
+ * stereo, at least four stream packets. */
+static int plain_wav(const char *path)
+{
+    uint8_t h[44];
+    FILE *f = fopen(path, "rb");
+    int ok;
+
+    if (!f)
+        return 0;
+    ok = fread(h, 1, 44, f) == 44 && !memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVEfmt ", 8) &&
+         !memcmp(h + 36, "data", 4) && h[20] == 1 && h[21] == 0 && (h[22] == 1 || h[22] == 2) &&
+         h[34] == 16 && fseek(f, 0, SEEK_END) == 0 && ftell(f) >= 44 + 4 * 0x4800;
+    fclose(f);
+    return ok;
+}
+
+typedef struct {
+    const char *folder;
+    void (*each)(const char *name, void *context);
+    void *context;
+} Extras;
+
+static int extra_line(const char *line, int slot, void *context)
+{
+    static const char *const kinds[] = {".wav", ".ogg", ".mp3", ".flac", ".WAV", ".OGG", ".MP3", ".FLAC"};
+    Extras *x = context;
+    char name[64], path[1100];
+    int ext, k;
+
+    if (slot)
+        return 0;
+    if (!line_name(line, name, sizeof name, &ext)) {
+        fprintf(stderr, "[MUSIC] extra song line not used (want + Artist | Title | name): %s", line);
+        return 0;
+    }
+    for (k = 0; k < 8; k++) {
+        struct stat st;
+        if (ext >= 0 && (k & 3) != ext)
+            continue;
+        snprintf(path, sizeof path, "%s%c%s%c%s%s", x->folder, SEP, FOLDER, SEP, name, kinds[k]);
+        if (stat(path, &st) != 0 || S_ISDIR(st.st_mode))
+            continue;
+        if ((k & 3) == 0 && !plain_wav(path))       /* a WAV is served as it is */
+            fprintf(stderr, "[MUSIC] extra song '%s' not used: not a plain 16-bit PCM WAV\n", name);
+        else
+            x->each(name, x->context);
+        return 0;
+    }
+    fprintf(stderr, "[MUSIC] extra song '%s' not used: no such file in %s\n", name, FOLDER);
+    return 0;
+}
+
+/* The pack's extra songs that have a file to play, in the order of music.txt. */
+void MusicFiles_Extras(void (*each)(const char *name, void *context), void *context)
+{
+    Extras x;
+
+    x.folder = getenv("RECOMP_FILE_OVERLAY");
+    x.each = each;
+    x.context = context;
+    if (x.folder && *x.folder)
+        playlist_lines(x.folder, extra_line, &x);
 }
 
 /* Bits of the playlist slots whose song is one of the pack's files: the game's
@@ -563,7 +678,8 @@ int MusicFiles_Resolve(const char *relative, char *out, size_t size)
     const char *folder = getenv("RECOMP_FILE_OVERLAY"), *place;
     char name[64], source[1100], cache_dir[1100], why[1200], decoded[1100];
     size_t flen = strlen(FOLDER), n = strlen(relative);
-    int i, slot, found = 0;
+    int i, found = 0, stand_in;
+    Wanted w = {0};
 
     if (!folder || !*folder)
         return 0;
@@ -576,8 +692,9 @@ int MusicFiles_Resolve(const char *relative, char *out, size_t size)
     snprintf(name, sizeof name, "%.*s", (int)(n - flen - 1 - 4), relative + flen + 1);
     if (strpbrk(name, "/\\:") || strstr(name, ".."))
         return 0;
-    slot = slot_of(folder, name);
-    if (!slot)
+    w.name = name;
+    playlist_lines(folder, match_line, &w);
+    if (!w.found_slot && !w.found_extra)
         return 0;                                   /* not a name of this pack */
     for (i = 0; i < 3 && !found; i++) {
         unsigned k;
@@ -600,9 +717,12 @@ int MusicFiles_Resolve(const char *relative, char *out, size_t size)
         memcpy(out, decoded, strlen(decoded) + 1);
         return 1;
     }
-    fprintf(stderr, "[MUSIC] song '%s' (slot %d) not used: %s; the licensed song %d plays instead\n",
-            name, slot, why[0] ? why : "no room for the path", slot);
-    snprintf(out, size, "Licensed%cTrack%d.wav", SEP, slot);
+    /* an extra song has no licensed song of its own: one of the first four,
+     * which no profile locks */
+    stand_in = w.found_slot ? w.found_slot : 1 + (w.found_extra - 1) % 4;
+    fprintf(stderr, "[MUSIC] %s song '%s' not used: %s; the licensed song %d plays instead\n",
+            w.found_slot ? "slot" : "extra", name, why[0] ? why : "no room for the path", stand_in);
+    snprintf(out, size, "Licensed%cTrack%d.wav", SEP, stand_in);
     return 2;
 }
 
