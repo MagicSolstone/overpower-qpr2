@@ -54,6 +54,12 @@ void Ground_Close(GroundGrid *g);
  * cell has no ground. */
 int Ground_Cell(GroundGrid *g, unsigned column, unsigned row, float corner[2][3][3], uint32_t *surface);
 
+/* The height at a grid point; 0 where there is no ground. */
+int Ground_Point(GroundGrid *g, unsigned column, unsigned row, float *y);
+
+/* The surface type of a cell, or -1 where there is no ground. */
+int Ground_Surface(GroundGrid *g, unsigned column, unsigned row);
+
 /* Writes collision records for the triangles touching the box {min, max}, at
  * most `most`; returns how many, their common box in `bounds`, and how many
  * more there were in `left_out` (which may be NULL). */

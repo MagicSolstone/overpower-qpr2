@@ -1,6 +1,7 @@
 """The tiled ground: make_tiles.py writes a file, ground_test.c reads it with the
 game's own code and checks the queries. Needs a C compiler on PATH (cc or gcc;
 on Windows run it in WSL), else it is skipped. py -3 tools\\test_ground_tiles.py"""
+import math
 import shutil
 import subprocess
 import tempfile
@@ -27,8 +28,14 @@ class Tiles(unittest.TestCase):
             render = ROOT / "src" / "render"
             subprocess.run([CC, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(render),
                             str(ROOT / "tools" / "ground_test.c"), str(render / "ground_grid.c"),
+                            str(render / "ground_mesh.c"),
                             "-lm", "-o", str(program)], check=True)
-            done = subprocess.run([str(program), str(ground)], capture_output=True, text=True)
+            # hills of mixed surfaces, big enough for every level of detail
+            big = Path(folder) / "big.tiles"
+            make_tiles.write(big, 16, 16, -128.0, -128.0, 1.0,
+                             lambda c, r: 6 * math.sin(c / 5) * math.cos(r / 7) + c / 16,
+                             lambda c, r: (5, 9, 10)[(c // 11 + r // 13) % 3], n=8)
+            done = subprocess.run([str(program), str(ground), str(big)], capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stdout)
 
 

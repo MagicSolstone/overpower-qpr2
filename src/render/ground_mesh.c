@@ -1,0 +1,180 @@
+/* See ground_mesh.h.
+ *
+ * A vertex is a function of the grid point and of how widely it looks round it
+ * (its step), so two tiles that look as widely make the same vertex. A point on
+ * a tile's edge takes the widest step of the tiles that touch it, and the points
+ * of a fine edge that the coarse side does not have are laid on the line between
+ * the two it does: the sides then meet exactly. */
+#include <math.h>
+#include <string.h>
+#include "ground_mesh.h"
+
+/* How coarsely a tile is drawn: every `step`th height; 0 if not at all. */
+static unsigned step_of(const GroundGrid *g, int tx, int tz, int near_x, int near_z)
+{
+    int dx = tx > near_x ? tx - near_x : near_x - tx, dz = tz > near_z ? tz - near_z : near_z - tz;
+    int away = dx > dz ? dx : dz;
+    unsigned step;
+
+    if (tx < 0 || tz < 0 || tx >= (int)g->tiles_x || tz >= (int)g->tiles_z)
+        return 0;
+    step = away <= GROUND_NEAR_TILES ? 1 : away <= GROUND_MIDDLE_TILES ? 4 : away <= GROUND_FAR_TILES ? 8 : 0;
+    while (step > 1 && g->n % step)
+        step /= 2;
+    return step;
+}
+
+/* The widest step of the tiles touching a grid point. */
+static unsigned widest(const GroundGrid *g, unsigned c, unsigned r, int near_x, int near_z)
+{
+    unsigned most = 0;
+
+    for (int i = 0; i < 4; i++) {
+        int tx = ((int)c - (i & 1)) / (int)g->n, tz = ((int)r - (i >> 1)) / (int)g->n;
+        unsigned step = (int)c - (i & 1) < 0 || (int)r - (i >> 1) < 0 ? 0 : step_of(g, tx, tz, near_x, near_z);
+        if (step > most)
+            most = step;
+    }
+    return most;
+}
+
+/* The share of each kind of surface in the cells within half a step of a point:
+ * sand, grass, dirt; anything else is the rest. */
+static void shares(GroundGrid *g, unsigned c, unsigned r, unsigned step, float share[3])
+{
+    int reach = step > 1 ? (int)step / 2 : 1;
+    unsigned counted = 0, of[3] = { 0, 0, 0 };
+
+    for (int y = (int)r - reach; y < (int)r + reach; y++)
+        for (int x = (int)c - reach; x < (int)c + reach; x++) {
+            int surface = x < 0 || y < 0 ? -1 : Ground_Surface(g, (unsigned)x, (unsigned)y);
+            if (surface < 0)
+                continue;
+            counted++;
+            if (surface == 10 || surface == 11)
+                of[0]++;
+            else if (surface == 9)
+                of[1]++;
+            else if (surface == 5 || surface == 6)
+                of[2]++;
+        }
+    for (int k = 0; k < 3; k++)
+        share[k] = counted ? (float)of[k] / counted : 0;
+}
+
+/* The vertex of a grid point looked at `step` wide; 0 where there is no ground. */
+static int sample(GroundGrid *g, unsigned c, unsigned r, unsigned step, SceneryVertex *v)
+{
+    float y, side[4], slope_x, slope_z, length;
+    unsigned west = c >= step ? c - step : c, east = c + step < g->columns ? c + step : c;
+    unsigned north = r >= step ? r - step : r, south = r + step < g->rows ? r + step : r;
+
+    memset(v, 0, sizeof *v);
+    if (!Ground_Point(g, c, r, &y))
+        return 0;
+    if (!Ground_Point(g, west, r, &side[0])) { side[0] = y; west = c; }
+    if (!Ground_Point(g, east, r, &side[1])) { side[1] = y; east = c; }
+    if (!Ground_Point(g, c, north, &side[2])) { side[2] = y; north = r; }
+    if (!Ground_Point(g, c, south, &side[3])) { side[3] = y; south = r; }
+    slope_x = east > west ? (side[1] - side[0]) / ((east - west) * g->spacing) : 0;
+    slope_z = south > north ? (side[3] - side[2]) / ((south - north) * g->spacing) : 0;
+    length = sqrtf(slope_x * slope_x + 1 + slope_z * slope_z);
+    v->position[0] = g->x0 + c * g->spacing;
+    v->position[1] = y;
+    v->position[2] = g->z0 + r * g->spacing;
+    v->normal[0] = -slope_x / length;
+    v->normal[1] = 1 / length;
+    v->normal[2] = -slope_z / length;
+    shares(g, c, r, step, v->colour);
+    v->tinted = SCENERY_TEXTURED;
+    return 1;
+}
+
+static void between(const SceneryVertex *a, const SceneryVertex *b, float t, SceneryVertex *v)
+{
+    float length;
+
+    *v = *a;
+    for (int k = 0; k < 3; k++) {
+        v->position[k] += (b->position[k] - a->position[k]) * t;
+        v->normal[k] += (b->normal[k] - a->normal[k]) * t;
+        v->colour[k] += (b->colour[k] - a->colour[k]) * t;
+    }
+    length = sqrtf(v->normal[0] * v->normal[0] + v->normal[1] * v->normal[1] + v->normal[2] * v->normal[2]);
+    for (int k = 0; k < 3; k++)
+        v->normal[k] /= length;
+}
+
+/* The vertex a tile drawn `step` wide uses at a grid point. */
+static int vertex(GroundGrid *g, unsigned c, unsigned r, unsigned step, int near_x, int near_z, SceneryVertex *v)
+{
+    int on_column = c % g->n == 0, on_row = r % g->n == 0;
+    unsigned wide, along, from;
+    SceneryVertex a, b;
+
+    if (!on_column && !on_row)
+        return sample(g, c, r, step, v);
+    wide = widest(g, c, r, near_x, near_z);
+    if (on_column && on_row)
+        return sample(g, c, r, wide, v);
+    along = on_column ? r : c;
+    from = along - along % wide;
+    if (from == along)
+        return sample(g, c, r, wide, v);
+    if (on_column ? !vertex(g, c, from, wide, near_x, near_z, &a) || !vertex(g, c, from + wide, wide, near_x, near_z, &b)
+                  : !vertex(g, from, r, wide, near_x, near_z, &a) || !vertex(g, from + wide, r, wide, near_x, near_z, &b))
+        return sample(g, c, r, step, v);    /* a hole beside: nothing to meet */
+    between(&a, &b, (float)(along - from) / wide, v);
+    return 1;
+}
+
+size_t GroundMesh_Most(const GroundGrid *g, int near_x, int near_z)
+{
+    size_t most = 0;
+
+    for (int tz = near_z - GROUND_FAR_TILES; tz <= near_z + GROUND_FAR_TILES; tz++)
+        for (int tx = near_x - GROUND_FAR_TILES; tx <= near_x + GROUND_FAR_TILES; tx++) {
+            unsigned step = step_of(g, tx, tz, near_x, near_z);
+            if (step)
+                most += (size_t)(g->n / step) * (g->n / step) * 6;
+        }
+    return most;
+}
+
+size_t GroundMesh_Build(GroundGrid *g, int near_x, int near_z, SceneryVertex *mesh)
+{
+    /* two rows of a tile's vertices at a time: most corners are shared by four
+     * squares */
+    static SceneryVertex line[2][257];
+    static char there[2][257];
+    size_t count = 0;
+
+    for (int tz = near_z - GROUND_FAR_TILES; tz <= near_z + GROUND_FAR_TILES; tz++)
+        for (int tx = near_x - GROUND_FAR_TILES; tx <= near_x + GROUND_FAR_TILES; tx++) {
+            unsigned step = step_of(g, tx, tz, near_x, near_z), across;
+            if (!step)
+                continue;
+            across = g->n / step;
+            for (unsigned j = 0; j <= across; j++) {
+                unsigned now = j & 1;
+                for (unsigned i = 0; i <= across; i++)
+                    there[now][i] = (char)vertex(g, tx * g->n + i * step, tz * g->n + j * step, step,
+                                                 near_x, near_z, &line[now][i]);
+                if (!j)
+                    continue;
+                for (unsigned i = 0; i < across; i++) {
+                    unsigned was = now ^ 1;
+                    if (!there[was][i] || !there[was][i + 1] || !there[now][i] || !there[now][i + 1])
+                        continue;
+                    /* the same diagonal as the collision triangles */
+                    mesh[count++] = line[was][i];
+                    mesh[count++] = line[now][i];
+                    mesh[count++] = line[was][i + 1];
+                    mesh[count++] = line[was][i + 1];
+                    mesh[count++] = line[now][i];
+                    mesh[count++] = line[now][i + 1];
+                }
+            }
+        }
+    return count;
+}

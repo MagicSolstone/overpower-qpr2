@@ -2,7 +2,8 @@
  *
  * The quads pass through the objects; the ground (own_ground.h) they can ride
  * on. A tiled ground (QGT1) is drawn only around the camera, in less detail
- * farther away; one of a single grid (QGR1) is drawn whole.
+ * farther away, textured (ground_mesh.h); one of a single grid (QGR1) is drawn
+ * whole in flat colours. The light and fog are read off the game's own draws.
  *
  * The camera. A draw's vertex constants c96..c99 turn its own coordinates into
  * clip space. Screen position is clip.xyz / clip.w * c58 + c59. The game draws a
@@ -19,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "ground_mesh.h"
 #include "own_ground.h"
 #include "scenery.h"
 
@@ -107,12 +109,6 @@ static void load(const char *track)
     fprintf(stderr, "[WORLD] track %s: %u objects from %s\n", s_track, s_count, path);
 }
 
-/* How far round the camera's tile a tiled ground is drawn, and how coarsely:
- * every 1st, 4th or 8th height. */
-#define NEAR_TILES 1
-#define MIDDLE_TILES 3
-#define FAR_TILES 6
-
 static void add_triangle(SceneryVertex *mesh, unsigned *count, float corner[3][3], const float *colour)
 {
     float a[3], b[3], n[3], length;
@@ -133,94 +129,19 @@ static void add_triangle(SceneryVertex *mesh, unsigned *count, float corner[3][3
     }
 }
 
-/* A square of `step` cells a side as two triangles, from its four corners. */
-static void add_square(GroundGrid *g, SceneryVertex *mesh, unsigned *count, unsigned column, unsigned row,
-                       unsigned step, const float *colour)
-{
-    float corner[2][3][3], four[4][3];
-    if (step == 1) {
-        if (Ground_Cell(g, column, row, corner, NULL)) {
-            add_triangle(mesh, count, corner[0], colour);
-            add_triangle(mesh, count, corner[1], colour);
-        }
-        return;
-    }
-    for (int i = 0; i < 4; i++) {
-        /* a height is a corner of the cell it starts; the grid's far edge of
-         * the cell it ends */
-        unsigned c = column + (i & 1) * step, r = row + (i >> 1) * step;
-        unsigned cc = c + 1 < g->columns ? c : c - 1, rr = r + 1 < g->rows ? r : r - 1;
-        if (!Ground_Cell(g, cc, rr, corner, NULL))
-            return;
-        four[i][0] = g->x0 + c * g->spacing;
-        four[i][2] = g->z0 + r * g->spacing;
-        four[i][1] = c == cc ? (r == rr ? corner[0][0][1] : corner[0][1][1])
-                             : (r == rr ? corner[0][2][1] : corner[1][2][1]);
-    }
-    memcpy(corner[0][0], four[0], 12);
-    memcpy(corner[0][1], four[2], 12);
-    memcpy(corner[0][2], four[1], 12);
-    memcpy(corner[1][0], four[1], 12);
-    memcpy(corner[1][1], four[2], 12);
-    memcpy(corner[1][2], four[3], 12);
-    add_triangle(mesh, count, corner[0], colour);
-    add_triangle(mesh, count, corner[1], colour);
-}
-
-static unsigned step_of(const GroundGrid *g, int tx, int tz)
-{
-    int away = abs(tx - s_near_x) > abs(tz - s_near_z) ? abs(tx - s_near_x) : abs(tz - s_near_z);
-    unsigned step = away <= NEAR_TILES ? 1 : away <= MIDDLE_TILES ? 4 : away <= FAR_TILES ? 8 : 0;
-    while (step > 1 && g->n % step)
-        step /= 2;
-    return step;
-}
-
 static void make_tiles(void)
 {
-    static const float colours[4][3] = { { 0.72f, 0.60f, 0.38f }, { 0.34f, 0.52f, 0.22f },
-                                         { 0.52f, 0.38f, 0.24f }, { 0.50f, 0.50f, 0.50f } };
     GroundGrid *g = &s_own.grid;
-    size_t most = 0;
-    SceneryVertex *mesh;
-    unsigned count = 0;
+    size_t most = GroundMesh_Most(g, s_near_x, s_near_z);
 
     s_ground_version = s_own.version;
     s_ground_vertices = 0;
     free(s_ground);
     s_ground = NULL;
     s_version++;
-    for (int tz = s_near_z - FAR_TILES; tz <= s_near_z + FAR_TILES; tz++)
-        for (int tx = s_near_x - FAR_TILES; tx <= s_near_x + FAR_TILES; tx++) {
-            unsigned step;
-            if (tx < 0 || tz < 0 || tx >= (int)g->tiles_x || tz >= (int)g->tiles_z || !(step = step_of(g, tx, tz)))
-                continue;
-            most += (size_t)(g->n / step) * (g->n / step) * 6;
-        }
-    if (!most || !(mesh = calloc(most, sizeof *mesh)))
+    if (!most || !(s_ground = malloc(most * sizeof *s_ground)))
         return;
-    for (int tz = s_near_z - FAR_TILES; tz <= s_near_z + FAR_TILES; tz++)
-        for (int tx = s_near_x - FAR_TILES; tx <= s_near_x + FAR_TILES; tx++) {
-            unsigned step;
-            if (tx < 0 || tz < 0 || tx >= (int)g->tiles_x || tz >= (int)g->tiles_z || !(step = step_of(g, tx, tz)))
-                continue;
-            for (unsigned r = tz * g->n; r < (tz + 1) * g->n; r += step)
-                for (unsigned c = tx * g->n; c < (tx + 1) * g->n; c += step) {
-                    uint32_t surface = 0;
-                    float cell[2][3][3];
-                    float colour[3];
-                    const float *base;
-                    float shade = ((c / step + r / step) & 1) ? 0.9f : 1.0f;
-                    if (!Ground_Cell(g, c, r, cell, &surface))
-                        continue;
-                    base = colours[surface == 9 ? 1 : surface == 5 || surface == 6 ? 2 : surface == 10 || surface == 11 ? 0 : 3];
-                    for (int k = 0; k < 3; k++)
-                        colour[k] = base[k] * shade;
-                    add_square(g, mesh, &count, c, r, step, colour);
-                }
-        }
-    s_ground = mesh;
-    s_ground_vertices = count;
+    s_ground_vertices = (unsigned)GroundMesh_Build(g, s_near_x, s_near_z, s_ground);
 }
 
 /* A single grid's triangles, rebuilt when another file has been loaded. */
@@ -241,7 +162,11 @@ static void make_ground(void)
         return;
     for (unsigned r = 0; r + 1 < g->rows; r++)
         for (unsigned c = 0; c + 1 < g->columns; c++) {
-            add_square(g, mesh, &count, c, r, 1, colours[(r + c) & 1]);
+            float corner[2][3][3];
+            if (!Ground_Cell(g, c, r, corner, NULL))
+                continue;
+            add_triangle(mesh, &count, corner[0], colours[(r + c) & 1]);
+            add_triangle(mesh, &count, corner[1], colours[(r + c) & 1]);
         }
     s_ground = mesh;
     s_ground_vertices = count;
@@ -264,25 +189,41 @@ static void eye_of(const float *rows, double eye[3])
 
 /* ---- for the renderers ----------------------------------------------------- */
 
-static void look(SceneryCamera *camera, const float (*constants)[4], int world,
-                 int writes_depth, int blended)
+/* The track's sun and ambient colour, kept from the last lit draw seen. The
+ * values here are the ones most of the disc's tracks have. */
+static float s_ambient[3] = { 0.4f, 0.4f, 0.5f }, s_sun[3] = { 0.8f, 0.8f, 0.7f };
+
+static void look(SceneryCamera *camera, const float (*constants)[4], int world, int lit,
+                 int writes_depth, int blended, const uint32_t *fog)
 {
     const float *w = constants[99];
     float length = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
 
     if (!world)
         return;
+    if (lit && constants[101][0] > 0) {
+        memcpy(s_ambient, constants[101], sizeof s_ambient);
+        memcpy(s_sun, constants[102], sizeof s_sun);
+    }
     if (!writes_depth && !blended && length > 100.0f)
         camera->sky = 1;
     else if (camera->sky && !camera->known && fabsf(length - 1.0f) < 0.02f) {
         memcpy(camera->rows, constants[96], sizeof camera->rows);
         memcpy(camera->scale, constants[58], 12);
         memcpy(camera->offset, constants[59], 12);
+        camera->fog[0] = 0;
+        camera->fog[1] = 1;                 /* none */
+        if (fog) {
+            memcpy(camera->fog, constants[186], sizeof camera->fog);
+            camera->fog_colour[0] = ((*fog >> 16) & 255) / 255.0f;
+            camera->fog_colour[1] = ((*fog >> 8) & 255) / 255.0f;
+            camera->fog_colour[2] = (*fog & 255) / 255.0f;
+        }
         camera->known = 1;
     }
 }
 
-static int data(const SceneryCamera *camera, SceneryData *out)
+static int data(SceneryCamera *camera, SceneryData *out)
 {
     static const SceneryInstance identity = { { 0, 0, 0 }, 1.0f, 0, { 0, 0, 0 } };
     const char *track;
@@ -310,6 +251,8 @@ static int data(const SceneryCamera *camera, SceneryData *out)
         make_ground();
     if (!s_count && !s_ground_vertices)
         return 0;
+    memcpy(camera->ambient, s_ambient, sizeof s_ambient);
+    memcpy(camera->sun, s_sun, sizeof s_sun);
     out->instances = s_instances;
     out->count = s_count;
     out->shape = s_shape;

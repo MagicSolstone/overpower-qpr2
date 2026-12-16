@@ -161,6 +161,47 @@ int Ground_Cell(GroundGrid *g, unsigned column, unsigned row, float corner[2][3]
     return 1;
 }
 
+int Ground_Point(GroundGrid *g, unsigned column, unsigned row, float *y)
+{
+    if (!g->columns || column >= g->columns || row >= g->rows)
+        return 0;
+    if (!g->tile) {
+        *y = g->height[(size_t)row * g->columns + column];
+        return !isnan(*y);
+    }
+    /* a point on an edge is in every tile that touches it; any of them will do */
+    for (int i = 0; i < 4; i++) {
+        unsigned left = i & 1, up = i >> 1, tx, tz;
+        const GroundTile *t;
+        int16_t h;
+
+        if ((left && (column % g->n || !column)) || (up && (row % g->n || !row)))
+            continue;
+        tx = column / g->n - left;
+        tz = row / g->n - up;
+        if (tx >= g->tiles_x || tz >= g->tiles_z || !(t = tile_at(g, tx, tz)))
+            continue;
+        h = t->height[(size_t)(row - tz * g->n) * (g->n + 1) + column - tx * g->n];
+        if (h == GROUND_HOLE)
+            return 0;
+        *y = g->y0 + h * g->y_step;
+        return 1;
+    }
+    return 0;
+}
+
+int Ground_Surface(GroundGrid *g, unsigned column, unsigned row)
+{
+    const GroundTile *t;
+
+    if (!g->columns || column + 1 >= g->columns || row + 1 >= g->rows)
+        return -1;
+    if (!g->tile)
+        return (int)g->surface;
+    t = tile_at(g, column / g->n, row / g->n);
+    return t ? t->surface[(size_t)(row % g->n) * g->n + column % g->n] : -1;
+}
+
 static void cross(const float a[3], const float b[3], float out[3])
 {
     out[0] = a[1] * b[2] - a[2] * b[1];
