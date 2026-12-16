@@ -1,8 +1,8 @@
 diff --git a/src/kernel/kernel_path.c b/src/kernel/kernel_path.c
-index 3c719cf..7ef5c2d 100644
+index 3c719cf..86149e5 100644
 --- a/src/kernel/kernel_path.c
 +++ b/src/kernel/kernel_path.c
-@@ -382,6 +382,76 @@ int xbox_path_tree(const char *xbox_path)
+@@ -382,6 +382,77 @@ int xbox_path_tree(const char *xbox_path)
  #include <winioctl.h>
  
  static WCHAR s_game_dir[MAX_PATH];
@@ -31,7 +31,8 @@ index 3c719cf..7ef5c2d 100644
 +    WCHAR wide[64];
 +    DWORD found;
 +
-+    if (!s_vehicle_resolver || _wcsnicmp(relative, L"Animations\\", 11) || !_wcsnicmp(relative, L"Animations\\Vehicle\\", 19))
++    if (!s_vehicle_resolver || _wcsnicmp(relative, L"Animations\\", 11) ||
++        !_wcsnicmp(relative, L"Animations\\Vehicle\\", 19))
 +        return 0;
 +    name = s_vehicle_resolver();
 +    if (!name || !*name || strpbrk(name, "/\\:") || strstr(name, "..") ||
@@ -79,7 +80,7 @@ index 3c719cf..7ef5c2d 100644
  static WCHAR s_save_dir[MAX_PATH];
  static WCHAR s_user_dir[MAX_PATH];   /* UDATA/TDATA/TitleCache root: s_save_dir or RECOMP_SAVE_DIR */
  static BOOL  s_initialized = FALSE;
-@@ -656,6 +695,17 @@ translate:
+@@ -656,6 +727,17 @@ translate:
                  host_path_buf[--n] = L'\0';
          }
  
@@ -97,7 +98,7 @@ index 3c719cf..7ef5c2d 100644
          XBOX_TRACE(XBOX_LOG_PATH, "%s -> %S", xbox_path, host_path_buf);
          xbox_remember_host_path(host_path_buf);
          return TRUE;
-@@ -758,6 +808,78 @@ static void fold_case(char *path, size_t keep)
+@@ -758,6 +840,79 @@ static void fold_case(char *path, size_t keep)
      }
  }
  
@@ -124,7 +125,8 @@ index 3c719cf..7ef5c2d 100644
 +    const char *name;
 +    struct stat found;
 +
-+    if (!s_vehicle_resolver || strncasecmp(relative, "Animations/", 11) || !strncasecmp(relative, "Animations/Vehicle/", 19))
++    if (!s_vehicle_resolver || strncasecmp(relative, "Animations/", 11) ||
++        !strncasecmp(relative, "Animations/Vehicle/", 19))
 +        return 0;
 +    name = s_vehicle_resolver();
 +    if (!name || !*name || strchr(name, '/') || strchr(name, '\\') || strstr(name, ".."))
@@ -176,7 +178,7 @@ index 3c719cf..7ef5c2d 100644
  void xbox_path_init(const char* game_dir, const char* save_dir)
  {
      if (game_dir) {
-@@ -944,6 +1037,13 @@ translate:
+@@ -944,6 +1099,13 @@ translate:
                  host_path_buf[--n] = '\0';
          }
          fold_case(host_path_buf, strlen(base_dir));
