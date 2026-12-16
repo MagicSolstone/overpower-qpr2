@@ -1155,12 +1155,14 @@ static void add_track(const char *folder, const char *name)
 }
 
 void VehiclePose_Init(void);
+void MusicFiles_Init(void);
 
 void CustomTracks_Init(void)
 {
     const char *folder = getenv("QPR2_TRACKS");
 
     VehiclePose_Init();     /* per-vehicle rider poses (vehicle_pose.c) */
+    MusicFiles_Init();      /* songs from .ogg, .mp3 and .flac files (music_files.c) */
 
     if (!folder || !*folder)
         return;

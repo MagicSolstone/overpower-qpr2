@@ -1,0 +1,402 @@
+/* Songs from ordinary music files (docs/music-format.md, "Music packs").
+ *
+ * A pack names its songs in music.txt (tools/music_pack.py makes the game's
+ * Setup\Music.xml from it) and the game then opens "Custom\<name>.wav". When
+ * that file is not there but <name>.ogg, .mp3 or .flac is in the pack, this
+ * module decodes it once into a canonical 16-bit PCM WAV in a cache folder and
+ * the file overlay serves the cache file (the runtime asks through
+ * xbox_set_file_resolver, patches/xboxrecomp-file-resolver.patch).
+ *
+ * A song that cannot be decoded is never fatal: the game is given the
+ * licensed song of the same slot instead (Licensed\Track<slot>.wav), and the
+ * reason is logged. Decoding streams in small chunks, so the memory used is the
+ * compressed file plus a few kilobytes, whatever the song's length.
+ *
+ * The decoders are single-file public-domain/MIT libraries kept in vendor/
+ * (stb_vorbis, dr_mp3, dr_flac; THIRD-PARTY.md). Set QPR2_MUSIC_DEBUG=1 to log
+ * each decode with its time. */
+#include <ctype.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#define MKDIR(p) _mkdir(p)
+#define SEP '\\'
+#define strcasecmp _stricmp
+#else
+#include <strings.h>
+#include <unistd.h>
+#define MKDIR(p) mkdir((p), 0755)
+#define SEP '/'
+#endif
+
+#define DR_MP3_IMPLEMENTATION
+#define DR_MP3_NO_STDIO
+#include "vendor/dr_mp3.h"
+#define DR_FLAC_IMPLEMENTATION
+#define DR_FLAC_NO_STDIO
+#define DR_FLAC_NO_OGG
+#include "vendor/dr_flac.h"
+#define STB_VORBIS_NO_PUSHDATA_API
+#include "vendor/stb_vorbis.c"
+
+#define CACHE_VERSION 1u           /* change when the output format changes */
+#define MAX_SOURCE (512u << 20)    /* bytes of compressed file we will read */
+#define CHUNK 4096                 /* frames decoded at a time */
+#define FOLDER "Custom"
+
+static int s_debug = -1;
+static const int s_rates[] = {8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000};
+
+static int debug(void)
+{
+    if (s_debug < 0)
+        s_debug = getenv("QPR2_MUSIC_DEBUG") != NULL;
+    return s_debug;
+}
+
+static double now(void)
+{
+    struct timespec t;
+    timespec_get(&t, TIME_UTC);
+    return t.tv_sec + t.tv_nsec * 1e-9;
+}
+
+/* ---- sources: the three decoders behind one reading function ---- */
+
+typedef struct {
+    int kind;                          /* 1 vorbis, 2 mp3, 3 flac */
+    stb_vorbis *vorbis;
+    drmp3 mp3;
+    drflac *flac;
+    int mp3_open;
+    unsigned channels, rate;
+} Source;
+
+static void source_close(Source *s)
+{
+    if (s->vorbis) stb_vorbis_close(s->vorbis);
+    if (s->mp3_open) drmp3_uninit(&s->mp3);
+    if (s->flac) drflac_close(s->flac);
+    memset(s, 0, sizeof *s);
+}
+
+/* data must stay valid while the source is open */
+static int source_open(Source *s, int kind, const uint8_t *data, size_t size)
+{
+    int err = 0;
+    memset(s, 0, sizeof *s);
+    s->kind = kind;
+    if (kind == 1) {
+        s->vorbis = stb_vorbis_open_memory(data, (int)size, &err, NULL);
+        if (!s->vorbis)
+            return 0;
+        s->channels = (unsigned)s->vorbis->channels;
+        s->rate = s->vorbis->sample_rate;
+    } else if (kind == 2) {
+        if (!drmp3_init_memory(&s->mp3, data, size, NULL))
+            return 0;
+        s->mp3_open = 1;
+        s->channels = s->mp3.channels;
+        s->rate = s->mp3.sampleRate;
+    } else {
+        s->flac = drflac_open_memory(data, size, NULL);
+        if (!s->flac)
+            return 0;
+        s->channels = s->flac->channels;
+        s->rate = s->flac->sampleRate;
+    }
+    return 1;
+}
+
+/* up to CHUNK frames of interleaved 16-bit samples; 0 at the end */
+static unsigned source_read(Source *s, int16_t *out)
+{
+    if (s->kind == 1)
+        return (unsigned)stb_vorbis_get_samples_short_interleaved(
+            s->vorbis, (int)s->channels, out, (int)(CHUNK * s->channels));
+    if (s->kind == 2)
+        return (unsigned)drmp3_read_pcm_frames_s16(&s->mp3, CHUNK, out);
+    return (unsigned)drflac_read_pcm_frames_s16(s->flac, CHUNK, out);
+}
+
+/* ---- the output: a canonical PCM WAV, resampled when the rate is odd ---- */
+
+typedef struct {
+    FILE *f;
+    unsigned channels, rate;           /* of the file written */
+    uint64_t frames;                   /* written */
+    int16_t prev[2], cur[2];           /* resampler: the two input frames around the position */
+    double pos, step;                  /* position between prev and cur; input frames per output frame */
+    int have_cur, resample;
+    int peak;
+} Out;
+
+static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+static void put16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+
+static int header(Out *o, uint64_t frames)
+{
+    uint8_t h[44];
+    uint32_t data = (uint32_t)(frames * o->channels * 2);
+    memcpy(h, "RIFF", 4); put32(h + 4, 36 + data); memcpy(h + 8, "WAVEfmt ", 8);
+    put32(h + 16, 16); put16(h + 20, 1); put16(h + 22, o->channels); put32(h + 24, o->rate);
+    put32(h + 28, o->rate * o->channels * 2); put16(h + 32, o->channels * 2); put16(h + 34, 16);
+    memcpy(h + 36, "data", 4); put32(h + 40, data);
+    return fwrite(h, 1, 44, o->f) == 44;
+}
+
+static int emit(Out *o, const int16_t *frame)
+{
+    uint8_t b[4];
+    unsigned c;
+    for (c = 0; c < o->channels; c++) {
+        int v = frame[c];
+        put16(b + 2 * c, (unsigned)v & 0xFFFF);
+        if (abs(v) > o->peak) o->peak = abs(v);
+    }
+    o->frames++;
+    return fwrite(b, 1, 2 * o->channels, o->f) == 2 * o->channels;
+}
+
+/* one input frame (linear interpolation when the rate is being changed) */
+static int feed(Out *o, const int16_t *frame)
+{
+    unsigned c;
+    if (!o->resample)
+        return emit(o, frame);
+    if (!o->have_cur) {
+        memcpy(o->cur, frame, sizeof o->cur);
+        memcpy(o->prev, frame, sizeof o->prev);
+        o->have_cur = 1;
+        o->pos = 0;
+        return 1;
+    }
+    memcpy(o->prev, o->cur, sizeof o->prev);
+    for (c = 0; c < o->channels; c++)
+        o->cur[c] = frame[c];
+    o->pos -= 1.0;
+    while (o->pos < 1.0) {
+        int16_t mix[2];
+        double t = o->pos < 0 ? 0 : o->pos;
+        for (c = 0; c < o->channels; c++)
+            mix[c] = (int16_t)(o->prev[c] + (o->cur[c] - o->prev[c]) * t);
+        if (!emit(o, mix))
+            return 0;
+        o->pos += o->step;
+    }
+    return 1;
+}
+
+/* ---- the cache ---- */
+
+static uint32_t fnv(uint32_t h, const void *data, size_t n)
+{
+    const uint8_t *p = data;
+    while (n--) { h ^= *p++; h *= 16777619u; }
+    return h;
+}
+
+/* Decode one source file into the cache; returns 1 and the cache path, or 0
+ * with the reason in why. */
+static int decode(const char *source, const char *name, const char *cache_dir,
+                  char *cache_path, size_t size, char *why, size_t why_size)
+{
+    struct stat st;
+    FILE *in = NULL;
+    uint8_t *data = NULL;
+    const char *dot = strrchr(source, '.');
+    int kind = !dot ? 0 : !strcasecmp(dot, ".ogg") ? 1 : !strcasecmp(dot, ".mp3") ? 2
+               : !strcasecmp(dot, ".flac") ? 3 : 0;
+    Source src;
+    Out out;
+    char tmp[1100];
+    int16_t buf[CHUNK * 8];
+    uint32_t key = 2166136261u;
+    unsigned frames, i;
+    int ok = 0, opened = 0;
+    double t0 = now();
+    long long mtime;
+
+    memset(&out, 0, sizeof out);
+    if (!kind || stat(source, &st) != 0 || st.st_size <= 0 || (uint64_t)st.st_size > MAX_SOURCE) {
+        snprintf(why, why_size, "cannot read %s", source);
+        return 0;
+    }
+    mtime = (long long)st.st_mtime;
+    key = fnv(key, name, strlen(name));
+    key = fnv(key, &st.st_size, sizeof st.st_size);
+    key = fnv(key, &mtime, sizeof mtime);
+    key = fnv(key, &(unsigned){CACHE_VERSION}, sizeof(unsigned));
+    snprintf(cache_path, size, "%s%c%s-%08x.wav", cache_dir, SEP, name, key);
+    if (stat(cache_path, &st) == 0 && st.st_size > 44)
+        return 1;                                   /* decoded before */
+
+    in = fopen(source, "rb");
+    data = in ? malloc((size_t)st.st_size) : NULL;
+    if (!data || fread(data, 1, (size_t)st.st_size, in) != (size_t)st.st_size) {
+        snprintf(why, why_size, "cannot read %s", source);
+        goto done;
+    }
+    if (!source_open(&src, kind, data, (size_t)st.st_size)) {
+        snprintf(why, why_size, "%s is not a valid %s file", source, kind == 1 ? "Ogg Vorbis" : kind == 2 ? "MP3" : "FLAC");
+        goto done;
+    }
+    opened = 1;
+    if (src.channels < 1 || src.channels > 2 || src.rate < 4000 || src.rate > 192000) {
+        snprintf(why, why_size, "%u channel(s) at %u Hz is not supported (mono or stereo, 4 to 192 kHz)",
+                 src.channels, src.rate);
+        goto done;
+    }
+    out.channels = src.channels;
+    out.rate = src.rate;
+    for (i = 0; i < sizeof s_rates / sizeof s_rates[0]; i++)
+        if ((int)src.rate == s_rates[i])
+            break;
+    if (i == sizeof s_rates / sizeof s_rates[0]) {  /* the mixer takes the standard rates */
+        out.rate = 48000;
+        out.resample = 1;
+        out.step = (double)src.rate / 48000.0;
+    }
+    MKDIR(cache_dir);
+    snprintf(tmp, sizeof tmp, "%s.tmp", cache_path);
+    out.f = fopen(tmp, "wb");
+    if (!out.f || !header(&out, 0)) {
+        snprintf(why, why_size, "cannot write %s", tmp);
+        goto done;
+    }
+    while ((frames = source_read(&src, buf)) > 0)
+        for (i = 0; i < frames; i++)
+            if (!feed(&out, buf + i * src.channels)) {
+                snprintf(why, why_size, "cannot write %s (disk full?)", tmp);
+                goto done;
+            }
+    if (out.frames < 4u * 0x4800u / (2 * out.channels)) {
+        snprintf(why, why_size, "%s decoded to only %llu frames", source, (unsigned long long)out.frames);
+        goto done;
+    }
+    if (fseek(out.f, 0, SEEK_SET) != 0 || !header(&out, out.frames) || fclose(out.f) != 0) {
+        out.f = NULL;
+        snprintf(why, why_size, "cannot finish %s", tmp);
+        goto done;
+    }
+    out.f = NULL;
+    remove(cache_path);
+    if (rename(tmp, cache_path) != 0) {
+        snprintf(why, why_size, "cannot move %s into place", tmp);
+        goto done;
+    }
+    ok = 1;
+    if (debug())
+        fprintf(stderr, "[MUSIC] decoded %s: %u channel(s), %u Hz%s, %.1f s of sound, peak %d, "
+                        "%.2f s to decode, %lld KB read\n", source, out.channels, src.rate,
+                out.resample ? " (resampled to 48000)" : "", (double)out.frames / out.rate,
+                out.peak, now() - t0, (long long)st.st_size / 1024);
+done:
+    if (out.f) { fclose(out.f); remove(tmp); }
+    if (opened) source_close(&src);
+    free(data);
+    if (in) fclose(in);
+    return ok;
+}
+
+/* ---- finding the song ---- */
+
+/* The slot (1 to 8) a pack name has in music.txt, 0 when unknown. Same
+ * reading as tools/music_pack.py: blank and # lines skipped, "-" keeps a slot. */
+static int slot_of(const char *folder, const char *name)
+{
+    char path[1024], line[512];
+    FILE *f;
+    int slot = 0, found = 0;
+
+    snprintf(path, sizeof path, "%s%cmusic.txt", folder, SEP);
+    f = fopen(path, "r");
+    if (!f)
+        return 0;
+    while (!found && fgets(line, sizeof line, f)) {
+        char *p = line, *last;
+        size_t n;
+        if (!slot && !found && !strncmp(p, "\xEF\xBB\xBF", 3))
+            p += 3;                                 /* a byte order mark */
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p == '#' || *p == '\r' || *p == '\n' || !*p)
+            continue;
+        slot++;
+        last = strrchr(p, '|');
+        if (!last)
+            continue;
+        last++;
+        while (*last == ' ') last++;
+        n = strcspn(last, " \t\r\n");
+        if (n > 4 && (!strncasecmp(last + n - 4, ".wav", 4) || !strncasecmp(last + n - 4, ".ogg", 4) ||
+                      !strncasecmp(last + n - 4, ".mp3", 4)))
+            n -= 4;                                 /* the name may carry the file's extension */
+        else if (n > 5 && !strncasecmp(last + n - 5, ".flac", 5))
+            n -= 5;
+        found = strlen(name) == n && !strncasecmp(last, name, n);
+    }
+    fclose(f);
+    return found && slot <= 8 ? slot : 0;
+}
+
+/* The runtime's question: relative is the disc path of a .wav that no folder
+ * has. See xbox_set_file_resolver for the answers. */
+int MusicFiles_Resolve(const char *relative, char *out, size_t size)
+{
+    static const char *const kinds[] = {".ogg", ".mp3", ".flac"};
+    const char *folder = getenv("RECOMP_FILE_OVERLAY"), *home = getenv("QPR2_HOME");
+    char name[64], source[1100], cache_dir[1100], why[1200], decoded[1100];
+    size_t flen = strlen(FOLDER), n = strlen(relative);
+    int i, slot, found = 0;
+
+    if (!folder || !*folder || n < flen + 6 || strncasecmp(relative, FOLDER, flen) ||
+        (relative[flen] != '/' && relative[flen] != '\\') || n - flen - 1 - 4 >= sizeof name)
+        return 0;
+    snprintf(name, sizeof name, "%.*s", (int)(n - flen - 1 - 4), relative + flen + 1);
+    if (strpbrk(name, "/\\:") || strstr(name, ".."))
+        return 0;
+    slot = slot_of(folder, name);
+    if (!slot)
+        return 0;                                   /* not a name of this pack */
+    for (i = 0; i < 3 && !found; i++) {
+        unsigned k;
+        for (k = 0; k < 2 && !found; k++) {            /* ".ogg", then ".OGG" */
+            struct stat st;
+            char ext[8], *p;
+            snprintf(ext, sizeof ext, "%s", kinds[i]);
+            for (p = ext; k && *p; p++)
+                *p = (char)toupper((unsigned char)*p);
+            snprintf(source, sizeof source, "%s%c%s%c%s%s", folder, SEP, FOLDER, SEP, name, ext);
+            found = stat(source, &st) == 0 && !S_ISDIR(st.st_mode);
+        }
+    }
+    if (!found)
+        return 0;                                   /* a .wav or nothing: the overlay's business */
+    if (home && *home)
+        snprintf(cache_dir, sizeof cache_dir, "%s%cmusic-cache", home, SEP);
+    else
+        snprintf(cache_dir, sizeof cache_dir, "%s%c..%cmusic-cache", folder, SEP, SEP);
+    why[0] = 0;
+    if (decode(source, name, cache_dir, decoded, sizeof decoded, why, sizeof why) &&
+        strlen(decoded) < size) {
+        memcpy(out, decoded, strlen(decoded) + 1);
+        return 1;
+    }
+    fprintf(stderr, "[MUSIC] song '%s' (slot %d) not used: %s; the licensed song %d plays instead\n",
+            name, slot, why[0] ? why : "no room for the path", slot);
+    snprintf(out, size, "Licensed%cTrack%d.wav", SEP, slot);
+    return 2;
+}
+
+void xbox_set_file_resolver(int (*resolver)(const char *relative, char *out, size_t size));
+
+void MusicFiles_Init(void)
+{
+    xbox_set_file_resolver(MusicFiles_Resolve);
+}

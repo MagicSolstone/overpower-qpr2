@@ -4,7 +4,9 @@
 A pack lives in the mods "files" folder:
 
     files/music.txt            one line per song:  Artist | Title | name
-    files/Custom/<name>.wav    the song, 16-bit PCM WAV, mono or stereo
+    files/Custom/<name>.wav    the song: 16-bit PCM WAV, mono or stereo, or
+    files/Custom/<name>.ogg    an Ogg Vorbis, MP3 or FLAC file (.mp3, .flac), which
+                               the game decodes the first time it plays it
 
 Line 1 replaces the game's song 1, line 2 song 2, and so on (at most 8: the
 game's profile keeps eight on/off bits). A line holding just `-` keeps that
@@ -20,9 +22,12 @@ Title and file changed; the untouched songs are copied from the original,
 which is read from the user's game folder (never stored in this repository).
 The title's file overlay serves FILES/Setup/Music.xml in place of the disc's.
 
-Nothing is converted: files must already be canonical 16-bit PCM WAV (44-byte
-style header: a `fmt ` chunk, then `data`; the game's reader was only tried on
-such files). Exit status 0 when the pack is good, 1 when not.
+`name` may carry the file's extension (`song.ogg`); without one the helper looks
+for .wav, .ogg, .mp3, .flac in that order. A WAV must be canonical 16-bit PCM (a
+`fmt ` chunk, then `data`; the game's reader was only tried on such files). An
+.ogg/.mp3/.flac file is only checked by its first bytes here: the game decodes
+it, and if it cannot, plays the licensed song of that slot and logs why.
+Nothing is converted by this helper. Exit status 0 when the pack is good, 1 when not.
 """
 import os
 import re
@@ -32,6 +37,7 @@ import sys
 MAX_SONGS = 8
 MAX_NAME = 22        # the game copies "Custom\<name>" into a 30-byte slot
 FOLDER = "Custom"
+KINDS = (".wav", ".ogg", ".mp3", ".flac")
 RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
 
 
@@ -58,13 +64,18 @@ def read_list(path):
                 songs.append(None)
                 continue
             artist, title, name = parts
+            ext = None
+            for k in KINDS:
+                if name.lower().endswith(k) and len(name) > len(k):
+                    name, ext = name[:-len(k)], k
+                    break
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,%d}" % MAX_NAME, name):
                 problems.append(f"music.txt line {number}: name '{name}' must be 1 to {MAX_NAME} "
                                 "letters, digits, _ or -")
             for what, text in (("artist", artist), ("title", title)):
                 if len(text) > 60 or any(ord(c) < 32 for c in text):
                     problems.append(f"music.txt line {number}: {what} is too long or has control characters")
-            songs.append((artist, title, name))
+            songs.append((artist, title, name, ext))
     if len(songs) > MAX_SONGS:
         problems.append(f"music.txt has {len(songs)} songs; the game has room for {MAX_SONGS}")
     names = [s[2].lower() for s in songs if s]
@@ -106,6 +117,34 @@ def check_wav(path):
     return out
 
 
+def check_compressed(path, kind):
+    """Problems with an .ogg, .mp3 or .flac file judged by its first bytes only."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(64)
+            size = os.fstat(f.fileno()).st_size
+    except OSError as e:
+        return [f"{path}: {e.strerror}"]
+    if size < 4096:
+        return [f"{path}: too small to be a song"]
+    if kind == ".ogg" and not (head[:4] == b"OggS" and b"vorbis" in head):
+        return [f"{path}: not an Ogg Vorbis file (Opus and Ogg FLAC are not supported)"]
+    if kind == ".flac" and head[:4] != b"fLaC":
+        return [f"{path}: not a FLAC file"]
+    if kind == ".mp3" and not (head[:3] == b"ID3" or (head[0] == 0xFF and head[1] & 0xE0 == 0xE0)):
+        return [f"{path}: not an MP3 file"]
+    return []
+
+
+def find_song(files, name, ext):
+    """(path, kind) of the pack file for a name, or (None, None)."""
+    for kind in ([ext] if ext else KINDS):
+        path = os.path.join(files, FOLDER, name + kind)
+        if os.path.isfile(path):
+            return path, kind
+    return None, None
+
+
 def check(files):
     """(songs, problems) for the pack in the folder FILES."""
     listing = os.path.join(files, "music.txt")
@@ -113,8 +152,15 @@ def check(files):
         return [], [f"{listing} not found"]
     songs, problems = read_list(listing)
     for song in songs:
-        if song:
-            problems += check_wav(os.path.join(files, FOLDER, song[2] + ".wav"))
+        if not song:
+            continue
+        path, kind = find_song(files, song[2], song[3])
+        if not path:
+            problems.append(f"{os.path.join(files, FOLDER, song[2])}: no {song[3] or '.wav, .ogg, .mp3 or .flac'} file")
+        elif kind == ".wav":
+            problems += check_wav(path)
+        else:
+            problems += check_compressed(path, kind)
     if not any(songs):
         problems.append("music.txt has no song")
     return songs, problems
@@ -143,7 +189,7 @@ def build_xml(songs, original_text):
         seen.add(slot)
         if slot > len(songs) or songs[slot - 1] is None:
             continue
-        artist, title, name = songs[slot - 1]
+        artist, title, name, _ = songs[slot - 1]
         rest = m.group(3)
         rest = re.sub(r'\bArtistName="[^"]*"', lambda _: "ArtistName=" + attr(artist), rest)
         rest = re.sub(r'\bSongName="[^"]*"', lambda _: "SongName=" + attr(title), rest)

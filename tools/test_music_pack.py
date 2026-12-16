@@ -53,4 +53,25 @@ res.append(expect(bool(mp.check(d)[1]), "extra chunk refused"))
 # build writes the file
 d = pack("A|T|x\n", x={}); o = os.path.join(d, "orig.xml"); open(o, "w").write(ORIGINAL)
 res.append(expect(mp.build(d, o) == [] and os.path.isfile(os.path.join(d, "Setup", "Music.xml")), "build writes Setup\\Music.xml"))
+
+def raw(d, name, data):
+    os.makedirs(os.path.join(d, "Custom"), exist_ok=True)
+    open(os.path.join(d, "Custom", name), "wb").write(data)
+
+d = pack("A|T|a.ogg\nB|U|b.mp3\nC|V|c.flac\nD|W|d\n")
+raw(d, "a.ogg", b"OggS" + b"\0" * 20 + b"\x01vorbis" + b"\0" * 5000)
+raw(d, "b.mp3", b"ID3" + b"\0" * 5000)
+raw(d, "c.flac", b"fLaC" + b"\0" * 5000)
+raw(d, "d.ogg", b"OggS" + b"\0" * 20 + b"\x01vorbis" + b"\0" * 5000)
+songs, problems = mp.check(d)
+res.append(expect(not problems and songs[0][2] == "a" and songs[0][3] == ".ogg" and songs[3][3] is None,
+                  "ogg, mp3, flac accepted by header, extension optional"))
+xml = mp.build_xml(songs, ORIGINAL)
+res.append(expect('FileName="Custom\\a"' in xml and 'FileName="Custom\\c"' in xml, "xml names carry no extension"))
+d = pack("A|T|a.ogg\n"); raw(d, "a.ogg", b"RIFF" + b"\0" * 5000)
+res.append(expect(bool(mp.check(d)[1]), "an .ogg that is not Ogg refused"))
+d = pack("A|T|a.mp3\n"); raw(d, "a.ogg", b"OggS" + b"\0" * 20 + b"\x01vorbis" + b"\0" * 5000)
+res.append(expect(bool(mp.check(d)[1]), "explicit extension must exist"))
+d = pack("A|T|a.ogg\nB|U|a.mp3\n"); raw(d, "a.ogg", b"OggS" + b"\0" * 20 + b"\x01vorbis" + b"\0" * 5000); raw(d, "a.mp3", b"ID3" + b"\0" * 5000)
+res.append(expect(bool(mp.check(d)[1]), "same stem twice refused"))
 print("all passed" if all(res) else "FAILED"); sys.exit(0 if all(res) else 1)
