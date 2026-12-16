@@ -190,12 +190,13 @@ void sub_000895C0_enter(void) { AudioGame_StreamPacket(); }
 void sub_00089130_enter(void) { AudioGame_StreamDestroy(); }
 
 /* the game's music functions, for the log of how it chooses songs */
+void MusicExtra_Race(void);
+void Music_DebugSetup(void);
+void sub_000B04C0_enter(void) { MusicExtra_Race(); Music_DebugSetup(); }
 void Music_DebugStart(void);
 void sub_000B0290_enter(void) { Music_DebugStart(); }
 void Music_DebugStop(void);
 void sub_000B03E0_enter(void) { Music_DebugStop(); }
-void Music_DebugSetup(void);
-void sub_000B04C0_enter(void) { Music_DebugSetup(); }
 void Music_DebugTrack(void);
 void sub_000AE610_enter(void) { Music_DebugTrack(); }
 void Music_DebugOpen(void);

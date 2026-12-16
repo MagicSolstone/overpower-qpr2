@@ -54,6 +54,20 @@ res.append(expect(bool(mp.check(d)[1]), "extra chunk refused"))
 d = pack("A|T|x\n", x={}); o = os.path.join(d, "orig.xml"); open(o, "w").write(ORIGINAL)
 res.append(expect(mp.build(d, o) == [] and os.path.isfile(os.path.join(d, "Setup", "Music.xml")), "build writes Setup\\Music.xml"))
 
+# extra songs: '+' lines, any number, not slots
+d = pack("".join(f"A|T|s{n}\n" for n in range(8)) + "".join(f"+ B | X {n} | e{n}\n" for n in range(12)),
+         **{f"s{n}": {} for n in range(8)}, **{f"e{n}": {} for n in range(12)})
+songs, problems = mp.check(d)
+listing = os.path.join(d, "music.txt")
+res.append(expect(not problems and len(songs) == 8 and len(mp.read_extras(listing)[0]) == 12, "twelve extras beyond eight slots"))
+d = pack("+ B | X | only\n", only={})
+o = os.path.join(d, "orig.xml"); open(o, "w").write(ORIGINAL)
+res.append(expect(mp.build(d, o) == [] and not os.path.exists(os.path.join(d, "Setup", "Music.xml")),
+                  "a pack of extras only is good and writes no Music.xml"))
+res.append(expect(bool(mp.check(pack("+ A|T|gone\n"))[1]), "missing extra file reported"))
+res.append(expect(bool(mp.check(pack("A|T|d\n+ B|U|d\n", d={}))[1]), "extra with a slot's name refused"))
+res.append(expect(bool(mp.check(pack("+ A|T\n"))[1]), "extra line without a name refused"))
+
 def raw(d, name, data):
     os.makedirs(os.path.join(d, "Custom"), exist_ok=True)
     open(os.path.join(d, "Custom", name), "wb").write(data)

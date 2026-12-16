@@ -85,8 +85,12 @@ for address, name in (("0013EDD5", "SetFormat"), ("0013F5A5", "SetData"),
 # The game's music code, logged with QPR2_MUSIC_DEBUG=1 (music_debug.c).
 out += ["",
         "/* the game's music functions, for the log of how it chooses songs */"]
+# Race music: the pack's extra songs join the playlist first (music_extra.c).
+out += ["void MusicExtra_Race(void);",
+        "void Music_DebugSetup(void);",
+        "void sub_000B04C0_enter(void) { MusicExtra_Race(); Music_DebugSetup(); }"]
 for address, name in (("000B0290", "Start"), ("000B03E0", "Stop"),
-                      ("000B04C0", "Setup"), ("000AE610", "Track"),
+                      ("000AE610", "Track"),
                       ("00089C50", "Open"), ("000AE300", "List")):
     out.append(f"void Music_Debug{name}(void);")
     out.append(f"void sub_{address}_enter(void) {{ Music_Debug{name}(); }}")

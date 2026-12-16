@@ -6,7 +6,8 @@ original program (`default.xbe`) as the recomp names them. **Result in one
 line: the music is plain WAV files read through the same file path as
 everything else, so your own songs can already be played with no change to
 the game's code. What is missing is a converter, a way to name the songs, and
-(for more than eight songs) a code change.**
+(for more than eight songs) a code change.** All three are built since; the
+last is 3f.
 
 ## What was run, and what was not
 
@@ -154,6 +155,7 @@ files\music.txt          one line per song:  Artist | Title | name
 files\Custom\<name>.wav  16-bit PCM WAV, mono or stereo
 ```
 
+- Lines starting with `+` are extra songs beyond the eight (3f).
 - Line 1 replaces the game's song 1, line 2 song 2, ..., up to 8. A line with
   just `-` keeps that song. Songs after the last line stay licensed. `#` lines
   and empty lines are ignored.
@@ -368,6 +370,61 @@ options page; a career in which the fifth song is unlocked or gets unlocked
 during the session; two players. The three replaced functions have no case in
 `tools\test_decomp.ps1` (they depend on game state and on the pack).
 
+## 3f. Extra songs: any number beyond the eight (built, route C ii)
+
+    files\music.txt:   + Artist | Title | name
+    files\Custom\name.wav (or .ogg, .mp3, .flac)
+
+A line that starts with `+` is an extra song. It replaces nothing: the song
+joins the race playlist and the whole list is shuffled again. No `Music.xml`
+is needed. The eight slots, the profile and its eight on/off bits are not
+touched.
+
+**The list, as logged before the change** (a real race, original files):
+a count at `+0x1CC` of the sound config object (`[0x1DA86C]`), at `+0x1D0` a
+pointer to an array of pointers to 30-byte names (`Licensed\Track2`, ...), and
+both handed to `sub_000B04C0` by race set-up (the call that returns to
+`0x0009F7DB`). The stream object (`0x89C50`) keeps the array pointer and the
+count (`+0x164`, `+0x168`); its next-song function (`0x896E0`) took
+`(last + 1) % count`, so the list plays strictly in order and wraps. No fixed
+size was found, and 18 entries played. The game frees the list
+(`sub_000AF110`, by the count) when it builds the next one.
+
+**The change** (`src\decomp\music_extra.c`, at the entry of `sub_000B04C0`):
+read the `+` lines again, make a longer array and the new names with the game's
+own allocator, shuffle everything, put it in the object (so the game frees it
+like its own) and hand it on. A list that already holds the extras is left
+alone. Without `+` lines, or with no playlist song enabled, nothing changes.
+The shuffle uses its own random numbers, not the game's generator.
+
+An extra song with no file, or a `.wav` that is not plain 16-bit PCM, is left
+out with a `[MUSIC]` line. An `.ogg`/`.mp3`/`.flac` that fails to decode when
+its turn comes is replaced by one of the licensed songs 1 to 4 (it has no slot
+of its own). The game's side takes at most 1000 extras (a guard).
+
+**Limits.** Extras are always on: the Playlist options page knows only the
+eight. With all eight switched off the extras do not play either (the game's
+own behaviour, level music, is kept). The list is fixed for the length of a
+race set-up; a pause-menu Restart keeps the running list.
+
+Studio: **Extra songs** on the Music page adds several files at once (a file
+named `Artist - Title` fills in both), edits their text and removes them.
+Server: `POST /api/music-song` with `extra` (`null` for a new one, else its
+name) and `POST /api/music-reset` with `extra`.
+
+**Run (Linux harness, no sound heard):** eight 3-second slot songs, six short
+extra WAVs, a short .ogg, .mp3 and .flac, a damaged .ogg and a missing file:
+the race list had 8 + 10 entries in shuffled order, 16 different songs opened
+before the licensed song standing in for the damaged one (full length) took
+the rest of the run; the missing file was logged and left out. Quitting to the
+menu and starting a second race built 8 + 10 again (not doubled), no crash.
+Nine extras with no slot songs: 7 licensed + 9 extra, the fifth still locked.
+No pack: the 7-song list as before. Also `tools\test_music_pack.py`,
+`tools\test_music_studio.py`, the resolver test on a made-up pack, and the
+page in the built-in browser. **Not run:** Windows (not compiled there),
+listening, the Playlist options page, all eight switched off, a career, split
+screen or two players, a very large number of extras.
+
 ## 4. Routes compared
 
 **A. Convert ahead of time, serve with the overlay (data only).**
@@ -452,7 +509,7 @@ Do A and B together as one feature, "Music packs", in the order below; leave C
    mask when the playlist is built, `sub_000AF360`), then either a title hook
    that forces the mask or a note to the user. Do not change before the log
    shows which bit.
-7. **Later, only if asked:** more than eight songs (route C ii), a "now playing"
+7. **Later, only if asked:** more than eight songs (route C ii; built since, 3f), a "now playing"
    line, loudness normalisation at conversion (songs differ by 10 dB; the
    mixer has one music level), Xbox ADPCM in the cache (a quarter of the size;
    the mixer has the decoder, the encoder is about 100 lines).
