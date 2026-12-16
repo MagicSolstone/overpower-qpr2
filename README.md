@@ -15,9 +15,9 @@ not share what the setup builds from it.
 ## Play it
 
 1. Download the latest release for your system from the **Releases** page:
-   - **Windows:** `qpr2-…-setup.exe` (installer) or `qpr2-…-windows.zip` (unpack somewhere with a short
+   - **Windows:** `overpower-…-setup.exe` (installer) or `overpower-…-windows.zip` (unpack somewhere with a short
      path, then run `start.cmd`). Windows may warn about an unknown publisher: the file is not signed.
-   - **Linux:** `qpr2-…-linux-x86_64.AppImage`, or the `.tar.gz` (unpack, then run `./qpr2`). You need
+   - **Linux:** `overpower-…-linux-x86_64.AppImage`, or the `.tar.gz` (unpack, then run `./qpr2`). You need
      glibc 2.39 or newer (Ubuntu 24.04, Fedora 40 and similar), a Vulkan driver, and for the `.tar.gz`
      `python3-tk` (`sudo apt install python3-tk`).
 2. Start **Overpower Racing**. In the launcher, open **Game files**, choose your disc image and press **Set up**.
@@ -36,9 +36,10 @@ For split screen, plug in every controller before pressing Play.
   (haze, glow, colour grading, richer sky). Each is explained in the launcher.
 - New sound mixer, volume sliders, button pictures for Xbox, PlayStation or Nintendo pads.
 - Controller deadzone, steering feel and trigger settings; button remapping (Pads page); keyboard play.
-- Optional **mods**: custom tracks, textures, and vehicle changes, made with the built-in
-  **Map editor** and **Vehicle Studio** (the launcher's Map editor button opens them in your web
-  browser; they run only on your PC).
+- Optional **mods**, made with the built-in **Studio** (the launcher's Map editor button opens it in
+  your web browser; it runs only on your PC): your own maps (large ones too), vehicle changes and paint,
+  new riders, your own songs, and a Library for your models and pictures. Wheels and vehicle parts can
+  be downloaded for Blender as a starting point.
 
 ## If something goes wrong
 
