@@ -110,6 +110,7 @@ def main():
                  "track_data.py", "track_view.py", "vehicles.py", "vehicle_editor.html", "meshio.py", "anim.py", "romwalk.py"):
         shutil.copy2(os.path.join(ROOT, "tools", tool), os.path.join(stage, "tools", tool))
     shutil.copy2(os.path.join(ROOT, "LICENSE"), os.path.join(stage, "LICENSE"))
+    shutil.copy2(os.path.join(ROOT, "THIRD-PARTY.md"), os.path.join(stage, "THIRD-PARTY.md"))
     for extra in ("ATTRIBUTION.md",):
         source = os.path.join(built, "recomp", extra)
         if os.path.exists(source):

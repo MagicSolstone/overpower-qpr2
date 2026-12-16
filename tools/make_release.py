@@ -19,7 +19,7 @@ import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # everything a player needs, and nothing else
-SHIPPED = ("START-HERE.txt", "LICENSE", "start.cmd", "install-tools.cmd", "launcher.pyw",
+SHIPPED = ("START-HERE.txt", "LICENSE", "THIRD-PARTY.md", "start.cmd", "install-tools.cmd", "launcher.pyw",
            "patches", "src", "play-linux.sh",
            # setting up, and the map editor
            "tools/setup_from_iso.py", "tools/qpr2_icon.py", "tools/xiso.py", "tools/linux_support.py", "tools/track_editor.py",

@@ -59,7 +59,7 @@ This project builds on **HawKDesigns' qpr2-recomp** and the **XboxRecomp** runti
 (sp00nz and contributors), and uses parts that come from the **xemu** project. See
 the `ATTRIBUTION.md` file in the download for every credit and licence.
 Our own code is under the [MIT licence](LICENSE); that licence does not cover the game or anyone
-else's code.
+else's code. Code we include from others (the audio decoders) is listed in [THIRD-PARTY.md](THIRD-PARTY.md).
 
 ATV: Quad Power Racing 2 was made by Climax Brighton and published by Acclaim Entertainment. This
 project is not affiliated with or endorsed by them, Microsoft, or any rights holder.
