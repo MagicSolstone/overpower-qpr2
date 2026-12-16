@@ -634,6 +634,11 @@ function drawLayout(main){
       l.append(sel); ph.append(l)}
     const ih=document.createElement("div"); ih.style.cssText="margin-top:14px"; ih.innerHTML="<b>Import a model</b><div class='h' style='color:#7d8791;font-size:12px'>Replace a part's shape with a model from Blender (.obj, .glb or .gltf). Export with Blender's defaults (Y up, -Z forward). The model is painted from this vehicle's picture (see Paint), so UV-unwrap it on that. A body is modelled around the middle of the vehicle, other parts around their own point. You can choose several files at once: name each after its part (my_quad_Body.glb, my_quad_FLMudguard.glb) and each goes to its own part; a single file with no part in its name goes to the part picked here.</div>";
     const ipart=document.createElement("select"); ipart.innerHTML=layout.parts.map(p=>`<option>${p.part}</option>`).join("");
+    {const row=el("div","row"), one=el("a","btn","This part"), all=el("a","btn","Every part");
+     const aim=()=>{one.href="/api/export/part/"+encodeURIComponent(current)+"/"+ipart.value; one.download=current+"_"+ipart.value+".zip"};
+     all.href="/api/export/vehicle/"+encodeURIComponent(current); all.download=current+"_parts.zip";
+     ipart.addEventListener("change",aim); queueMicrotask(aim);
+     row.append("Download for Blender (models, pictures, sizes):",one,all); ih.append(row)}
     const iscale=document.createElement("input"); iscale.type="number"; iscale.step="0.1"; iscale.value="1"; iscale.style.width="60px";
     const ifile=document.createElement("input"); ifile.type="file"; ifile.accept=".obj,.glb,.gltf"; ifile.multiple=true;
     ifile.title="Choose one file, or several at once: a file whose name contains a part's name (Body, FLMudguard...) goes to that part";
@@ -1164,22 +1169,36 @@ function drawWheels(main){
   api("/api/model/"+encodeURIComponent(current)).then(async model=>{for(const [key,img] of shown)
     img.src=await still(current,{...model,parts:[]},[],{width:400,height:400,dist:1.05,yaw:key==="fl"?-2.1:-1,pitch:.2,only:key})}).catch(e=>say(e.message));
   const p=document.createElement("p"); p.className="note";
-  p.textContent="Replace the tyres of every vehicle (the game keeps one set of wheel models for all of them, for road, sand and snow). Either a plain tyre of the size you choose, or a model from Blender (.obj, .glb, .gltf) built around the wheel's centre with its axle along X: a little minecart wheel, a big wagon wheel. The size set in the vehicle's Wheels and suspension settings (radius, width) is what the game uses for the ground, so set it to match. Quit to the menu and start a race to see it.";
+  p.textContent="Replace the tyres of every vehicle (the game keeps one set of wheels for all of them: a set each for road, sand and snow tracks). To start from the game's own, download them for Blender. Either a plain tyre of the size you choose, or a model from Blender (.obj, .glb, .gltf) built around the wheel's centre with its axle along X: a little minecart wheel, a big wagon wheel. The size set in the vehicle's Wheels and suspension settings (radius, width) is what the game uses for the ground, so set it to match. Quit to the menu and start a race to see it.";
   main.append(p);
   const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0";
   const num=(v,w)=>{const i=document.createElement("input"); i.type="number"; i.step="0.01"; i.value=v; i.style.width=w||"70px"; return i};
+  const pickList=pairs=>{const s=document.createElement("select"); for(const [v,label] of pairs){const o=document.createElement("option"); o.value=v; o.textContent=label; s.append(o)} return s};
+  const down=el("div","row"), from=pickList([["road","Road tyres"],["sand","Sand tyres"],["snow","Snow tyres"]]), get=el("a","btn","Download for Blender");
+  const aim=()=>{get.href="/api/export/wheel/"+from.value; get.download=from.value+"_tyres.zip"}; aim(); from.onchange=aim;
+  down.append("Start from the current",from,get,el("small","","the models, their pictures and sizes")); main.append(down);
+  // which wheels an import changes
+  const surface=pickList([["all","every surface"],["road","road tracks"],["sand","sand tracks"],["snow","snow tracks"]]), axle=pickList([["all","front and rear"],["front","front only"],["rear","rear only"]]);
+  const where=()=>({surface:surface.value,axle:axle.value});
+  const target=el("div","row"); target.append("Change",axle,"on",surface); main.append(target);
   const rad=num(0.26), wid=num(0.3);
   const go=document.createElement("button"); go.className="primary"; go.textContent="Use a plain tyre";
-  go.onclick=async()=>{try{wheels=await api("/api/wheels",{radius:parseFloat(rad.value),width:parseFloat(wid.value)}); V3.model=null; drawNav(); draw(); say("Wheels changed. Quit to the menu and start a race.")}catch(e){say(e.message)}};
+  go.onclick=async()=>{try{wheels=await api("/api/wheels",{radius:parseFloat(rad.value),width:parseFloat(wid.value),...where()}); V3.model=null; drawNav(); draw(); say("Wheels changed. Quit to the menu and start a race.")}catch(e){say(e.message)}};
   row.append("Radius",rad,"m   Width",wid,"m ",go); main.append(row);
   const row2=document.createElement("div"); row2.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0";
   const sc=num(1,"60px"), file=document.createElement("input"); file.type="file"; file.accept=".obj,.glb,.gltf";
   file.onchange=async()=>{const f=file.files[0]; if(!f) return; try{const buf=new Uint8Array(await f.arrayBuffer()); let s=""; for(let i=0;i<buf.length;i+=8192) s+=String.fromCharCode.apply(null,buf.subarray(i,i+8192));
-    wheels=await api("/api/wheels",{file:f.name,data:btoa(s),scale:parseFloat(sc.value)||1}); V3.model=null; drawNav(); draw(); say("Wheel model imported. Quit to the menu and start a race.")}catch(e){say(e.message)}};
-  const libWheel=libPick.select("model","From library...",n=>fromLibrary(n,{type:"wheel",scale:parseFloat(sc.value)||1},async()=>{wheels=await api("/api/wheels"); V3.model=null}));
+    wheels=await api("/api/wheels",{file:f.name,data:btoa(s),scale:parseFloat(sc.value)||1,...where()}); V3.model=null; drawNav(); draw(); say("Wheel model imported. Quit to the menu and start a race.")}catch(e){say(e.message)}};
+  const libWheel=libPick.select("model","From library...",n=>fromLibrary(n,{type:"wheel",scale:parseFloat(sc.value)||1,...where()},async()=>{wheels=await api("/api/wheels"); V3.model=null}));
   row2.append("or a model: scale",sc,file,libWheel); main.append(row2);
   const rs=document.createElement("button"); rs.textContent="Back to the game's wheels"; rs.disabled=!wheels.changed;
   rs.onclick=async()=>{wheels=await api("/api/wheels",{reset:true}); V3.model=null; drawNav(); draw(); say("The game's wheels are back.")}; main.append(rs);
+  const tyre=el("div","row"), done=async(body,text)=>{try{say("Saving..."); wheels=await api("/api/wheel-picture",body); V3.model=null; drawNav(); draw(); say(text)}catch(e){say("Not done: "+e.message)}};
+  const sheet=el("a","btn","Export"); sheet.href="/api/wheel-picture.png?t="+Date.now(); sheet.download="GEN_Tyre.png";
+  tyre.append("Tyre picture"+(wheels.picture?" (yours)":""),sheet,picker("Import...",img=>done({width:512,height:512,rgba:libPick.rgba(img,512,512,false)},"Tyre picture saved. Quit to the menu and start a race.")),
+    libPick.select("picture","From library...",async n=>{try{done({width:512,height:512,rgba:libPick.rgba(await createImageBitmap(await (await fetch("/api/library-file/"+encodeURIComponent(n))).blob()),512,512,false)},"Tyre picture saved.")}catch(e){say(e.message)}}));
+  if(wheels.picture){const back=el("button","","Original"); back.onclick=()=>done({reset:true},"The game's tyre picture is back."); tyre.append(back)}
+  main.append(tyre);
   const st=document.createElement("p"); st.className="note"; st.style.marginTop="12px";
   st.textContent=wheels.changed?"Changed: "+wheels.files.length+" wheel files.":"As the game has them."; main.append(st)}
 

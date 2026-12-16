@@ -191,6 +191,27 @@ Tested in a race with a large thin wagon-wheel OBJ: all four wheels changed. The
 contact is the vehicle's WHEELRADIUS setting, which the page does not change (set it to match). Per-vehicle
 wheels need a game patch since the files are shared.
 
+## Export: models to start from, and which wheels an import changes
+
+The Studio writes the current models (yours where replaced) as a `.zip`: an `.obj` for each, `materials.mtl`, the
+pictures as opaque `.png` and a `README.txt` with sizes. `/api/export/wheel/<road|sand|snow>`,
+`/api/export/part/<vehicle>/<part>`, `/api/export/vehicle/<vehicle>` (every part, and the whole vehicle put together
+for reference). The `.obj` is the exact reverse of `meshio.read_obj`, so an export imported again lands where it was.
+The game's meshes mix winding directions and carry their own normals; the export turns each face to match its
+normal, and turns the curved patches, which all run inward as cut up.
+
+**Wheels.** Road, sand and snow wheel files have the same geometry; only their texture places differ: each uses its
+own tread strip of the one tyre picture, `Cars\Generic\GEN_Tyre.bog` (512 x 512, the rims beside the strips). A
+track's `mTyreType` picks the set (13 Road, 3 Sand, 3 Snow). The front tyre is 0.31 m wide, the rear 0.41 m, both
+0.54 m across. An import now says which surface and which axle it changes, and mirrors the model for the right rear
+file. The tyre picture can be replaced (`/api/wheel-picture`); its alpha stays the game's.
+
+**Not tried in the game:** a model imported per axle or surface, the mirrored right rear wheel, and your own tyre
+picture.
+
+**Parts.** Import a model still replaces only a part's flat meshes, with one mesh and one picture. The curved
+surfaces (body shell, mudguards) stay, so an exported body imported again is not yet the same body.
+
 ## A twelfth vehicle: what it would take (survey, nothing built)
 
 The vehicles are a fixed array of 11 records of 0x478 bytes. `sub_000A4AA0` builds it (loop count 11, each record

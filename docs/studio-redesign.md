@@ -54,6 +54,7 @@ done one after another.
    Checked in a browser on Windows; not tried in the game or from a release package.
 5. **Vehicles and Riders layouts.** Tabs and a preview that stays put (vehicles); the four steps (riders).
 6. **Easier starting points.** Download an existing part or wheel as `.obj` for Blender; one-click backup and restore.
+   *Built:* the download (docs/vehicle-format.md, "Export"). *Not built:* backup and restore.
 
 Maps keeps its current tools throughout; it only gets the new frame in step 1.
 

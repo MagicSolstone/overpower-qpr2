@@ -15,6 +15,7 @@ import base64
 import gzip
 import functools
 import hashlib
+import io
 import json
 import math
 import os
@@ -23,6 +24,7 @@ import shutil
 import statistics
 import struct
 import sys
+import zipfile
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -462,14 +464,15 @@ def link_shape(label, linked=True):
 def use_label(use):
     kind = use["type"]
     if kind == "wheel":
-        return "the wheels (every vehicle)"
+        which = [w for w in (use.get("surface"), use.get("axle")) if w and w != "all"]
+        return "the wheels (every vehicle%s)" % "".join(", " + w for w in which)
     if "vehicle" in use:
         return f"{use['vehicle']}: " + (use["part"] if kind == "part" else "paint")
     return f"{use['rider']}: " + {"shape": "shape", "face": "face", "skin": f"skin {use.get('texture', '')}"}[kind]
 
 
 # what a record keeps of each kind of use (the pixels are made again from the file)
-USE_FIELDS = {"part": ("vehicle", "part", "scale"), "wheel": ("scale",), "paint": ("vehicle", "width", "height"),
+USE_FIELDS = {"part": ("vehicle", "part", "scale"), "wheel": ("scale", "surface", "axle"), "paint": ("vehicle", "width", "height"),
               "skin": ("rider", "texture", "width", "height"), "face": ("rider",),
               "shape": ("rider", "keep", "turn", "height", "picture")}
 
@@ -493,8 +496,10 @@ def library_apply(wanted):
         report = import_mesh(use["vehicle"], use["part"], item["file"], data, scale, [0, 0, 0])
         slot = f"car/{use['vehicle']}/part/{use['part']}"
     elif kind == "wheel":
-        report = import_wheel({"file": item["file"], "data": base64.b64encode(data).decode(), "scale": scale})
-        slot = "wheel"
+        surface, axle = use.get("surface") or "all", use.get("axle") or "all"
+        report = import_wheel({"file": item["file"], "data": base64.b64encode(data).decode(), "scale": scale,
+                               "surface": surface, "axle": axle})
+        slot = f"wheel/{surface}/{axle}"
     elif kind == "paint":
         paint_save(use["vehicle"], pixels)
         slot = f"car/{use['vehicle']}/paint"
@@ -1073,7 +1078,7 @@ def vehicle_texture(name, tex):
     vehicle_path(name)
     if not re.fullmatch(r"[A-Za-z0-9_\-]+", tex):
         raise ValueError("bad texture name")
-    for folder in (MODS / "Cars" / name, CARS / origin(name), CARS / "Generic", MODS / "Cars" / "Generic"):
+    for folder in (MODS / "Cars" / name, CARS / origin(name), MODS / "Cars" / "Generic", CARS / "Generic"):
         f = folder / (tex + ".bog")
         if f.is_file():
             width, height, rgba = decode_texture(f.read_bytes())
@@ -1173,15 +1178,69 @@ def wheel_rom(original, mesh):
     return vehicles.replace_mesh(out, pick, *mesh)
 
 
+SURFACES = ("road", "sand", "snow")          # the game has a wheel set for each; a track's mTyreType picks one
+TYRE_PICTURE = "GEN_Tyre.bog"                 # one picture for every tyre: a tread strip per surface, and the rims
+
+
+def wheel_targets(surface="all", axle="all"):
+    """The wheel files a change goes to. ATC's own front wheel is on every surface, so it follows "all" only."""
+    if surface not in ("all",) + SURFACES or axle not in ("all", "front", "rear"):
+        raise ValueError("choose road, sand, snow or all, and front, rear or all")
+    return [f for f in wheel_files() if (surface == "all" or f.name.startswith(surface + "_"))
+            and (axle == "all" or ("front" in f.name) == (axle == "front"))]
+
+
+def mirrored(mesh):
+    """The mesh for the other side of the vehicle: x flipped, the faces turned back round."""
+    pos, nor, uvs, tris = mesh
+    return ([(-p[0], p[1], p[2]) for p in pos], [(-n[0], n[1], n[2]) for n in nor], uvs,
+            [(a, c, b) for a, b, c in tris])
+
+
 def wheels_info():
     own = [f.name for f in wheel_files() if (MODS / "Cars" / "Generic" / f.name).is_file()]
-    return {"changed": bool(own), "files": own}
+    return {"changed": bool(own), "files": own, "picture": (MODS / "Cars" / "Generic" / TYRE_PICTURE).is_file()}
+
+
+def tyre_png():
+    """The tyre picture in use, opaque so that a paint program keeps the colour under the shine (see skin_save)."""
+    own = MODS / "Cars" / "Generic" / TYRE_PICTURE
+    width, height, rgba = decode_texture((own if own.is_file() else CARS / "Generic" / TYRE_PICTURE).read_bytes())
+    rgba = bytearray(rgba)
+    rgba[3::4] = b"\xff" * (width * height)
+    return png(width, height, bytes(rgba))
+
+
+def tyre_picture(sent):
+    """Your own tyre picture, or the game's back. Its alpha (the shine) stays the game's, as for rider skins."""
+    original, own = CARS / "Generic" / TYRE_PICTURE, MODS / "Cars" / "Generic" / TYRE_PICTURE
+    if sent.get("reset"):
+        own.unlink(missing_ok=True)
+        return wheels_info()
+    rgba, width, height = bytearray(base64.b64decode(sent["rgba"])), int(sent["width"]), int(sent["height"])
+    w, h, was = decode_texture(original.read_bytes())
+    if (width, height) != (w, h) or len(rgba) != w * h * 4:
+        raise ValueError("the tyre picture must be %dx%d" % (w, h))
+    rgba[3::4] = was[3::4]
+    own.parent.mkdir(parents=True, exist_ok=True)
+    own.write_bytes(vehicles.encode_bog(original.read_bytes(), bytes(rgba), w, h))
+    use_loose_files()
+    return wheels_info()
+
+
+def forget_wheels(targets):
+    """Library records of wheels that these files now replace, wholly or in part."""
+    hit = {f.name for f in targets}
+    for slot in [k for k in lib.uses(LIBRARY) if k == "wheel" or k.startswith("wheel/")]:
+        words = slot.split("/")[1:] or ["all", "all"]
+        if hit & {f.name for f in wheel_targets(*words)}:
+            lib.forget(LIBRARY, slot)
 
 
 def import_wheel(sent):
     folder = MODS / "Cars" / "Generic"
-    lib.forget(LIBRARY, "wheel")
     if sent.get("reset"):
+        lib.forget(LIBRARY, "wheel")
         for f in wheel_files():
             for ext in (".rom", ".shm"):
                 (folder / (f.stem + ext)).unlink(missing_ok=True)
@@ -1193,14 +1252,214 @@ def import_wheel(sent):
         if not (0.05 <= radius <= 1.5 and 0.02 <= width <= 1.5):
             raise ValueError("radius 0.05 to 1.5 and width 0.02 to 1.5 metres")
         mesh = cylinder_mesh(radius, width)
+    targets = wheel_targets(sent.get("surface") or "all", sent.get("axle") or "all")
+    forget_wheels(targets)
     folder.mkdir(parents=True, exist_ok=True)
-    for f in wheel_files():
-        (folder / f.name).write_bytes(wheel_rom(f.read_bytes(), mesh))
+    for f in targets:
+        # the model is a left wheel; the right rear file runs the other way along x
+        side = mirrored(mesh) if f.stem.endswith("rear_right") else mesh
+        (folder / f.name).write_bytes(wheel_rom(f.read_bytes(), side))
         shm = f.with_suffix(".shm")
         if shm.is_file():
             shutil.copy2(shm, folder / shm.name)
     use_loose_files()
     return wheels_info()
+
+
+# ---- models to start from in Blender (docs/vehicle-format.md, "Export") -------------------------
+def corner_meshes(data):
+    """Every mesh of a model file for export: [(picture name, [(x, y, z, u, v, normal) a corner])], three corners a
+    face, turned so that the face looks the way its normal does. Flat meshes carry the game's own normals (their
+    winding is mixed: the game does not rely on it); curved patches all run inward as cut up, so they are turned
+    round and their normal is left to obj_text."""
+    names, out = rom_textures(data), []
+    for at, h, _ in romwalk.walk(data)[0]:
+        if h[5] <= 0 or h[8] <= 0:
+            continue
+        start, corners = at + 48 + 12 * h[5], []
+        for k in range(h[5]):
+            face = []
+            for i in struct.unpack_from("<3I", data, at + 48 + 12 * k):
+                v = struct.unpack_from("<8f", data, start + 56 * i)
+                face.append((v[0], v[1], v[2], v[6], v[7], v[3:6]))
+            if facing(face) < 0:
+                face = [face[0], face[2], face[1]]
+            corners += face
+        out.append((names[h[1]] if 0 <= h[1] < len(names) else "", corners))
+    for mesh in curved_meshes(data):
+        raw = base64.b64decode(mesh["data"])
+        flat = [struct.unpack_from("<5f", raw, i) + (None,) for i in range(0, len(raw), 20)]
+        out.append((mesh["tex"], [flat[i + k] for i in range(0, len(flat), 3) for k in (0, 2, 1)]))
+    return out
+
+
+def face_normal(face):
+    a, b, c = (corner[:3] for corner in face)
+    u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+    return (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+
+
+def facing(face):
+    """Positive when the face's winding agrees with its corners' normals."""
+    n = face_normal(face)
+    return sum(n[i] * sum(corner[5][i] for corner in face) for i in range(3))
+
+
+def moved(corners, add, flip=False):
+    """The corners moved by add, and first mirrored in x (the faces turned back) when flip."""
+    side = -1 if flip else 1
+    out = [(side * c[0] + add[0], c[1] + add[1], c[2] + add[2], c[3], c[4],
+            c[5] and (side * c[5][0], c[5][1], c[5][2])) for c in corners]
+    return [out[i + k] for i in range(0, len(out) - 2, 3) for k in (0, 2, 1)] if flip else out
+
+
+def obj_text(objects, library):
+    """objects: [(name, picture, corners in the game's axes)] as a Wavefront .obj, exactly the reverse of what
+    meshio reads (z negated, faces turned round), so an export imported again lands where it was."""
+    lines = ["mtllib " + library]
+    first = 1
+    for name, tex, corners in objects:
+        smooth = {}                     # for corners without a normal of their own: the faces around the point
+        for i in range(0, len(corners) - 2, 3):
+            n = face_normal(corners[i:i + 3])
+            for c in corners[i:i + 3]:
+                total = smooth.setdefault(tuple(round(x, 5) for x in c[:3]), [0.0, 0.0, 0.0])
+                for k in range(3):
+                    total[k] += n[k]
+        seen, points, faces = {}, [], []
+        for i in range(0, len(corners) - 2, 3):
+            face = []
+            for c in (corners[i], corners[i + 2], corners[i + 1]):
+                n = c[5] or smooth[tuple(round(x, 5) for x in c[:3])]
+                length = math.sqrt(sum(x * x for x in n)) or 1.0
+                key = (round(c[0], 5), round(c[1], 5), round(-c[2], 5), round(c[3], 5), round(c[4], 5),
+                       round(n[0] / length, 4), round(n[1] / length, 4), round(-n[2] / length, 4))
+                if key not in seen:
+                    seen[key] = len(points)
+                    points.append(key)
+                face.append(seen[key])
+            if len({points[k][:3] for k in face}) == 3:          # a patch's pinched edge gives empty triangles
+                faces.append(face)
+        lines += ["o " + name, "usemtl " + (tex or "plain")]
+        lines += ["v %.5f %.5f %.5f" % p[:3] for p in points]
+        lines += ["vt %.5f %.5f" % (p[3], 1 - p[4]) for p in points]
+        lines += ["vn %.4f %.4f %.4f" % p[5:] for p in points]
+        lines += ["f " + " ".join("%d/%d/%d" % ((k + first,) * 3) for k in face) for face in faces]
+        first += len(points)
+    return "\n".join(lines) + "\n"
+
+
+def size_line(corners):
+    sizes = [max(c[i] for c in corners) - min(c[i] for c in corners) for i in range(3)]
+    return "%.3f wide (x), %.3f high (y), %.3f long (z) metres" % tuple(sizes)
+
+
+def export_zip(models_wanted, texture_file, notes):
+    """models_wanted: {file stem: [(object, picture, corners)]}; texture_file(name) finds a picture's .bog.
+    A .zip with an .obj for each, one .mtl, the pictures as .png and a README saying how to bring them back."""
+    out = io.BytesIO()
+    pictures = sorted({tex for objects in models_wanted.values() for _, tex, _ in objects if tex})
+    mtl, sizes = [], []
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for tex in pictures:
+            path = texture_file(tex)
+            mtl += ["newmtl " + tex, "Kd 1 1 1"]
+            if path:
+                width, height, rgba = decode_texture(path.read_bytes())
+                rgba = bytearray(rgba)
+                rgba[3::4] = b"\xff" * (width * height)          # the alpha is shine, not see-through
+                z.writestr(tex + ".png", png(width, height, bytes(rgba)))
+                mtl.append("map_Kd %s.png" % tex)
+        for stem, objects in models_wanted.items():
+            z.writestr(stem + ".obj", obj_text(objects, "materials.mtl"))
+            sizes.append("%s.obj: %s" % (stem, size_line([c for _, _, corners in objects for c in corners])))
+        z.writestr("materials.mtl", "\n".join(mtl) + "\n")
+        z.writestr("README.txt", "\n".join(notes + ["", "Sizes:"] + sizes + [
+            "", "Blender: File, Import, Wavefront (.obj) with the default axes (Y up, -Z forward); export the same way",
+            "(.obj, .glb or .gltf). Keep the model where it is: its place and size are what the game uses.", "",
+            "These files come from your own copy of the game. Keep them to yourself."]) + "\n")
+    return out.getvalue()
+
+
+def export_wheel(surface):
+    """The tyres a surface uses now (yours where replaced): front and rear as import takes them (the left wheel,
+    centred on the hub, axle along X), and the hubs, which stay in the game, to measure against."""
+    if surface not in SURFACES:
+        raise ValueError("choose road, sand or snow")
+    wanted = {}
+    for axle, where in (("front", "front_left"), ("rear", "rear_left")):
+        name = "%s_wheel_%s.rom" % (surface, where)
+        own = MODS / "Cars" / "Generic" / name
+        meshes = corner_meshes((own if own.is_file() else CARS / "Generic" / name).read_bytes())
+        tyre = [c for tex, corners in meshes if tex.lower() == "gen_tyre" for c in corners]
+        rest = [(axle + "_hub_%d" % i, tex, corners) for i, (tex, corners) in enumerate(meshes)
+                if tex.lower() != "gen_tyre"]
+        wanted["%s_tyre" % axle] = [("%s_tyre" % axle, "GEN_Tyre", tyre)]
+        if rest:
+            wanted["%s_hub_stays_in_game" % axle] = rest
+
+    def texture(tex):
+        for folder in (MODS / "Cars" / "Generic", CARS / "Generic"):
+            if (folder / (tex + ".bog")).is_file():
+                return folder / (tex + ".bog")
+    return export_zip(wanted, texture, [
+        "The %s tyres." % surface, "",
+        "front_tyre.obj and rear_tyre.obj are what the Studio's wheel import replaces (Parts and layout, Wheels):",
+        "model one wheel (the left one), centred on the hub with the axle along X, and import it for Front or Rear.",
+        "The hub files are the axle and brake disc that stay in the game; do not import them.",
+        "GEN_Tyre.png is the one picture for every tyre (road, sand and snow each use their own tread strip).",
+        "Paint it and bring it back with 'Tyre picture' on the same screen.", "",
+        "The Radius and Width in a vehicle's Wheels and suspension settings are what the ground feels: match them."])
+
+
+def export_parts(name, part=None):
+    """One part of a vehicle, or (part None) every part and the whole vehicle put together."""
+    vehicle_path(name)
+    if part is not None and part not in vehicles.PART_POINT:
+        raise ValueError("no such part")
+    wanted, placed = {}, []
+    points = {p["name"]: p["position"] for p in vehicle_layout(name)["points"]}
+    offset = rider_offset(name)
+    for each, point in vehicles.PART_POINT.items():
+        if part not in (None, each):
+            continue
+        rom = MODS / "Cars" / name / (each + ".rom")
+        rom = rom if rom.is_file() else disc(name, each + ".rom")
+        if not rom.is_file():
+            continue
+        meshes = corner_meshes(rom.read_bytes())
+        if not meshes:
+            continue
+        # Body import takes the rider's move off again, so it goes on here
+        add = offset if each == "Body" and any(offset) else (0, 0, 0)
+        wanted[each] = [("%s_%d" % (each, i), tex, moved(corners, add)) for i, (tex, corners) in enumerate(meshes)]
+        at = points.get(point, (0, 0, 0)) if point else (0, 0, 0)
+        placed += [("%s_%d" % (each, i), tex, moved(corners, at)) for i, (tex, corners) in enumerate(meshes)]
+    if not wanted:
+        raise ValueError("this part has no model to export")
+    if part is None:
+        half = abs(next((i["values"][0] for i in load_vehicle(name)["items"] if i["id"] == "WHEELOFFSET#2"), 0.35))
+        rear = points.get("rwheelcentre", (0, 0.245, -0.7))
+        spots = {"flwheel": ("fl", points.get("flwheelcentre"), False),
+                 "frwheel": ("fl", points.get("frwheelcentre"), True),
+                 "rlwheel": ("rl", (rear[0] - half, rear[1], rear[2]), False),
+                 "rrwheel": ("rr", (rear[0] + half, rear[1], rear[2]), False)}
+        files = road_wheels()
+        for label, (key, at, flip) in spots.items():
+            for i, (tex, corners) in enumerate(corner_meshes(files[key].read_bytes()) if at and key in files else []):
+                placed.append(("%s_%d" % (label, i), tex, moved(corners, at, flip)))
+        wanted["whole_vehicle_for_reference"] = placed
+
+    def texture(tex):
+        for folder in (MODS / "Cars" / name, CARS / origin(name), MODS / "Cars" / "Generic", CARS / "Generic"):
+            if (folder / (tex + ".bog")).is_file():
+                return folder / (tex + ".bog")
+    return export_zip(wanted, texture, [
+        "%s: %s." % (name, part or "every part"), "",
+        "Each part's .obj is measured from the point it hangs on, the way Import a model expects it.",
+        "Import replaces the part's flat surfaces with your one model, painted with one picture; the game's curved",
+        "surfaces of that part (body shell, mudguards) stay, and a part made only of them cannot be replaced yet.",
+        "Paint the pictures on the Paint screen."])
 
 
 def swap_part(name, part, source):
@@ -3192,6 +3451,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(anim_list(parse_qs(urlsplit(self.path).query).get("vehicle", [""])[0]))
             if self.path == "/api/wheels":
                 return self.reply(wheels_info())
+            if self.path.split("?")[0] == "/api/wheel-picture.png":
+                return self.reply(tyre_png(), "image/png")
+            if self.path.startswith("/api/export/"):
+                words = [unquote(w) for w in self.path[len("/api/export/"):].split("?")[0].split("/")]
+                if words[0] == "wheel" and len(words) == 2:
+                    return self.reply(export_wheel(words[1]), "application/zip")
+                if words[0] == "vehicle" and len(words) == 2:
+                    return self.reply(export_parts(words[1]), "application/zip")
+                if words[0] == "part" and len(words) == 3:
+                    return self.reply(export_parts(words[1], words[2]), "application/zip")
             if self.path.startswith("/api/model/"):
                 return self.reply(vehicle_model(unquote(self.path[len("/api/model/"):])))
             if self.path.startswith("/api/tex/"):
@@ -3275,6 +3544,8 @@ class Handler(BaseHTTPRequestHandler):
                                               changes.get("scale", 1), changes.get("offset", [0, 0, 0])))
             if self.path == "/api/wheels":
                 return self.reply(import_wheel(changes))
+            if self.path == "/api/wheel-picture":
+                return self.reply(tyre_picture(changes))
             if self.path == "/api/pose":
                 return self.reply(pose_reset(changes.get("vehicle"), changes.get("file")) if changes.get("reset") else pose_save(changes))
             if self.path.startswith("/api/rider/"):

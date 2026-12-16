@@ -332,5 +332,18 @@ class CurvedSurfaces(unittest.TestCase):
             self.assertAlmostEqual(v, x, places=5)
 
 
+class Export(unittest.TestCase):
+    def test_an_export_imports_where_it_was(self):
+        """The .obj the Studio writes is the reverse of what meshio reads: same places, same winding, same normals."""
+        import meshio
+        up = (0.0, 0.0, 1.0)
+        face = [(0.0, 0.0, 0.5, 0.1, 0.2, up), (1.0, 0.0, 0.5, 0.9, 0.2, up), (0.0, 1.0, 0.5, 0.1, 0.8, up)]
+        pos, nor, uvs, tris = meshio.read_any("a.obj", track_editor.obj_text([("a", "skin", face)], "m.mtl").encode())
+        (a, b, c), = tris
+        self.assertEqual([tuple(pos[i]) for i in (a, b, c)], [f[:3] for f in face])
+        self.assertEqual([tuple(round(x, 5) for x in uvs[i]) for i in (a, b, c)], [(f[3], f[4]) for f in face])
+        self.assertEqual(tuple(nor[a]), up)
+
+
 if __name__ == "__main__":
     unittest.main()
