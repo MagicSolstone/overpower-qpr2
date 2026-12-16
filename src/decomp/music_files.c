@@ -495,6 +495,66 @@ static int slot_of(const char *folder, const char *name)
     return found && slot <= 8 ? slot : 0;
 }
 
+/* Bits of the playlist slots whose song is one of the pack's files: the game's
+ * Music.xml names "Custom\<name>" for Track<n> and that file is there. The
+ * game reads Music.xml once at the start, so this is worked out once. */
+unsigned MusicFiles_ReplacedSlots(void)
+{
+    static const char *const kinds[] = {".wav", ".ogg", ".mp3", ".flac", ".WAV", ".OGG", ".MP3", ".FLAC"};
+    static int done;
+    static unsigned mask;
+    const char *folder = getenv("RECOMP_FILE_OVERLAY");
+    char path[1100], *xml = NULL;
+    FILE *f;
+    long size;
+    int slot, k;
+
+    if (done)
+        return mask;
+    done = 1;
+    if (!folder || !*folder)
+        return 0;
+    snprintf(path, sizeof path, "%s%cSetup%cMusic.xml", folder, SEP, SEP);
+    f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    if (fseek(f, 0, SEEK_END) == 0 && (size = ftell(f)) > 0 && size < (1 << 20) &&
+        fseek(f, 0, SEEK_SET) == 0 && (xml = malloc((size_t)size + 1)) != NULL)
+        xml[fread(xml, 1, (size_t)size, f)] = 0;
+    fclose(f);
+    if (!xml)
+        return 0;
+    for (slot = 1; slot <= 8; slot++) {
+        char tag[16], name[64];
+        const char *p, *end, *file;
+        size_t n;
+        snprintf(tag, sizeof tag, "<Track%d ", slot);
+        p = strstr(xml, tag);
+        if (!p || !(end = strchr(p, '>')))
+            continue;
+        file = strstr(p, "FileName=\"" FOLDER "\\");
+        if (!file || file > end)
+            continue;
+        file += strlen("FileName=\"" FOLDER "\\");
+        n = strcspn(file, "\"");
+        if (!n || n >= sizeof name)
+            continue;
+        snprintf(name, sizeof name, "%.*s", (int)n, file);
+        if (strpbrk(name, "/\\:") || strstr(name, ".."))
+            continue;
+        for (k = 0; k < 8; k++) {
+            struct stat st;
+            snprintf(path, sizeof path, "%s%c%s%c%s%s", folder, SEP, FOLDER, SEP, name, kinds[k]);
+            if (stat(path, &st) == 0 && !S_ISDIR(st.st_mode)) {
+                mask |= 1u << (slot - 1);
+                break;
+            }
+        }
+    }
+    free(xml);
+    return mask;
+}
+
 /* The runtime's question: relative is the disc path of a .wav that no folder
  * has. See xbox_set_file_resolver for the answers. */
 int MusicFiles_Resolve(const char *relative, char *out, size_t size)

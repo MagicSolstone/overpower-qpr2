@@ -36,7 +36,7 @@ them whether a sound has finished. Removing them is a later step.
 | `QPR2_EFFECTS_VOLUME` | one-off sounds (hits, crashes, menu), percent |
 | `QPR2_SOUND_GAIN` | everything the mixer plays, percent |
 | `QPR2_SOUND_LOG` | `1` logs sounds, voice states and levels as `[SOUND]` (music packets too) |
-| `QPR2_MUSIC_DEBUG` | `1` logs the game's music functions as `[MUSIC]`; see [music-format.md](music-format.md) |
+| `QPR2_MUSIC_DEBUG` | `1` logs the game's music functions, the locked-song mask and the playlist as `[MUSIC]`; see [music-format.md](music-format.md) |
 
 ## Test
 

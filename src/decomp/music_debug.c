@@ -53,9 +53,22 @@ static void note(const char *what)
             g_ecx, ARG(0), ARG(1), ARG(2), ARG(3), text(ARG(0)), text(ARG(1)));
 }
 
+/* The profile's locked-song mask (mMusicTracksLockedOut: bit n set = song n+1
+ * stays out of the playlist). The profile object is at [[0x1D3F08]+0x18]. */
+static void lock_mask(void)
+{
+    uint32_t game, profile;
+    if (!on())
+        return;
+    game = MEM32(0x1D3F08);
+    profile = game ? MEM32(game + 0x18) : 0;
+    if (profile)
+        fprintf(stderr, "[MUSIC] profile %08x locked-song mask %08x\n", profile, MEM32(profile + 0x1C));
+}
+
 void Music_DebugStart(void)   { note("start (B0290)"); }
 void Music_DebugStop(void)    { note("stop (B03E0)"); }
-void Music_DebugSetup(void)   { note("race setup (B04C0)"); }
+void Music_DebugSetup(void)   { note("race setup (B04C0)"); lock_mask(); }
 void Music_DebugTrack(void)   { note("track object (AE610)"); }
 void Music_DebugOpen(void)    { note("stream object (89C50)"); }
 void Music_DebugList(void)    { note("Music.xml list (AE300)"); }

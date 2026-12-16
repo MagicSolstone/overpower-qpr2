@@ -94,7 +94,7 @@ in the lifted code:
   eighth (`Track5`) was always missing. The default profile keeps one song
   locked until it is found in the career (the strings "New Music Track Found",
   "mMusicTracksLockedOut" in the program, and the profile saves `Track%d`,
-  `PlaylistOption%d`). *(inferred: the missing one is the locked one)*
+  `PlaylistOption%d`). *(step 4 logged the mask: it is the locked one, see 3e)*
 - **Playback.** The stream object reads the file in packets of `0x4800` bytes
   into three buffers and hands each to a DirectSound stream
   (`DirectSoundCreateStream` at `0x13FAFF`, which gets the file's own WAVEFORMAT).
@@ -266,8 +266,9 @@ nothing of it is stored in the repository or the mods folder). Per slot:
 Saving always does the same two things: write `music.txt` (`-` for a slot left
 alone) and call `music_pack.build` (the code behind `music_pack.py build`, not a
 copy of it) with the game's `Music.xml` as the original. A file or a list the
-checks refuse is not kept and the page says why. The page says that slot 5 may
-be locked until career mode unlocks it, that .ogg/.mp3/.flac songs are decoded
+checks refuse is not kept and the page says why. The page says that a song of
+your own in slot 5 plays although the game's fifth song is locked until career
+mode unlocks it, that .ogg/.mp3/.flac songs are decoded
 the first time the game plays them, and to use only songs you may use.
 
 Server calls: `GET /api/music`; `POST /api/music-song` (`slot`, `artist`,
@@ -288,6 +289,84 @@ was driven by setting the page's file input from a script, not by the system
 file dialog. Not tested: the game playing a pack made by the page (the same
 files were played in step 1 and 2 tests), large uploads (tens of MB) through
 the page, Windows, other browsers.
+
+## 3e. Menu and level music, and the locked song (step 4, built)
+
+### Menu and level music
+
+`music.txt` takes lines of their own, anywhere in the file, that are not
+playlist slots:
+
+    menu = name            also dunes, forest, glacier, indust, swamp, stadium
+
+`name` is a song in `Custom` as for the slots (.wav, .ogg, .mp3 or .flac, the
+extension optional). The file resolver answers for the disc path of that place
+(`Music\FrontEnd\FrontEnd.wav`, `Music\<Level>\<Level>1.wav`,
+`Music\Stadium\Stadium.wav`) with the pack's file, decoded first if need be.
+`Music.xml` and `Sound.xml` are not changed, and a pack with only such lines
+writes no `Music.xml`. A song that is missing or cannot be decoded leaves the
+game's own music, and the log says why. A `.wav` is served as it is, so
+`music_pack.py check` (or the Studio) is what guards its header. A file put at
+`files\Music\...` by hand wins over the line, as before.
+
+The Studio's Music page has one row per place under the eight slots
+(`POST /api/music-song` and `/api/music-reset` with `place` instead of `slot`).
+A song file name is now used for one file only: the game looks for
+`<name>.wav` before the other kinds, so an older `.wav` would have hidden a new
+`.ogg` of the same name.
+
+*(inferred, never observed)*: level music plays when no playlist song is
+switched on, and in the stadium events. The log of a race with the playlist on
+opens a playlist song, not the level's.
+
+### The locked song
+
+The profile object (`[[0x1D3F08]+0x18]`) keeps `mMusicTracksLockedOut` at
+`+0x1C`: bit n set keeps song n+1 out of the playlist. Three small functions
+read it: 0x13960 (is song locked), 0x13980 (how many songs may play) and
+0x13FC0 (next song). `src\decomp\music_lock.c` replaces those three with C
+that does the same, except that a slot whose song the pack replaces counts as
+unlocked. "Replaces" means the pack's `Setup\Music.xml` names `Custom\<name>`
+for that `Track<n>` and the file is there. The mask is never written, so career
+progress and the save are unchanged, and the lock is back when the song is
+taken out of the pack. Because the Playlist options page asks the same
+functions, it should show such a slot as available *(inferred, not tried)*.
+
+Clearing the bit alone was not enough, and the run showed it. The playlist is
+built from the first `[0x1D836C]` entries of the play order but makes room for
+as many names as may play. On a new profile the length is 7 and the order is
+`1 2 3 4 6 7 8 5`, so with song 5 free there was one empty name: the game asked
+for `D:\.wav` and that race had no music. So when a pack is in use and the
+first entries of the order do not hold every song that may play, `music_lock.c`
+sets the length to 8. The length is a runtime number; it is not saved. Where
+the 7 comes from: one function sets it to the number of songs, less one when
+`[0x1CA3A0]` is 2; what that value means was not found.
+
+A pack file that is present but cannot be decoded still unlocks its slot, and
+the licensed song of that slot then plays.
+
+### What was run for step 4
+
+Linux harness, no sound heard (judged from the log and from the packets handed
+to the mixer):
+
+- the menu line: the menus played the pack's `.wav` in place of
+  `FrontEnd.wav`;
+- the mask logged before any change: `0x10` (song 5) on the test profile;
+- without a pack: 7 of 8 songs, length 7, no empty name;
+- a pack of eight 3-second songs, each at its own level: 8 of 8, length 8, and
+  the race stream went round all eight in shuffled order, the fifth included;
+  no empty name, no crash;
+- the resolver and the list of replaced slots with made-up packs
+  (`tools\music_files_test.c`), the pack rules (`tools\test_music_pack.py`),
+  the Studio's server (`tools\test_music_studio.py`), and the page in the
+  built-in browser (menu file added and removed).
+
+Not run: Windows (not even compiled there); any level or stadium music line in
+the game; a pack made by the Studio page played by the game; the Playlist
+options page; a career in which the fifth song is unlocked or gets unlocked
+during the session; two players. The three replaced functions have no case in
+`tools\test_decomp.ps1` (they depend on game state and on the pack).
 
 ## 4. Routes compared
 
@@ -336,7 +415,7 @@ to it (`third_party`/`external`, not game data). Opus, AAC and WMA are not
 covered (Opus would add `opusfile` + `libopus`, BSD, but is a bigger step).
 The notices at the end of the downloaded files (2026-12-15) were read: stb_vorbis v1.25 and dr_mp3/dr_flac offer public domain or MIT/MIT-0.
 
-## 6. Recommended design (steps 1 and 2 are built; see 3b and 3c)
+## 6. Recommended design (steps 1 to 4 are built; see 3b to 3e, which win where they differ)
 
 Do A and B together as one feature, "Music packs", in the order below; leave C
 (ii) for after people have used it.
@@ -398,8 +477,8 @@ Do A and B together as one feature, "Music packs", in the order below; leave C
   to be safe.
 - **Heap writes from long names:** `FileName` is copied into a 30-byte slot
   *(read, not tested)*; the generator must refuse long names.
-- **Locked slot:** a song in the locked slot is silent until the career
-  unlocks it. A user would see "my song 5 never plays".
+- **Locked slot:** handled in step 4 (3e); without that a song in the locked
+  slot would be silent until the career unlocks it.
 - **Unknown reader behaviour** with non-canonical WAVs: write canonical
   headers only; never serve the user's file untouched.
 - **Windows output** (XAudio2) is the same mixer code, not run for this survey.

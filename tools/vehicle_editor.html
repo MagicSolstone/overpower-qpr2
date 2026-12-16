@@ -184,7 +184,7 @@ function drawMusic(main){
   p.innerHTML="The game plays its eight songs in a shuffled order during a race. Put your own song in a slot to play it instead of the game's song. Choose a <b>.wav, .ogg, .mp3 or .flac</b> file; it is copied into your mods folder (<code>Custom</code>), so the original can stay where it is. Songs from .ogg, .mp3 and .flac files are decoded the first time the game plays them (a short pause once; the result is kept). A slot you leave alone keeps the game's song.";
   main.append(p);
   const w=document.createElement("p"); w.className="note"; w.style.color="#e0b050";
-  w.textContent="Slot 5 may be locked: the game keeps one song locked until it is found in career mode, and a locked slot does not play, whatever is in it.";
+  w.textContent="Slot 5: the game keeps its own fifth song locked until it is found in career mode. A song of your own in slot 5 plays anyway; your career is not changed.";
   main.append(w);
   const q=document.createElement("p"); q.className="note"; q.textContent="Only songs you are allowed to use belong here. Start the game after saving: the new list is read when it starts.";
   main.append(q);
