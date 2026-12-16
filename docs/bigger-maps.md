@@ -346,3 +346,11 @@ flat ground).
 `QPR2_WORLD_DEBUG=1` logs each track's collision (triangles, nodes, extent), where the
 line tests start (every five seconds) and any box search that hit 128 leaves
 (`src/decomp/recomp_glue.c`). With the variable unset nothing changes.
+
+## The camera for the drawn ground
+
+The camera is c96 to c99 of the first unlit draw after the sky that holds a camera-like matrix, whether or not
+its shader reads them. Lit draws are riders and quads, placed by their own
+model matrix: far from the objects of a track the rider is drawn first, and taking that matrix turned the ground
+upside down with the quad (beta9, 8 km map). Facing away from the course far out, nothing solid of the game's
+follows the sky; only see-through effects do, so the ground is placed just before the first of them.

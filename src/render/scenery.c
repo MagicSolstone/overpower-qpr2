@@ -199,15 +199,20 @@ static void look(SceneryCamera *camera, const float (*constants)[4], int world, 
     const float *w = constants[99];
     float length = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
 
-    if (!world)
-        return;
-    if (lit && constants[101][0] > 0) {
+    if (world && lit && constants[101][0] > 0) {
         memcpy(s_ambient, constants[101], sizeof s_ambient);
         memcpy(s_sun, constants[102], sizeof s_sun);
     }
-    if (!writes_depth && !blended && length > 100.0f)
+    if (world && !writes_depth && !blended && length > 100.0f)
         camera->sky = 1;
-    else if (camera->sky && !camera->known && fabsf(length - 1.0f) < 0.02f) {
+    else if (!lit && camera->sky && !camera->known && fabsf(length - 1.0f) < 0.02f) {
+        /* Not a lit draw: those are riders and quads, placed by their own
+         * model's matrix. Far from a track's objects the rider is the first
+         * thing after the sky, and ground drawn from that matrix turns with
+         * the quad, even upside down. Any other draw will do, whether or not
+         * its shader reads c96: out there, facing away from the course, only
+         * see-through effects are left, and the game holds the camera in c96
+         * for those too. */
         memcpy(camera->rows, constants[96], sizeof camera->rows);
         memcpy(camera->scale, constants[58], 12);
         memcpy(camera->offset, constants[59], 12);
