@@ -247,6 +247,48 @@ POSIX-only calls and was compiled warning-free with gcc `-Wall -Wextra`);
 `music_pack.py` judges compressed files only by their first bytes, so a file that
 passes `check` can still fall back at play time (the log says why).
 
+## 3d. The Studio's Music page (step 3, built)
+
+Vehicle Studio (`tools\vehicle_editor.html`, served by `tools\track_editor.py`)
+has a **Music** page below Riders. It shows the eight slots with the game's own
+artist and title (read from `ATV\Setup\Music.xml` in the game folder each time;
+nothing of it is stored in the repository or the mods folder). Per slot:
+
+- type an artist and a title, then **Choose song file** (.wav, .ogg, .mp3 or
+  .flac): the file is uploaded to the Studio's server (up to 200 MB), checked
+  with `music_pack.py`'s own checks, copied to `mods\files\Custom\<safe name>`
+  (letters, digits, `_`, `-`, 22 characters; a clash gets `_2`), and saved;
+- **Save artist and title** changes the text of a slot that has a song;
+- **Back to the game's song** empties the slot and deletes its file from
+  `Custom` if no other slot uses it. When the last song goes, `music.txt` and the
+  generated `Setup\Music.xml` are removed so the game's own list is served.
+
+Saving always does the same two things: write `music.txt` (`-` for a slot left
+alone) and call `music_pack.build` (the code behind `music_pack.py build`, not a
+copy of it) with the game's `Music.xml` as the original. A file or a list the
+checks refuse is not kept and the page says why. The page says that slot 5 may
+be locked until career mode unlocks it, that .ogg/.mp3/.flac songs are decoded
+the first time the game plays them, and to use only songs you may use.
+
+Server calls: `GET /api/music`; `POST /api/music-song` (`slot`, `artist`,
+`title`, and `file` + base64 `data` for a new file, none for a text change);
+`POST /api/music-reset` (`slot`). Reordering is not offered (slot positions
+matter: slot 5 is the locked one).
+
+Tested: `tools\test_music_studio.py` runs the server in-process on a free port
+against a made-up game folder and a temporary mods folder (empty list, WAV, OGG,
+text edit, name clash, refused type / 8-bit WAV / fake OGG / empty artist / slot 9,
+no leftover files, reset, last reset removes the generated files). In the
+browser (built-in browser, the real game folder only for reading the titles, a
+temporary `QPR2_MODS_HOME`, port 8199, no console errors): the page lists the
+eight slots; choosing a file with no artist/title says so; a generated WAV with
+artist and title was saved (files, `music.txt` and `Music.xml` checked on
+disk); the text edit and "Back to the game's song" worked. The browser upload
+was driven by setting the page's file input from a script, not by the system
+file dialog. Not tested: the game playing a pack made by the page (the same
+files were played in step 1 and 2 tests), large uploads (tens of MB) through
+the page, Windows, other browsers.
+
 ## 4. Routes compared
 
 **A. Convert ahead of time, serve with the overlay (data only).**

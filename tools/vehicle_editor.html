@@ -164,7 +164,63 @@ function drawNav(){
   rp.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+3; $("#find").value=""; await loadPose(); drawNav(); draw()}; nav.append(rp);
   const rd=document.createElement("button"); rd.className=group===GROUPS.length+4?"on":""; rd.style.marginTop="10px";
   rd.innerHTML=`Riders<small>${riders?riders.copies.length+" copies":""}</small>`;
-  rd.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+4; $("#find").value=""; await loadRiders(); drawNav(); draw()}; nav.append(rd);}
+  rd.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+4; $("#find").value=""; await loadRiders(); drawNav(); draw()}; nav.append(rd);
+  const mu=document.createElement("button"); mu.className=group===GROUPS.length+5?"on":"";
+  mu.innerHTML=`Music<small>${music?music.slots.filter(x=>x.mine).length+" of your own":""}</small>`;
+  mu.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+5; $("#find").value=""; await loadMusic(); drawNav(); draw()}; nav.append(mu);}
+
+// Music: your own songs in the race playlist. The eight slots are the game's eight songs; a song file you choose
+// is copied into the mods Custom folder and saved with its artist and title (music.txt, then the game's Music.xml;
+// docs/music-format.md). The game's own titles are read from your game folder, not kept anywhere else.
+let music=null;
+async function loadMusic(){ music=await api("/api/music") }
+function readFileBase64(file){
+  return new Promise((ok,bad)=>{const r=new FileReader(); r.onload=()=>ok(String(r.result).split(",")[1]||""); r.onerror=()=>bad(new Error("could not read the file")); r.readAsDataURL(file)});
+}
+function drawMusic(main){
+  if(!music){loadMusic().then(draw); return}
+  const h=document.createElement("h2"); h.textContent="Music"; main.append(h);
+  const p=document.createElement("p"); p.className="note";
+  p.innerHTML="The game plays its eight songs in a shuffled order during a race. Put your own song in a slot to play it instead of the game's song. Choose a <b>.wav, .ogg, .mp3 or .flac</b> file; it is copied into your mods folder (<code>Custom</code>), so the original can stay where it is. Songs from .ogg, .mp3 and .flac files are decoded the first time the game plays them (a short pause once; the result is kept). A slot you leave alone keeps the game's song.";
+  main.append(p);
+  const w=document.createElement("p"); w.className="note"; w.style.color="#e0b050";
+  w.textContent="Slot 5 may be locked: the game keeps one song locked until it is found in career mode, and a locked slot does not play, whatever is in it.";
+  main.append(w);
+  const q=document.createElement("p"); q.className="note"; q.textContent="Only songs you are allowed to use belong here. Start the game after saving: the new list is read when it starts.";
+  main.append(q);
+  if(!music.game){const e=document.createElement("p"); e.className="note"; e.textContent="The game's own song list was not found in your game folder; slot names below show only your songs."; main.append(e)}
+  for(const s of music.slots){
+    const box=document.createElement("div"); box.style.cssText="border:1px solid #444;border-radius:6px;padding:8px 10px;margin:8px 0";
+    const t=document.createElement("div"); t.style.fontWeight="bold"; t.textContent="Slot "+s.slot; box.append(t);
+    const g=document.createElement("div"); g.className="note";
+    g.textContent="Game's song: "+(s.original?(s.original.artist+" - "+s.original.title):"(unknown)")+(s.mine?"   (replaced)":"");
+    box.append(g);
+    const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px";
+    const ar=document.createElement("input"); ar.placeholder="Artist"; ar.maxLength=60; ar.value=s.mine?s.mine.artist:"";
+    const ti=document.createElement("input"); ti.placeholder="Title"; ti.maxLength=60; ti.value=s.mine?s.mine.title:"";
+    const fl=document.createElement("span"); fl.className="note";
+    fl.textContent=s.mine?(s.mine.missing?"file missing: "+s.mine.file:"File: "+s.mine.file):"No song file chosen";
+    const pick=document.createElement("input"); pick.type="file"; pick.accept=".wav,.ogg,.mp3,.flac"; pick.style.display="none";
+    const choose=document.createElement("button"); choose.textContent=s.mine?"Choose another file":"Choose song file";
+    choose.onclick=()=>pick.click();
+    pick.onchange=async()=>{
+      const f=pick.files[0]; if(!f) return;
+      if(!ar.value.trim()||!ti.value.trim()){say("Type the artist and the title first, then choose the file."); pick.value=""; return}
+      try{say("Saving "+f.name+"..."); const data=await readFileBase64(f);
+        music=await api("/api/music-song",{slot:s.slot,artist:ar.value,title:ti.value,file:f.name,data}); say("Saved. Start the game to hear it."); drawNav(); draw()}
+      catch(e){say(e.message); pick.value=""}};
+    row.append(ar,ti,choose,pick);
+    if(s.mine){
+      const save=document.createElement("button"); save.textContent="Save artist and title";
+      save.onclick=async()=>{try{music=await api("/api/music-song",{slot:s.slot,artist:ar.value,title:ti.value}); say("Saved."); drawNav(); draw()}catch(e){say(e.message)}};
+      const back=document.createElement("button"); back.textContent="Back to the game's song";
+      back.onclick=async()=>{if(!confirm("Remove your song from slot "+s.slot+"? Its copy in the Custom folder is deleted.")) return;
+        try{music=await api("/api/music-reset",{slot:s.slot}); say("Slot "+s.slot+" plays the game's song again."); drawNav(); draw()}catch(e){say(e.message)}};
+      row.append(save,back);
+    }
+    box.append(row,fl); main.append(box);
+  }
+}
 
 // Riders: copies of the game's riders. riders.txt in the mods folder lists them; the game adds each after the
 // original riders on the Rider Select page (docs/rider-format.md). It keeps the base's stats, picture and model.
@@ -283,6 +339,7 @@ function draw(){
   if(group===GROUPS.length+2&&!$("#find").value.trim()) return drawPaint(main);
   if(group===GROUPS.length+3&&!$("#find").value.trim()) return drawPose(main);
   if(group===GROUPS.length+4&&!$("#find").value.trim()) return drawRiders(main);
+  if(group===GROUPS.length+5&&!$("#find").value.trim()) return drawMusic(main);
   const q=$("#find").value.trim().toLowerCase();
   if(q){
     const h=document.createElement("h2"); h.textContent="Settings matching \""+q+"\""; main.append(h);
