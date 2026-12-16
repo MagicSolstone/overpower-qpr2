@@ -13,12 +13,14 @@ Everything in mods\\ is made from game data: keep it out of the repo.
 """
 import base64
 import gzip
+import functools
 import hashlib
 import json
 import math
 import os
 import re
 import shutil
+import statistics
 import struct
 import sys
 import zlib
@@ -141,6 +143,27 @@ def environment(track):
     return track.rstrip("0123456789")
 
 
+@functools.lru_cache(maxsize=1)
+def game_sizes():
+    """{"name.clm": [x, y, z]}: the size the game's own tracks usually give each object. The models are built at
+    very different scales (a palm is placed about 80 times its file's size, a fence about a thirtieth)."""
+    seen = {}
+    for name in track_names():
+        for o in track_data.objects((DISC / row_path(name)).read_bytes()):
+            seen.setdefault(o["name"].lower(), []).append(o["size"])
+    return {name: [round(statistics.median(s[i] for s in sizes), 4) for i in range(3)] for name, sizes in seen.items()}
+
+
+def placed_size(name, low, high):
+    """The size to place a disc object at: what the game uses, or for one no track places, its own size unless
+    that would make it a speck or a giant."""
+    if name.lower() + ".clm" in game_sizes():
+        return game_sizes()[name.lower() + ".clm"]
+    longest = max(h - l for l, h in zip(low, high))
+    factor = 3 / longest if 0 < longest < 0.5 else 10 / longest if longest > 60 else 1
+    return [round(factor, 4)] * 3
+
+
 def library():
     """Every object that can be put on a map: the disc's, then your own."""
     found = []
@@ -150,7 +173,7 @@ def library():
         low, high = models.bounds(source.read_bytes())
         beside = {p.suffix.lower() for path in entry["envs"].values() for p in models.companions(path)}
         found.append({"name": entry["name"], "label": entry["name"], "groups": groups,
-                      "low": low, "high": high, "solid": bool(beside & {".ink", ".hsc"})})
+                      "size": placed_size(entry["name"], low, high), "low": low, "high": high, "solid": bool(beside & {".ink", ".hsc"})})
     for entry in models.custom_models(MODELS).values():
         low, high = models.bounds(entry["rom"].read_bytes())
         found.append({"name": entry["name"], "label": entry["label"], "groups": ["My shapes"],
@@ -2653,6 +2676,25 @@ def save(key, changes):
     return done
 
 
+def clear_race(key):
+    """Take the race off a freestyle map, as the game's own freestyle map has it: no checkpoints or start line, and
+    an empty route in the settings. An inflatable arch is part of the scenery and stays."""
+    target = Target(key)
+    path = row_path(target.base)
+    data = bytearray(target.find(path).read_bytes())
+    gone = [b["at"] for b in track_data.boxes(bytes(data))
+            if track_data.kind(b["name"]) in ("checkpoint", "start line")]
+    if gone:
+        track_data.restructure(data, [], gone)
+        target.write(path, data)
+    text = target.find(SETTINGS).read_bytes().decode("latin-1")
+    for slot in target.slots:
+        found = block(text, slot)
+        if found:
+            text = put_block(text, slot, re.sub(r'(\sCheckpoints=)"[^"]*"', r'\1""', found.group(0), count=1))
+    target.write(SETTINGS, text.encode("latin-1"))
+
+
 def new_track(name, mode, source):
     """A custom track starting as a copy of a track, original or custom."""
     name = " ".join(str(name).split())
@@ -2702,6 +2744,8 @@ def new_track(name, mode, source):
                         target.folder / "Levels" / environment(origin.base), dirs_exist_ok=True)
     if origin.custom and ground_file(origin).exists():
         shutil.copy2(ground_file(origin), ground_file(target))
+    if mode == "freestyle":
+        clear_race(key)
     supply_track(target)
     use_loose_files()
     return key          # no picture is copied: the editor makes the new track its own
@@ -2754,6 +2798,8 @@ def blank_track(name, mode, size, sky):
     if shots:
         apply_intro(target, blank_map.flyover(course, len(shots)))
     cover_objects(target)
+    if mode == "freestyle":
+        clear_race(key)             # the blank map was laid out from a race's boxes
     supply_track(target)
     use_loose_files()
     return key

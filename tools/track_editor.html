@@ -47,15 +47,19 @@
   button.on{background:#f08020;color:#111;border-color:#f08020}
   #kinds label,.tick{display:inline-flex;gap:3px;margin-right:8px}
   #status{margin:6px 0 0;color:#fd8;min-height:1.3em}
-  #palette{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:6px}
+  #palette{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:6px}
   #palette button{display:flex;flex-direction:column;align-items:center;padding:3px;font-size:11px;overflow:hidden}
-  #palette canvas{width:90px;height:64px}
-  #palette span{max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #palette canvas{width:100%;aspect-ratio:300/212}
+  #palette span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .problem{padding:3px 6px;margin:2px 0;border-left:3px solid #e0b040;background:#2a2a2a}
   .problem.error{border-color:#e05050}
-  .swatches{display:flex;flex-wrap:wrap;gap:4px}
-  .swatches button{padding:2px;width:58px;height:58px;position:relative}
-  .swatches img,.swatches i{width:100%;height:100%;display:block;object-fit:cover}
+  .swatches{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+  .swatches button{padding:3px;display:flex;flex-direction:column;gap:2px;font-size:10px;line-height:1.3}
+  .swatches img,.swatches i,.swatches canvas{width:100%;aspect-ratio:1;display:block;object-fit:cover;border-radius:2px}
+  .swatches span{display:block;width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  #texgrid{max-height:420px;overflow:auto;border:1px solid #22272d;border-radius:4px;padding:4px;align-content:start}
+  .want{border-left:3px solid #e05050;background:#1b1f25;border-radius:3px;padding:4px 6px;margin:3px 0;display:flex;gap:6px;align-items:center;justify-content:space-between}
+  .want.ok{border-color:#40c060}
   .row{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0}
   #things{max-height:180px;overflow:auto;border:1px solid #22272d;border-radius:3px}
   #things div{padding:2px 6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -113,6 +117,7 @@
   </div>
 
   <section id="build" class="on">
+    <div id="racebox"></div>
     <h2>Selected</h2><div id="box">Click something in the view.</div>
     <p><button id="copy" title="Ctrl+D">Duplicate</button> <button id="dupmove" title="Shift+D: copies it and lets you move the copy">Duplicate + move</button>
     <button id="remove" title="Delete or X">Delete</button> <button id="drop" title="End">Put on ground</button>
@@ -149,19 +154,24 @@
       <p><button id="gcreate">Make new ground</button></p>
     </div>
     <div id="hasground" style="display:none">
+      <div id="sculptbox">
       <h2>Sculpt</h2>
       <div class="row" id="brushes"><button data-brush="raise" class="on">Raise</button><button data-brush="lower">Lower</button>
         <button data-brush="smooth">Smooth</button><button data-brush="flatten">Flatten</button><button data-brush="cliff">Cliff</button></div>
       <label>Brush size (m) <input type="range" id="bradius" min="3" max="80" value="18"></label>
       <label>Strength <input type="range" id="bstrength" min="1" max="30" value="8"></label>
       <div>Flatten levels to where you press. Cliff lifts a plateau that many metres above where you press.</div>
-      <h2>Paint</h2><div class="swatches" id="swatches"></div>
+      </div>
+      <div id="paintbox">
+      <h2>Paint with</h2><div class="swatches" id="swatches"></div>
       <div id="largenote" style="display:none">A large map: paint sets how the ground looks and drives. Changes are
         kept in 128 m tiles; Save writes the ones you touched. It is drawn by the Vulkan renderer, without shadows.</div>
       <div class="small-only">
       <label>How the selected texture drives <select id="surface"></select></label>
       <div>Auto drives like the original tracks that use it. Grip and dust follow the surface.</div>
-      <label>Add game texture <select id="addtexture"></select></label>
+      <h2>Add a game texture</h2>
+      <div class="row"><select id="texworld"></select><input id="texfind" placeholder="search" size="14"></div>
+      <div class="swatches" id="texgrid"></div>
       <label>Add colour <input type="color" id="addcolour" value="#d04818"></label>
       <label>Add picture <input type="file" id="addimage" accept="image/*"></label>
       <h2>Style</h2>
@@ -171,6 +181,7 @@
       <label>Mountain colour <input type="color" id="mcolour" value="#6a6f80"></label>
       <label>Mountain height <input type="number" id="mheight" value="90" min="5" max="400"></label>
       <p><button id="gremove">Back to the original ground</button></p>
+      </div>
       </div>
     </div>
   </section>
@@ -516,6 +527,7 @@ function showThings(){
   }
 }
 function showBox(){
+  showRace();
   const el=$("#box"); el.textContent="";
   showThings();
   if(!picked){el.textContent="Click something in the view.";return}
@@ -720,6 +732,7 @@ function removePicked(){
 const order=()=>(track.settings.Checkpoints||"").split(",").map(s=>parseInt(s,10)).filter(n=>!isNaN(n));
 // after the selected checkpoint (or the last one); `at` puts it where you clicked
 function addCheckpoint(at){
+  if(mapMode()==="freestyle") return say("A freestyle map has no checkpoints.");
   const checkpoints=track.boxes.filter(b=>/^checkpoint (\d+)/i.test(b.name));
   const numbered=n=>checkpoints.find(b=>+/\d+/.exec(b.name)[0]===n);
   let from=picked&&/^checkpoint \d+/i.test(picked.name)?picked:null;
@@ -772,34 +785,73 @@ function placeObject(name,position,more){
     View3D.choose(added); dirty=true; if(!more) setTool("select");
     showBox(); redraw(); say(`Placed "${f.name}" (${added.length}). Ctrl+Z undoes it.`); return;
   }
-  picked={kind:"object",model:true,name:name+".clm",position:[...position],size:[1,1,1],rotation:[...IDENTITY]};
+  picked={kind:"object",model:true,name:name+".clm",position:[...position],size:[...(library.get(name.toLowerCase())?.size||[1,1,1])],rotation:[...IDENTITY]};
   track.boxes.push(picked); dirty=true;
   if(!more) setTool("select");
   showBox(); redraw();
 }
 
 // ---- the object list -------------------------------------------------------
-function thumbnail(canvas,model){
-  fetch("/api/mesh/"+encodeURIComponent(model.name)).then(r=>r.ok?r.json():null).then(j=>{
-    if(!j) return;
-    const g=canvas.getContext("2d"), tris=[];
+// Each picture is the model itself with its textures, drawn on one hidden WebGL canvas and copied onto the button.
+const painter=(()=>{
+  const canvas=document.createElement("canvas"); canvas.width=300; canvas.height=212;
+  const gl=canvas.getContext("webgl2",{alpha:true,preserveDrawingBuffer:true});
+  if(!gl) return null;
+  const program=gl.createProgram();
+  for(const [type,source] of [[gl.VERTEX_SHADER,`#version 300 es
+    in vec3 at; in vec2 uv; in float light; out vec2 where; out float lit;
+    void main(){where=uv; lit=light; gl_Position=vec4(at,1.0);}`],[gl.FRAGMENT_SHADER,`#version 300 es
+    precision mediump float; in vec2 where; in float lit; uniform sampler2D picture; out vec4 colour;
+    void main(){vec4 c=texture(picture,where); if(c.a<0.5) discard; colour=vec4(c.rgb*lit,1.0);}`]]){
+    const s=gl.createShader(type); gl.shaderSource(s,source); gl.compileShader(s); gl.attachShader(program,s)}
+  ["at","uv","light"].forEach((n,i)=>gl.bindAttribLocation(program,i,n)); gl.linkProgram(program); gl.useProgram(program);
+  gl.enable(gl.DEPTH_TEST);
+  const buffer=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+  [[0,3,0],[1,2,12],[2,1,20]].forEach(([i,n,at])=>{gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i,n,gl.FLOAT,false,24,at)});
+  const textures=new Map();
+  const texture=url=>{
+    if(!textures.has(url)) textures.set(url,new Promise(done=>{
+      const image=new Image();
+      const make=(source)=>{const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
+        if(source) gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
+        else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([200,180,140,255]));
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR); done(t)};
+      image.onload=()=>make(image); image.onerror=()=>make(null);
+      if(url) image.src=url; else make(null);
+    }));
+    return textures.get(url)};
+  return async function(target,mesh,env){
     const turnIt=p=>{const x=p[0]*0.8+p[2]*0.6, z=-p[0]*0.6+p[2]*0.8; return [x, p[1]*0.86+z*0.5, z*0.86-p[1]*0.5]};
-    for(const data of Object.values(j.groups)) for(let i=0;i<data.length;i+=15)
-      tris.push([0,5,10].map(k=>turnIt([data[i+k],data[i+k+1],data[i+k+2]])));
-    if(!tris.length) return;
-    const all=tris.flat(), min=a=>all.reduce((m,p)=>Math.min(m,p[a]),Infinity), max=a=>all.reduce((m,p)=>Math.max(m,p[a]),-Infinity);
-    const scale=Math.min((canvas.width-6)/(max(0)-min(0)||1),(canvas.height-6)/(max(1)-min(1)||1));
-    const cx=(min(0)+max(0))/2, cy=(min(1)+max(1))/2;
-    tris.sort((a,b)=>(b[0][2]+b[1][2]+b[2][2])-(a[0][2]+a[1][2]+a[2][2]));
-    for(const t of tris){
-      const u=[0,1,2].map(i=>t[1][i]-t[0][i]), v=[0,1,2].map(i=>t[2][i]-t[0][i]);
-      const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
-      const light=Math.round(70+150*Math.abs(n[1]*0.7+n[0]*0.3-n[2]*0.5)/(Math.hypot(...n)||1));
-      g.fillStyle=g.strokeStyle=`rgb(${Math.min(255,light+25)},${light},${Math.round(light*0.7)})`;
-      g.beginPath(); t.forEach((p,i)=>g[i?"lineTo":"moveTo"](canvas.width/2+(p[0]-cx)*scale,canvas.height/2-(p[1]-cy)*scale));
-      g.closePath(); g.fill(); g.stroke();
+    const low=[1e9,1e9,1e9], high=[-1e9,-1e9,-1e9], parts=[];
+    for(const [name,data] of Object.entries(mesh.groups)){
+      const corners=[];
+      for(let i=0;i<data.length;i+=5){const p=turnIt([data[i],data[i+1],data[i+2]]); corners.push([p,data[i+3],data[i+4]]);
+        p.forEach((v,k)=>{low[k]=Math.min(low[k],v); high[k]=Math.max(high[k],v)})}
+      parts.push({url:name?`/api/png/${env}/${encodeURIComponent(name)}`:"",corners});
     }
-  });
+    for(const part of parts) part.texture=await texture(part.url);
+    // no awaiting from here on: every picture shares the one canvas
+    const scale=Math.min((canvas.width-8)/(high[0]-low[0]||1),(canvas.height-8)/(high[1]-low[1]||1));
+    const depth=high[2]-low[2]||1;
+    gl.viewport(0,0,canvas.width,canvas.height); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    for(const part of parts){
+      const out=[];
+      for(let i=0;i+2<part.corners.length;i+=3){
+        const t=part.corners.slice(i,i+3), u=[0,1,2].map(k=>t[1][0][k]-t[0][0][k]), v=[0,1,2].map(k=>t[2][0][k]-t[0][0][k]);
+        const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+        const light=0.55+0.6*Math.abs(n[1]*0.7+n[0]*0.3-n[2]*0.5)/(Math.hypot(...n)||1);
+        for(const [p,s,tv] of t) out.push((p[0]-(low[0]+high[0])/2)*scale*2/canvas.width,(p[1]-(low[1]+high[1])/2)*scale*2/canvas.height,
+          (p[2]-(low[2]+high[2])/2)/depth,s,tv,light);
+      }
+      gl.bindTexture(gl.TEXTURE_2D,part.texture);
+      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(out),gl.STREAM_DRAW); gl.drawArrays(gl.TRIANGLES,0,out.length/6);
+    }
+    const g=target.getContext("2d"); g.clearRect(0,0,target.width,target.height); g.drawImage(canvas,0,0,target.width,target.height);
+  };
+})();
+async function thumbnail(canvas,model){
+  const r=await fetch("/api/mesh/"+encodeURIComponent(model.name));
+  if(r.ok&&painter) await painter(canvas,await r.json(),model.groups[0]==="My shapes"?"Generic":model.groups[0]);
 }
 const seen=new IntersectionObserver(entries=>{for(const e of entries) if(e.isIntersecting){
   seen.unobserve(e.target); thumbnail(e.target,library.get(e.target.dataset.model))}});
@@ -837,7 +889,7 @@ function showPalette(){
     if(group!=="All"&&kindOf(m)!==group&&!m.groups.includes(group)) continue;
     if(wanted&&!m.label.toLowerCase().includes(wanted)) continue;
     const b=document.createElement("button"), c=document.createElement("canvas"), s=document.createElement("span");
-    c.width=180; c.height=128; c.dataset.model=key; s.textContent=m.label;
+    c.width=300; c.height=212; c.dataset.model=key; s.textContent=m.label;
     b.title=`${m.label}\n${kindOf(m)}; used in ${m.groups.join(", ")}\n${m.solid?"solid":"scenery: you drive through it"}`;
     b.className=placing===m.name?"on":"";
     b.append(c,s); el.append(b); seen.observe(c);
@@ -858,10 +910,11 @@ async function loadLibrary(){
   for(const g of [...new Set(j.models.flatMap(m=>m.groups))].sort()) group.add(new Option(g,g));
   if(was) group.value=was;
   const shape=$("#sshape"); if(!shape.options.length) for(const [k,v] of Object.entries(j.shapes)) shape.add(new Option(v,k));
-  for(const select of [$("#sgame"),$("#addtexture")]){
-    select.textContent=""; select.add(new Option("(choose)",""));
-    for(const t of textureNames) select.add(new Option(t,t));
-  }
+  $("#sgame").textContent=""; $("#sgame").add(new Option("(choose)",""));
+  for(const t of textureNames) $("#sgame").add(new Option(t,t));
+  const world=$("#texworld"); world.textContent=""; world.add(new Option("All landscapes",""));
+  for(const w of [...new Set(textureNames.map(t=>t.split("/")[0]))]) world.add(new Option(w,w));
+  world.onchange=$("#texfind").oninput=showTextures;
   showPalette();
 }
 
@@ -874,9 +927,12 @@ const HELP={
   sculpt:"Hold the left button on the ground. Right drag turns the view.",
   paint:"Hold the left button to paint. Pick the texture on the Ground tab."};
 function setTool(name){
+  if(track&&mapMode()==="freestyle"&&(name==="route"||name==="line")) return say("A freestyle map has no checkpoints or AI line.");
   tool=name; if(name!=="place"&&placing){placing=null; showPalette()}
   for(const b of document.querySelectorAll("[data-tool]")) b.classList.toggle("on",b.dataset.tool===name);
   $("#help").textContent=HELP[name];
+  $("#sculptbox").style.display=name==="paint"?"none":"";
+  $("#paintbox").style.display=name==="sculpt"?"none":"";
   if(name==="line"){shown.add("AI line"); const box=$("#kinds input[data-kind='AI line']"); if(box) box.checked=true}
   if((name==="sculpt"||name==="paint")&&track){
     setTab("ground");
@@ -963,7 +1019,7 @@ function showGround(){
     Tiled.KINDS.forEach((kind,n)=>{
       const b=document.createElement("button"), i=document.createElement("img"), [env,name]=kind.game.split("/");
       b.className=n===brush.texture?"on":""; b.title=kind.name; i.src=`/api/png/${env}/${encodeURIComponent(name)}`; i.alt=kind.name;
-      b.append(i); b.onclick=()=>{brush.texture=n; setTool("paint"); showGround(); say("Painting "+kind.name.toLowerCase()+".")};
+      b.append(i,tag(kind.name)); b.onclick=()=>{brush.texture=n; setTool("paint"); showGround(); say("Painting "+kind.name.toLowerCase()+".")};
       el.append(b);
     });
     return;
@@ -987,9 +1043,30 @@ function showGround(){
       for(let i=0,k=0;i<rgb.length;i+=3,k+=4){for(let j=0;j<3;j++) data.data[k+j]=rgb.charCodeAt(i+j); data.data[k+3]=255}
       g.putImageData(data,0,0); b.append(c); b.title="your picture"}
     else{const i=document.createElement("i"); i.style.background=choice.colour; b.append(i); b.title=choice.colour}
+    b.append(tag(choice.game?choice.game.split("/")[1]:choice.image?"your picture":"colour"));
     b.onclick=()=>{brush.texture=n; setTool("paint"); showGround()};
     el.append(b);
   });
+  showTextures();
+}
+const tag=text=>{const s=document.createElement("span"); s.textContent=text; return s};
+// Every game texture, with its picture. Clicking one paints with it, adding it to this ground if it is new.
+function showTextures(){
+  const grid=$("#texgrid"), world=$("#texworld").value, wanted=$("#texfind").value.trim().toLowerCase();
+  const key=world+"|"+wanted+"|"+textureNames.length;
+  if(grid.dataset.shown===key) return;          // redrawn often; only rebuild when the choice changes
+  grid.dataset.shown=key; grid.textContent="";
+  for(const t of textureNames){
+    const [env,name]=t.split("/");
+    if((world&&env!==world)||(wanted&&!name.toLowerCase().includes(wanted))) continue;
+    const b=document.createElement("button"), i=document.createElement("img");
+    i.loading="lazy"; i.src=`/api/png/${env}/${encodeURIComponent(name)}`; i.alt=name; b.title=t; b.append(i,tag(name));
+    b.onclick=()=>{
+      const at=track.terrain.textures.findIndex(c=>c.game===t);
+      if(at<0) addTexture({game:t}); else{brush.texture=at; setTool("paint"); showGround()}
+      say("Painting "+name+".")};
+    grid.append(b);
+  }
 }
 // ---- blending: tiles where textures meet are painted into one picture each ------
 // pictures with see-through parts (grass tufts, decals): show their average colour behind them
@@ -1313,13 +1390,57 @@ function groundAt(x,z){
   const i=Math.min(127,Math.floor(gx)), k=Math.min(127,Math.floor(gz)), fx=gx-i, fz=gz-k, h=(a,b)=>t.heights[(k+b)*129+i+a];
   return (h(0,0)*(1-fx)+h(1,0)*fx)*(1-fz)+(h(0,1)*(1-fx)+h(1,1)*fx)*fz;
 }
+// freestyle and challenge maps (the stadiums) have no race route, arch or computer riders
+const mapMode=()=>track.custom?track.custom.mode:/^stadium1$/i.test(track.name)?"freestyle":/^stadium/i.test(track.name)?"challenge":"race";
+const isRace=()=>mapMode()==="race";
+// (the inflatable arches are scenery, part of the ground: a freestyle map keeps them)
+const raceThings=()=>track.boxes.filter(b=>b.kind==="checkpoint"||b.kind==="start line");
+// The list at the top of the Objects tab: what this map needs before it plays, and a way to each thing.
+function showRace(){
+  const el=$("#racebox"); el.textContent="";
+  if(!track) return;
+  const mode=mapMode(), of=kind=>track.boxes.filter(b=>b.kind===kind);
+  for(const tool of ["route","line"]){const b=$(`#rail [data-tool="${tool}"]`); b.disabled=mode==="freestyle"; b.style.opacity=b.disabled?0.35:1}
+  if(mode==="challenge") return;
+  const h=document.createElement("h2"); h.textContent=mode==="race"?"A race needs":"Freestyle"; el.append(h);
+  const row=(ok,text,button,run)=>{
+    const d=document.createElement("div"), s=document.createElement("span"); d.className="want"+(ok?" ok":""); s.textContent=(ok?"\u2713 ":"\u2717 ")+text; d.append(s);
+    if(button){const b=document.createElement("button"); b.textContent=button; b.onclick=run; d.append(b)}
+    el.append(d)};
+  const show=things=>()=>{View3D.choose(things); picked=things[0]||null; setTab("build"); showBox(); View3D.frame(); redraw()};
+  const starts=of("start line"), grid=of("grid");
+  if(mode==="race"){
+    const line=linePoints(), checkpoints=of("checkpoint");
+    row(starts.length===1,"Starting point (start line)",starts.length?"Show":"",show(starts));
+    row(grid.length>=8,`Start positions: ${grid.length} of 8`,grid.length?"Show":"",show(grid));
+    row(checkpoints.length>0&&order().length>0,`Checkpoints: ${checkpoints.length}`,"Add more",()=>setTool("route"));
+    row(line.length>=4,`AI line: ${line.length} points`,"Edit",()=>setTool("line"));
+    if(starts.length){const b=document.createElement("button"); b.textContent="Move the start to the middle of the view";
+      b.title="Takes the start line, its arch and all the start positions there together"; b.onclick=moveStart; el.append(b)}
+  }else{
+    row(grid.length>0,`Start positions: ${grid.length}`,grid.length?"Show":"",show(grid));
+    const extra=raceThings().length>0||order().length>0;
+    row(!extra,extra?"Still has race checkpoints or a start line":"No checkpoints, as freestyle should be",extra?"Take the race off":"",()=>{
+      remember(); for(const b of raceThings()) forget(b); track.settings.Checkpoints="";
+      View3D.choose([]); picked=null; dirty=true; showBox(); showSettings(); redraw()});
+  }
+}
+function moveStart(){
+  const start=track.boxes.find(b=>b.kind==="start line"), to=View3D.viewPoint().target, from=[...start.position];
+  const near=b=>Math.hypot(b.position[0]-from[0],b.position[2]-from[2])<60;
+  const things=track.boxes.filter(b=>b.kind==="start line"||b.kind==="grid"||(b.kind==="arch"&&near(b)));
+  const was=heightAt(from[0],from[2],from[1]), now=heightAt(to[0],to[2],to[1]);
+  const move=[to[0]-from[0],was==null||now==null?0:now-was,to[2]-from[2]];
+  remember(); for(const b of things) b.position=b.position.map((v,i)=>v+move[i]);
+  View3D.choose(things); picked=start; dirty=true; showBox(); redraw();
+  say("Start moved. Turn it with R if it faces the wrong way.");
+}
 function checkTrack(){
   const out=[], add=(level,text,things)=>out.push({level,text,things:things||[]});
   const of=kind=>track.boxes.filter(b=>b.kind===kind), s=track.settings;
   const grid=of("grid"), checkpoints=of("checkpoint"), line=linePoints();
-  // freestyle and challenge maps (the stadiums) have no race route, arch or computer riders
-  const race=track.custom?track.custom.mode==="race":!/^stadium/i.test(track.name);
-  if(race) checkRace(out,add,of,grid,checkpoints,line);
+  if(isRace()) checkRace(out,add,of,grid,checkpoints,line);
+  else if(mapMode()==="freestyle"&&raceThings().length) add("warning","A freestyle map has no checkpoints or start line (Objects tab).",raceThings());
   checkWorld(out,add,of);
   return out;
 }
@@ -1537,7 +1658,8 @@ onkeydown=e=>{
   if(key==="end"){e.preventDefault(); return dropPicked()}
   if(key==="pageup"||key==="pagedown"){e.preventDefault(); return nudge(key==="pageup"?0.25:-0.25)}
 };
-onbeforeunload=e=>{if(dirty)e.preventDefault()};
+window.studioUnsaved=()=>dirty||Tiled.changed>0;
+onbeforeunload=e=>{if(window.studioUnsaved())e.preventDefault()};
 
 for(const b of document.querySelectorAll("[data-tool]")) b.onclick=()=>setTool(b.dataset.tool);
 for(const b of document.querySelectorAll("[data-tab]")) b.onclick=()=>setTab(b.dataset.tab);
@@ -1580,7 +1702,6 @@ $("#blend").onchange=e=>{remember(); track.terrain.blend=e.target.checked; groun
 $("#blocky").onchange=e=>{remember(); track.terrain.blocky=e.target.checked; groundEdited()};
 const mountains=()=>{remember(); track.terrain.mountains=$("#mountains").checked?{colour:$("#mcolour").value,height:+$("#mheight").value}:null; groundEdited()};
 $("#mountains").onchange=$("#mcolour").onchange=$("#mheight").onchange=mountains;
-$("#addtexture").onchange=e=>{if(e.target.value) addTexture({game:e.target.value}); e.target.value=""};
 $("#addcolour").onchange=e=>addTexture({colour:e.target.value});
 $("#addimage").onchange=async e=>{if(e.target.files[0]) addTexture(await picture(e.target.files[0])); e.target.value=""};
 $("#smake").onclick=async()=>{

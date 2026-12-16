@@ -19,7 +19,8 @@ updating the project.
 | Select several | Shift+click, or Shift+drag a box. The **In this track** list finds things by name |
 | Look at the selection | **F**. Arrow keys move the view; WASD, Q and E fly while the right button is held |
 | Copy, delete, undo | Shift+D (copy and move) or Ctrl+D, Delete or X, Ctrl+Z / Ctrl+Y |
-| Add an object | **Objects** tab: pick from the list, click the ground. Any object from any level |
+| Add an object | **Objects** tab: pick from the pictured list, click the ground. Any object from any level. It comes in at the size the game's own tracks use (the models are built at very different scales) |
+| See what a map still needs | The top of the **Objects** tab. A race needs a start line, 8 start positions, checkpoints and an AI line; **Move the start to the middle of the view** takes the start line and positions together. Freestyle needs start positions only |
 | Draw the race route | **Route**: each click adds the next checkpoint. The dashed yellow line shows the order |
 | Change where computer riders drive | **AI line**: click the ground to add a point after the selected one; drag or delete points. **Make it from the checkpoints** gives a rough start, **Draw a new one** starts empty |
 | Make your own ramp or shape | **My shapes**: ready-made shapes or an `.obj` file, textured with a colour, picture or game texture; solid or not |
@@ -51,6 +52,10 @@ Career, arcade, training and the custom championship always play the originals.
 
 Limits and things to know:
 
+- A freestyle map is made without the checkpoints and start line of what it was
+  copied from, as the game's own freestyle map has none.
+- A challenge map copied from a stadium carries that stadium's checkpoints for
+  all of its challenges; the editor cannot make new challenges yet.
 - A new track appears after the game is restarted.
 - Lap records are filed under the highlighted track.
 - Freestyle has no card screen, so only the banner shows your map's name there.

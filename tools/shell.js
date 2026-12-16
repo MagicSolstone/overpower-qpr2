@@ -21,6 +21,7 @@
   style.textContent = `
     #brand{display:flex;align-items:baseline;gap:8px;width:172px;flex:none;white-space:nowrap;font:13px "Segoe UI",system-ui,sans-serif}
     #brand b{font-size:15px}#brand b span{color:#f08020}#brand h1{margin:0;font-size:13px;font-weight:600;color:#9aa3ad}
+    #unsaved{display:none;flex:none;font:700 13px "Segoe UI",system-ui,sans-serif;color:#fff;background:#d22;border-radius:5px;padding:4px 10px}
     #sections{display:flex;flex-direction:column;gap:6px;padding:8px 6px;background:#15181d;border-right:1px solid #262b32;overflow:auto;
       font:12px "Segoe UI",system-ui,sans-serif}
     #sections a{display:flex;flex-direction:column;align-items:center;gap:3px;padding:9px 0;border-radius:9px;text-decoration:none;color:#9aa3ad}
@@ -34,6 +35,15 @@
   brand.innerHTML = `<b>QPR2 <span>Studio</span></b><h1>${here[2]}</h1>`;
   const head = document.getElementById("head");
   head.prepend(brand);
+
+  // Bold red while there is work not saved. The page says so through window.studioUnsaved(); it is asked a few
+  // times a second because changes are made from many places (dragging, brushes, typing).
+  const unsaved = document.createElement("span");
+  unsaved.id = "unsaved";
+  unsaved.setAttribute("role", "status");
+  unsaved.textContent = "UNSAVED CHANGES";
+  brand.after(unsaved);
+  setInterval(() => { unsaved.style.display = window.studioUnsaved && window.studioUnsaved() ? "inline-block" : "none"; }, 250);
 
   const menu = document.createElement("nav");
   menu.id = "sections";

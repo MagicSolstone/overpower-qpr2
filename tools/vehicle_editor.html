@@ -1198,6 +1198,7 @@ $("#from").onchange=async()=>{const n=$("#from").value; if(!n) return;
     mark(); drawNav(); draw(); say("Copied the numbers from "+n+". Save to keep them.")}catch(e){say(e.message)}
   $("#from").value=""};
 onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==="s"){e.preventDefault(); if(STUDIO_SECTION==="vehicles") save()}};
+window.studioUnsaved=()=>dirty||layoutDirty||!!(pose&&Object.values(pose.files).some(f=>f.changedNow));
 onbeforeunload=e=>{if(dirty){e.preventDefault(); e.returnValue=""}};
 async function fillCars(pick){
   const v=(await api("/api/vehicles")).vehicles; copies=Object.fromEntries(v.filter(x=>x.base).map(x=>[x.name,x.base]));
