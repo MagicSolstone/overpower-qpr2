@@ -49,7 +49,10 @@ out += ["",
         "void sub_00065030_enter(void) { Vehicles_FreePictures(); }",
         "void sub_00039DA0_enter(void) { Vehicles_RingCount(); }",
         "void Vehicles_CarouselCount(void);",
-        "void sub_00057B40_enter(void) { Vehicles_CarouselCount(); }"]
+        "void sub_00057B40_enter(void) { Vehicles_CarouselCount(); }",
+        # the text of a locked copy on the ATV Select screen (vehicle_select.c)
+        "void Vehicles_LockedText(void);",
+        "void sub_0010FCF0_enter(void) { Vehicles_LockedText(); }"]
 
 # The DirectSound calls the project's sound mixer listens to (audio_game.c).
 out += ["",

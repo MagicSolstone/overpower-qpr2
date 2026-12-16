@@ -21,8 +21,8 @@
  *   - the page's 11-iteration loops cannot run longer, so the entry hook of the
  *     allocator at the call that follows them (return address 0x00046617) does what
  *     the loops would have done for vehicles 11.. : the same widget calls and the
- *     same carousel call. A vehicle from 11 on is always unlocked for now (the
- *     profile's mask has the room; nothing sets its bit).
+ *     same carousel call. Whether a vehicle from 11 on is locked is unlocked_depth's
+ *     answer (its profile bit, its XML availability, its "unlock=" requirement).
  * The other page class that holds eleven-word vehicle arrays (made by 0x00036340,
  * page id 0x25; not on the single-race path) is left as the game has it. */
 #include <stdio.h>
@@ -46,8 +46,11 @@ const char *Vehicles_ExtraName(int extra);
 uint32_t Vehicles_BaseNumber(int extra);
 uint32_t Vehicles_GuestCall(void (*function)(void), uint32_t self, int count, const uint32_t *args);
 int Vehicles_Count(void);
+int Vehicles_RequiredIndex(int extra);
+const char *Vehicles_NameOf(int index);
 
 static uint32_t s_pictures[MAX_VEHICLES];   /* picture widgets of vehicles 11.. */
+static uint32_t unlocked_depth(uint32_t unlocks, uint32_t index, int depth);
 
 static int debug_on(void)
 {
@@ -206,13 +209,14 @@ void Vehicles_SelectExtras(void)
         gcall(sub_00037C50, layer, 1, &grand);
     }
     for (i = BASE_COUNT; i < n; i++) {
-        uint32_t widget = s_pictures[i], args[2];
+        uint32_t widget = s_pictures[i], args[2], open;
         if (!widget)
             continue;
+        open = unlocked_depth(MEM32(MEM32(0x001D3F08u) + 0x18u), i, 0);
         g_esp -= 8u;                        /* the carousel call takes pointers to the index and the flag */
         MEM32(g_esp) = i;
-        MEM32(g_esp + 4u) = 1;              /* unlocked */
-        MEM32(widget + 0xE4u) = 0;
+        MEM32(g_esp + 4u) = open;           /* the carousel flag: unlocked */
+        MEM32(widget + 0xE4u) = open ? 0u : 1u;     /* the picture flag: locked */
         args[0] = g_esp;
         args[1] = g_esp + 4u;
         gcall(sub_00057E60, carousel, 2, args);
@@ -316,11 +320,73 @@ void decomp_0006B060(void)
     g_esp += 8u;
 }
 
-/* 0x00013940: is vehicle `index` unlocked in the profile (ecx)? Vehicles from 11 on
- * have no bit that anything sets, so they are always unlocked. */
+/* Is vehicle `index` unlocked? `unlocks` is the profile's unlock object (the game's
+ * test is a method of it: its mask is at +0x14). The game's eleven are their bit.
+ * A vehicle from 11 on is unlocked when
+ *   - its bit is set (the game's own unlock-by-progress sets it: an Unlockable entry
+ *     of Career.xml / Arcade.xml / Freestyle.xml with mATV="1" and the vehicle's name
+ *     in mData works for a copy, because the game reads that name through the name
+ *     table the copies are in, and the "N more to unlock" text is then the game's), or
+ *   - it has no "unlock=" line and its XML element's mAvailability says unlocked (the
+ *     profile's constructor does this for the first eleven only: 0x000A43A0 is its
+ *     test, the value is at record+0xBC), or
+ *   - the vehicle its "unlock=" line names is unlocked (the Vehicle Studio's choice;
+ *     it decides alone, the availability is then not looked at).
+ * The third needs no bit of its own: the named vehicle's bit is in the save already.
+ * `depth` stops requirements that name each other in a loop. */
+static uint32_t unlocked_depth(uint32_t unlocks, uint32_t index, int depth)
+{
+    uint32_t bit = index < 32u ? (MEM32(unlocks + 0x14u) >> index) & 1u : 0u, record, args[3];
+    int required;
+    if (index < BASE_COUNT || bit)
+        return bit;
+    required = Vehicles_RequiredIndex((int)index - BASE_COUNT);
+    if (required >= 0)                      /* a requirement decides alone: a copy with no element of its own has its base's availability */
+        return depth < MAX_VEHICLES ? unlocked_depth(unlocks, (uint32_t)required, depth + 1) : 0u;
+    record = vehicle_manager() + 4u + index * 0x478u;
+    args[0] = MEM32(record + 0xBCu);
+    args[1] = args[2] = 0;
+    return gcall(sub_000A43A0, 0, 3, args) ? 1u : 0u;
+}
+
+/* 0x00013940: is vehicle `index` unlocked in the profile (ecx)? */
 void decomp_00013940(void)
 {
     uint32_t index = ARG(0);
-    g_eax = index >= BASE_COUNT ? 1u : (MEM32(g_ecx + 0x14u) >> index) & 1u;
+    g_eax = unlocked_depth(g_ecx, index, 0);
+    if (debug_on() && index >= BASE_COUNT)
+        fprintf(stderr, "[VEHICLES] vehicle %u unlocked=%u\n", index, g_eax);
     g_esp += 8u;
+}
+
+/* Entry hook of 0x0010FCF0, called from the ATV Select page's selection callback
+ * (return address 0x00046B8D) once the text for a locked vehicle is in the page's
+ * buffer (page+0x194, 128 bytes) and before the page puts it on the screen. The game
+ * builds that text from the Unlockable entries (a number of things still to do); a
+ * copy with an "unlock=" line has no entry, so its text names the vehicle to unlock
+ * first. The game's text table has no entry for that, so the 8-bit capitals go in
+ * the buffer directly, as the vehicle names do. */
+void Vehicles_LockedText(void)
+{
+    uint32_t page, vehicle, index;
+    int required;
+    char *text;
+    size_t k;
+    if (MEM32(g_esp) != 0x00046B8Du)
+        return;
+    page = g_ecx;
+    vehicle = MEM32(page + 0x140u);
+    index = vehicle ? MEM32(vehicle + 0x38u) : 0u;
+    if (index < BASE_COUNT)
+        return;
+    required = Vehicles_RequiredIndex((int)index - BASE_COUNT);
+    if (required < 0)
+        return;
+    text = (char *)XBOX_PTR(page + 0x194u);
+    snprintf(text, 128, "UNLOCK %s FIRST", Vehicles_NameOf(required));
+    for (k = 0; text[k]; k++)
+        if (text[k] >= 'a' && text[k] <= 'z')
+            text[k] = (char)(text[k] - 32);
+    if (debug_on())
+        fprintf(stderr, "[VEHICLES] locked text for %u: %s\n", index, text);
 }

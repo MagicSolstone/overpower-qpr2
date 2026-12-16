@@ -13,7 +13,8 @@
  *     its base vehicle (the XML element of the base), under its own name, so its
  *     files are looked up as cars\<name>\<name>.params and so on.
  *
- * The list of new vehicles is "Name=Base" lines (see read_list). */
+ * The list of new vehicles is "Name=Base" lines, each optionally followed by
+ * " unlock=Other" (the vehicle that has to be unlocked first; see read_list). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,7 +33,7 @@
 #define NAME_COUNT 0x001CE4B8u
 
 static int s_extra = -1;
-static char s_name[MAX_EXTRA][40], s_base[MAX_EXTRA][40];
+static char s_name[MAX_EXTRA][40], s_base[MAX_EXTRA][40], s_unlock[MAX_EXTRA][40];   /* s_unlock: "unlock=" requirement, or "" */
 static uint32_t s_name_at[MAX_EXTRA];       /* the new names, in guest memory */
 
 static uint32_t guest_call(void (*function)(void), uint32_t self, int count, const uint32_t *args)
@@ -84,6 +85,16 @@ static void add_pair(char *item)
     if (!*item || !*equals || strlen(item) > 16)
         return;
     snprintf(s_name[s_extra], sizeof s_name[0], "%s", item);
+    s_unlock[s_extra][0] = 0;
+    {                                       /* "Base unlock=Other": unlocked once Other is */
+        char *space = strpbrk(equals, " \t");
+        if (space) {
+            char *req = strstr(space, "unlock=");
+            *space = 0;
+            if (req)
+                snprintf(s_unlock[s_extra], sizeof s_unlock[0], "%s", req + 7);
+        }
+    }
     snprintf(s_base[s_extra], sizeof s_base[0], "%s", equals);
     s_extra++;
 }
@@ -290,4 +301,31 @@ void decomp_000A4AA0(void)
     g_esp += 0x240;
     g_eax = self;
     g_esp += 4u;                            /* ret */
+}
+
+/* The vehicle (0..10 the game's, 11.. the copies) that copy `extra` needs unlocked first,
+ * or -1 for none (or a name that is no vehicle: logged once, the copy is then open). */
+int Vehicles_RequiredIndex(int extra)
+{
+    uint32_t table = MEM32(NAME_TABLE), count = MEM32(NAME_COUNT), i;
+    if (extra < 0 || extra >= s_extra || !s_unlock[extra][0])
+        return -1;
+    for (i = 0; i < count; i++) {
+        uint32_t n = MEM32(table + i * 8u + 4u);
+        if (n && !strcmp((const char *)XBOX_PTR(n), s_unlock[extra]))
+            return (int)MEM32(table + i * 8u);
+    }
+    if (s_unlock[extra][0] != '!') {
+        fprintf(stderr, "[VEHICLES] %s wants %s unlocked first, but there is no such vehicle: it is open\n",
+                s_name[extra], s_unlock[extra]);
+        s_unlock[extra][0] = '!';           /* not again */
+    }
+    return -1;
+}
+
+/* The name of vehicle `index` (the name table's entry), "" when there is none. */
+const char *Vehicles_NameOf(int index)
+{
+    uint32_t n = table_name((uint32_t)index);
+    return n ? (const char *)XBOX_PTR(n) : "";
 }
