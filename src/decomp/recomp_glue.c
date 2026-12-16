@@ -3,6 +3,7 @@
  * Recompiled callers pass arguments on the emulated Xbox stack and in emulated
  * registers. Each adapter reads them, calls the plain C function, sets the
  * return value and pops the stack exactly as the original `ret` did. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -784,11 +785,52 @@ static void report(void)
             s_asked.rays, s_asked.rays_ours, s_asked.boxes, s_asked.boxes_ours);
 }
 
+/* QPR2_WORLD_DEBUG=1: what each track's collision holds and how far out the game
+ * asks about it, for work on bigger maps (docs\bigger-maps.md). */
+static int world_debug(void)
+{
+    static int on = -1;
+    if (on < 0)
+        on = getenv("QPR2_WORLD_DEBUG") != NULL;
+    return on;
+}
+
+/* Where the line tests start (wheels, camera, riders), every five seconds. */
+static void note_line(uint32_t start)
+{
+    static float low[3], high[3];
+    static unsigned lines;
+    static DWORD last;
+    DWORD now = GetTickCount();
+    for (unsigned i = 0; i < 3; i++)    /* a few callers pass an unfilled start */
+        if (!(fabsf(MEMF(start + 4 * i)) < 100000.0f))
+            return;
+    for (unsigned i = 0; i < 3; i++) {
+        float v = MEMF(start + 4 * i);
+        if (!lines || v < low[i])
+            low[i] = v;
+        if (!lines || v > high[i])
+            high[i] = v;
+    }
+    lines++;
+    if (now - last < 5000)
+        return;
+    last = now;
+    fprintf(stderr, "[WORLD] %u lines from x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f\n",
+            lines, low[0], high[0], low[1], high[1], low[2], high[2]);
+    lines = 0;
+}
+
 /* Collision_Open(triangles, count, nodes, node count): the track's own file. */
 void decomp_000D2710(void)
 {
     uint32_t tree = g_ecx, nodes = ARG(2);
     FIRST_CALL("Collision_Open");
+
+    if (world_debug())
+        fprintf(stderr, "[WORLD] collision: %u triangles (%u KB), %u nodes, x %.0f..%.0f z %.0f..%.0f\n",
+                ARG(1), ARG(1) * OWN_TRIANGLE_BYTES / 1024, ARG(3),
+                MEMF(nodes + 0x18), MEMF(nodes + 0x24), MEMF(nodes + 0x20), MEMF(nodes + 0x2C));
 
     MEM32(tree + 0x20) = ARG(0);
     MEM32(tree + 0x24) = ARG(1);
@@ -821,6 +863,8 @@ void decomp_000D3790(void)
         sub_000D2C80();
         count = MEM32(0x001DAF00);
     }
+    if (count >= MOST_LEAVES && world_debug())
+        fprintf(stderr, "[WORLD] box search full (%d leaves): some ground was left out\n", MOST_LEAVES);
     s_asked.boxes++;
     if (own_ground_in(tree) && count < MOST_LEAVES) {
         static unsigned next;
@@ -892,6 +936,8 @@ void decomp_000D37D0(void)
     result = MEMF(best);
     g_esp += 28;
 
+    if (world_debug())
+        note_line(start);
     s_asked.rays++;
     if (own_ground_in(tree)) {
         static unsigned next;

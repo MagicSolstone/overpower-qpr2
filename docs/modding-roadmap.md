@@ -150,7 +150,7 @@ private mods only; releases and the public repository use original look-alikes.
 
 Bigger maps made in the editor: ground sizes today are 256, 512 and 1024 m. Larger needs the game's
 memory layout enlarged (PC build), longer draw distance and culling, and computer-rider lines over
-more distance; to be worked out after the editor speed items.
+more distance; to be worked out after the editor speed items. Surveyed: `docs/bigger-maps.md`.
 
 Hot reload, checked on Linux (December 2026): pausing and choosing Restart does NOT re-read the
 track's files (the race restarts with the old objects and colours; the log shows one read of
