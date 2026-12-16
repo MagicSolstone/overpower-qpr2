@@ -1,6 +1,6 @@
 # Studio redesign: plan
 
-Agreed layout: the "Studio redesign mock-up" (Library, Vehicles, Riders). Steps 1 and 2 are built.
+Agreed layout: the "Studio redesign mock-up" (Library, Vehicles, Riders). Steps 1 to 3 are built.
 
 ## Goal
 
@@ -43,6 +43,11 @@ done one after another.
    on two maps. Not tried in the game or from a release package.
 3. **Use the library from Vehicles and Riders.** "Choose from library" for parts, wheels, paint, rider shape, skin
    and face. Replacing a library file rebuilds everything that uses it.
+   *Built:* a "From library" list beside the file buttons for parts, wheels, paint, rider shape (model and
+   picture), skin and face; `libpick.js` holds it. `mods/library/uses.json` notes what went where, and anything else
+   put into the same place (a file chosen directly, a reset, a swap) drops the note, so replacing a library file
+   only rebuilds what still came from it. A copied vehicle keeps its notes. Files chosen directly on those screens
+   are not added to the library. Checked in a browser on Windows; not tried in the game or from a release package.
 4. **Music in the library.** Songs listed and played there, and chosen for the soundtrack.
 5. **Vehicles and Riders layouts.** Tabs and a preview that stays put (vehicles); the four steps (riders).
 6. **Easier starting points.** Download an existing part or wheel as `.obj` for Blender; one-click backup and restore.

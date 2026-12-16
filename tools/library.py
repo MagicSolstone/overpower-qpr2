@@ -3,6 +3,8 @@ be used in more than one place. It lives beside the built mod files, never among
 
     mods/library/<name>/item.json   {"kind": "model" | "picture", "file": "source.glb", "added": "2026-12-16"}
     mods/library/<name>/source.*    the file as imported
+    mods/library/uses.json          where each item is in use on vehicles and riders, so a replaced file can be
+                                    built in again: {slot: {"item": name, "type": ..., settings}}
 """
 import datetime
 import json
@@ -77,6 +79,28 @@ def add(folder, name, filename, data, replace=False):
 
 def remove(folder, name):
     shutil.rmtree(folder / get(folder, name)["name"])
+
+
+def uses(folder):
+    """{slot: record}. A slot is one place that holds one thing, such as car/Name/paint or rider/Name/face."""
+    try:
+        return json.loads((folder / "uses.json").read_text("utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def write_uses(folder, found):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "uses.json").write_text(json.dumps(found, indent=1), "utf-8")
+
+
+def forget(folder, *slots):
+    """Something else went into these places (or they are gone): the library item is no longer what is there.
+    A slot also covers what is under it: "car/Name" covers its parts and paint."""
+    found = uses(folder)
+    kept = {k: v for k, v in found.items() if not any(k == s or k.startswith(s + "/") for s in slots)}
+    if kept != found:
+        write_uses(folder, kept)
 
 
 def read_model(filename, data):

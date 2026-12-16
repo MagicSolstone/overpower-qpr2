@@ -43,6 +43,7 @@ canvas{background:#0a0c0e;border:1px solid #2a2f36;border-radius:4px;cursor:ns-r
   <span id="status"></span>
 </div>
 <script src="/shell.js"></script>
+<script src="/libpick.js"></script>
 <div id="nav"></div>
 <div id="main"></div>
 <script>
@@ -338,12 +339,14 @@ function picker(label,use){
   const b=document.createElement("button"); b.textContent=label; b.onclick=()=>file.click();
   file.onchange=async()=>{const f=file.files[0]; if(f){try{await use(await createImageBitmap(f))}catch(e){say("Not done: "+e.message)}} file.value=""};
   const s=document.createElement("span"); s.append(b,file); return s}
-function pixels(img,w,h,crop){ // the picture at w x h as base64 RGBA; crop: fill the shape and cut off what does not fit
-  const c=document.createElement("canvas"); c.width=w; c.height=h; const x=c.getContext("2d"); x.fillStyle="#000"; x.fillRect(0,0,w,h);
-  if(crop){const k=Math.max(w/img.width,h/img.height); x.drawImage(img,(w-img.width*k)/2,(h-img.height*k)/2,img.width*k,img.height*k)}
-  else x.drawImage(img,0,0,w,h);
-  const d=x.getImageData(0,0,w,h).data; let s=""; for(let i=0;i<d.length;i+=32768) s+=String.fromCharCode(...d.subarray(i,i+32768)); return btoa(s)}
 async function riderChange(url,body,done){ say("Saving..."); await api(url,body); await loadRiders(); drawNav(); draw(); say(done)}
+// a library item onto something: build it, read the screen again, say what happened
+async function fromLibrary(name,use,refresh){
+  say("Putting "+name+" on...");
+  try{const r=await libPick.apply(name,use); await refresh(); drawNav(); draw();
+    say(name+" is on. Quit to the menu in the game to see it."+(r.notes&&r.notes.length?" Note: "+r.notes.join("; ")+".":""))}
+  catch(e){say("Not done: "+e.message)}}
+const riderFrom=(name,use)=>fromLibrary(name,use,loadRiders);
 function riderLook(c){
   const box=document.createElement("div"); box.style.cssText="display:flex;gap:22px;flex-wrap:wrap;margin:6px 0 18px";
   const who=encodeURIComponent(c.name), now=Date.now();
@@ -353,14 +356,16 @@ function riderLook(c){
   const button=(label,act)=>{const b=document.createElement("button"); b.textContent=label; b.onclick=act; return b};
   const done="Saved. Start the game (or quit to the menu) to see it.";
   card("Face in the rider strip"+(c.icon?"":" (the base rider's)"),"/api/rider-icon-png/"+who+"?t="+now,64,
-    picker("Change face...",img=>riderChange("/api/rider-icon/"+who,{rgba:pixels(img,64,64,true)},done)),
+    picker("Change face...",img=>riderChange("/api/rider-icon/"+who,{rgba:libPick.rgba(img,64,64,true)},done)),
+    libPick.select("picture","From library...",n=>riderFrom(n,{type:"face",rider:c.name})),
     ...(c.icon?[button(c.new?"Blank face":"Base rider's face",()=>riderChange("/api/rider-icon/"+who,{reset:true},done))]:[]));
   for(const tx of c.textures){
     const url="/api/rider-skin-png/"+who+"/"+encodeURIComponent(tx.name);
     const out=document.createElement("a"); out.href=url; out.download=c.name+"_"+tx.name+".png"; out.textContent="Export skin"; out.className="btn";
     card((/hair/i.test(tx.name)?"Hair":"Skin")+" "+tx.width+" x "+tx.height+(tx.changed?" (yours)":""),url+"?t="+now,192,
       out,
-      picker("Import skin...",img=>riderChange("/api/rider-skin/"+who,{texture:tx.name,width:tx.width,height:tx.height,rgba:pixels(img,tx.width,tx.height,false)},done)),
+      picker("Import skin...",img=>riderChange("/api/rider-skin/"+who,{texture:tx.name,width:tx.width,height:tx.height,rgba:libPick.rgba(img,tx.width,tx.height,false)},done)),
+      libPick.select("picture","From library...",n=>riderFrom(n,{type:"skin",rider:c.name,texture:tx.name,width:tx.width,height:tx.height})),
       ...(tx.changed?[button("Original",()=>riderChange("/api/rider-skin/"+who,{texture:tx.name,reset:true},done))]:[]))}
   if(c.shape){const note=document.createElement("p"); note.className="note"; note.textContent=c.new?"Skin: the picture comes with the shape. Choose a model and its picture below (the plain figure itself cannot be painted).":"Skin: the imported shape has its own picture. Go back to the base's shape to change the skin (a skin you gave before comes back with it)."; box.append(note)}
   return box}
@@ -381,15 +386,23 @@ function riderShape(main,c){
   const tall=document.createElement("label"); tall.append("else stand it ",height," m tall");
   height.disabled=keep.checked; keep.onchange=()=>{height.disabled=keep.checked};
   const go=document.createElement("button"); go.textContent="Use this shape";
-  go.onclick=async()=>{const f=model.files[0]; if(!f) return say("Choose a model file first."); go.disabled=true; say("Reading the model...");
+  const libModel=libPick.select("model","or from library"), libPicture=libPick.select("picture","or from library");
+  libModel.onchange=()=>{if(libModel.value) model.value=""}; model.onchange=()=>{libModel.value=""};
+  libPicture.onchange=()=>{if(libPicture.value) picture.value=""}; picture.onchange=()=>{libPicture.value=""};
+  go.onclick=async()=>{const f=model.files[0]; if(!f&&!libModel.value) return say("Choose a model first.");
+    if(!f){ if(picture.files[0]) return say("With a model from the library, take the picture from the library too: import it there first.");
+      go.disabled=true; await riderFrom(libModel.value,{type:"shape",rider:c.name,keep:keep.checked,turn:turn.checked,
+        height:keep.checked?null:parseFloat(height.value)||null,picture:libPicture.value||null}); go.disabled=false; return}
+    go.disabled=true; say("Reading the model...");
     try{const sent={file:f.name,data:await readFileBase64(f),keep:keep.checked,turn:turn.checked,height:keep.checked?null:parseFloat(height.value)||null};
-      if(picture.files[0]){const img=await loadImage(URL.createObjectURL(picture.files[0])), cv=document.createElement("canvas"); cv.width=cv.height=512;
+      const chosen=picture.files[0]?URL.createObjectURL(picture.files[0]):libPicture.value?"/api/library-file/"+encodeURIComponent(libPicture.value):"";
+      if(chosen){const img=await loadImage(chosen), cv=document.createElement("canvas"); cv.width=cv.height=512;
         const g=cv.getContext("2d"); g.drawImage(img,0,0,512,512); const d=g.getImageData(0,0,512,512).data; let s=""; for(let i=0;i<d.length;i+=8192) s+=String.fromCharCode.apply(null,d.subarray(i,i+8192));
         sent.picture={rgba:btoa(s),width:512,height:512}}
       const res=await api("/api/rider-shape/"+encodeURIComponent(c.name),sent); await loadRiders(); draw();
       say(c.name+" has the new shape ("+res.triangles+" triangles). Start the game to see it."+(res.notes.length?" Note: "+res.notes.join("; ")+".":""))}
     catch(e){say(e.message); go.disabled=false}};
-  r.append("Model",model,"Picture (optional)",picture,keepLabel,tall,turnLabel,go);
+  r.append("Model",model,libModel,"Picture (optional)",picture,libPicture,keepLabel,tall,turnLabel,go);
   if(c.shape){const back=document.createElement("button"); back.textContent=c.new?"Back to the plain figure":"Back to "+c.base.replace(/_/g," ")+"'s shape";
     back.onclick=async()=>{try{await api("/api/rider-shape-reset/"+encodeURIComponent(c.name),{}); await loadRiders(); draw(); say(c.new?c.name+" is the plain figure again.":c.name+" looks like "+c.base.replace(/_/g," ")+" again.")}catch(e){say(e.message)}}; r.append(back)}
   main.append(r)}
@@ -595,7 +608,9 @@ function drawLayout(main){
     const ifile=document.createElement("input"); ifile.type="file"; ifile.accept=".obj,.glb,.gltf"; ifile.multiple=true;
     ifile.title="Choose one file, or several at once: a file whose name contains a part's name (Body, FLMudguard...) goes to that part";
     ifile.onchange=()=>importParts([...ifile.files],ipart.value,parseFloat(iscale.value)||1,layout.parts.map(p=>p.part));
-    const il=document.createElement("div"); il.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px"; il.append("Part",ipart,"Scale",iscale,ifile); ih.append(il); nums.append(ih)}
+    const il=document.createElement("div"); il.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px"; const libPart=libPick.select("model","From library...",n=>fromLibrary(n,
+      {type:"part",vehicle:current,part:ipart.value,scale:parseFloat(iscale.value)||1},loadLayout));
+    il.append("Part",ipart,"Scale",iscale,ifile,libPart); ih.append(il); nums.append(ih)}
   paint(); fill();
   const wbx=document.createElement("div"); wbx.style.cssText="margin-top:22px;border-top:1px solid #333;padding-top:8px"; main.append(wbx); drawWheels(wbx)}
 // Which part a file is for, by its name: the longest part name found in it (letters and digits only, any case).
@@ -1048,7 +1063,8 @@ function drawWheels(main){
   const sc=num(1,"60px"), file=document.createElement("input"); file.type="file"; file.accept=".obj,.glb,.gltf";
   file.onchange=async()=>{const f=file.files[0]; if(!f) return; try{const buf=new Uint8Array(await f.arrayBuffer()); let s=""; for(let i=0;i<buf.length;i+=8192) s+=String.fromCharCode.apply(null,buf.subarray(i,i+8192));
     wheels=await api("/api/wheels",{file:f.name,data:btoa(s),scale:parseFloat(sc.value)||1}); drawNav(); draw(); say("Wheel model imported. Quit to the menu and start a race.")}catch(e){say(e.message)}};
-  row2.append("or a model: scale",sc,file); main.append(row2);
+  const libWheel=libPick.select("model","From library...",n=>fromLibrary(n,{type:"wheel",scale:parseFloat(sc.value)||1},async()=>{wheels=await api("/api/wheels")}));
+  row2.append("or a model: scale",sc,file,libWheel); main.append(row2);
   const rs=document.createElement("button"); rs.textContent="Back to the game's wheels"; rs.disabled=!wheels.changed;
   rs.onclick=async()=>{wheels=await api("/api/wheels",{reset:true}); drawNav(); draw(); say("The game's wheels are back.")}; main.append(rs);
   const st=document.createElement("p"); st.className="note"; st.style.marginTop="12px";
@@ -1120,7 +1136,9 @@ async function drawPaint(main){
   const sv=document.createElement("button"); sv.className="primary"; sv.textContent="Save paint"; sv.onclick=savePaint;
   const rs=document.createElement("button"); rs.textContent="Back to the original paint"; rs.onclick=async()=>{await api("/api/paint/"+encodeURIComponent(current),{reset:true}); paint=null; say("Original paint is back."); drawNav(); draw()};
   row.append(slider("Turn all colours ",-180,180,()=>paintHue,v=>paintHue=v),slider("Saturation ",0,200,()=>paintSat,v=>paintSat=v),slider("Brightness ",30,170,()=>paintLight,v=>paintLight=v));
-  const row2=document.createElement("div"); row2.style.cssText=row.style.cssText; row2.append(dl,up,sv,rs); main.append(row,row2);
+  const libPaint=libPick.select("picture","From library...",n=>{const vehicle=current;
+    fromLibrary(n,{type:"paint",vehicle,width:paint.width,height:paint.height},async()=>{paint=null})});
+  const row2=document.createElement("div"); row2.style.cssText=row.style.cssText; row2.append(dl,up,libPaint,sv,rs); main.append(row,row2);
   panel(); refresh()}
 async function savePaint(){
   try{const {d}=paintPixels(null); let s=""; const p=d.data; for(let i=0;i<p.length;i+=8192) s+=String.fromCharCode.apply(null,p.subarray(i,i+8192));

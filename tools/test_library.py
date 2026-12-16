@@ -69,6 +69,16 @@ class LibraryTest(unittest.TestCase):
         editor.library_delete("Spare")
         self.assertNotIn("Spare", [i["name"] for i in editor.library_list()])
 
+    def test_uses_are_noted_and_forgotten(self):
+        lib.add(editor.LIBRARY, "Tyre", "tyre.obj", PYRAMID)
+        editor.library_apply({"name": "Tyre", "use": {"type": "wheel", "scale": 0.3}})
+        item = next(i for i in editor.library_list() if i["name"] == "Tyre")
+        self.assertEqual([(u["type"], u["scale"]) for u in item["uses"]], [("wheel", 0.3)])
+        with self.assertRaises(ValueError):                             # a model is not a face
+            editor.library_apply({"name": "Tyre", "use": {"type": "face", "rider": "Nobody"}})
+        editor.import_wheel({"radius": 0.3, "width": 0.3})              # something else goes on the wheels
+        self.assertEqual(lib.uses(editor.LIBRARY), {})
+
     def test_maps_screen_import_is_kept(self):
         editor.new_model({"name": "From maps", "obj": PYRAMID.decode(), "texture": {"colour": "#808080"}})
         item = next(i for i in editor.library_list() if i["name"] == "From maps")

@@ -51,6 +51,7 @@ LIBRARY = MODS_HOME / "library"      # your source files (library.py)
 PREFABS = MODS_HOME / "prefabs"      # groups of objects kept for any map: one .json each
 PAGE = Path(__file__).with_name("track_editor.html")
 SHELL_SCRIPT = Path(__file__).with_name("shell.js")   # the menu every screen shares
+PICK_SCRIPT = Path(__file__).with_name("libpick.js")   # the menu every screen shares
 LIBRARY_PAGE = Path(__file__).with_name("library.html")
 VEHICLE_PAGE = Path(__file__).with_name("vehicle_editor.html")
 SCRIPT = Path(__file__).with_name("editor3d.js")
@@ -435,24 +436,91 @@ def link_shape(label, linked=True):
     path.write_text(json.dumps(about, indent=1), "utf-8")
 
 
+def use_label(use):
+    kind = use["type"]
+    if kind == "wheel":
+        return "the wheels (every vehicle)"
+    if "vehicle" in use:
+        return f"{use['vehicle']}: " + (use["part"] if kind == "part" else "paint")
+    return f"{use['rider']}: " + {"shape": "shape", "face": "face", "skin": f"skin {use.get('texture', '')}"}[kind]
+
+
+# what a record keeps of each kind of use (the pixels are made again from the file)
+USE_FIELDS = {"part": ("vehicle", "part", "scale"), "wheel": ("scale",), "paint": ("vehicle", "width", "height"),
+              "skin": ("rider", "texture", "width", "height"), "face": ("rider",),
+              "shape": ("rider", "keep", "turn", "height", "picture")}
+
+
+def library_apply(wanted):
+    """Put a library item on a vehicle or a rider, and note where it went. A picture arrives as "rgba" from the
+    browser, which can read .jpg and resize; a model is read here."""
+    item = lib.get(LIBRARY, wanted["name"])
+    use = dict(wanted["use"])
+    kind = use.get("type")
+    if kind not in USE_FIELDS:
+        raise ValueError("no such place for a library item")
+    if item["kind"] != ("model" if kind in ("part", "wheel", "shape") else "picture"):
+        raise ValueError(f"{item['name']} is a {item['kind']}, which does not go there")
+    use = {"type": kind, **{k: use[k] for k in USE_FIELDS[kind] if use.get(k) is not None}}
+    data = item["path"].read_bytes() if item["kind"] == "model" else None
+    scale = float(use.get("scale") or 1)
+    pixels = {k: wanted.get(k) for k in ("rgba", "width", "height")}
+    report = {}
+    if kind == "part":
+        report = import_mesh(use["vehicle"], use["part"], item["file"], data, scale, [0, 0, 0])
+        slot = f"car/{use['vehicle']}/part/{use['part']}"
+    elif kind == "wheel":
+        report = import_wheel({"file": item["file"], "data": base64.b64encode(data).decode(), "scale": scale})
+        slot = "wheel"
+    elif kind == "paint":
+        paint_save(use["vehicle"], pixels)
+        slot = f"car/{use['vehicle']}/paint"
+    elif kind == "skin":
+        skin_save(use["rider"], dict(pixels, texture=use["texture"]))
+        slot = f"rider/{use['rider']}/skin/{use['texture']}"
+    elif kind == "face":
+        icon_save(use["rider"], pixels)
+        slot = f"rider/{use['rider']}/face"
+    else:
+        picture = None
+        if use.get("picture"):
+            use["picture"] = lib.get(LIBRARY, use["picture"])["name"]
+            picture = wanted.get("picture")
+        report = import_rider_shape(use["rider"], {
+            "file": item["file"], "data": base64.b64encode(data).decode(), "picture": picture,
+            "height": use.get("height"), "keep": use.get("keep"), "turn": use.get("turn")})
+        slot = f"rider/{use['rider']}/shape"
+    found = lib.uses(LIBRARY)
+    found[slot] = dict(use, item=item["name"])
+    lib.write_uses(LIBRARY, found)
+    return report
+
+
+def library_names():
+    return [{"name": i["name"], "kind": i["kind"]} for i in sorted(lib.items(LIBRARY).values(),
+                                                                   key=lambda i: i["name"].lower())]
+
+
 def library_list():
     """The library's items, then the shapes whose file it does not hold ("built in")."""
     shapes = {e["label"].lower(): e for e in models.custom_models(MODELS).values()}
     placed = {name: maps_using(e["name"]) for name, e in shapes.items()}
-    found = []
+    found, used = [], lib.uses(LIBRARY).values()
     for key, item in lib.items(LIBRARY).items():
         shape = shapes.get(key)
         ours = bool(shape and shape["about"].get("library"))
         found.append({"name": item["name"], "kind": item["kind"], "file": item["file"], "added": item.get("added"),
                       "builtin": False, "onMaps": ours, "maps": placed[key] if ours else [],
                       "settings": {k: shape["about"].get(k) for k in ("scale", "surface", "solid")} if ours else {},
+                      "uses": [dict(u, label=use_label(u)) for u in used
+                               if key in (u["item"].lower(), str(u.get("picture", "")).lower())],
                       "shapes": sorted(e["label"] for e in shapes.values()
                                        if str(e["about"].get("picture", "")).lower() == key)})
         if ours:
             del shapes[key]
     for key, shape in shapes.items():
         found.append({"name": shape["label"], "kind": "model", "builtin": True, "onMaps": True, "maps": placed[key],
-                      "shapes": []})
+                      "shapes": [], "uses": []})
     return sorted(found, key=lambda i: i["name"].lower())
 
 
@@ -511,7 +579,8 @@ def library_delete(name):
     shape = next((e for e in models.custom_models(MODELS).values()
                   if e["label"].lower() == name.lower() and e["about"].get("library")), None)
     maps = maps_using(shape["name"]) if shape else []
-    lib.remove(LIBRARY, name)
+    lib.remove(LIBRARY, name)          # what was built from it stays where it is
+    lib.write_uses(LIBRARY, {k: v for k, v in lib.uses(LIBRARY).items() if v["item"].lower() != name.lower()})
     if shape and maps:
         link_shape(shape["label"], linked=False)
     elif shape:
@@ -873,6 +942,7 @@ def import_mesh(name, part, filename, data, scale, offset):
         rom = vehicles.replace_mesh(rom, i, *(mesh if i == big else flat))
     folder.mkdir(parents=True, exist_ok=True)
     target.write_bytes(rom)
+    lib.forget(LIBRARY, f"car/{name}/part/{part}")
     for ext in (".shm",):                               # keep the part's shape file from the original
         if not (folder / (part + ext)).is_file() and (disc(name, part + ext)).is_file():
             shutil.copy2(disc(name, part + ext), folder / (part + ext))
@@ -935,6 +1005,7 @@ def wheels_info():
 
 def import_wheel(sent):
     folder = MODS / "Cars" / "Generic"
+    lib.forget(LIBRARY, "wheel")
     if sent.get("reset"):
         for f in wheel_files():
             for ext in (".rom", ".shm"):
@@ -962,6 +1033,7 @@ def swap_part(name, part, source):
     vehicle_path(name)
     if part not in vehicles.PART_POINT:
         raise ValueError("no such part")
+    lib.forget(LIBRARY, f"car/{name}/part/{part}")
     folder = MODS / "Cars" / name
     for ext in (".rom", ".shm"):
         (folder / (part + ext)).unlink(missing_ok=True)
@@ -1000,6 +1072,7 @@ def paint_png(name):
 
 def paint_save(name, sent):
     files = paint_files(name)
+    lib.forget(LIBRARY, f"car/{name}/paint")
     if sent.get("reset"):
         for _, own in files:
             own.unlink(missing_ok=True)
@@ -1317,6 +1390,10 @@ def copy_vehicle(base, name):
         (MODS / "FrontEnd" / "Cars").mkdir(parents=True, exist_ok=True)
         shutil.copy2(shown, MODS / "FrontEnd" / "Cars" / (name + ".rom"))
     write_cards()
+    found = lib.uses(LIBRARY)                           # what came from the library came along with the files
+    found.update({f"car/{name}/" + k[len(base) + 5:]: dict(v, vehicle=name)
+                  for k, v in list(found.items()) if k.startswith(f"car/{base}/")})
+    lib.write_uses(LIBRARY, found)
     return {"name": name, "base": game}
 
 
@@ -1326,6 +1403,7 @@ def delete_copy(name):
         raise ValueError("only copies you made can be deleted")
     kept = {k: (v[0], "" if v[1] == name else v[1]) for k, v in read_extra_lines().items() if k != name}   # whoever waited for it is open now
     write_extra(kept)
+    lib.forget(LIBRARY, f"car/{name}")
     folder = MODS / "Cars" / name
     if folder.is_dir():
         shutil.rmtree(folder)
@@ -1566,6 +1644,7 @@ def import_rider_shape(name, sent):
     report = rider_mesh.import_model(DISC / "Characters" / model, MODS, name, str(sent["file"]),
                                      base64.b64decode(sent["data"]), picture, height,
                                      bool(sent.get("keep")), bool(sent.get("turn")))
+    lib.forget(LIBRARY, f"rider/{name}/shape", f"rider/{name}/skin")
     use_loose_files()
     return report
 
@@ -1583,6 +1662,7 @@ def has_shape(name):
 
 def reset_rider_shape(name):
     model = rider_copy_model(name)
+    lib.forget(LIBRARY, f"rider/{name}/shape")
     remove_rider_shape(name)
     if is_new_rider(name):
         plain_shape(name)
@@ -1610,6 +1690,7 @@ def delete_rider_copy(name):
     rider_icon_file(name).unlink(missing_ok=True)
     del copies[name]
     write_rider_copies(copies)
+    lib.forget(LIBRARY, f"rider/{name}")
     write_rider_stats({k: v for k, v in read_rider_stats().items() if k != name})
     remove_rider_shape(name)
     folder = MODS / "Characters" / name
@@ -1685,6 +1766,7 @@ def skin_save(name, sent):
     models_of_copy = rider_models(name)
     if not all(m.is_file() for m in models_of_copy):
         raise ValueError("this copy has no model of its own; delete it and copy the rider again")
+    lib.forget(LIBRARY, f"rider/{name}/skin/{stem}")
     if sent.get("reset"):
         for rom in models_of_copy:
             rename_picture(rom, new, stem)
@@ -1777,6 +1859,7 @@ def write_rider_icons(copies):
 def icon_save(name, sent):
     rider_model_of(name)
     path = rider_icon_file(name)
+    lib.forget(LIBRARY, f"rider/{name}/face")
     if sent.get("reset") and not is_new_rider(name):
         path.unlink(missing_ok=True)
     else:
@@ -2060,6 +2143,7 @@ def reset_vehicle(name):
         CARD_FILE.write_text(json.dumps(cards, indent=1), "utf-8")
         write_cards()
     vehicle_path(name).unlink(missing_ok=True)
+    lib.forget(LIBRARY, f"car/{name}/part")
     riders = read_riders()
     if riders.pop(name, None) is not None:
         RIDER_FILE.write_text(json.dumps(riders, indent=1), "utf-8")
@@ -2796,6 +2880,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(VEHICLE_PAGE.read_bytes(), "text/html; charset=utf-8")
         if self.path == "/shell.js":
             return self.reply(SHELL_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/libpick.js":
+            return self.reply(PICK_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/editor3d.js":
             return self.reply(SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/tiled.js":
@@ -2853,6 +2939,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(paint_info(unquote(self.path[len("/api/paint/"):])))
             if self.path.startswith("/api/card/"):
                 return self.reply(vehicle_card(unquote(self.path[len("/api/card/"):])))
+            if self.path == "/api/library-names":
+                return self.reply(library_names())
             if self.path == "/api/library":
                 return self.reply({"items": library_list(), "textures": list(game_textures())})
             if self.path.startswith("/api/library-mesh/"):
@@ -2892,7 +2980,10 @@ class Handler(BaseHTTPRequestHandler):
             changes = json.loads(self.rfile.read(length) or b"{}")
             if self.path == "/api/library-add":
                 return self.reply({"name": lib.add(LIBRARY, changes["name"], str(changes["file"]),
-                                                   base64.b64decode(changes["data"]))})
+                                                   base64.b64decode(changes["data"]),
+                                                   bool(changes.get("replace")))})
+            if self.path == "/api/library-apply":
+                return self.reply(library_apply(changes))
             if self.path == "/api/library-use":
                 return self.reply({"name": library_use(changes)})
             if self.path == "/api/library-delete":

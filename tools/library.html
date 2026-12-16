@@ -32,6 +32,7 @@ aside label select,aside label input[type=number]{width:150px}
   <input id="files" type="file" multiple accept=".glb,.gltf,.obj,.png,.jpg,.jpeg" hidden>
 </div>
 <script src="/shell.js"></script>
+<script src="/libpick.js"></script>
 <main>
   <div class="row" id="chips"></div>
   <div id="drop">Drop .glb, .gltf, .obj, .png or .jpg files here. Import once, then use them again.</div>
@@ -76,8 +77,8 @@ function thumb(i,id){
   mesh(i.name).then(m=>paint(cv,m)).catch(e=>say(i.name+": "+e.message));
   return cv}
 
-const uses=i=>i.kind==="picture"?(i.shapes.length?"on "+i.shapes.length+" shape"+(i.shapes.length>1?"s":""):"not used yet")
-  :i.maps.length?"on "+i.maps.length+" map"+(i.maps.length>1?"s":""):i.onMaps?"ready for maps":"not used yet";
+const places=i=>[...(i.kind==="picture"?i.shapes.map(n=>"shape "+n):i.maps.map(n=>"map "+n)),...i.uses.map(u=>u.label)];
+const uses=i=>{const n=places(i).length; return n?"used in "+n+" place"+(n>1?"s":""):i.onMaps&&i.kind==="model"?"ready for maps":"not used yet"};
 function draw(){
   const chips=$("#chips"); chips.textContent="";
   for(const [k,label] of [["all","All"],["model","Models"],["picture","Pictures"]]){
@@ -100,11 +101,14 @@ function detail(){
     :(i.kind==="model"?"Model":"Picture")+" · "+i.file.split(".").pop().toUpperCase()+" · added "+i.added}));
   if(i.kind==="model"){const size=make("div",{className:"muted"}); box.append(size);
     mesh(i.name).then(m=>{size.textContent=m.triangles+" triangles · "+m.size[0]+" wide, "+m.size[1]+" high, "+m.size[2]+" long (metres)"}).catch(()=>{})}
-  const used=i.kind==="picture"?i.shapes:i.maps;
-  box.append(make("div",{},make("b",{textContent:"Used on"}),make("div",{className:"muted",textContent:used.length?used.join(", "):"Nothing yet."})));
+  const used=places(i);
+  box.append(make("div",{},make("b",{textContent:"Used in"}),...(used.length?used:["Nothing yet."]).map(t=>make("div",{className:"muted",textContent:t}))));
   if(i.kind==="model"&&!i.builtin) box.append(useForm(i));
   if(i.kind==="model"&&i.onMaps) box.append(make("div",{className:"muted",textContent:"Place it on Maps: it is under My shapes in the object list."}));
   if(!i.builtin) box.append(make("a",{href:address(i),download:i.name+"."+i.file.split(".").pop(),textContent:"Download the file",style:"color:#f4a259"}));
+  if(!i.builtin){const file=make("input",{type:"file",accept:i.kind==="model"?".glb,.gltf,.obj":".png,.jpg,.jpeg",hidden:true});
+    const swap=make("button",{textContent:"Replace the file...",title:"Everything that uses it is built again with the new file"});
+    swap.onclick=()=>file.click(); file.onchange=()=>{if(file.files[0]) replace(i,file.files[0])}; box.append(swap,file)}
   const gone=make("button",{textContent:"Delete",className:"danger"}); gone.onclick=()=>remove(i); box.append(gone)}
 
 // a library picture as the square RGB a shape's surface takes
@@ -130,8 +134,27 @@ function useForm(i){
   return make("div",{style:"display:flex;flex-direction:column;gap:8px"},
     make("label",{},"Size factor",scale),make("label",{},"Surface",surface),make("label",{},"Solid",solid),go)}
 
+const readData=f=>new Promise((ok,no)=>{const r=new FileReader(); r.onload=()=>ok(String(r.result).split(",")[1]||""); r.onerror=()=>no(new Error("could not read the file")); r.readAsDataURL(f)});
+// the map shape of a model item, made again with the choices it was made with
+async function reshape(name){
+  const s=items.find(x=>x.name===name).settings, v=s.surface||"own";
+  const surface=v==="own"?{own:true,colour:"#a0a0a0"}:v.startsWith("p:")?await squarePicture(v.slice(2)):{game:v.slice(2)};
+  await api("/api/library-use",{name,scale:s.scale||1,solid:s.solid!==false,surface})}
+async function replace(i,f){
+  try{say("Replacing "+i.name+"...");
+    await api("/api/library-add",{name:i.name,file:f.name,data:await readData(f),replace:true}); await load()}
+  catch(e){say(e.message); return}
+  const now=items.find(x=>x.name===i.name), failed=[]; let done=0;
+  const again=async(label,act)=>{say("Building "+label+" again..."); try{await act(); done++}catch(e){failed.push(label+": "+e.message)}};
+  if(now.kind==="model"&&now.onMaps) await again("the map shape",()=>reshape(now.name));
+  for(const shape of now.kind==="picture"?now.shapes:[]) await again("shape "+shape,()=>reshape(shape));
+  for(const u of now.uses){ const picture=String(u.picture||"").toLowerCase()===now.name.toLowerCase();
+    await again(u.label,()=>libPick.apply(picture?u.item:now.name,u))}
+  await load();
+  say("Replaced "+now.name+(done?" and built it again in "+done+" place"+(done>1?"s":""):"")+"."+(failed.length?" Not done: "+failed.join("; "):""))}
+
 async function remove(i){
-  const warning=i.maps.length?i.name+" is placed on: "+i.maps.join(", ")+".\n\nThose maps keep it, but the library forgets its file. Delete?"
+  const warning=places(i).length?i.name+" is used in: "+places(i).join(", ")+".\n\nThose keep what they have now, but the library forgets the file. Delete?"
     :"Delete "+i.name+" from the library?"+(i.builtin?" The shape goes too.":i.onMaps?" Its map shape goes too.":"");
   if(!confirm(warning)) return;
   try{await api("/api/library-delete",{name:i.name}); picked=""; await load(); say("Deleted.")}catch(e){say(e.message)}}
@@ -141,7 +164,7 @@ async function importFiles(files){
   for(const f of files){
     let name=f.name.replace(/\.[^.]*$/,"").replace(/[^A-Za-z0-9 _-]+/g," ").trim().slice(0,23)||"Import";
     try{say("Importing "+f.name+"...");
-      const data=await new Promise((ok,no)=>{const r=new FileReader(); r.onload=()=>ok(String(r.result).split(",")[1]||""); r.onerror=()=>no(new Error("could not read the file")); r.readAsDataURL(f)});
+      const data=await readData(f);
       let n=2, base=name; while(items.some(x=>x.name.toLowerCase()===name.toLowerCase())) name=base.slice(0,20)+" "+n++;
       name=(await api("/api/library-add",{name,file:f.name,data})).name; done.push(name); picked=name; await load()}
     catch(e){refused.push(f.name+": "+e.message)}}
