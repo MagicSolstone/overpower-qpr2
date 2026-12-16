@@ -177,6 +177,76 @@ files\Custom\<name>.wav  16-bit PCM WAV, mono or stereo
   included (3a). Not tested: the Playlist page showing the titles, a song
   slot that is locked, Windows.
 
+## 3c. Ogg Vorbis, MP3 and FLAC songs (step 2, built)
+
+`music.txt` may name `song.ogg`, `song.mp3` or `song.flac` (or plain `song`:
+the helper then looks for .wav, .ogg, .mp3, .flac in that order). The game
+still asks for `Custom\song.wav` (the generated `Music.xml` has no extension).
+When that file is not there, the runtime asks the title
+(`xbox_set_file_resolver`, `patches/xboxrecomp-file-resolver.patch`, Windows
+and POSIX halves of `kernel_path.c`), and `src/decomp/music_files.c`:
+
+1. checks that the name is one of the pack's (`music.txt` in the overlay
+   folder), finds `song.ogg|mp3|flac` in `Custom\`;
+2. decodes it once, streaming in 4096-frame chunks, to a canonical 16-bit PCM
+   WAV in `<QPR2_HOME>\music-cache\` (or `<overlay>\..\music-cache` when
+   `QPR2_HOME` is not set), named `<song>-<hash>.wav`, the hash made of name,
+   size, modification time and a format number, so an edited song is decoded
+   again and an unchanged one never is (a cache hit costs one `stat`);
+3. returns the cache file for the overlay to serve.
+
+Rates that are not 8, 11.025, 16, 22.05, 24, 32, 44.1 or 48 kHz (96 kHz, 12 kHz
+MP3) are resampled to 48 kHz with linear interpolation (plain, not
+high-quality: no filter, so very high-pitched material from 96 kHz sources
+aliases a little; not listened to). More than two channels are refused.
+
+**A bad file never stops the game.** If the file is not valid, decodes to less
+than four stream packets, cannot be written, and so on, the resolver logs
+`[MUSIC] song '<name>' (slot N) not used: <reason>; the licensed song N plays
+instead` (always, not only with `QPR2_MUSIC_DEBUG`) and the kernel serves
+`Licensed\TrackN.wav` instead, N being the song's line in `music.txt`. A song
+that stops decoding half way plays the part that decoded.
+
+Measured (Linux, gcc -O2, `tools/music_files_test.c`, a four-minute 44.1 kHz
+stereo test signal of two tones and noise, 240.0 s):
+
+| Source | Compressed | Decode time | Peak memory of the process | Cache file |
+| --- | --- | --- | --- | --- |
+| Ogg Vorbis | 2.6 MB | 0.35 s | 5.2 MB | 40.4 MB |
+| MP3 | 2.3 MB | 0.27 s | 4.7 MB | 40.4 MB |
+| FLAC | 16.6 MB | 0.24 s | 19.3 MB (the file is read whole) | 40.4 MB |
+| Ogg 96 kHz stereo, 14 s, resampled | 0.2 MB | 0.04 s | 2.8 MB | 2.6 MB |
+
+Not measured: Windows, a slower disc, real music (noise-heavy test signal, so
+real songs should not be slower). Memory is the compressed file plus a few
+kilobytes, because decoding streams. A first play of a four-minute song stalls
+the game about a third of a second at the moment it opens the file; the cache
+makes later plays instant. (Decoding all songs ahead of the race, at launcher
+start, would remove that stall; not done.)
+
+Robustness: 300 randomly damaged copies (flipped bytes, cut files, random
+blocks) of five test songs ran through the decoder built with AddressSanitizer
+and UndefinedBehaviorSanitizer: 218 decoded, 81 fell back, none crashed or
+wrote out of bounds. One run stopped on a signed-overflow report inside
+`dr_flac.h` (line 3103, a damaged FLAC); that is arithmetic that wraps in
+practice and is not a memory error, but it is undefined behaviour in the C
+standard; building with `-fwrapv` would settle it, not done.
+
+In the game (Linux race, packet log): a pack of `.ogg`, `.mp3` and `.flac`
+songs (44.1 and 48 kHz, one 96 kHz, one mono 22 kHz) plus a damaged `.ogg`, a
+cut `.flac` and a kept licensed slot. The good songs decoded when the game
+opened them and played; the damaged and cut ones logged why and the licensed
+songs 6 and 7 played in their place; all 1546 music packets matched the game's
+format record, no crash.
+
+Gaps: the cache is never pruned (editing a song leaves the old cache file;
+delete `music-cache` to clear it); non-ASCII folder names on Windows were not
+tried (paths go through the ANSI code page like the overlay's); Windows build
+not compiled here (no compiler on this machine for it; the code avoids
+POSIX-only calls and was compiled warning-free with gcc `-Wall -Wextra`);
+`music_pack.py` judges compressed files only by their first bytes, so a file that
+passes `check` can still fall back at play time (the log says why).
+
 ## 4. Routes compared
 
 **A. Convert ahead of time, serve with the overlay (data only).**
@@ -184,7 +254,7 @@ A tool turns an OGG/MP3/FLAC/WAV into a 16-bit PCM WAV and writes `Music.xml`.
 No game code. Limits: eight songs, replacing the licensed list; locked slot(s).
 Decoding needs a library the Python side does not have (see section 5).
 
-**B. Decode when the game opens the file (in the recomp).** The path
+**B. Decode when the game opens the file (in the recomp). Built in step 2 (3c).** The path
 translation (`kernel_path.c`, where the overlay and the vehicle resolver
 already sit) asks "does `Custom\A1.wav` exist?"; a new resolver hook lets the
 title answer "no, but `A1.ogg` does": decode it once to a cache file (PCM, or
@@ -218,13 +288,13 @@ through the stream object, and the mixer has no notion of "race" or "menu".
 | `minimp3` (lieff) | MP3 | CC0 |
 | FFmpeg / libmpg123 / libvorbis | (many) | LGPL/GPL: **avoid** bundling |
 
-Single-file C, all fit the MIT licence of the project and the "no GPL" rule
+Single-file C (now in `src/decomp/vendor/`, licence texts in `THIRD-PARTY.md`), all fit the MIT licence of the project and the "no GPL" rule
 for the recomp. Decoder source must be checked in with its licence text next
 to it (`third_party`/`external`, not game data). Opus, AAC and WMA are not
 covered (Opus would add `opusfile` + `libopus`, BSD, but is a bigger step).
-Verify the version's notice when it is added: this survey did not fetch them.
+The notices at the end of the downloaded files (2026-12-15) were read: stb_vorbis v1.25 and dr_mp3/dr_flac offer public domain or MIT/MIT-0.
 
-## 6. Recommended design
+## 6. Recommended design (steps 1 and 2 are built; see 3b and 3c)
 
 Do A and B together as one feature, "Music packs", in the order below; leave C
 (ii) for after people have used it.

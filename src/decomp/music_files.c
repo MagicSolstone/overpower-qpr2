@@ -27,6 +27,10 @@
 #define MKDIR(p) _mkdir(p)
 #define SEP '\\'
 #define strcasecmp _stricmp
+#define strncasecmp _strnicmp
+#ifndef S_ISDIR
+#define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
+#endif
 #else
 #include <strings.h>
 #include <unistd.h>
