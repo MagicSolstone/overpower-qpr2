@@ -143,7 +143,7 @@ static void upload(void)
 
 static int ready(void)
 {
-    return !d.failed && s_scenery->data(&s_camera, &s_data);
+    return !d.failed && s_scenery->data(&s_camera, &s_data, 0);
 }
 
 static void scene_draw(const float (*constants)[4], int position_kind, int writes_depth, int blended)

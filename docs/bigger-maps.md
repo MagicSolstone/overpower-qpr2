@@ -354,3 +354,11 @@ its shader reads them. Lit draws are riders and quads, placed by their own
 model matrix: far from the objects of a track the rider is drawn first, and taking that matrix turned the ground
 upside down with the quad (beta9, 8 km map). Facing away from the course far out, nothing solid of the game's
 follows the sky; only see-through effects do, so the ground is placed just before the first of them.
+
+Reported after that (beta10, 8 km map, a fast quad): the ground vanishes in the air and is back on landing. Not
+reproduced on the test harness, where every view had a draw with the camera, airborne ones included. Two ways the
+code could do it are closed (`ground_camera.h`): the sky is the camera turned about the vertical by an angle of its
+own (3.458 rad on the test map, learnt from the good draws), so it now refuses a draw that faces another way (a
+quad's matrix left in the constants), and a view with no usable draw is placed from the
+sky's directions and the camera's last travel, for up to 5 s. The game's log says when either happens:
+`[WORLD] a draw that does not look the way the sky does` and `[WORLD] no draw gave the camera`.

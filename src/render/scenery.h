@@ -20,6 +20,8 @@ typedef struct { float position[3], pad0, normal[3], pad1, colour[3], tinted; } 
 /* One view of the game's, as far as its draws have shown it. Start with zeros. */
 typedef struct {
     int sky, known;
+    int place;                              /* the quarter of the screen, 0 to 3 */
+    float sky_rows[16];                     /* the sky's c96..c99 */
     float rows[16], scale[3], offset[3];    /* c96..c99, c58, c59 */
     /* The game's fog: it shows saturate(w * fog[0] + fog[1]) of a point's own
      * colour and the rest of fog_colour, w being the distance along the view. */
@@ -46,8 +48,9 @@ typedef struct {
     void (*look)(SceneryCamera *camera, const float (*constants)[4], int world, int lit,
                  int writes_depth, int blended, const uint32_t *fog);
     /* What to draw in this view; 0 while the camera is unknown or there is
-     * nothing for this track. */
-    int (*data)(SceneryCamera *camera, SceneryData *out);    /* also fills its light */
+     * nothing for this track. `last`: no later draw of this view can bring the
+     * camera, so make it out from the sky if need be (ground_camera.h). */
+    int (*data)(SceneryCamera *camera, SceneryData *out, int last);    /* also fills its light */
 } Scenery;
 
 /* Always there: a custom track may bring ground of its own. */

@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "ground_camera.h"
 #include "ground_mesh.h"
 #include "own_ground.h"
 #include "scenery.h"
@@ -33,6 +34,8 @@ static unsigned s_ground_vertices, s_ground_version, s_version = 1;
 static OwnGround s_own;             /* the renderer's copy of the ground */
 static int s_near_x, s_near_z;      /* the tile the camera was over */
 static unsigned long long s_views;
+static GroundCamera s_memory[4];    /* one for each part of the screen */
+static unsigned s_guessed, s_refused;
 
 /* ---- the shape ------------------------------------------------------------ */
 
@@ -172,21 +175,6 @@ static void make_ground(void)
     s_ground_vertices = count;
 }
 
-/* Where the camera is: the point that clip x, y and w all send to zero. */
-static void eye_of(const float *rows, double eye[3])
-{
-    const float *a = rows, *b = rows + 4, *c = rows + 12;
-    double bc[3] = { (double)b[1] * c[2] - (double)b[2] * c[1], (double)b[2] * c[0] - (double)b[0] * c[2],
-                     (double)b[0] * c[1] - (double)b[1] * c[0] };
-    double ca[3] = { (double)c[1] * a[2] - (double)c[2] * a[1], (double)c[2] * a[0] - (double)c[0] * a[2],
-                     (double)c[0] * a[1] - (double)c[1] * a[0] };
-    double ab[3] = { (double)a[1] * b[2] - (double)a[2] * b[1], (double)a[2] * b[0] - (double)a[0] * b[2],
-                     (double)a[0] * b[1] - (double)a[1] * b[0] };
-    double det = a[0] * bc[0] + a[1] * bc[1] + a[2] * bc[2];
-    for (int k = 0; k < 3; k++)
-        eye[k] = fabs(det) > 1e-12 ? -(a[3] * bc[k] + b[3] * ca[k] + c[3] * ab[k]) / det : 0;
-}
-
 /* ---- for the renderers ----------------------------------------------------- */
 
 /* The track's sun and ambient colour, kept from the last lit draw seen. The
@@ -203,16 +191,25 @@ static void look(SceneryCamera *camera, const float (*constants)[4], int world, 
         memcpy(s_ambient, constants[101], sizeof s_ambient);
         memcpy(s_sun, constants[102], sizeof s_sun);
     }
-    if (world && !writes_depth && !blended && length > 100.0f)
+    if (world && !writes_depth && !blended && length > 100.0f) {
+        if (!camera->sky)
+            memcpy(camera->sky_rows, constants[96], sizeof camera->sky_rows);
         camera->sky = 1;
-    else if (!lit && camera->sky && !camera->known && fabsf(length - 1.0f) < 0.02f) {
+    } else if (!lit && camera->sky && !camera->known && fabsf(length - 1.0f) < 0.02f) {
         /* Not a lit draw: those are riders and quads, placed by their own
          * model's matrix. Far from a track's objects the rider is the first
          * thing after the sky, and ground drawn from that matrix turns with
          * the quad, even upside down. Any other draw will do, whether or not
          * its shader reads c96: out there, facing away from the course, only
          * see-through effects are left, and the game holds the camera in c96
-         * for those too. */
+         * for those too. Some hold a model's matrix left from before, so
+         * each is checked against the sky. */
+        if (!GroundCamera_Accepts(&s_memory[camera->place], camera->sky_rows, &constants[96][0], world)) {
+            if (s_refused++ % 600 == 0)
+                fprintf(stderr, "[WORLD] a draw that does not look the way the sky does: not the camera (%u so far)\n",
+                        s_refused);
+            return;
+        }
         memcpy(camera->rows, constants[96], sizeof camera->rows);
         memcpy(camera->scale, constants[58], 12);
         memcpy(camera->offset, constants[59], 12);
@@ -225,26 +222,33 @@ static void look(SceneryCamera *camera, const float (*constants)[4], int world, 
             camera->fog_colour[2] = (*fog & 255) / 255.0f;
         }
         camera->known = 1;
+        GroundCamera_Note(&s_memory[camera->place], camera);
     }
 }
 
-static int data(SceneryCamera *camera, SceneryData *out)
+static int data(SceneryCamera *camera, SceneryData *out, int last)
 {
     static const SceneryInstance identity = { { 0, 0, 0 }, 1.0f, 0, { 0, 0, 0 } };
     const char *track;
 
-    if (!camera->known)
+    if (!camera->known && !(last && camera->sky))
         return 0;
     track = OwnGround_Track();
     if (!track)
         return 0;
+    if (!camera->known) {
+        if (!GroundCamera_Guess(&s_memory[camera->place], camera))
+            return 0;
+        if (s_guessed++ % 300 == 0)
+            fprintf(stderr, "[WORLD] no draw gave the camera: placed from the sky (%u views so far)\n", s_guessed);
+    }
     if (s_folder && strncmp(track, s_track, sizeof s_track - 1))
         load(track);
     OwnGround_Follow(&s_own);
     if (s_own.grid.tile) {
         double eye[3];
         int tx, tz;
-        eye_of(camera->rows, eye);
+        GroundCamera_Eye(camera->rows, eye);
         tx = (int)floor((eye[0] - s_own.grid.x0) / (s_own.grid.n * s_own.grid.spacing));
         tz = (int)floor((eye[2] - s_own.grid.z0) / (s_own.grid.n * s_own.grid.spacing));
         if (s_own.version != s_ground_version || tx != s_near_x || tz != s_near_z) {
@@ -268,7 +272,7 @@ static int data(SceneryCamera *camera, SceneryData *out)
     out->version = s_version;
     if (s_views++ % 600 == 0) {
         double eye[3];
-        eye_of(camera->rows, eye);
+        GroundCamera_Eye(camera->rows, eye);
         fprintf(stderr, "[WORLD] drawing, camera at %.1f %.1f %.1f\n", eye[0], eye[1], eye[2]);
     }
     return 1;

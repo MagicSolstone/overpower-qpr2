@@ -344,15 +344,16 @@ static void scenery_buffer(Buffer *b, const void *data, size_t bytes, VkDescript
     vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
 }
 
-/* Draws ours into the current view, if it can by now. */
-static void draw_scenery(void)
+/* Draws ours into the current view, if it can by now. `last`: the view has
+ * nothing further that could bring the camera. */
+static void draw_scenery(int last)
 {
     SceneryData data;
     VkViewport vp;
     VkRect2D inside;
     float x, y, frame[32];
 
-    if (extra.failed || !extra.target || !scenery->data(&extra.camera, &data))
+    if (extra.failed || !extra.target || !scenery->data(&extra.camera, &data, last))
         return;
     if (!extra.pipeline)
         make_scenery_pipeline();
@@ -424,7 +425,7 @@ static void scenery_view_end(void)
     if (!scenery)
         return;
     if (!extra.drawn)
-        draw_scenery();
+        draw_scenery(1);
     memset(&extra.camera, 0, sizeof extra.camera);
     extra.drawn = 0;
     extra.target = NULL;
@@ -440,14 +441,16 @@ static void scenery_before(const CaptureDraw *d, Target *target, const float (*c
     /* The camera first: a see-through effect may be the draw that brings it,
      * and the ground still has to go in underneath that effect. */
     if (d->depth_test) {
-        int knew = extra.camera.known;
+        int knew = extra.camera.known, saw = extra.camera.sky;
+        extra.camera.place = (d->viewport[0] > 0) | (d->viewport[1] > 0) << 1;
         scenery->look(&extra.camera, constants, world, lit, d->depth_write != 0, d->blend != 0,
                       d->fog_enable ? &d->fog_color : NULL);
-        if (extra.camera.known && !knew) {
+        if ((extra.camera.known && !knew) || (extra.camera.sky && !saw)) {
             extra.target = target;
             Draw_Area(&d->target, d->viewport, extra.area);
         }
     }
+    /* the HUD (no depth test) comes last: ground put in after it would cover it */
     if (!d->depth_test || (!d->depth_write && d->blend))
-        draw_scenery();
+        draw_scenery(!d->depth_test);
 }
