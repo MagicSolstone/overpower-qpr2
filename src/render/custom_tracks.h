@@ -15,6 +15,9 @@ void CustomTracks_Frame(void);
 int CustomTracks_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t *height,
                        float *place);
 
+/* The files folder of the custom track in front of the disc, or NULL. */
+const char *CustomTracks_Files(void);
+
 /* Entry hooks on game functions (see tools\gen_d3d_hooks.py). */
 void CustomTracks_Page(void);
 void CustomTracks_Mode(void);

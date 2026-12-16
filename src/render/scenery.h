@@ -3,8 +3,8 @@
  * recomp's older one, vulkan\vk_scenery.inc for ours). Nothing here may need
  * Windows or a graphics interface.
  *
- *   QPR2_SCENERY=dir   dir\<track>.scenery (tools\make_scenery.py) and
- *                      dir\<track>.ground (tools\make_ground.py) */
+ *   QPR2_SCENERY=dir   dir\<track>.scenery (tools\make_scenery.py)
+ * The ground is own_ground.h's. */
 #ifndef QPR2_SCENERY_H
 #define QPR2_SCENERY_H
 
@@ -39,7 +39,7 @@ typedef struct {
     int (*data)(const SceneryCamera *camera, SceneryData *out);
 } Scenery;
 
-/* NULL unless QPR2_SCENERY names a folder. */
+/* Always there: a custom track may bring ground of its own. */
 const Scenery *Scenery_Open(void);
 
 #endif
