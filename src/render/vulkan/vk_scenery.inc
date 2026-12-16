@@ -437,9 +437,9 @@ static void scenery_before(const CaptureDraw *d, Target *target, const float (*c
 {
     if (!scenery || extra.drawn || d->target.width != 640 || d->target.height != 480)
         return;
-    if (!d->depth_test || (!d->depth_write && d->blend))
-        draw_scenery();
-    if (!extra.drawn && d->depth_test) {
+    /* The camera first: a see-through effect may be the draw that brings it,
+     * and the ground still has to go in underneath that effect. */
+    if (d->depth_test) {
         int knew = extra.camera.known;
         scenery->look(&extra.camera, constants, world, lit, d->depth_write != 0, d->blend != 0,
                       d->fog_enable ? &d->fog_color : NULL);
@@ -448,4 +448,6 @@ static void scenery_before(const CaptureDraw *d, Target *target, const float (*c
             Draw_Area(&d->target, d->viewport, extra.area);
         }
     }
+    if (!d->depth_test || (!d->depth_write && d->blend))
+        draw_scenery();
 }
