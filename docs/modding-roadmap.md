@@ -7,7 +7,7 @@ pass to someone else and to play in the real game.
 
 - A 3D map editor (`tools/track_editor.py`): objects, route, AI line, own shapes, new
   ground, track card picture (`docs/track-format.md`).
-- Custom tracks in the game's own menus: LB / RB on the track, freestyle and
+- Custom tracks in the game's own menus: race maps scroll in the Track Select strip after the originals, freestyle opens a list, LB / RB on the track, freestyle and
   challenge screens switches to yours (`src/render/custom_tracks.c`), up to 64.
 - Our Graphics page inside the Options menu (`src/render/menu_gfx.c`), which also
   shows how to add pages and rows to the game's menus.

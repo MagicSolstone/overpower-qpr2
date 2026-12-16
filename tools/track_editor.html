@@ -1639,7 +1639,7 @@ $("#create").onclick=async()=>{
     const lk=$("#newlook").value;
     if(lk){$("#look").value=lk; showLooks(); $("#lookapply").click()}
     autoCard();                      // its own card picture, not the copied track's
-    say("Created."+(lk?` "${lk}" look is applied but not saved yet.`:"")+" Change it, Save, then choose it in the game with LB / RB.");
+    say("Created."+(lk?` "${lk}" look is applied but not saved yet.`:"")+" Change it, Save, then choose it in the game (race: scroll the Track Select strip past the originals; freestyle: the map list opens by itself; challenge: LB / RB).");
   }catch(err){say("Not created: "+err.message)}
 };
 </script>

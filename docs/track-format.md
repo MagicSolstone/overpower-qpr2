@@ -38,15 +38,12 @@ updating the project.
 ## Custom tracks
 
 **Make a new track** in the editor copies a track into `mods\tracks\<name>\`.
-In the game, press **LB / RB** (L1 / R1; keyboard E / Q; **Y** or V opens a list) to switch between the
-original and your own. The game's track card (and loading screen) shows your
-track's name and picture; the orange banner at the top says which of yours it
-is. There is room for 64 custom tracks.
+In the game, a **race** map is a stop in the Track Select strip itself: scroll past the game's fifteen tracks and yours follow, with their own name, picture (the picture of the track it was made from if it has none) and the outline of that track in the strip. **Freestyle** opens a list of its maps (original first) when the first Freestyle screen appears; A picks, B keeps the original, Y opens it again later. **Challenge** (and the Freestyle later screens) still use **LB / RB** (L1 / R1; keyboard E / Q; **Y** or V opens a list) to switch between the original and your own. The game's track card (and loading screen) shows your track's name and picture; the orange banner at the top says which of yours it is. There is room for 64 custom tracks.
 
 | Mode | Where the switch is | Starts from |
 |---|---|---|
-| Race (also time trial) | Track select screen. Whatever track is highlighted, your track loads | Any of the 15 race tracks |
-| Freestyle | Time, rider and quad screens of Freestyle | A stadium, or a race track for free roam |
+| Race (also time trial) | Track Select: the strip's extra items after the 15 originals (all 19 records become yours while one is highlighted, so any track it loads is yours) | Any of the 15 race tracks |
+| Freestyle | A list that opens on the Time screen; LB / RB and Y on the Time, rider and quad screens | A stadium, or a race track for free roam |
 | Challenge | Challenge select screen | A stadium |
 
 Career, arcade, training and the custom championship always play the originals.
@@ -88,6 +85,19 @@ the game's 19 track records, leaving unlocks and lap records as they were
 Not tried in game: jumping a custom ramp, blocky ground, freestyle on new
 ground, going back to the original ground, a challenge card, names near the
 32-letter limit, 1024 m ground, time trial and multiplayer.
+
+## The Track Select page and its carousel (December 2026)
+
+Survey (addresses in the original program) and what was built on it.
+
+- **Which page.** The page factory (`0x00037010`) makes page 4, `ID_TRACK_SELECT_PAGE`, as class 4: constructor `0x00036110` (object `0x348` bytes, vtable `0x001B1130`), which runs the init `0x00060D70`. (`docs\vehicle-format.md` once called `0x00060D70` the rider select; it is this page's init: its carousel holds 15 items, one per race track.) The ATV Select page is page 3, and the Rider Select the page before it.
+- **What it holds.** Text widgets for the name (`page+0x140`, from the settings record's key at `+0x1A0`) and place (`page+0x144`, key at `+0x1B0`), the card picture widget (`page+0x148`, texture `0x001D85C8[track number]`), the carousel at `page+0x150` (builder `0x00057B40`, count passed through a pointer; item sprites sheet-cells, flags array at `carousel+0xC0`), lap and record boxes (`page+0x154..0x15C`, `page+0x314..`). Item `i` is track number `i`; the loop at `0x000614F0` adds each with `0x00057E60(&index, &unlocked)` (unlocked from `0x000138C0`).
+- **The limit.** The count 15 is in the page's init (the carousel call and the loop `cmp eax, 0xF` at `0x0006156B`), in the selection callback `0x00061800` (`if (item >= 15) item += 4`, then `0x001D8654 = item`) and in the settings records (19 of 700 bytes at `0x001D9BA8`). The carousel itself takes any count (`page` scrolls, at most 11 cells show). The records and the picture list are fixed at 19 and 15, so an item cannot simply name a 20th record.
+- **What was done.** Items 15.. are custom race maps (`src\render\custom_tracks.c`, "The Track Select carousel"): the builder's count is raised by an entry hook; after the page's loop (the allocator call returning to `0x00061582`) the extra items are added; `0x00057E30` (selected item) is written in C and, for the page's callback only, chooses the map (the existing machinery of `CustomTracks_Frame`: all 19 records and the name lines and picture list become the map's, files go in front of the disc) and hands the callback the number of its base track (or the first open track), so every record the page reads describes the map and the number the race loads is valid. Choosing an original item puts the originals back before the callback reads them.
+- **Strip picture.** The strip's cells are a sheet of track outlines (15 cells). A custom item copies the texture rectangle of the cell of its base track (`track.json` `base`). An outline of its own would need a bigger sheet or a texture per item; not done.
+- **Card picture.** The map's own picture (`track.json` `picture`) when it has one; else the base track's picture (its number is the one the callback gets).
+- **Freestyle** has one original map and no strip, so it has a small list of its own: the overlay list that Y opened is now opened by the first freestyle screen (`ID_FREESTYLE_TIME_SELECT`) when custom freestyle maps exist, with the original first.
+- **Tested (Linux harness, loose files, `QPR2_TRACKS`)**: with two custom race maps the carousel built 15 + 2 items and scrolled to them with Left/Right (wrapping from the first original to the last custom); the card showed the map's name ("CUSTOM TRACK" under it), its own picture or the base's, and the base's outline in the strip; a race started on "Swamp copy" in the swamp, and after going back to an original item a race started on Dunes. Freestyle: the list opened by itself, A on "Dunes Freestyle" started the free ride on it, the original is the first entry. **Not tested:** the Windows build (the Linux path was the same C), time trial and multiplayer entries to the page, more than a handful of maps (the strip shows 11 cells at once), a locked base track, the track card in the loading screen for a custom map without a picture.
 
 ## Changing game files
 
