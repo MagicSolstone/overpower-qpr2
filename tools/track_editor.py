@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import anim
 import meshio
 import blank_map
+import library as lib
 import models
 import rider_mesh
 import music_pack
@@ -46,9 +47,11 @@ MODS_HOME = Path(os.environ.get("QPR2_MODS_HOME") or ROOT / "mods")   # the laun
 MODS = MODS_HOME / "files"
 TRACKS = MODS_HOME / "tracks"
 MODELS = MODS_HOME / "models"        # your own shapes
+LIBRARY = MODS_HOME / "library"      # your source files (library.py)
 PREFABS = MODS_HOME / "prefabs"      # groups of objects kept for any map: one .json each
 PAGE = Path(__file__).with_name("track_editor.html")
 SHELL_SCRIPT = Path(__file__).with_name("shell.js")   # the menu every screen shares
+LIBRARY_PAGE = Path(__file__).with_name("library.html")
 VEHICLE_PAGE = Path(__file__).with_name("vehicle_editor.html")
 SCRIPT = Path(__file__).with_name("editor3d.js")
 TILED_SCRIPT = Path(__file__).with_name("tiled.js")
@@ -391,9 +394,129 @@ def new_model(wanted):
         solid = sum(len(f) - 2 for f in faces if isinstance(f, models._Bark)) if solid else False
     stem = models.make(DISC, MODELS, label, verts, texture or texture_bytes(wanted.get("texture") or {}),
                        solid, about)
-    for key in track_names() + [t["key"] for t in custom_tracks()]:
-        supply_track(Target(key), only=stem)      # refresh tracks already using it
+    if wanted.get("obj"):                         # keep the file itself, to use again (a picture's name is left alone)
+        old = lib.items(LIBRARY).get(label.lower())
+        if not old or old["kind"] == "model":
+            lib.add(LIBRARY, label, label + ".obj", wanted["obj"].encode("utf-8"), replace=True)
+            link_shape(label)
+    refresh_maps(stem)
     return stem
+
+
+def refresh_maps(stem):
+    """Give every map that holds a shape the shape's files as they are now."""
+    for key in all_maps():
+        supply_track(Target(key), only=stem)
+
+
+def all_maps():
+    return track_names() + [t["key"] for t in custom_tracks()]
+
+
+def maps_using(stem):
+    """The maps (as their names) that have a shape placed on them."""
+    found = []
+    for key in all_maps():
+        target = Target(key)
+        path = target.folder / row_path(target.base)
+        if path.exists() and any(o["name"].lower() == stem.lower() + ".clm"
+                                 for o in track_data.objects(path.read_bytes())):
+            found.append(target.custom["name"] if target.custom else key)
+    return found
+
+
+def link_shape(label, linked=True):
+    """Note in a shape whether the library holds the file it was made from."""
+    path = MODELS / label / "model.json"
+    about = json.loads(path.read_text("utf-8"))
+    about.pop("library", None)
+    if linked:
+        about["library"] = label
+    path.write_text(json.dumps(about, indent=1), "utf-8")
+
+
+def library_list():
+    """The library's items, then the shapes whose file it does not hold ("built in")."""
+    shapes = {e["label"].lower(): e for e in models.custom_models(MODELS).values()}
+    placed = {name: maps_using(e["name"]) for name, e in shapes.items()}
+    found = []
+    for key, item in lib.items(LIBRARY).items():
+        shape = shapes.get(key)
+        ours = bool(shape and shape["about"].get("library"))
+        found.append({"name": item["name"], "kind": item["kind"], "file": item["file"], "added": item.get("added"),
+                      "builtin": False, "onMaps": ours, "maps": placed[key] if ours else [],
+                      "settings": {k: shape["about"].get(k) for k in ("scale", "surface", "solid")} if ours else {},
+                      "shapes": sorted(e["label"] for e in shapes.values()
+                                       if str(e["about"].get("picture", "")).lower() == key)})
+        if ours:
+            del shapes[key]
+    for key, shape in shapes.items():
+        found.append({"name": shape["label"], "kind": "model", "builtin": True, "onMaps": True, "maps": placed[key],
+                      "shapes": []})
+    return sorted(found, key=lambda i: i["name"].lower())
+
+
+def library_preview(name):
+    item = lib.items(LIBRARY).get(name.lower())
+    if item:
+        if item["kind"] != "model":
+            raise ValueError("only models have a shape to draw")
+        positions, _, _, triangles, _ = lib.read_model(item["file"], item["path"].read_bytes())
+        return lib.preview([[positions[i] for i in t] for t in triangles])
+    shape = next((e for e in models.custom_models(MODELS).values() if e["label"].lower() == name.lower()), None)
+    if not shape:
+        raise ValueError(f"the library has no {name}")
+    triangles = [[verts[i][0] for i in t] for _, tris, verts in models.read_parts(shape["rom"].read_bytes())
+                 for t in tris if max(t) < len(verts)]
+    return lib.preview(triangles)
+
+
+def library_use(wanted):
+    """Make (or remake) the map shape of a library model. surface: {"own": true} for the model's own picture or
+    colours, {"picture": name, "image": base64 RGB, "width", "height"} for a library picture, or {"colour": "#..."}."""
+    item = lib.get(LIBRARY, wanted["name"])
+    if item["kind"] != "model":
+        raise ValueError("only a model can be put on a map")
+    name = item["name"]
+    shape = next((e for e in models.custom_models(MODELS).values() if e["label"].lower() == name.lower()), None)
+    if shape and not shape["about"].get("library"):
+        raise ValueError(f"there is already a shape called {shape['label']} on Maps: delete it or rename this item")
+    scale = max(0.01, min(100.0, float(wanted.get("scale") or 1)))
+    verts, own = lib.shape_parts(item["file"], item["path"].read_bytes(), scale)
+    surface, about = wanted.get("surface") or {}, {"shape": "library", "scale": scale}
+    if surface.get("picture"):
+        about["picture"] = lib.get(LIBRARY, surface["picture"])["name"]
+    if surface.get("own") and own:
+        texture = models.write_bog(own[2], own[0], own[1])
+    else:
+        texture = texture_bytes(surface)
+    # remember the choices, so the screen shows them and an update does not quietly undo them
+    about["surface"] = ("p:" + about["picture"] if "picture" in about else
+                        "g:" + surface["game"] if "game" in surface else "own")
+    stem = models.make(DISC, MODELS, name, verts, texture, bool(wanted.get("solid", True)), about)
+    link_shape(name)
+    refresh_maps(stem)
+    return stem
+
+
+def library_delete(name):
+    """Take an item out. A shape that is placed on a map stays, built in; one that is not placed goes too."""
+    item = lib.items(LIBRARY).get(name.lower())
+    if not item:
+        shape = next((e for e in models.custom_models(MODELS).values() if e["label"].lower() == name.lower()), None)
+        if not shape:
+            raise ValueError(f"the library has no {name}")
+        delete_model(shape["name"])               # refuses while it is placed
+        return {"deleted": True, "kept": []}
+    shape = next((e for e in models.custom_models(MODELS).values()
+                  if e["label"].lower() == name.lower() and e["about"].get("library")), None)
+    maps = maps_using(shape["name"]) if shape else []
+    lib.remove(LIBRARY, name)
+    if shape and maps:
+        link_shape(shape["label"], linked=False)
+    elif shape:
+        shutil.rmtree(shape["folder"])
+    return {"deleted": True, "kept": maps}
 
 
 def request_play(key):
@@ -2667,6 +2790,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "refused"}, status=403)
         if self.path == "/":
             return self.reply(PAGE.read_bytes(), "text/html; charset=utf-8")
+        if self.path == "/library":
+            return self.reply(LIBRARY_PAGE.read_bytes(), "text/html; charset=utf-8")
         if self.path in ("/vehicles", "/riders", "/music"):   # one page, three sections
             return self.reply(VEHICLE_PAGE.read_bytes(), "text/html; charset=utf-8")
         if self.path == "/shell.js":
@@ -2728,6 +2853,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(paint_info(unquote(self.path[len("/api/paint/"):])))
             if self.path.startswith("/api/card/"):
                 return self.reply(vehicle_card(unquote(self.path[len("/api/card/"):])))
+            if self.path == "/api/library":
+                return self.reply({"items": library_list(), "textures": list(game_textures())})
+            if self.path.startswith("/api/library-mesh/"):
+                return self.reply(library_preview(unquote(self.path[len("/api/library-mesh/"):])))
+            if self.path.startswith("/api/library-file/"):
+                item = lib.get(LIBRARY, unquote(self.path[len("/api/library-file/"):].split("?")[0]))
+                kind = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}.get(
+                    item["path"].suffix, "application/octet-stream")
+                return self.reply(item["path"].read_bytes(), kind)
             if self.path == "/api/models":
                 return self.reply({"models": library(), "shapes": models.SHAPES,
                                    "textures": list(game_textures())})
@@ -2756,6 +2890,13 @@ class Handler(BaseHTTPRequestHandler):
             if length > (MUSIC_UPLOAD_LIMIT if self.path == "/api/music-song" else 32 << 20):
                 return self.reply({"error": "too large"}, status=400)
             changes = json.loads(self.rfile.read(length) or b"{}")
+            if self.path == "/api/library-add":
+                return self.reply({"name": lib.add(LIBRARY, changes["name"], str(changes["file"]),
+                                                   base64.b64decode(changes["data"]))})
+            if self.path == "/api/library-use":
+                return self.reply({"name": library_use(changes)})
+            if self.path == "/api/library-delete":
+                return self.reply(library_delete(str(changes["name"])))
             if self.path == "/api/model":
                 return self.reply({"name": new_model(changes)})
             if self.path == "/api/prefab":

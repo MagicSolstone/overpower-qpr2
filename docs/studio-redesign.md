@@ -1,6 +1,6 @@
 # Studio redesign: plan
 
-Agreed layout: the "Studio redesign mock-up" (Library, Vehicles, Riders). Step 1 is built.
+Agreed layout: the "Studio redesign mock-up" (Library, Vehicles, Riders). Steps 1 and 2 are built.
 
 ## Goal
 
@@ -34,6 +34,13 @@ done one after another.
 2. **Library: models and pictures.** `mods/library/`, its index, import by drag and drop, thumbnails, "used in",
    and delete with a warning. Maps' own shapes appear in it.
    *Done when:* a model imported once can be placed on two maps.
+   *Built:* `tools/library.py` and `library.html`; `mods/library/<name>/` holds `item.json` and the file as imported
+   (.glb, .gltf, .obj, .png, .jpg). "Use on maps" makes the model a shape under My shapes, with a size, a surface
+   (its own, a library picture, a game texture) and solid or not; a picture inside a .glb or its material colours
+   count as its own. A .obj imported on the Maps screen is kept in the library too. Shapes made before this show as
+   "built in": the Studio never kept their files. Deleting an item that is placed on a map leaves the map its shape.
+   Maps' "My library" (saved groups of objects) is now called "My groups". `tools/test_library.py` covers one import
+   on two maps. Not tried in the game or from a release package.
 3. **Use the library from Vehicles and Riders.** "Choose from library" for parts, wheels, paint, rider shape, skin
    and face. Replacing a library file rebuilds everything that uses it.
 4. **Music in the library.** Songs listed and played there, and chosen for the soundtrack.

@@ -118,7 +118,7 @@
     <button id="remove" title="Delete or X">Delete</button> <button id="drop" title="End">Put on ground</button>
     <button id="lower" title="Page Down">Lower</button> <button id="raise" title="Page Up">Raise</button>
     <button id="addcp">Add checkpoint after</button></p>
-    <div class="row"><button id="toprefab" title="P: keeps the chosen objects together in your library, for any map">Save to my library</button>
+    <div class="row"><button id="toprefab" title="P: keeps the chosen objects together as a group of your own, for any map">Save as a group</button>
     <button id="arrayit" title="Copies in a row along its own length: fences, tyre walls, trees">Repeat in a row</button>
     <input type="number" id="arrayn" value="5" min="2" max="60" style="width:52px" title="how many in all"> <input type="number" id="arraygap" value="0" step="0.5" style="width:58px" title="extra gap in metres"></div>
     <h2>Computer riders</h2>
@@ -817,8 +817,8 @@ const kindOf=m=>{for(const [k,re] of KINDS) if(re.test(m.label)) return k; retur
 function showPalette(){
   const group=$("#group").value, wanted=$("#find").value.trim().toLowerCase(), el=$("#palette");
   el.textContent=""; seen.disconnect();
-  if(group==="My library"){
-    if(!prefabs.length) el.textContent="Nothing kept yet. Select objects, then press P (or Save to my library).";
+  if(group==="My groups"){
+    if(!prefabs.length) el.textContent="Nothing kept yet. Select objects, then press P (or Save as a group).";
     for(const f of prefabs){
       if(wanted&&!f.name.toLowerCase().includes(wanted)) continue;
       const b=document.createElement("button"), s=document.createElement("span"), n=document.createElement("b");
@@ -844,7 +844,7 @@ function showPalette(){
     b.onclick=()=>{placing=m.name; setTool("place"); showPalette(); say(`Click the ground to place ${m.label}.`)};
   }
 }
-async function loadPrefabs(){prefabs=(await api("/api/prefabs")).prefabs; const o=[...$("#group").options].find(o=>o.value==="My library"); if(o) o.text=`My library (${prefabs.length})`}
+async function loadPrefabs(){prefabs=(await api("/api/prefabs")).prefabs; const o=[...$("#group").options].find(o=>o.value==="My groups"); if(o) o.text=`My groups (${prefabs.length})`}
 async function loadLibrary(){
   await loadPrefabs();
   const j=await api("/api/models");
@@ -853,7 +853,7 @@ async function loadLibrary(){
   group.textContent="";
   const count=g=>j.models.filter(m=>kindOf(m)===g).length;
   for(const [g] of [["All"],...KINDS,["Other"]]) if(g==="All"||count(g)) group.add(new Option(g==="All"?g:`${g} (${count(g)})`,g));
-  group.add(new Option(`My library (${prefabs.length})`,"My library"));
+  group.add(new Option(`My groups (${prefabs.length})`,"My groups"));
   const sep=new Option("— by landscape —",""); sep.disabled=true; group.add(sep);
   for(const g of [...new Set(j.models.flatMap(m=>m.groups))].sort()) group.add(new Option(g,g));
   if(was) group.value=was;
@@ -1461,8 +1461,8 @@ async function keepPicked(){
   const low=Math.min(...chosen.map(b=>b.position[1]));
   try{
     await api("/api/prefab",{name,items:chosen.map(b=>({name:b.name,offset:[b.position[0]-cx,b.position[1]-low,b.position[2]-cz],size:b.size,rotation:b.rotation}))});
-    await loadPrefabs(); $("#group").value="My library"; showPalette(); setTab("build");
-    say(`Kept "${name}" in your library: it is under Add an object, My library, for every map.`);
+    await loadPrefabs(); $("#group").value="My groups"; showPalette(); setTab("build");
+    say(`Kept "${name}" as a group: it is under Add an object, My groups, for every map.`);
   }catch(err){say("Not kept: "+err.message)}
 }
 function allObjects(){

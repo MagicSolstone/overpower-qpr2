@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>QPR2 Studio: library</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0d0f12;color:#e4e8ed;font:13px/1.45 "Segoe UI",system-ui,sans-serif}
+body{display:grid;grid-template-columns:78px 1fr 300px;grid-template-rows:auto 1fr}
+#head{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:46px;padding:6px 12px;background:#13161a;border-bottom:1px solid #262b32}
+#status{margin-left:auto;color:#f0a050}
+main{overflow:auto;padding:16px 20px;display:flex;flex-direction:column;gap:14px;align-content:start}
+aside{overflow:auto;padding:16px;background:#15181d;border-left:1px solid #262b32;display:flex;flex-direction:column;gap:10px}
+button,input,select{font:inherit;color:#e4e8ed;background:#0d0f12;border:1px solid #333a43;border-radius:6px;padding:5px 10px;min-height:32px}
+button{cursor:pointer;background:#1d2128}button:hover{border-color:#f08020}
+button.primary,.chip.on{background:#f08020;border-color:#f08020;color:#14100b;font-weight:600}
+button.danger{color:#ff9b8f}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#drop{flex:none;border:1px dashed #55606c;border-radius:10px;padding:16px;text-align:center;color:#9aa3ad}
+#drop.over{border-color:#f08020;color:#e4e8ed;background:#1d1710}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.card{display:flex;flex-direction:column;padding:0;overflow:hidden;text-align:left;background:#15181d;border:1px solid #262b32;border-radius:10px}
+.card.on{border-color:#f08020}
+.card canvas,.card img{width:100%;height:110px;object-fit:contain;background:#101317;display:block}
+.card span{padding:8px 10px;display:block}.card small,.muted{color:#9aa3ad}
+h2{margin:0;font-size:16px}
+#big{width:100%;height:170px;background:#101317;border-radius:8px;display:block;object-fit:contain;flex:none}
+aside label{display:flex;justify-content:space-between;align-items:center;gap:8px}
+aside label select,aside label input[type=number]{width:150px}
+</style></head><body>
+<div id="head">
+  <input id="find" placeholder="Search the library" aria-label="Search the library">
+  <span id="status" role="status"></span>
+  <button id="import" class="primary">Import files</button>
+  <input id="files" type="file" multiple accept=".glb,.gltf,.obj,.png,.jpg,.jpeg" hidden>
+</div>
+<script src="/shell.js"></script>
+<main>
+  <div class="row" id="chips"></div>
+  <div id="drop">Drop .glb, .gltf, .obj, .png or .jpg files here. Import once, then use them again.</div>
+  <div id="grid"></div>
+</main>
+<aside id="detail"></aside>
+<script>
+const $=s=>document.querySelector(s);
+const say=t=>{$("#status").textContent=t};
+async function api(url,body){
+  const r=await fetch(url,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const j=await r.json(); if(!r.ok) throw new Error(j.error||r.status); return j}
+const make=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props); e.append(...kids); return e};
+
+let items=[], textures=[], picked="", kind="all";
+const meshes=new Map();   // name -> promise of its preview; emptied when the library is read again
+const mesh=name=>{if(!meshes.has(name)) meshes.set(name,api("/api/library-mesh/"+encodeURIComponent(name))); return meshes.get(name)};
+const address=i=>"/api/library-file/"+encodeURIComponent(i.name);
+
+// a model drawn flat-shaded from a little above and to one side, farthest triangles first
+function paint(cv,m){
+  const g=cv.getContext("2d"), t=m.tris, yaw=0.6, pitch=0.45, out=[];
+  const mid=[0,1,2].map(i=>(m.low[i]+m.high[i])/2);
+  const turn=(x,y,z)=>{const a=x*Math.cos(yaw)-z*Math.sin(yaw), b=x*Math.sin(yaw)+z*Math.cos(yaw);
+    return [a, y*Math.cos(pitch)-b*Math.sin(pitch), y*Math.sin(pitch)+b*Math.cos(pitch)]};
+  let span=0;
+  for(let i=0;i<t.length;i+=9){const p=[0,3,6].map(k=>turn(t[i+k]-mid[0],t[i+k+1]-mid[1],t[i+k+2]-mid[2]));
+    for(const q of p) span=Math.max(span,Math.abs(q[0])/cv.width,Math.abs(q[1])/cv.height); out.push(p)}
+  out.sort((a,b)=>(b[0][2]+b[1][2]+b[2][2])-(a[0][2]+a[1][2]+a[2][2]));
+  const s=0.45/(span||1);
+  g.clearRect(0,0,cv.width,cv.height);
+  for(const [a,b,c] of out){
+    const u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]], v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
+    const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]], len=Math.hypot(...n)||1;
+    const light=70+Math.round(150*Math.abs((n[0]*0.3+n[1]*0.8-n[2]*0.5)/len));
+    g.fillStyle=g.strokeStyle=`rgb(${light},${Math.round(light*0.86)},${Math.round(light*0.7)})`;
+    g.beginPath(); for(const q of [a,b,c]) g.lineTo(cv.width/2+q[0]*s, cv.height/2-q[1]*s); g.closePath(); g.fill(); g.stroke()}
+}
+function thumb(i,id){
+  if(i.kind==="picture") return make("img",{src:address(i),alt:i.name,id:id||""});
+  const cv=make("canvas",{width:340,height:id?340:220,id:id||""}); cv.setAttribute("role","img"); cv.setAttribute("aria-label","Shape of "+i.name);
+  mesh(i.name).then(m=>paint(cv,m)).catch(e=>say(i.name+": "+e.message));
+  return cv}
+
+const uses=i=>i.kind==="picture"?(i.shapes.length?"on "+i.shapes.length+" shape"+(i.shapes.length>1?"s":""):"not used yet")
+  :i.maps.length?"on "+i.maps.length+" map"+(i.maps.length>1?"s":""):i.onMaps?"ready for maps":"not used yet";
+function draw(){
+  const chips=$("#chips"); chips.textContent="";
+  for(const [k,label] of [["all","All"],["model","Models"],["picture","Pictures"]]){
+    const b=make("button",{textContent:label,className:"chip"+(kind===k?" on":"")}); b.onclick=()=>{kind=k; draw()}; chips.append(b)}
+  const q=$("#find").value.trim().toLowerCase(), grid=$("#grid"); grid.textContent="";
+  const shown=items.filter(i=>(kind==="all"||i.kind===kind)&&i.name.toLowerCase().includes(q));
+  for(const i of shown){
+    const b=make("button",{className:"card"+(i.name===picked?" on":"")},thumb(i),
+      make("span",{},make("b",{textContent:i.name}),make("br"),make("small",{textContent:(i.kind==="model"?"Model":"Picture")+" · "+uses(i)})));
+    b.onclick=()=>{picked=i.name; draw()}; grid.append(b)}
+  if(!shown.length) grid.append(make("p",{className:"muted",textContent:items.length?"Nothing matches.":"Nothing here yet."}));
+  detail()}
+
+function detail(){
+  const box=$("#detail"); box.textContent="";
+  const i=items.find(x=>x.name===picked);
+  if(!i){box.append(make("p",{className:"muted",textContent:"Choose something to see where it is used."})); return}
+  box.append(make("h2",{textContent:i.name}),thumb(i,"big"));
+  box.append(make("div",{className:"muted",textContent:i.builtin?"Model · built in: the Studio does not have the file it was made from"
+    :(i.kind==="model"?"Model":"Picture")+" · "+i.file.split(".").pop().toUpperCase()+" · added "+i.added}));
+  if(i.kind==="model"){const size=make("div",{className:"muted"}); box.append(size);
+    mesh(i.name).then(m=>{size.textContent=m.triangles+" triangles · "+m.size[0]+" wide, "+m.size[1]+" high, "+m.size[2]+" long (metres)"}).catch(()=>{})}
+  const used=i.kind==="picture"?i.shapes:i.maps;
+  box.append(make("div",{},make("b",{textContent:"Used on"}),make("div",{className:"muted",textContent:used.length?used.join(", "):"Nothing yet."})));
+  if(i.kind==="model"&&!i.builtin) box.append(useForm(i));
+  if(i.kind==="model"&&i.onMaps) box.append(make("div",{className:"muted",textContent:"Place it on Maps: it is under My shapes in the object list."}));
+  if(!i.builtin) box.append(make("a",{href:address(i),download:i.name+"."+i.file.split(".").pop(),textContent:"Download the file",style:"color:#f4a259"}));
+  const gone=make("button",{textContent:"Delete",className:"danger"}); gone.onclick=()=>remove(i); box.append(gone)}
+
+// a library picture as the square RGB a shape's surface takes
+async function squarePicture(name,size=256){
+  const image=await createImageBitmap(await (await fetch("/api/library-file/"+encodeURIComponent(name))).blob());
+  const c=make("canvas",{width:size,height:size}), g=c.getContext("2d"); g.fillStyle="#000"; g.fillRect(0,0,size,size); g.drawImage(image,0,0,size,size);
+  const rgba=g.getImageData(0,0,size,size).data; let text=""; for(let i=0;i<rgba.length;i+=4) text+=String.fromCharCode(rgba[i],rgba[i+1],rgba[i+2]);
+  return {picture:name,image:btoa(text),width:size,height:size}}
+
+function useForm(i){
+  const had=i.settings||{};
+  const scale=make("input",{type:"number",value:had.scale||1,step:0.1,min:0.01,max:100}), solid=make("input",{type:"checkbox",checked:had.solid!==false});
+  const surface=make("select");
+  surface.add(new Option("The model's own colours","own"));
+  for(const p of items.filter(x=>x.kind==="picture")) surface.add(new Option("Picture: "+p.name,"p:"+p.name));
+  for(const t of textures) surface.add(new Option("Game: "+t,"g:"+t));
+  if([...surface.options].some(o=>o.value===had.surface)) surface.value=had.surface;
+  const go=make("button",{textContent:i.onMaps?"Update it on maps":"Use on maps",className:"primary"});
+  go.onclick=async()=>{try{say("Building "+i.name+"...");
+      const v=surface.value, what=v==="own"?{own:true,colour:"#a0a0a0"}:v.startsWith("p:")?await squarePicture(v.slice(2)):{game:v.slice(2)};
+      await api("/api/library-use",{name:i.name,scale:+scale.value||1,solid:solid.checked,surface:what}); await load(); say(i.name+" is ready on Maps.")}
+    catch(e){say(e.message)}};
+  return make("div",{style:"display:flex;flex-direction:column;gap:8px"},
+    make("label",{},"Size factor",scale),make("label",{},"Surface",surface),make("label",{},"Solid",solid),go)}
+
+async function remove(i){
+  const warning=i.maps.length?i.name+" is placed on: "+i.maps.join(", ")+".\n\nThose maps keep it, but the library forgets its file. Delete?"
+    :"Delete "+i.name+" from the library?"+(i.builtin?" The shape goes too.":i.onMaps?" Its map shape goes too.":"");
+  if(!confirm(warning)) return;
+  try{await api("/api/library-delete",{name:i.name}); picked=""; await load(); say("Deleted.")}catch(e){say(e.message)}}
+
+async function importFiles(files){
+  const done=[], refused=[];
+  for(const f of files){
+    let name=f.name.replace(/\.[^.]*$/,"").replace(/[^A-Za-z0-9 _-]+/g," ").trim().slice(0,23)||"Import";
+    try{say("Importing "+f.name+"...");
+      const data=await new Promise((ok,no)=>{const r=new FileReader(); r.onload=()=>ok(String(r.result).split(",")[1]||""); r.onerror=()=>no(new Error("could not read the file")); r.readAsDataURL(f)});
+      let n=2, base=name; while(items.some(x=>x.name.toLowerCase()===name.toLowerCase())) name=base.slice(0,20)+" "+n++;
+      name=(await api("/api/library-add",{name,file:f.name,data})).name; done.push(name); picked=name; await load()}
+    catch(e){refused.push(f.name+": "+e.message)}}
+  say((done.length?"Imported "+done.join(", ")+".":"")+(refused.length?" Not imported: "+refused.join("; "):""))}
+
+async function load(){const j=await api("/api/library"); items=j.items; textures=j.textures; meshes.clear(); draw()}
+$("#find").oninput=draw;
+$("#import").onclick=()=>$("#files").click();
+$("#files").onchange=()=>{const f=[...$("#files").files]; $("#files").value=""; importFiles(f)};
+ondragover=e=>{e.preventDefault(); $("#drop").classList.add("over")};
+ondragleave=e=>{if(!e.relatedTarget) $("#drop").classList.remove("over")};
+ondrop=e=>{e.preventDefault(); $("#drop").classList.remove("over"); importFiles([...e.dataTransfer.files])};
+load().catch(e=>say(e.message));
+</script></body></html>
