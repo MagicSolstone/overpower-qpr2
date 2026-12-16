@@ -264,7 +264,7 @@
 </aside>
 <div id="library" style="display:none">
   <div id="libpanel">
-    <div id="libhead"><h2>Map library</h2><button id="libclose">Close</button></div>
+    <div id="libhead"><h2>Map library</h2><span><button id="libnew" class="primary" title="A flat blank map of your own, with nothing from an original track">New blank map</button> <button id="libclose">Close</button></span></div>
     <div id="libbody"></div>
   </div>
 </div>
@@ -1661,6 +1661,10 @@ function renderLibrary(){
 }
 $("#maps").onclick=async()=>{await refreshList(); renderLibrary(); $("#library").style.display="flex"};
 $("#libclose").onclick=()=>{$("#library").style.display="none"};
+$("#libnew").onclick=()=>{ // the form is on the Track tab: open it with "Blank map" chosen
+  $("#library").style.display="none"; setTab("settings");
+  if($("#newmode").value==="challenge") $("#newmode").value="race";   // no blank challenge
+  showSources(); $("#newfrom").value=BLANK; showBlank(); $("#newname").scrollIntoView({block:"center"}); $("#newname").focus()};
 $("#newmode").onchange=showSources;
 $("#newfrom").onchange=showBlank;
 $("#create").onclick=async()=>{
