@@ -1,0 +1,271 @@
+/* The ATV Select screen for more than eleven vehicles. A PC addition, not game code.
+ *
+ * The single-race ATV Select page is the class made at page id 3 (constructor
+ * 0x00046150, called from 0x000360B0). Its constructor builds:
+ *   - 11 picture widgets (global table at 0x001D8508, made by 0x00064AF0), each put
+ *     on the screen with three 0x00037C50 calls and placed on a ring with
+ *     0x00039DA0(index, 11);
+ *   - a carousel (the strip of small pictures at the bottom, builder 0x00057B40) for
+ *     eleven items, then one item per vehicle with 0x00057E60 and a locked flag.
+ * The selection callbacks (0x00046880 and friends) are generic: they take the
+ * carousel's item number as the vehicle index.
+ *
+ * What changes for N vehicles, with no code of the game rewritten:
+ *   - 0x00064AF0 is written here so the table gets N widgets (0..10 in the game's
+ *     own table, 11.. in s_pictures) and 0x00039200, which reads the table by index,
+ *     likewise;
+ *   - the constant 2*pi/11 at 0x001B23D0 (read only by the vehicle ring) is set to
+ *     2*pi/N, and the two places that pass a ring size of eleven (0x00039DA0 from
+ *     0x0003A17B and 0x00046579) get N by an entry hook;
+ *   - the carousel is told N items (entry hook of 0x00057B40 from 0x000464FE);
+ *   - the page's 11-iteration loops cannot run longer, so the entry hook of the
+ *     allocator at the call that follows them (return address 0x00046617) does what
+ *     the loops would have done for vehicles 11.. : the same widget calls and the
+ *     same carousel call. A vehicle from 11 on is always unlocked for now (the
+ *     profile's mask has the room; nothing sets its bit).
+ * The other page class that holds eleven-word vehicle arrays (made by 0x00036340,
+ * page id 0x25; not on the single-race path) is left as the game has it. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../render/host.h"
+#define RECOMP_GENERATED_CODE
+#include "recomp/gen/recomp_types.h"
+#include "recomp/gen/recomp_funcs.h"
+#include "guest.h"
+
+#define ARG(n) MEM32(g_esp + 4u + 4u * (n))
+#define BASE_COUNT 11
+#define MAX_VEHICLES 32
+#define PICTURES 0x001D8508u          /* eleven picture widgets */
+#define RING_STEP 0x001B23D0u         /* float: 2*pi/11 */
+
+uint32_t Vehicles_GuestCall(void (*function)(void), uint32_t self, int count, const uint32_t *args);
+int Vehicles_Count(void);
+
+static uint32_t s_pictures[MAX_VEHICLES];   /* picture widgets of vehicles 11.. */
+
+static int debug_on(void)
+{
+    static int on = -1;
+    if (on < 0)
+        on = getenv("QPR2_VEHICLES_DEBUG") != NULL;
+    return on;
+}
+
+static int vehicle_count(void)
+{
+    int n = Vehicles_Count();
+    return n > MAX_VEHICLES ? MAX_VEHICLES : n;
+}
+
+static uint32_t gcall(void (*fn)(void), uint32_t self, int count, const uint32_t *args)
+{
+    return Vehicles_GuestCall(fn, self, count, args);
+}
+
+/* A call through a guest object's vtable. */
+static uint32_t gvirtual(uint32_t object, uint32_t slot, uint32_t arg)
+{
+    return gcall(recomp_lookup(MEM32(MEM32(object) + slot)), object, 1, &arg);
+}
+
+static uint32_t fbits(float f)
+{
+    uint32_t bits;
+    memcpy(&bits, &f, 4);
+    return bits;
+}
+
+/* The ring step for the real count (only when it differs from the game's). */
+static void apply_ring(void)
+{
+    int n = vehicle_count();
+    if (n != BASE_COUNT)
+        MEM32(RING_STEP) = fbits((float)(6.283185307179586 / n));
+}
+
+static uint32_t picture(uint32_t index)
+{
+    return index < BASE_COUNT ? MEM32(PICTURES + index * 4u) : s_pictures[index];
+}
+
+static uint32_t vehicle_manager(void)
+{
+    uint32_t m = MEM32(0x001DA128);
+    if (!m) {
+        uint32_t size = 0x312C;
+        m = gcall(sub_0012B267, 0, 1, &size);
+        if (m)
+            m = gcall(sub_000A4AA0, m, 0, NULL);
+        MEM32(0x001DA128) = m;
+    }
+    return m;
+}
+
+/* 0x000A48D0: the vehicle before `index`, wrapping to the last. */
+void decomp_000A48D0(void)
+{
+    uint32_t index = ARG(0);
+    g_eax = index ? index - 1u : (uint32_t)vehicle_count() - 1u;
+    g_esp += 8u;
+}
+
+/* 0x000A48B0: the vehicle after `index`, wrapping to the first. */
+void decomp_000A48B0(void)
+{
+    uint32_t index = ARG(0);
+    g_eax = index + 1u >= (uint32_t)vehicle_count() ? 0u : index + 1u;
+    g_esp += 8u;
+}
+
+/* 0x00064AF0: the vehicle picture widgets. */
+void decomp_00064AF0(void)
+{
+    uint32_t group = 0x001B6B64u, resources = MEM32(0x001DE460) + 0x20u, i;
+    uint32_t n = (uint32_t)vehicle_count();
+    apply_ring();
+    gcall(sub_000EA080, resources, 1, &group);
+    for (i = 0; i < n; i++) {
+        uint32_t size = 0xEC, widget = gcall(sub_0012B267, 0, 1, &size);
+        if (widget) {
+            gcall(sub_000FA160, widget + 4u, 0, NULL);
+            MEM32(widget + 0xC4u) = 0;
+            MEM32(widget) = 0x001B23D4u;
+            gcall(sub_0003A190, widget, 1, &i);
+        }
+        if (i < BASE_COUNT)
+            MEM32(PICTURES + i * 4u) = widget;
+        else
+            s_pictures[i] = widget;
+    }
+    gcall(sub_000EA110, MEM32(0x001DE460) + 0x20u, 1, &group);
+    if (n != BASE_COUNT)
+        fprintf(stderr, "[VEHICLES] %u vehicle picture widgets made\n", n);
+    g_eax = 1;
+    g_esp += 4u;
+}
+
+/* Entry hook of 0x00065030, which frees the eleven in the table: free the rest. */
+void Vehicles_FreePictures(void)
+{
+    uint32_t i;
+    for (i = BASE_COUNT; i < MAX_VEHICLES; i++) {
+        if (s_pictures[i]) {
+            uint32_t flag = 1;
+            gcall(recomp_lookup(MEM32(MEM32(s_pictures[i]))), s_pictures[i], 1, &flag);
+            s_pictures[i] = 0;
+        }
+    }
+}
+
+/* Entry hook of 0x00039DA0 (a ring position for (index, count)): the callers that
+ * pass the game's eleven get the real count. */
+void Vehicles_RingCount(void)
+{
+    uint32_t from = MEM32(g_esp);
+    if (from == 0x0003A17Bu || from == 0x00046579u)
+        MEM32(g_esp + 8u) = (uint32_t)vehicle_count();
+}
+
+/* Entry hook of 0x00057B40 (the carousel's builder; its second argument points at
+ * the item count): the ATV Select page's call, which returns to 0x000464FE, builds
+ * for every vehicle. */
+void Vehicles_CarouselCount(void)
+{
+    if (MEM32(g_esp) == 0x000464FEu)
+        MEM32(MEM32(g_esp + 8u)) = (uint32_t)vehicle_count();
+}
+
+/* Called from the allocator's entry hook at the ATV Select page's constructor, just
+ * after its two loops over eleven vehicles (the call returns to 0x00046617; the page
+ * is g_esi, its picture layer page+0x18C, its carousel page+0x188): the same steps
+ * for vehicles 11.. . */
+void Vehicles_SelectExtras(void)
+{
+    uint32_t page = g_esi, layer = MEM32(page + 0x18Cu), carousel = MEM32(page + 0x188u);
+    uint32_t n = (uint32_t)vehicle_count(), i, saved_esp = g_esp;
+    for (i = BASE_COUNT; i < n; i++) {
+        uint32_t widget = s_pictures[i], child, grand, args[2];
+        if (!widget)
+            continue;
+        child = MEM32(widget + 0xE8u);
+        gcall(sub_00037C50, layer, 1, &widget);
+        args[0] = i;
+        args[1] = n;
+        gcall(sub_00039DA0, child, 2, args);
+        gcall(sub_00037C50, layer, 1, &child);
+        grand = MEM32(child + 0xD0u);
+        gcall(sub_00037C50, layer, 1, &grand);
+    }
+    for (i = BASE_COUNT; i < n; i++) {
+        uint32_t widget = s_pictures[i], args[2];
+        if (!widget)
+            continue;
+        g_esp -= 8u;                        /* the carousel call takes pointers to the index and the flag */
+        MEM32(g_esp) = i;
+        MEM32(g_esp + 4u) = 1;              /* unlocked */
+        MEM32(widget + 0xE4u) = 0;
+        args[0] = g_esp;
+        args[1] = g_esp + 4u;
+        gcall(sub_00057E60, carousel, 2, args);
+        g_esp = saved_esp;
+    }
+    if (debug_on())
+        fprintf(stderr, "[VEHICLES] ATV select page %08X: %u vehicles in the carousel\n", page, n);
+}
+
+/* 0x00039200: the picture widget of a vehicle fetches its picture and card colours. */
+void decomp_00039200(void)
+{
+    uint32_t self = g_ecx, index = MEM32(self + 0xC8u), widget = picture(index), arg, record;
+    arg = MEM32(widget + 0x58u);
+    gcall(sub_000F9DE0, self + 4u, 1, &arg);
+    gvirtual(self, 4, 0x3DCCCCCDu);
+    record = vehicle_manager() + index * 0x478u + 0x4Cu;
+    MEM32(self + 0x138u) = MEM32(record);
+    MEM32(self + 0x13Cu) = MEM32(record + 4u);
+    MEM32(self + 0x140u) = MEM32(record + 8u);
+    g_eax = 1;
+    g_esp += 4u;
+}
+
+uint32_t Vehicles_BaseNameOf(uint32_t guest_name);
+
+/* The text table's key lookup, ecx = the table (class at 0x001BAD3C, method +4):
+ * the id of the text whose key is the name, -1 when there is none. The keys are
+ * sorted by their first letter; 0x001CB088 holds where each letter starts, 0x001CB0F0
+ * the key strings, and the table's count is at +0x10. A new vehicle's name has no
+ * key, so it takes its base vehicle's. */
+static int32_t text_key_id(uint32_t table, uint32_t name)
+{
+    const char *key = (const char *)XBOX_PTR(name);
+    uint32_t i = 0, count = MEM32(table + 0x10u);
+    char first = key[0];
+    if ((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z'))
+        i = MEM32(0x001CB088u + (uint32_t)(first >= 'a' ? first - 'a' : first - 'A') * 4u);
+    for (; i < count; i++)
+        if (!strcmp(key, (const char *)XBOX_PTR(MEM32(0x001CB0F0u + i * 4u))))
+            return (int32_t)i;
+    return -1;
+}
+
+/* 0x0006B060 */
+void decomp_0006B060(void)
+{
+    uint32_t table = g_ecx, name = ARG(0), base;
+    int32_t id = text_key_id(table, name);
+    if (id < 0 && (base = Vehicles_BaseNameOf(name)) != 0)
+        id = text_key_id(table, base);
+    g_eax = (uint32_t)id;
+    g_esp += 8u;
+}
+
+/* 0x00013940: is vehicle `index` unlocked in the profile (ecx)? Vehicles from 11 on
+ * have no bit that anything sets, so they are always unlocked. */
+void decomp_00013940(void)
+{
+    uint32_t index = ARG(0);
+    g_eax = index >= BASE_COUNT ? 1u : (MEM32(g_ecx + 0x14u) >> index) & 1u;
+    g_esp += 8u;
+}

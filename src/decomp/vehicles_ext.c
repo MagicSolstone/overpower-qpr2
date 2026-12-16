@@ -26,7 +26,7 @@
 
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))
 #define BASE_COUNT 11
-#define MAX_EXTRA 40
+#define MAX_EXTRA 21                        /* 32 vehicles: the profile's unlock mask is 32 bits */
 #define RECORD 0x478u
 #define MANAGER_SIZE 0x312Cu
 #define NAME_TABLE 0x001CE4B4u
@@ -52,6 +52,12 @@ static uint32_t guest_call(void (*function)(void), uint32_t self, int count, con
     g_ecx = saved_ecx;
     g_edx = saved_edx;
     return result;
+}
+
+/* The same call for the other files that rewrite game functions. */
+uint32_t Vehicles_GuestCall(void (*function)(void), uint32_t self, int count, const uint32_t *args)
+{
+    return guest_call(function, self, count, args);
 }
 
 static uint32_t guest_alloc(uint32_t size)
@@ -127,12 +133,38 @@ static void extend_table(void)
 }
 
 /* Entry hook of the game's allocator: the vehicle manager is made bigger. */
+void Vehicles_SelectExtras(void);
 void Vehicles_Alloc(void)
 {
+    if (MEM32(g_esp) == 0x00046617u) {      /* the ATV Select page's constructor, past its loops */
+        Vehicles_SelectExtras();
+        return;
+    }
     if (MEM32(g_esp + 4u) != MANAGER_SIZE)
         return;
     extend_table();
     MEM32(g_esp + 4u) = MANAGER_SIZE + (uint32_t)(s_extra > 0 ? s_extra : 0) * RECORD;
+}
+
+/* The text key of the vehicle a new vehicle is made like, for a name that is one of
+ * the new ones (0 for any other name): the game's text table has no entry for a new
+ * vehicle's name, so its screen text is the base vehicle's. */
+uint32_t Vehicles_BaseNameOf(uint32_t guest_name)
+{
+    int i;
+    uint32_t b;
+    const char *name = (const char *)XBOX_PTR(guest_name);
+    read_list();
+    for (i = 0; i < s_extra; i++) {
+        if (strcmp(name, s_name[i]))
+            continue;
+        for (b = 0; b < BASE_COUNT; b++) {
+            uint32_t n = MEM32(MEM32(NAME_TABLE) + b * 8u + 4u);
+            if (n && !strcmp((const char *)XBOX_PTR(n), s_base[i]))
+                return n;
+        }
+    }
+    return 0;
 }
 
 /* The name the table gives an index (its entry's text), or 0. */

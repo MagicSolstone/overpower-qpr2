@@ -150,6 +150,12 @@ void sub_0010FAA0_enter(void) { MenuGfx_AddChild(); }
 void sub_000BA860_enter(void) { MenuGfx_Handler(); }
 void Vehicles_Alloc(void);
 void sub_0012B267_enter(void) { Vehicles_Alloc(); }
+void Vehicles_FreePictures(void);
+void Vehicles_RingCount(void);
+void sub_00065030_enter(void) { Vehicles_FreePictures(); }
+void sub_00039DA0_enter(void) { Vehicles_RingCount(); }
+void Vehicles_CarouselCount(void);
+void sub_00057B40_enter(void) { Vehicles_CarouselCount(); }
 
 /* the game's sound calls, for the project's mixer */
 #include "audio_game.h"

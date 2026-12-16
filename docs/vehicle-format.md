@@ -265,11 +265,27 @@ simply be raised:
 So going past eleven means rewriting those page functions (or a paged selector
 that shows eleven at a time and swaps which vehicle each slot stands for).
 
-### Which page is which (found while trying to grow the selector)
+### Which page is which (corrected after the first working build)
 
-- **ATV Select** (the screen with the carousel of pictures and the four rating boxes) is the page class built by `0x00036340`: `0x0004FAD0` (base), `0x00050F30` (copies the profile's unlocked flags into `page+0xC0`, eleven words) and `0x00052D40`. `0x00052100` is its state switch; its case at `0x000521A1` copies the eleven picture widgets from the global table at `0x001D8508` into `page+0x174` (eleven words) and `0x00051C00` lays them out, reading three more eleven-word flag arrays at `+0x150/+0x1B0/+0x210` of the object at `page+0x10C`. Those arrays sit back to back with other fields, so every one of them has to move before a twelfth fits.
-- **The page at `0x00046150`** (made by `0x000360D6`) has the same carousel but is not the one shown for a single race: with the allocator hook logging, a normal run to the ATV Select screen never reaches its `0x00046617` call. It keeps its widgets in `page+0x148` (eleven words) and positions them on a ring with `0x00039DA0(index, count)`; `0x0003A190` (ring angle for vehicle `index`) uses a fixed `2*pi/11` (`0x001B23D0`).
-- The rider select is `0x00060D70` (a carousel of 15).
-- **Picture widgets**: `0x00064AF0` makes the eleven widgets (size 0xEC, constructor `0x0003A190(index)`) into the table at `0x001D8508`; `0x00039200` reads that table by index; `0x00065030` frees it. The table is followed directly by the 24 rider widgets at `0x001D8538`.
-- Profile masks: `0x00014040` builds three of them (`+0x10` 19 things, `+0x18` 24 riders, `+0x14` vehicles, one bit each so at most 32 vehicles); `0x00013940(index)` tests a vehicle's bit; `0x00014770` counts them with a loop of 11.
-- Scripted menu tests are timing-fragile on the Linux harness (the load time varies by tens of seconds). Driving the game with `xdotool` through the keyboard map (Enter = Start, Z = A, arrows = d-pad) and waiting for a log line works.
+- **The single-race ATV Select screen is the page made at page id 3**: class vtable `0x001B10B0`, made by `0x000360B0`, constructor `0x00046150`. (An earlier version of this note said it was the class made by `0x00036340` - page id `0x25`, base `0x0004FAD0`, state switch `0x00052100`. That class is another flow; not one rewrite of it ever ran on the single-race path, so it is left as the game has it.)
+- The constructor builds four stat boxes (`page+0x174..0x180`), a carousel at `page+0x188` (builder `0x00057B40`, vtable `0x001B3EA8`) and a picture layer at `page+0x18C`. It takes 11 picture widgets from the table at `0x001D8508` (made by `0x00064AF0`; widget size 0xEC, constructor `0x0003A190(index)`; the widget's child at `+0xE8` and its grandchild at `child+0xD0` are the other two things put on the layer). Loop 1 (`0x00046550`) stores them in `page+0x148` (eleven words), puts them on the layer with three `0x00037C50` calls and places the child on a ring with `0x00039DA0(index, 11)`. Loop 2 (`0x000465B6`) sets `widget+0xE4` (1 = locked, from `0x00013940(index)`) and adds one carousel item with `0x00057E60(&index, &flag)`. The allocator call at `0x00046612` returns to `0x00046617`, right after both loops.
+- The selection callback `0x00046880` is generic: the carousel's item number (`0x00057E30`) is the vehicle index, stored at `[page+0x140]+0x38`; the locked-message text comes from the (index, name) table and the text-key lookup.
+- Ring constants: `0x001B23D0` is 2*pi/11 and is read only by the vehicle ring (`0x00039ABA`, `0x0003A19A`, `0x00051C28`, `0x0005224A`, `0x00052561`); `0x001B57DC` (2*pi/24) is the rider ring.
+- The text table (`[0x001DB454]`, vtable `0x001BAD3C`, lookup `+4` = `0x0006B060`) answers -1 for a name it does not have, and the screen then reads garbage and falls back to Rider Select. A new vehicle's name is not in it.
+- The rider select is `0x00060D70` (a carousel of 15). Profile masks: `0x00014040` builds three (`+0x10` 19 things, `+0x18` 24 riders, `+0x14` vehicles, one bit each so at most 32); `0x00013940(index)` tests a vehicle's bit; `0x00014770` counts them with a loop of 11 (statistics only).
+- Scripted menu tests are timing-fragile on the Linux harness (the load time varies by tens of seconds). Driving the game with `xdotool` through the keyboard map (Enter = Start, Z = A, arrows = d-pad) and checking the screen works; comparing the top strip of a screenshot with a saved ATV SELECT crop tells when the page is up.
+
+## More than eleven vehicles on the ATV Select screen (built December 2026)
+
+`src/decomp/vehicle_select.c` (with `vehicles_ext.c`) makes the ATV Select screen scroll through every vehicle, up to 32, with `QPR2_EXTRA_VEHICLES=Name=Base[,...]`. Nothing of the game's own code is changed in place:
+
+- `0x00064AF0` (the picture widgets) and `0x00039200` are written in C to build/read N widgets (0..10 in the game's table, 11.. in the module's own array); `0x00065030` (free) has an entry hook that frees those too.
+- The ring step at `0x001B23D0` is set to 2*pi/N; entry hooks on `0x00039DA0` replace the ring size 11 for its callers at `0x0003A17B` and `0x00046579`.
+- Entry hook on `0x00057B40` (called from `0x000464FE`) gives the carousel N items.
+- Entry hook on the allocator `0x0012B267` at the return address `0x00046617` does for vehicles 11..N-1 what the two loops do: the three layer adds, the ring placement, and `0x00057E60` with the flag "unlocked".
+- `0x0006B060` (text key lookup) is written in C with one addition: a key that is the name of a new vehicle gives the base vehicle's text, so the screen title reads the base vehicle's name. `0x00013940` answers "unlocked" for index 11 and up, because nothing sets those profile bits.
+- Up to 32: the mask in the profile has the room.
+
+Tested (Linux harness, loose files, Bandit2 cloned from Bandit): the carousel shows 12 items, Left from the first item reaches the twelfth (title BANDIT, the model on the stage), selecting it goes on to Track Select, and the race loads `cars\Bandit2\*.rom` (index 11 reaches the race setup). Without `QPR2_EXTRA_VEHICLES` the first eleven behave as before: ATC and Eagle still show the locked message and a race with Bandit starts. Not tested: the Windows build, more than one extra, the other page class.
+
+**Known gap: the strip icon.** The small picture of an item in the carousel at the bottom is a cell of one sprite sheet in the game's data (the carousel builder `0x00057B40` steps through the sheet by item number). The sheet has eleven cells, so item 12 shows the blue card with no bike. The fix is data: a sheet with more cells (a per-vehicle icon texture would need the carousel's item widget to load its own picture), not yet done.

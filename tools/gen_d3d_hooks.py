@@ -42,7 +42,14 @@ out += ["",
         "void sub_000BA860_enter(void) { MenuGfx_Handler(); }",
         # more vehicles than eleven: the vehicle manager's allocation is made bigger (vehicles_ext.c)
         "void Vehicles_Alloc(void);",
-        "void sub_0012B267_enter(void) { Vehicles_Alloc(); }"]
+        "void sub_0012B267_enter(void) { Vehicles_Alloc(); }",
+        # ... and the ATV Select screen's picture widgets and ring (vehicle_select.c)
+        "void Vehicles_FreePictures(void);",
+        "void Vehicles_RingCount(void);",
+        "void sub_00065030_enter(void) { Vehicles_FreePictures(); }",
+        "void sub_00039DA0_enter(void) { Vehicles_RingCount(); }",
+        "void Vehicles_CarouselCount(void);",
+        "void sub_00057B40_enter(void) { Vehicles_CarouselCount(); }"]
 
 # The DirectSound calls the project's sound mixer listens to (audio_game.c).
 out += ["",
