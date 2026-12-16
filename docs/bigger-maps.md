@@ -362,3 +362,11 @@ own (3.458 rad on the test map, learnt from the good draws), so it now refuses a
 quad's matrix left in the constants), and a view with no usable draw is placed from the
 sky's directions and the camera's last travel, for up to 5 s. The game's log says when either happens:
 `[WORLD] a draw that does not look the way the sky does` and `[WORLD] no draw gave the camera`.
+
+Reported again (beta12): far out, in the air, the ground no longer vanishes but stops moving until landing; once the
+on-screen display vanished too, and came back. **Not reproduced** (2026-12-16, Linux, a freestyle map whose start
+drops off the ground 2.5 km out): for about 2500 views of the fall a draw gave a camera that followed it, so a long
+fall alone does not do it. Not tried: a jump off a ramp that lands, the Windows build. Two paths that could explain
+it, neither shown to happen: a draw accepted with a camera left over from before the take-off (the ground would
+stand still), and `scenery_view_end` drawing the ground after the display (it would cover it). Next: the game's log
+from a session where it happens, saved before the game is started again.
