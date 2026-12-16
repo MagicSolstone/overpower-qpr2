@@ -117,6 +117,10 @@ git -C recomp\third_party\xboxrecomp apply ..\..\..\patches\xboxrecomp-file-over
 - `xboxrecomp-file-overlay.patch`: files in `mods\files\` are read in place of
   the disc's, a custom track's folder can be put in front while the game runs,
   and the game can watch the controller for the custom track switch.
+- `xboxrecomp-file-resolver.patch` (after the overlay patch): a missing `.wav`
+  is offered to the title (`xbox_set_file_resolver`), which may decode an
+  `.ogg`, `.mp3` or `.flac` song into a cache file (`src\decomp\music_files.c`,
+  [docs/music-format.md](music-format.md)).
 - `xboxrecomp-renderer.patch`: texture replacement, a hook for drawing our own
   objects into the scene (below), a fix for freezes when the model memory fills,
   joining of short triangle strips into fewer draws
