@@ -1200,6 +1200,90 @@ def delete_copy(name):
     return {"deleted": name}
 
 
+RIDERS_FILE = MODS / "riders.txt"        # "Name=Base" lines: the rider copies the game adds (src/decomp/rider_ext.c)
+RIDER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,23}")
+MAX_RIDER_COPIES = 8                      # the profile's unlock mask has 32 bits: 24 riders + 8
+
+
+def original_riders():
+    """The game's own riders: the element names of Setup/Riders.xml, with their model folder."""
+    text = (DISC / "Setup" / "Riders.xml").read_text("utf-8", "replace")
+    return [(m.group(1), m.group(2)) for m in re.finditer(r'<([A-Za-z0-9_]+) mAvailable="[^"]*"[^>]*?mModelFilename="([^"]+)"', text)]
+
+
+def read_rider_copies():
+    out = {}
+    if RIDERS_FILE.is_file():
+        for line in RIDERS_FILE.read_text("utf-8").splitlines():
+            if "=" in line:
+                k, b = line.split("=", 1)
+                if k.strip() and b.strip():
+                    out[k.strip()] = b.strip()
+    return out
+
+
+def write_rider_copies(copies):
+    if copies:
+        MODS.mkdir(parents=True, exist_ok=True)
+        RIDERS_FILE.write_text("".join("%s=%s\n" % kv for kv in copies.items()), "utf-8")
+    else:
+        RIDERS_FILE.unlink(missing_ok=True)
+
+
+def list_riders():
+    return {"originals": [{"name": n, "model": m} for n, m in original_riders()],
+            "copies": [{"name": k, "base": b} for k, b in read_rider_copies().items()],
+            "max": MAX_RIDER_COPIES}
+
+
+def copy_rider(base, name):
+    """A new rider that starts as a copy of one of the game's. It shares the base's stats, picture and model
+    until its own model files are changed: those are copied here too, under its own name, so they can be."""
+    name = str(name).strip()
+    riders = dict(original_riders())
+    copies = read_rider_copies()
+    if base not in riders:
+        raise ValueError("no such rider to copy")
+    if not RIDER_NAME.fullmatch(name):
+        raise ValueError("the name may hold letters, numbers and _ only, up to 24, starting with a letter")
+    if name.lower() in [r.lower() for r in riders] + [c.lower() for c in copies]:
+        raise ValueError("there is already a rider called " + name)
+    if len(copies) >= MAX_RIDER_COPIES:
+        raise ValueError("the game can hold %d rider copies" % MAX_RIDER_COPIES)
+    model = riders[base]
+    source = DISC / "Characters" / model
+    if source.is_dir():
+        folder = MODS / "Characters" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        for f in source.iterdir():
+            if f.is_file():
+                target = folder / (name + f.suffix if f.stem.lower() == model.lower() else f.name)
+                if not target.exists():
+                    shutil.copy2(f, target)
+        shown = DISC / "FrontEnd" / "Characters"
+        (MODS / "FrontEnd" / "Characters").mkdir(parents=True, exist_ok=True)
+        for ext in (".rom", ".bas"):
+            if (shown / (model + ext)).is_file():
+                shutil.copy2(shown / (model + ext), MODS / "FrontEnd" / "Characters" / (name + ext))
+    copies[name] = base
+    write_rider_copies(copies)
+    return {"name": name, "base": base}
+
+
+def delete_rider_copy(name):
+    copies = read_rider_copies()
+    if name not in copies:
+        raise ValueError("only copies you made can be deleted")
+    del copies[name]
+    write_rider_copies(copies)
+    folder = MODS / "Characters" / name
+    if folder.is_dir():
+        shutil.rmtree(folder)
+    for ext in (".rom", ".bas"):
+        (MODS / "FrontEnd" / "Characters" / (name + ext)).unlink(missing_ok=True)
+    return {"deleted": name}
+
+
 CARDS_SETUP = DISC / "Setup" / "VehicleSetup.xml"
 
 
@@ -1812,6 +1896,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"prefabs": list_prefabs()})
             if self.path == "/api/vehicles":
                 return self.reply({"vehicles": list_vehicles()})
+            if self.path == "/api/riders":
+                return self.reply(list_riders())
             if self.path.startswith("/api/vehicle/"):
                 return self.reply(load_vehicle(unquote(self.path[len("/api/vehicle/"):])))
             if self.path.startswith("/api/layout/"):
@@ -1904,6 +1990,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(copy_vehicle(str(changes["base"]), changes["name"]))
             if self.path.startswith("/api/vehicle-delete/"):
                 return self.reply(delete_copy(unquote(self.path[len("/api/vehicle-delete/"):])))
+            if self.path == "/api/rider-copy":
+                return self.reply(copy_rider(str(changes["base"]), changes["name"]))
+            if self.path.startswith("/api/rider-delete/"):
+                return self.reply(delete_rider_copy(unquote(self.path[len("/api/rider-delete/"):])))
             if self.path == "/api/new":
                 return self.reply({"key": new_track(changes["name"], changes["mode"], changes["from"])})
             if self.key("/api/track/"):

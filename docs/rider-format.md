@@ -130,11 +130,35 @@ capitals) and is unlocked when its base is. The original 24 riders are unchanged
   the carousel is built for N; the page's loops of 24 cannot run longer, so the entry hook of the
   allocator call after them does the same steps for the copies; each copy's strip cell is its base rider's.
 
+### A copy with a model of its own
+
+When both `Characters\<Name>\` and `FrontEnd\Characters\<Name>.rom` exist in the mods folder, the copy's record gets
+`<Name>` as its model name (`own_model()` in `rider_ext.c`, logged as "has a model of its own"); the race
+(`Characters\<Name>\<Name>.rom/.shm/.bas` plus the texture `.bog`) and the page (`FrontEnd\Characters\<Name>.rom/.bas`)
+then load those files instead of the base's. Without them it loads the base's. Vehicle Studio's "Copy this rider"
+makes them: the base's files, with the ones named like the model renamed to `<Name>` (the `.bog` keeps its name,
+the model refers to it). Textures can then be edited with the existing texture tools.
+
+### Studio
+
+Vehicle Studio, page "Riders": the 24 originals in a list, a name, "Copy this rider", and the copies with Delete
+(`/api/riders`, `/api/rider-copy`, `/api/rider-delete/<name>` in `tools/track_editor.py`; names: letter first, letters,
+digits and `_`, up to 24).
+
+### Tested (Linux harness, December 2026)
+
+Debug log: `QPR2_RIDERS_DEBUG=1`. With 2 copies (`Bob_Smith=Dana_Creech`, `Dana2=Amber_Nash`): the page has 26 riders;
+scrolling right shows BOB SMITH (the locked silhouette, Dana's stats and unlock text) and DANA2 (Amber's model, her picture
+in the strip, her stats); choosing Dana2 goes through ATV Select and Track Select into a race with Amber's model.
+With `files\riders.txt` (`Bob=Amber_Nash`) and an own folder: "25 rider widgets made", and the game opened
+`FrontEnd\Characters\Bob.rom` and `.bas`. Without copies the page keeps its 24 widgets. Not tested: Windows, an own-model
+copy in the race, a saved profile with a copy chosen, the other rider pages, computer opponents.
+
 ## Not done
 
 * Copies in the **other** pages that choose a rider (multiplayer, profile, career, the champ pages): they keep
   their 24. A copy can only be chosen on the Rider Select page, which every single-race flow uses.
-* A copy's own model or texture (it loads its base's). A rider's textures are in the model folder's `.bog`;
-  a copy with its own folder would need the record's model name set to the copy's.
+* Per-rider texture or colour editing in the Studio: the copy's files are there to edit, but there is no page for it.
+* A copy of a copy (the base must be one of the 24).
 * Unlock requirements of a copy of its own (it follows its base).
 * Computer riders: the race chooses the opponents' numbers from the original 24.

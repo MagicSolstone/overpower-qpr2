@@ -35,6 +35,8 @@ Every menu page is an object of a class chosen by number:
   three more classes (34 to 36, for pages `0x3C`, `0x3E` and `0x3F`) whose
   code the factory reaches a different way. Page numbers with class 37 make
   nothing.
+  (Which page number is which class is in `docs/rider-format.md` and `docs/vehicle-format.md`: pages 2, 5, 9, 0x18,
+  0x1F, 0x21, 0x24 and 0x29 are the Rider Select class `0x5FAF0`; this list's pairing of numbers to classes elsewhere is not to be trusted.)
 - The page name text is what `custom_tracks.c` already watches
   (`ID_TRACK_SELECT_PAGE`), through a hook on the factory.
 

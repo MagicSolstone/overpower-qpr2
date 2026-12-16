@@ -161,7 +161,36 @@ function drawNav(){
   pt.onclick=async()=>{group=GROUPS.length+2; $("#find").value=""; await loadPaint(); drawNav(); draw()}; nav.append(pt);
   const rp=document.createElement("button"); rp.className=group===GROUPS.length+3?"on":"";
   rp.innerHTML=`Rider pose<small>${pose&&Object.values(pose.files).some(f=>f.changed)?"changed":""}</small>`;
-  rp.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+3; $("#find").value=""; await loadPose(); drawNav(); draw()}; nav.append(rp);}
+  rp.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+3; $("#find").value=""; await loadPose(); drawNav(); draw()}; nav.append(rp);
+  const rd=document.createElement("button"); rd.className=group===GROUPS.length+4?"on":""; rd.style.marginTop="10px";
+  rd.innerHTML=`Riders<small>${riders?riders.copies.length+" copies":""}</small>`;
+  rd.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+4; $("#find").value=""; await loadRiders(); drawNav(); draw()}; nav.append(rd);}
+
+// Riders: copies of the game's riders. riders.txt in the mods folder lists them; the game adds each after the
+// original riders on the Rider Select page (docs/rider-format.md). It keeps the base's stats, picture and model.
+let riders=null;
+async function loadRiders(){ riders=await api("/api/riders") }
+function drawRiders(main){
+  if(!riders){loadRiders().then(draw); return}
+  const h=document.createElement("h2"); h.textContent="Riders"; main.append(h);
+  const p=document.createElement("p"); p.className="note";
+  p.textContent="Make a copy of one of the game's riders. It shows up after the original riders on the Rider Select page, with the name you give it, the same stats and picture, and a copy of the same model that you can change later. Up to "+riders.max+" copies.";
+  main.append(p);
+  const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap";
+  const sel=document.createElement("select"); for(const r of riders.originals){const o=document.createElement("option"); o.value=r.name; o.textContent=r.name.replace(/_/g," ")+" ("+r.model+")"; sel.append(o)}
+  const nm=document.createElement("input"); nm.placeholder="New rider's name"; nm.maxLength=24;
+  const go=document.createElement("button"); go.textContent="Copy this rider";
+  go.onclick=async()=>{try{await api("/api/rider-copy",{base:sel.value,name:nm.value}); say("Copied. Start the game to see it on Rider Select."); await loadRiders(); drawNav(); draw()}catch(e){say(e.message)}};
+  row.append(sel,nm,go); main.append(row);
+  const h2=document.createElement("h3"); h2.textContent="Your copies"; main.append(h2);
+  if(!riders.copies.length){const e=document.createElement("p"); e.className="note"; e.textContent="None yet."; main.append(e)}
+  for(const c of riders.copies){
+    const r=document.createElement("div"); r.style.cssText="display:flex;gap:10px;align-items:center;margin:4px 0";
+    const t=document.createElement("span"); t.textContent=c.name+" (copy of "+c.base.replace(/_/g," ")+")";
+    const d=document.createElement("button"); d.textContent="Delete";
+    d.onclick=async()=>{if(!confirm("Delete the rider copy "+c.name+"?")) return; try{await api("/api/rider-delete/"+encodeURIComponent(c.name),{}); await loadRiders(); drawNav(); draw()}catch(e){say(e.message)}};
+    r.append(t,d); main.append(r)}
+}
 
 // A wheel is in two places: its number in "Wheels and suspension" (WHEELOFFSET) and its point in "Parts and layout".
 // While "keep together" is on, moving one moves the other by the same amount (they sit a fixed distance apart: the
@@ -253,6 +282,7 @@ function draw(){
   if(group===GROUPS.length+1&&!$("#find").value.trim()) return drawCard(main);
   if(group===GROUPS.length+2&&!$("#find").value.trim()) return drawPaint(main);
   if(group===GROUPS.length+3&&!$("#find").value.trim()) return drawPose(main);
+  if(group===GROUPS.length+4&&!$("#find").value.trim()) return drawRiders(main);
   const q=$("#find").value.trim().toLowerCase();
   if(q){
     const h=document.createElement("h2"); h.textContent="Settings matching \""+q+"\""; main.append(h);
