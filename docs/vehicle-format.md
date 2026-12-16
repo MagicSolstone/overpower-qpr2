@@ -291,3 +291,14 @@ Tested (Linux harness, loose files, Bandit2 cloned from Bandit): the carousel sh
 **The strip icon.** The small picture of an item in the carousel is a cell of the sprite sheet `FrontEnd\BikePics.bog` (the carousel builder `0x00057B40` steps through the sheet by item number: texture rectangle of four floats at `+0x30` of the item's sprite, which is `+0x70` of the item; the items are in `carousel+0xB8`). The sheet has eleven cells, so item 12 got an empty cell. A new vehicle now copies its base vehicle's rectangle, so Bandit2 shows Bandit's picture (tested, screenshot). **Not done: an icon of its own** - that needs a texture loaded for the item (or a bigger sheet with a matching `.bed`), which has not been worked out; a clone shows its base vehicle's icon for now.
 
 Tested after this step (Linux harness): ATV Select with Bandit2 selected shows the title BANDIT2, Bandit's bike picture in the strip and the model on the stage; a race with it starts; ATC still shows its locked message with extras off. The race-loading screen's ATV column was not looked at (single race does not show one).
+
+## Copies made in the Vehicle Studio
+
+"Copy this vehicle..." in the Vehicle Studio makes a new vehicle that starts as a copy of any vehicle (the game's or one of your own). Everything is plain files in the mods folder, no game data in them beyond what you copied:
+
+- `files\vehicles.txt`: one `Name=Base` line per copy (the game's vehicle it is made like). `src\decomp\vehicles_ext.c` reads it (the folder is `RECOMP_FILE_OVERLAY`); `QPR2_EXTRA_VEHICLES=Name=Base,...` still overrides it for tests. Up to 21 copies (the profile keeps one bit per vehicle: 11 + 21 = 32). Names are letters and numbers, up to 16, starting with a letter (they become an XML element and a folder name).
+- `files\Cars\<Name>\`: every file of the base, with the base's name in the file names replaced (`Bandit.params` becomes `Bandit2.params`). The Studio puts back any file of a copy that goes missing after a save (`sync_copies`), and "original" for a copy means its base's own files, so "Back to the game's" works.
+- `files\Setup\VehicleSetup.xml`: the Studio adds an element named like the copy, a copy of its base's, so the menu ratings (Menu card page) are the copy's own; the game looks its own name up first and falls back to the base's element.
+- `files\FrontEnd\Cars\<Name>.rom`: the 3D model on the select screen (the base's, or the one chosen on the Menu card page).
+
+The copy's unlock rule is its XML element's `mAvailability` (a copy starts as the base's); the game's handling of that is not changed yet. The select screen shows a copy's own name; its small picture in the strip is still the base's (see above).

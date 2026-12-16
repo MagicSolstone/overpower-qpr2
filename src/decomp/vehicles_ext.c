@@ -13,8 +13,7 @@
  *     its base vehicle (the XML element of the base), under its own name, so its
  *     files are looked up as cars\<name>\<name>.params and so on.
  *
- * The list of new vehicles comes from QPR2_EXTRA_VEHICLES, "Name=Base,Name=Base"
- * (a test hook for now). */
+ * The list of new vehicles is "Name=Base" lines (see read_list). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,28 +64,55 @@ static uint32_t guest_alloc(uint32_t size)
     return guest_call(sub_0012B267, 0, 1, &size);
 }
 
+/* One "Name=Base" per line (or comma): QPR2_EXTRA_VEHICLES for a test, else the
+ * file vehicles.txt in the mods' files folder (RECOMP_FILE_OVERLAY), which the
+ * Vehicle Studio writes. */
+static void add_pair(char *item)
+{
+    char *equals = strchr(item, '=');
+    size_t n;
+    if (!equals || s_extra >= MAX_EXTRA)
+        return;
+    *equals++ = 0;
+    while (*item == ' ') item++;
+    n = strlen(equals);
+    while (n && (equals[n - 1] == '\r' || equals[n - 1] == '\n' || equals[n - 1] == ' '))
+        equals[--n] = 0;
+    n = strlen(item);
+    while (n && item[n - 1] == ' ')
+        item[--n] = 0;
+    if (!*item || !*equals || strlen(item) > 16)
+        return;
+    snprintf(s_name[s_extra], sizeof s_name[0], "%s", item);
+    snprintf(s_base[s_extra], sizeof s_base[0], "%s", equals);
+    s_extra++;
+}
+
 static void read_list(void)
 {
     const char *text = getenv("QPR2_EXTRA_VEHICLES");
-    char copy[1024], *item, *next;
+    const char *folder = getenv("RECOMP_FILE_OVERLAY");
+    char copy[1024], line[256], *item, *next;
     if (s_extra >= 0)
         return;
     s_extra = 0;
-    if (!text || !*text)
-        return;
-    snprintf(copy, sizeof copy, "%s", text);
-    for (item = copy; item && *item && s_extra < MAX_EXTRA; item = next) {
-        char *equals;
-        next = strchr(item, ',');
-        if (next)
-            *next++ = 0;
-        equals = strchr(item, '=');
-        if (!equals)
-            continue;
-        *equals++ = 0;
-        snprintf(s_name[s_extra], sizeof s_name[0], "%s", item);
-        snprintf(s_base[s_extra], sizeof s_base[0], "%s", equals);
-        s_extra++;
+    if (text && *text) {
+        snprintf(copy, sizeof copy, "%s", text);
+        for (item = copy; item && *item; item = next) {
+            next = strchr(item, ',');
+            if (next)
+                *next++ = 0;
+            add_pair(item);
+        }
+    } else if (folder && *folder) {
+        FILE *f;
+        snprintf(copy, sizeof copy, "%s/vehicles.txt", folder);
+        f = fopen(copy, "r");
+        if (f) {
+            while (fgets(line, sizeof line, f))
+                add_pair(line);
+            fclose(f);
+        }
     }
 }
 
@@ -239,7 +265,13 @@ void decomp_000A4AA0(void)
         }
         if (!name)
             name = table_name(0);
-        found = guest_call(sub_000F7E10, doc, 1, &name);
+        found = 0;
+        if (i >= BASE_COUNT && s_name_at[i - BASE_COUNT]) {
+            uint32_t own = s_name_at[i - BASE_COUNT];   /* its own element, if the mod made one */
+            found = guest_call(sub_000F7E10, doc, 1, &own);
+        }
+        if (!found)
+            found = guest_call(sub_000F7E10, doc, 1, &name);
         if (found) {
             args[0] = doc;
             args[1] = i;

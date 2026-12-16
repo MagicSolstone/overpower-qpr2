@@ -403,23 +403,58 @@ def request_play(key):
 
 # ---- vehicles: physics in Cars\\<Name>\\<Name>.params ---------------------------------
 CARS = DISC / "Cars"
+EXTRA_FILE = MODS / "vehicles.txt"      # "Name=Base" lines: the copies the game adds (src/decomp/vehicles_ext.c)
+
+
+def read_extra():
+    """{copy: the game's vehicle it was made from}"""
+    out = {}
+    if EXTRA_FILE.is_file():
+        for line in EXTRA_FILE.read_text("utf-8").splitlines():
+            name, _, base = line.partition("=")
+            if name.strip() and base.strip():
+                out[name.strip()] = base.strip()
+    return out
+
+
+def all_vehicles():
+    return vehicles.vehicles(CARS) + sorted(read_extra())
+
+
+def origin(name):
+    """The game's own vehicle whose files are this one's 'original'."""
+    return read_extra().get(name, name)
+
+
+def disc(name, filename):
+    """A file of the game's own for this vehicle (a copy's is its base's, renamed back)."""
+    base = origin(name)
+    if base != name and filename.startswith(name):
+        filename = base + filename[len(name):]
+    return CARS / base / filename
 
 
 def vehicle_path(name):
-    if name not in vehicles.vehicles(CARS):
+    if name not in all_vehicles():
         raise ValueError("no such vehicle")
     return MODS / "Cars" / name / (name + ".params")
 
 
 def vehicle_files(name):
     """(the game's text, the text in use: yours if you changed it)."""
-    original = (CARS / name / (name + ".params")).read_text("latin-1")
+    original = (disc(name, name + ".params")).read_text("latin-1")
     mine = vehicle_path(name)
     return original, (mine.read_text("latin-1") if mine.is_file() else original)
 
 
+def vehicle_changed(name):
+    mine = vehicle_path(name)
+    return mine.is_file() and mine.read_text("latin-1") != disc(name, name + ".params").read_text("latin-1")
+
+
 def list_vehicles():
-    return [{"name": n, "changed": vehicle_path(n).is_file()} for n in vehicles.vehicles(CARS)]
+    extra = read_extra()
+    return [{"name": n, "changed": vehicle_changed(n), "base": extra.get(n, "")} for n in all_vehicles()]
 
 
 def load_vehicle(name):
@@ -454,7 +489,7 @@ def save_vehicle(name, sent):
     path = vehicle_path(name)
     path.parent.mkdir(parents=True, exist_ok=True)
     text = vehicles.write(name, items)
-    if text == vehicles.write(name, vehicles.merged(generic, (CARS / name / (name + ".params")).read_text("latin-1"))):
+    if text == vehicles.write(name, vehicles.merged(generic, (disc(name, name + ".params")).read_text("latin-1"))):
         path.unlink(missing_ok=True)            # same as the game's own: nothing to keep
     else:
         path.write_text(text, "latin-1", newline="\n")
@@ -464,7 +499,7 @@ def save_vehicle(name, sent):
 
 def layout_files(name):
     """(the game's .pts, the one in use)."""
-    original = CARS / name / (name + ".pts")
+    original = disc(name, name + ".pts")
     mine = MODS / "Cars" / name / (name + ".pts")
     return original, (mine if mine.is_file() else original)
 
@@ -506,8 +541,8 @@ def set_rider(name, offset):
     folder = MODS / "Cars" / name
     folder.mkdir(parents=True, exist_ok=True)
     for original, target, make in (
-            (CARS / name / (name + ".pts"), folder / (name + ".pts"), vehicles.shift_points),
-            (CARS / name / "Body.rom", folder / "Body.rom", vehicles.shift_part)):
+            (disc(name, name + ".pts"), folder / (name + ".pts"), vehicles.shift_points),
+            (disc(name, "Body.rom"), folder / "Body.rom", vehicles.shift_part)):
         source = target if target.is_file() else original
         data = make(source.read_bytes(), delta)
         if nearly_same(data, original.read_bytes()) and not any(offset):
@@ -542,7 +577,7 @@ def vehicle_layout(name):
     parts = []
     for part, point in vehicles.PART_POINT.items():
         rom = MODS / "Cars" / name / (part + ".rom")
-        rom = rom if rom.is_file() else CARS / name / (part + ".rom")
+        rom = rom if rom.is_file() else disc(name, part + ".rom")
         if rom.is_file():
             parts.append({"part": part, "point": point, "meshes": vehicles.mesh_flat(rom.read_bytes()),
                           "own": (MODS / "Cars" / name / (part + ".rom")).is_file()})
@@ -618,7 +653,7 @@ def vehicle_model(name):
     parts = []
     for part, point in vehicles.PART_POINT.items():
         rom = MODS / "Cars" / name / (part + ".rom")
-        rom = rom if rom.is_file() else CARS / name / (part + ".rom")
+        rom = rom if rom.is_file() else disc(name, part + ".rom")
         if not rom.is_file():
             continue
         data = rom.read_bytes()
@@ -643,7 +678,7 @@ def vehicle_texture(name, tex):
     vehicle_path(name)
     if not re.fullmatch(r"[A-Za-z0-9_\-]+", tex):
         raise ValueError("bad texture name")
-    for folder in (MODS / "Cars" / name, CARS / name, CARS / "Generic", MODS / "Cars" / "Generic"):
+    for folder in (MODS / "Cars" / name, CARS / origin(name), CARS / "Generic", MODS / "Cars" / "Generic"):
         f = folder / (tex + ".bog")
         if f.is_file():
             width, height, rgba = decode_texture(f.read_bytes())
@@ -676,7 +711,7 @@ def import_mesh(name, part, filename, data, scale, offset):
         mesh = meshio.transform(mesh, 1.0, [-v for v in rider_offset(name)])
     folder = MODS / "Cars" / name
     target = folder / (part + ".rom")
-    source = target if target.is_file() else CARS / name / (part + ".rom")
+    source = target if target.is_file() else disc(name, part + ".rom")
     rom = source.read_bytes()
     spans = vehicles.part_spans(rom)
     if not spans:
@@ -688,8 +723,8 @@ def import_mesh(name, part, filename, data, scale, offset):
     folder.mkdir(parents=True, exist_ok=True)
     target.write_bytes(rom)
     for ext in (".shm",):                               # keep the part's shape file from the original
-        if not (folder / (part + ext)).is_file() and (CARS / name / (part + ext)).is_file():
-            shutil.copy2(CARS / name / (part + ext), folder / (part + ext))
+        if not (folder / (part + ext)).is_file() and (disc(name, part + ext)).is_file():
+            shutil.copy2(disc(name, part + ext), folder / (part + ext))
     use_loose_files()
     return {"saved": True, "triangles": len(mesh[3]), "vertices": len(mesh[0])}
 
@@ -782,15 +817,15 @@ def swap_part(name, part, source):
     if source and source != name:
         vehicle_path(source)
         for ext in (".rom", ".shm"):
-            if (CARS / source / (part + ext)).is_file():
+            if (disc(source, part + ext)).is_file():
                 folder.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(CARS / source / (part + ext), folder / (part + ext))
+                shutil.copy2(disc(source, part + ext), folder / (part + ext))
         use_loose_files()
     if part == "Body" and any(rider_offset(name)):      # keep the rider where it was put
         target = folder / "Body.rom"
         shift = [-v for v in rider_offset(name)]
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(vehicles.shift_part((target if target.is_file() else CARS / name / "Body.rom").read_bytes(), shift))
+        target.write_bytes(vehicles.shift_part((target if target.is_file() else disc(name, "Body.rom")).read_bytes(), shift))
         use_loose_files()
     return {"done": True}
 
@@ -799,10 +834,10 @@ def swap_part(name, part, source):
 def paint_files(name):
     """[(path of the original, path of the loose copy)] for the race texture and the menu one."""
     vehicle_path(name)
-    tex = vehicles.texture_name(CARS, name)
+    tex = vehicles.texture_name(CARS, origin(name))
     if not tex:
         raise ValueError("no texture found")
-    return [(CARS / name / tex, MODS / "Cars" / name / tex),
+    return [(disc(name, tex), MODS / "Cars" / name / tex),
             (DISC / "FrontEnd" / "Cars" / tex, MODS / "FrontEnd" / "Cars" / tex)]
 
 
@@ -964,7 +999,7 @@ def read_cards():
 def vehicle_card(name):
     vehicle_path(name)
     setup = (CARDS_SETUP).read_text("latin-1")
-    m = re.search(r"<%s [^>]*>\s*<Characteristics ([^/]*)/>" % name, setup)
+    m = re.search(r"<%s [^>]*>\s*<Characteristics ([^/]*)/>" % origin(name), setup)
     original = {k: int(v) for k, v in re.findall(r'(\w+)="(\d+)"', m.group(1))}
     own = read_cards().get(name, {})
     shown = NAME_LINES.get(name) and (DISC / "Strings" / "Strings_USA.txt").read_bytes().split(b"\r\n")[NAME_LINES[name] - 1].decode("latin-1")
@@ -978,6 +1013,11 @@ def write_cards():
     """Rebuild the loose VehicleSetup.xml and string files from everything saved."""
     cards = read_cards()
     setup = CARDS_SETUP.read_text("latin-1")
+    copies = read_extra()
+    for name, base in copies.items():                   # a copy is its base's element under its own name
+        m = re.search(r"[ \t]*<%s [^>]*>.*?</%s>\r?\n?" % (base, base), setup, re.S)
+        block = m.group(0).replace("<%s " % base, "<%s " % name).replace("</%s>" % base, "</%s>" % name)
+        setup = setup.replace("</Root>", block + "</Root>") if block.endswith("\n") else setup.replace("</Root>", block + "\r\n</Root>")
     for name, card in cards.items():
         for key, value in card.get("ratings", {}).items():
             setup = re.sub(r"(<%s [^>]*>\s*<Characteristics [^/]*?%s=\")\d+(\")" % (name, key),
@@ -1002,15 +1042,15 @@ def write_cards():
             out.write_bytes(b"\r\n".join(lines))
         else:
             out.unlink(missing_ok=True)
-    for car in vehicles.vehicles(CARS):                 # the 3D model on the vehicle select screen
+    for car in all_vehicles():                 # the 3D model on the vehicle select screen
         out = MODS / "FrontEnd" / "Cars" / (car + ".rom")
-        source = cards.get(car, {}).get("menuModel")
+        source = cards.get(car, {}).get("menuModel") or (origin(car) if car in copies else None)
         if source:
             out.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(DISC / "FrontEnd" / "Cars" / (source + ".rom"), out)
         else:
             out.unlink(missing_ok=True)
-    if cards:
+    if cards or copies:
         use_loose_files()
 
 
@@ -1040,6 +1080,87 @@ def save_card(name, sent):
     CARD_FILE.write_text(json.dumps(cards, indent=1), "utf-8")
     write_cards()
     return {"saved": True}
+
+
+COPY_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]{0,15}")
+MAX_COPIES = 21                                         # the profile keeps one bit per vehicle: 11 + 21 = 32
+
+
+def renamed(filename, old, new):
+    return new + filename[len(old):] if filename.startswith(old) else filename
+
+
+def sync_copies():
+    """Every copy needs all of its files in the mods folder (the game looks them up by its
+    own name); put back any that went missing, from the game's own."""
+    for name, base in read_extra().items():
+        folder = MODS / "Cars" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        for f in (CARS / base).iterdir():
+            target = folder / renamed(f.name, base, name)
+            if f.is_file() and not target.exists():
+                shutil.copy2(f, target)
+
+
+def copy_vehicle(base, name):
+    """A new vehicle that starts as a copy of `base` (the game's or one of your own)."""
+    name = str(name).strip()
+    extra = read_extra()
+    if base not in all_vehicles():
+        raise ValueError("no such vehicle to copy")
+    if not COPY_NAME.fullmatch(name):
+        raise ValueError("the name may hold letters and numbers only, up to 16, starting with a letter")
+    if name.lower() in [v.lower() for v in all_vehicles()] + ["generic"]:
+        raise ValueError("there is already a vehicle called " + name)
+    if len(extra) >= MAX_COPIES:
+        raise ValueError("the game can hold %d copies" % MAX_COPIES)
+    game = origin(base)
+    folder = MODS / "Cars" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    for source, old in ((MODS / "Cars" / base, base), (CARS / game, game)):    # yours first, then the game's
+        if not source.is_dir():
+            continue
+        for f in source.iterdir():
+            target = folder / renamed(f.name, old, name)
+            if f.is_file() and not target.exists():
+                shutil.copy2(f, target)
+    with EXTRA_FILE.open("a", encoding="utf-8", newline="") as out:
+        out.write("%s=%s\n" % (name, game))
+    cards, riders = read_cards(), read_riders()
+    if base in cards:
+        cards[name] = json.loads(json.dumps(cards[base]))
+        CARD_FILE.write_text(json.dumps(cards, indent=1), "utf-8")
+    if base in riders:
+        riders[name] = riders[base]
+        RIDER_FILE.write_text(json.dumps(riders, indent=1), "utf-8")
+    shown = MODS / "FrontEnd" / "Cars" / (base + ".rom")
+    if shown.is_file():                                 # a changed menu picture comes along
+        (MODS / "FrontEnd" / "Cars").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(shown, MODS / "FrontEnd" / "Cars" / (name + ".rom"))
+    write_cards()
+    return {"name": name, "base": game}
+
+
+def delete_copy(name):
+    extra = read_extra()
+    if name not in extra:
+        raise ValueError("only copies you made can be deleted")
+    kept = {k: v for k, v in extra.items() if k != name}
+    if kept:
+        EXTRA_FILE.write_text("".join("%s=%s\n" % kv for kv in kept.items()), "utf-8")
+    else:
+        EXTRA_FILE.unlink(missing_ok=True)
+    folder = MODS / "Cars" / name
+    if folder.is_dir():
+        shutil.rmtree(folder)
+    (MODS / "FrontEnd" / "Cars" / (name + ".rom")).unlink(missing_ok=True)
+    cards, riders = read_cards(), read_riders()
+    if cards.pop(name, None) is not None:
+        CARD_FILE.write_text(json.dumps(cards, indent=1), "utf-8")
+    if riders.pop(name, None) is not None:
+        RIDER_FILE.write_text(json.dumps(riders, indent=1), "utf-8")
+    write_cards()
+    return {"deleted": name}
 
 
 CARDS_SETUP = DISC / "Setup" / "VehicleSetup.xml"
@@ -1611,6 +1732,8 @@ class Server(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self, body, kind="application/json", status=200):
+        if self.command == "POST" and status == 200:
+            sync_copies()                   # a save may have removed a file a copy still needs
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", kind)
@@ -1738,7 +1861,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(swap_part(str(changes["name"]), str(changes["part"]), str(changes.get("source") or "")))
             if self.path.startswith("/api/vehicle-reset/"):
                 reset_vehicle(unquote(self.path[len("/api/vehicle-reset/"):]))
+                sync_copies()
                 return self.reply({"reset": True})
+            if self.path == "/api/vehicle-copy":
+                return self.reply(copy_vehicle(str(changes["base"]), changes["name"]))
+            if self.path.startswith("/api/vehicle-delete/"):
+                return self.reply(delete_copy(unquote(self.path[len("/api/vehicle-delete/"):])))
             if self.path == "/api/new":
                 return self.reply({"key": new_track(changes["name"], changes["mode"], changes["from"])})
             if self.key("/api/track/"):
@@ -1770,5 +1898,6 @@ if __name__ == "__main__":
         server = Server(("127.0.0.1", PORT), Handler)
     except OSError:
         sys.exit(f"Port {PORT} is busy: is another track editor still running?")
+    sync_copies()
     print(f"Track editor: http://127.0.0.1:{PORT}   (Ctrl+C to stop)", flush=True)
     server.serve_forever()

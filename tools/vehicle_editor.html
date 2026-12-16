@@ -34,6 +34,8 @@ canvas{background:#0a0c0e;border:1px solid #2a2f36;border-radius:4px;cursor:ns-r
   <label>Copy numbers from <select id="from"><option value="">choose...</option></select></label>
   <button id="save" class="primary" title="Ctrl+S">Save</button>
   <button id="revert" title="Put back the game's own numbers for this vehicle">Back to the game's vehicle</button>
+  <button id="copy" title="Make a new vehicle that starts as a copy of this one: it gets its own place on the vehicle select screen">Copy this vehicle...</button>
+  <button id="delcopy" title="Remove this copy and its files" hidden>Delete this copy</button>
   <input id="find" placeholder="search settings" size="18">
   <a href="/">Track Studio</a>
   <span id="status"></span>
@@ -875,7 +877,7 @@ async function save(){
 $("#save").onclick=save;
 $("#revert").onclick=async()=>{ if(!confirm("Put back everything of the game's own for "+current+": numbers, layout and parts?")) return;
   try{await api("/api/vehicle-reset/"+encodeURIComponent(current),{}); await load(current); say("Back to the game's numbers.")}catch(e){say(e.message)}};
-$("#car").onchange=async()=>{ if(dirty&&!confirm("Discard unsaved changes?")){$("#car").value=current; return} await load($("#car").value)};
+$("#car").onchange=async()=>{ if(dirty&&!confirm("Discard unsaved changes?")){$("#car").value=current; return} await load($("#car").value); showCopyButtons()};
 $("#find").oninput=draw;
 $("#from").onchange=async()=>{const n=$("#from").value; if(!n) return;
   try{const v=await api("/api/vehicle/"+encodeURIComponent(n)); const by=Object.fromEntries(v.items.map(i=>[i.id,i]));
@@ -884,8 +886,19 @@ $("#from").onchange=async()=>{const n=$("#from").value; if(!n) return;
   $("#from").value=""};
 onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==="s"){e.preventDefault(); save()}};
 onbeforeunload=e=>{if(dirty){e.preventDefault(); e.returnValue=""}};
+async function fillCars(pick){
+  const v=(await api("/api/vehicles")).vehicles; copies=Object.fromEntries(v.filter(x=>x.base).map(x=>[x.name,x.base]));
+  for(const id of ["#car","#from"]) $(id).innerHTML=id==="#from"?'<option value="">choose...</option>':"";
+  for(const x of v){for(const id of ["#car","#from"]){const o=document.createElement("option"); o.value=x.name; o.textContent=x.name+(x.base?" (copy of "+x.base+")":"")+(x.changed&&id==="#car"?" (changed)":""); $(id).append(o)}}
+  vehicleNames=v.map(x=>x.name); return pick&&vehicleNames.includes(pick)?pick:v[0].name}
+let copies={};
+const showCopyButtons=()=>{$("#delcopy").hidden=!copies[current]};
+$("#copy").onclick=async()=>{ if(dirty&&!confirm("Discard unsaved changes?")) return;
+  const name=prompt("Name of the new vehicle (letters and numbers, up to 16):",current+"2"); if(!name) return;
+  try{const from=current; await api("/api/vehicle-copy",{base:from,name}); const n=await fillCars(name.trim()); await load(n); $("#car").value=n; showCopyButtons();
+    say(n+" is a copy of "+from+". Change its numbers, then in the game it is the last vehicle on the vehicle select screen.")}catch(e){say(e.message)}};
+$("#delcopy").onclick=async()=>{ if(!confirm("Delete "+current+" and all its files? This cannot be undone.")) return;
+  try{await api("/api/vehicle-delete/"+encodeURIComponent(current),{}); const n=await fillCars(); await load(n); $("#car").value=n; showCopyButtons(); say("Deleted.")}catch(e){say(e.message)}};
 (async()=>{
-  const v=(await api("/api/vehicles")).vehicles;
-  for(const x of v){for(const id of ["#car","#from"]){const o=document.createElement("option"); o.value=x.name; o.textContent=x.name+(x.changed&&id==="#car"?" (changed)":""); $(id).append(o)}}
-  vehicleNames=v.map(x=>x.name); await load(v[0].name)})().catch(e=>say(e.message));
+  const first=await fillCars(); await load(first); showCopyButtons()})().catch(e=>say(e.message));
 </script></body></html>
