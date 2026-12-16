@@ -43,6 +43,7 @@ import tiled
 import track_data
 import track_view
 import vehicles
+import wavebank
 
 ROOT = Path(__file__).resolve().parent.parent
 GAME = Path(os.environ.get("QPR2_GAME") or ROOT / "recomp" / "game")   # the launcher says where
@@ -573,39 +574,7 @@ def xbox_adpcm_wav(data, seconds):
     at = data.index(b"data", 12) + 8
     block = 36 * channels
     blocks = min((len(data) - at) // block, seconds * rate // 64)
-    steps = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88,
-             97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658,
-             724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660,
-             4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818,
-             18500, 20350, 22385, 24623, 27086, 29794, 32767]
-    moves = (-1, -1, -1, -1, 2, 4, 6, 8)
-    out = [0] * (blocks * 64 * channels)
-    for b in range(blocks):
-        start = at + b * block
-        for c in range(channels):
-            value, index = struct.unpack_from("<hB", data, start + 4 * c)
-            index = min(index, 88)
-            to = b * 64 * channels + c
-            for group in range(8):                  # 4 bytes of one channel, then 4 of the next
-                word = start + 4 * channels + (group * channels + c) * 4
-                for byte in data[word:word + 4]:
-                    for nibble in (byte & 15, byte >> 4):
-                        step = steps[index]
-                        delta = step >> 3
-                        if nibble & 4:
-                            delta += step
-                        if nibble & 2:
-                            delta += step >> 1
-                        if nibble & 1:
-                            delta += step >> 2
-                        value = max(-32768, value - delta) if nibble & 8 else min(32767, value + delta)
-                        index = max(0, min(88, index + moves[nibble & 7]))
-                        out[to] = value
-                        to += channels
-    pcm = struct.pack("<%dh" % len(out), *out)
-    return (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " +
-            struct.pack("<IHHIIHH", 16, 1, channels, rate, rate * channels * 2, channels * 2, 16) +
-            b"data" + struct.pack("<I", len(pcm)) + pcm)
+    return wavebank.wav(wavebank.decode(data[at:], channels, blocks), channels, rate)
 
 
 @functools.lru_cache(maxsize=4)
@@ -2341,6 +2310,102 @@ def icon_save(name, sent):
     return {"saved": True}
 
 
+# ---- Sounds: your own clips in the game's sound banks (docs/sound.md, "The banks") ---------------
+SOUND_BANKS = (("Riders", "Riders: voices, hits and falls"), ("Vehicles", "Vehicles"), ("SpotFX", "Effects"),
+               ("Stadium", "Stadium"), ("Dunes", "Dunes background"), ("Forest", "Forest background"),
+               ("Glacier", "Glacier background"), ("Indust", "Industrial background"), ("Swamp", "Swamp background"))
+MOST_SOUND_SECONDS = 60
+
+
+def sound_bank(bank):
+    """(the disc's file, yours)."""
+    if bank not in dict(SOUND_BANKS):
+        raise ValueError("there is no such set of sounds")
+    return DISC / "Sound" / bank / "SampleBank.xwb", MODS / "Sound" / bank / "SampleBank.xwb"
+
+
+def sound_notes():
+    """{"Riders/3": {"label": what you call it, "from": the file that replaced it}}. Kept beside the mods, not in
+    them: the game does not read it."""
+    try:
+        return json.loads((MODS_HOME / "sounds.json").read_text("utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def read_bank(bank, original=False):
+    disc_file, own = sound_bank(bank)
+    return wavebank.read((disc_file if original or not own.is_file() else own).read_bytes())
+
+
+def sounds_info():
+    notes, banks = sound_notes(), []
+    for bank, label in SOUND_BANKS:
+        if not sound_bank(bank)[0].is_file():
+            continue
+        was, now = read_bank(bank, True)[1], read_bank(bank)[1]
+        clips = []
+        for n, (a, b) in enumerate(zip(was, now)):
+            note = notes.get(f"{bank}/{n}", {})
+            changed = a["data"] != b["data"]
+            clips.append({"n": n, "seconds": round(wavebank.seconds(b), 2), "rate": wavebank.mini_format(b["format"])[2],
+                          "changed": changed, "label": note.get("label", ""), "from": note.get("from", "") if changed else ""})
+        banks.append({"id": bank, "label": label, "clips": clips})
+    return {"banks": banks}
+
+
+def sound_number(sounds, n):
+    n = int(n)
+    if not 0 <= n < len(sounds):
+        raise ValueError("there is no such sound")
+    return n
+
+
+def sound_wav(bank, n, original=False):
+    sounds = read_bank(bank, original)[1]
+    return wavebank.wav(*wavebank.samples_of(sounds[sound_number(sounds, n)]))
+
+
+def set_sound(sent):
+    """One change: a clip's own sound (mono 16-bit samples at the clip's rate), its label, the game's clip or whole
+    set back."""
+    bank = sent.get("bank")
+    disc_file, own = sound_bank(bank)
+    header, was = wavebank.read(disc_file.read_bytes())
+    now = read_bank(bank)[1]
+    notes = sound_notes()
+    if sent.get("reset") and sent.get("n") is None:
+        now = was
+        for note in (v for k, v in notes.items() if k.startswith(bank + "/")):
+            note.pop("from", None)
+    else:
+        n = sound_number(was, sent.get("n"))
+        note = notes.setdefault(f"{bank}/{n}", {})
+        if "label" in sent:
+            note["label"] = str(sent["label"]).strip()[:40]
+        if sent.get("reset"):
+            now[n] = was[n]
+            note.pop("from", None)
+        elif "pcm" in sent:
+            pcm = base64.b64decode(sent["pcm"])
+            rate = wavebank.mini_format(was[n]["format"])[2]
+            if len(pcm) < 2 or len(pcm) % 2 or len(pcm) // 2 > MOST_SOUND_SECONDS * rate:
+                raise ValueError("a sound must be between a moment and %d seconds long" % MOST_SOUND_SECONDS)
+            data = wavebank.encode(struct.unpack("<%dh" % (len(pcm) // 2), pcm))
+            now[n] = dict(was[n], data=data)
+            note["from"] = str(sent.get("from") or "your sound")[:80]
+    if all(a["data"] == b["data"] for a, b in zip(was, now)):
+        own.unlink(missing_ok=True)               # nothing of yours left: the game reads its own file
+    else:
+        own.parent.mkdir(parents=True, exist_ok=True)
+        own.write_bytes(wavebank.build(header, now))
+        use_loose_files()
+    MODS_HOME.mkdir(parents=True, exist_ok=True)
+    (MODS_HOME / "sounds.json").write_text(json.dumps({k: v for k, v in notes.items() if any(v.values())}, indent=1),
+                                           "utf-8")
+    return sounds_info()
+
+
 # ---- Music: songs of your own in the race playlist (docs/music-format.md) ----
 # The pack is files\music.txt, one "Artist | Title | name.ext" line per song (a "-" keeps the game's song of that
 # slot) and the song files in files\Custom. "+ Artist | Title | name.ext" lines are extra songs, any number, added
@@ -3392,7 +3457,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(PAGE.read_bytes(), "text/html; charset=utf-8")
         if self.path == "/library":
             return self.reply(LIBRARY_PAGE.read_bytes(), "text/html; charset=utf-8")
-        if self.path in ("/vehicles", "/riders", "/music"):   # one page, three sections
+        if self.path in ("/vehicles", "/riders", "/music", "/sounds"):   # one page, four sections
             return self.reply(VEHICLE_PAGE.read_bytes(), "text/html; charset=utf-8")
         if self.path == "/shell.js":
             return self.reply(SHELL_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
@@ -3432,6 +3497,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(rider_texture(unquote(who), unquote(stem)), "image/png")
             if self.path.startswith("/api/rider-icon-png/"):
                 return self.reply(rider_icon_png(unquote(self.path[len("/api/rider-icon-png/"):].split("?")[0])), "image/png")
+            if self.path == "/api/sounds":
+                return self.reply(sounds_info())
+            if self.path.startswith("/api/sound/"):          # <bank>/<n>, ?original for the game's
+                where, _, query = self.path[len("/api/sound/"):].partition("?")
+                bank, _, n = where.partition("/")
+                return self.reply_audio(sound_wav(bank, n, "original" in query.split("&")), AUDIO_KINDS[".wav"])
             if self.path == "/api/music":
                 return self.reply(list_music())
             if self.path.startswith("/api/music-play/"):
@@ -3564,6 +3635,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(copy_vehicle(str(changes["base"]), changes["name"]))
             if self.path.startswith("/api/vehicle-delete/"):
                 return self.reply(delete_copy(unquote(self.path[len("/api/vehicle-delete/"):])))
+            if self.path == "/api/sound":
+                return self.reply(set_sound(changes))
             if self.path == "/api/music-song":
                 if changes.get("library"):
                     changes = music_from_library(changes)

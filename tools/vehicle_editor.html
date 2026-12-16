@@ -519,15 +519,65 @@ function field(item,showWheel){
   if(item.comment){const h=document.createElement("div"); h.className="h"; h.textContent=item.comment; v.append(h)}
   f.append(n,v); return f}
 
+// Sounds: the game's own clips, played and replaced one at a time (docs/sound.md). Your sound is decoded here in
+// the browser (any audio file it can play), mixed to one channel at the clip's rate, and sent as plain samples.
+let sounds=null, soundBank="Riders";
+async function loadSounds(){ sounds=await api("/api/sounds") }
+async function soundSamples(bytes,rate){
+  const heard=await new OfflineAudioContext(1,1,rate).decodeAudioData(bytes);
+  if(heard.duration>60) throw new Error("a sound must be 60 seconds or shorter");
+  const out=new OfflineAudioContext(1,Math.max(1,Math.ceil(heard.duration*rate)),rate), source=out.createBufferSource();
+  source.buffer=heard; source.connect(out.destination); source.start();
+  const mono=(await out.startRendering()).getChannelData(0), pcm=new Uint8Array(mono.length*2), view=new DataView(pcm.buffer);
+  mono.forEach((v,i)=>view.setInt16(i*2,Math.round(Math.max(-1,Math.min(1,v))*32767),true));
+  let text=""; for(let i=0;i<pcm.length;i+=8192) text+=String.fromCharCode.apply(null,pcm.subarray(i,i+8192));
+  return btoa(text)}
+async function soundSend(body,done){
+  try{sounds=await api("/api/sound",body); say(done); draw()}catch(e){say("Not done: "+e.message)}}
+let soundAudio=null;
+function soundPlay(url){soundAudio=soundAudio||new Audio(); soundAudio.src=url; soundAudio.play().catch(e=>say("Could not play it: "+e.message))}
+function drawSounds(main){
+  if(!sounds){loadSounds().then(draw).catch(e=>say(e.message)); return}
+  main.append(el("h2","","Sounds"),el("p","note","The game's own sound clips. Play one, then put your own in its place (.wav, .mp3, .ogg or .flac, mixed to one channel). The game does not name them: type what you hear in the box, so you can find it again. Start the game after a change. Only sounds you are allowed to use belong here."));
+  const tabs=el("div","row");
+  for(const b of sounds.banks){const n=b.clips.filter(c=>c.changed).length, t=el("button",b.id===soundBank?"primary":"",b.label+(n?" ("+n+" yours)":""));
+    t.onclick=()=>{soundBank=b.id; draw()}; tabs.append(t)}
+  main.append(tabs);
+  const bank=sounds.banks.find(b=>b.id===soundBank)||sounds.banks[0];
+  if(!bank){main.append(el("p","note","The sounds were not found in your game folder.")); return}
+  const box=panel(main,bank.label);
+  for(const c of bank.clips){
+    const at={bank:bank.id,n:c.n}, url="/api/sound/"+bank.id+"/"+c.n, name="Sound "+(c.n+1);
+    const play=el("button","play","▶"); play.title="Play "+name; play.setAttribute("aria-label","Play "+name); play.onclick=()=>soundPlay(url+"?t="+Date.now());
+    const {what,acts}=songRow(box,play,name);
+    const label=el("input"); label.value=c.label; label.maxLength=40; label.placeholder="What is it? (hit, cheer...)"; label.setAttribute("aria-label",name+" label");
+    label.onchange=()=>soundSend({...at,label:label.value},"Saved.");
+    what.append(label,el("small","",c.seconds+" s"+(c.changed?" · yours: "+c.from:"")));
+    const put=async(bytes,from)=>{try{say("Putting "+from+" in..."); await soundSend({...at,from,pcm:await soundSamples(bytes,c.rate)},"Saved. Start the game to hear it.")}
+      catch(e){say("Not done: "+(e.name==="EncodingError"?from+" is not a sound this browser can read":e.message))}};
+    const pick=el("input"); pick.type="file"; pick.accept=".wav,.ogg,.mp3,.flac"; pick.hidden=true;
+    pick.onchange=async()=>{const f=pick.files[0]; if(f) await put(await f.arrayBuffer(),f.name); pick.value=""};
+    const choose=el("button","","Replace..."); choose.onclick=()=>pick.click();
+    const down=el("a","btn","Export"); down.href=url; down.download=bank.id+"_"+(c.n+1)+(c.label?"_"+c.label.replace(/[^A-Za-z0-9]+/g,"_"):"")+".wav";
+    acts.append(choose,pick,libPick.select("song","From library...",async n=>put(await (await fetch("/api/library-file/"+encodeURIComponent(n))).arrayBuffer(),n)),down);
+    if(c.changed){
+      const old=el("button","","Hear the game's"); old.onclick=()=>soundPlay(url+"?original&t="+Date.now());
+      const back=el("button","","Use the game's"); back.onclick=()=>soundSend({...at,reset:true},name+" is the game's again.");
+      acts.append(old,back)}}
+  if(bank.clips.some(c=>c.changed)){const all=el("button","","Put back the whole set");
+    all.onclick=()=>{if(confirm("Put all of the game's sounds back in "+bank.label+"? Your replacements in this set are removed.")) soundSend({bank:bank.id,reset:true},"The game's sounds are back.")};
+    box.append(all)}}
+
 function draw(){
   const main=$("#main"), was=main.scrollTop; main.textContent="";
-  if(riderOpen||STUDIO_SECTION==="music") queueMicrotask(()=>{main.scrollTop=was});             // a change on a rider's page stays where it was
+  if(riderOpen||STUDIO_SECTION==="music"||STUDIO_SECTION==="sounds") queueMicrotask(()=>{main.scrollTop=was});             // a change on a rider's page stays where it was
   if(group===-1&&!$("#find").value.trim()) return drawTune(main);
   if(group===GROUPS.length&&!$("#find").value.trim()) return drawLayout(main);
   if(group===GROUPS.length+1&&!$("#find").value.trim()) return drawCard(main);
   if(group===GROUPS.length+2&&!$("#find").value.trim()) return drawPaint(main);
   if(group===GROUPS.length+3&&!$("#find").value.trim()) return drawPose(main);
   if(group===GROUPS.length+4&&!$("#find").value.trim()) return drawRiders(main);
+  if(STUDIO_SECTION==="sounds") return drawSounds(main);
   if(group===GROUPS.length+5&&!$("#find").value.trim()) return drawMusic(main);
   const q=$("#find").value.trim().toLowerCase();
   if(q){
@@ -1348,6 +1398,6 @@ $("#delcopy").onclick=async()=>{ if(!confirm("Delete "+current+" and all its fil
   try{await api("/api/vehicle-delete/"+encodeURIComponent(current),{}); const gone=current; current=""; await showGallery(); say("Deleted "+gone+".")}catch(e){say(e.message)}};
 (async()=>{
   if(STUDIO_SECTION!=="vehicles"){ // Riders and Music: the same screens as before, under their own address
-    document.body.classList.add("plain"); group=GROUPS.length+(STUDIO_SECTION==="riders"?4:5); draw(); return}
+    document.body.classList.add("plain"); group=GROUPS.length+({riders:4,music:5,sounds:6})[STUDIO_SECTION]; draw(); return}
   await showGallery()})().catch(e=>say(e.message));
 </script></body></html>

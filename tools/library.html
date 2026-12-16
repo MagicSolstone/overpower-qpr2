@@ -37,7 +37,7 @@ aside label select,aside label input[type=number]{width:150px}
 <script src="/libpick.js"></script>
 <main>
   <div class="row" id="chips"></div>
-  <div id="drop">Drop models (.glb, .gltf, .obj), pictures (.png, .jpg) or songs (.wav, .ogg, .mp3, .flac) here. Import once, then use them again. A song named "Artist - Title" fills in both.</div>
+  <div id="drop">Drop models (.glb, .gltf, .obj), pictures (.png, .jpg) or songs and sounds (.wav, .ogg, .mp3, .flac) here. Import once, then use them again. A song named "Artist - Title" fills in both.</div>
   <div id="grid"></div>
 </main>
 <aside id="detail"></aside>
@@ -73,7 +73,7 @@ function paint(cv,m){
     g.fillStyle=g.strokeStyle=`rgb(${light},${Math.round(light*0.86)},${Math.round(light*0.7)})`;
     g.beginPath(); for(const q of [a,b,c]) g.lineTo(cv.width/2+q[0]*s, cv.height/2-q[1]*s); g.closePath(); g.fill(); g.stroke()}
 }
-const KIND={model:"Model",picture:"Picture",song:"Song"};
+const KIND={model:"Model",picture:"Picture",song:"Audio"};
 function thumb(i,id){
   if(i.kind==="song") return id?make("audio",{controls:true,src:address(i),id}):make("div",{className:"note-art",textContent:"\u266a"});
   if(i.kind==="picture") return make("img",{src:address(i),alt:i.name,id:id||""});
@@ -85,7 +85,7 @@ const places=i=>[...(i.kind==="picture"?i.shapes.map(n=>"shape "+n):i.maps.map(n
 const uses=i=>{const n=places(i).length; return n?"used in "+n+" place"+(n>1?"s":""):i.onMaps&&i.kind==="model"?"ready for maps":"not used yet"};
 function draw(){
   const chips=$("#chips"); chips.textContent="";
-  for(const [k,label] of [["all","All"],["model","Models"],["picture","Pictures"],["song","Songs"]]){
+  for(const [k,label] of [["all","All"],["model","Models"],["picture","Pictures"],["song","Songs and sounds"]]){
     const b=make("button",{textContent:label,className:"chip"+(kind===k?" on":"")}); b.onclick=()=>{kind=k; draw()}; chips.append(b)}
   const q=$("#find").value.trim().toLowerCase(), grid=$("#grid"); grid.textContent="";
   const shown=items.filter(i=>(kind==="all"||i.kind===kind)&&i.name.toLowerCase().includes(q));

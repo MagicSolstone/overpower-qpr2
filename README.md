@@ -38,7 +38,7 @@ For split screen, plug in every controller before pressing Play.
 - Controller deadzone, steering feel and trigger settings; button remapping (Pads page); keyboard play.
 - Optional **mods**, made with the built-in **Studio** (the launcher's Map editor button opens it in
   your web browser; it runs only on your PC): your own maps (large ones too), vehicle changes and paint,
-  new riders, your own songs, and a Library for your models and pictures. Wheels and vehicle parts can
+  new riders, your own songs and sound clips, and a Library for your models and pictures. Wheels and vehicle parts can
   be downloaded for Blender as a starting point.
 
 ## If something goes wrong

@@ -47,8 +47,31 @@ cl /O2 /I src\decomp tools\audio_test.c src\decomp\audio_mixer.c
 audio_test.exe
 ```
 
+## The banks, and your own clips
+
+The sounds are in `ATV\Sound\<bank>\SampleBank.xwb`: Riders (56 clips, one bank for all riders as far as known),
+Vehicles (30), SpotFX (7), Stadium (7), and one 10-second background each for Dunes, Forest, Glacier, Indust and
+Swamp. All are mono Xbox ADPCM at 44100 or 22050 Hz. A bank is `WBND`, version 1, flags, the count, a 64-byte name,
+20 bytes a sound (format word, offset, length, loop start, loop length) and the data. The format word is: bit 0
+ADPCM, bits 1-3 channels, bits 4-29 rate. The files name no sound.
+
+The game's loader (`sub_00087AE0`) reads the whole file and sizes its memory from the file and the count, so a clip
+may be any length. The Studio's Sounds screen (`tools/wavebank.py`) rebuilds a bank with your clips and puts it in
+`mods/files/Sound/<bank>/SampleBank.xwb`, where the file overlay serves it in place of the disc's; with nothing of
+yours left the file is removed. Your labels are in `mods/sounds.json`. The browser decodes your file and mixes it
+to one channel at the clip's rate; the server encodes it. A clip taken from the Library is a copy: replacing the
+Library file later does not change the game's sound.
+
+A rebuilt bank holds the game's other sounds, so it is game data: never share it or put it in a package.
+
+**Tested** (2026-12-16, Linux build, headless, from the log): a race loaded rebuilt Riders, Vehicles and SpotFX
+banks through the overlay and played clips at their new, longer lengths (rider clips 3 s for 0.1 to 1.6 s, 4 MB for
+0.9 MB). Not heard by ear, not tried on Windows, the Stadium and background banks not exercised, and no upper limit
+on a bank's size found or looked for.
+
 ## Not done yet
 
 - Video sound on the new mixer.
-- Replacing sounds with your own files.
+- Saying which clip is which (hit, cheer, fall), and whether riders use different ones.
+- A voice of its own for an added rider.
 - Dropping the original voices.

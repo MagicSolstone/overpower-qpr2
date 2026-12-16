@@ -10,6 +10,8 @@
      '<circle cx="12" cy="7" r="3.5"/><path d="M5 21c0-4 3-7 7-7s7 3 7 7"/>'],
     ["music", "/music", "Music", "Your own songs",
      '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>'],
+    ["sounds", "/sounds", "Sounds", "Your own voices, hits and engine noises",
+     '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9c1.3 1.6 1.3 4.4 0 6M19.5 6.5c2.8 3 2.8 8 0 11"/>'],
     ["library", "/library", "Library", "Your own models and pictures, to use anywhere",
      '<path d="M4 4h4v16H4zM10 4h4v16h-4zM16 5l4-1 1 15-4 1z"/>'],
   ];
