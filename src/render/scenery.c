@@ -207,7 +207,11 @@ static void look(SceneryCamera *camera, const float (*constants)[4], int world, 
     }
     if (!writes_depth && !blended && length > 100.0f)
         camera->sky = 1;
-    else if (camera->sky && !camera->known && fabsf(length - 1.0f) < 0.02f) {
+    else if (!lit && camera->sky && !camera->known && fabsf(length - 1.0f) < 0.02f) {
+        /* Not a lit draw: those are riders and quads, placed by their own
+         * model's matrix. Far from a track's objects the rider is the first
+         * thing after the sky, and ground drawn from that matrix turns with
+         * the quad, even upside down. */
         memcpy(camera->rows, constants[96], sizeof camera->rows);
         memcpy(camera->scale, constants[58], 12);
         memcpy(camera->offset, constants[59], 12);
