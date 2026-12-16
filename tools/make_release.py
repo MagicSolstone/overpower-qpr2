@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHIPPED = ("START-HERE.txt", "LICENSE", "THIRD-PARTY.md", "start.cmd", "install-tools.cmd", "launcher.pyw",
            "patches", "src", "play-linux.sh",
            # setting up, and the map editor
-           "tools/setup_from_iso.py", "tools/qpr2_icon.py", "tools/xiso.py", "tools/linux_support.py", "tools/track_editor.py",
+           "tools/setup_from_iso.py", "tools/qpr2_icon.py", "tools/xiso.py", "tools/linux_support.py", "tools/track_editor.py", "tools/music_pack.py",
            "tools/track_editor.html", "tools/editor3d.js", "tools/models.py",
            "tools/terrain.py", "tools/track_data.py", "tools/track_view.py", "tools/modpack.py",
            "tools/vehicles.py", "tools/vehicle_editor.html", "tools/meshio.py", "tools/anim.py", "tools/romwalk.py")

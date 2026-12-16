@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import anim
 import meshio
 import models
+import music_pack
 import romwalk
 import terrain
 import track_data
@@ -1284,6 +1285,148 @@ def delete_rider_copy(name):
     return {"deleted": name}
 
 
+# ---- Music: songs of your own in the race playlist (docs/music-format.md) ----
+# The pack is files\music.txt, one "Artist | Title | name.ext" line per song (a "-" keeps the game's song of that
+# slot) and the song files in files\Custom. Saving writes music.txt and then has tools/music_pack.py make
+# files\Setup\Music.xml from the game's own Music.xml, exactly as `music_pack.py build` does.
+MUSIC_FILE = MODS / "music.txt"
+MUSIC_SONGS = MODS / music_pack.FOLDER
+MUSIC_XML = MODS / "Setup" / "Music.xml"
+MUSIC_UPLOAD_LIMIT = 200 << 20       # bytes of request body for one song (a WAV is about 10 MB a minute)
+
+
+def original_music():
+    """The game's own songs, read from the game folder (never kept in this repository): [{artist, title, file}]."""
+    path = DISC / "Setup" / "Music.xml"
+    if not path.is_file():
+        return []
+    text = path.read_text("utf-8", "replace")
+    out = []
+    for m in re.finditer(r"<Track(\d+)\b([^>]*)>", text):
+        attrs = dict(re.findall(r'(\w+)="([^"]*)"', m.group(2)))
+        out.append({"artist": attrs.get("ArtistName", ""), "title": attrs.get("SongName", ""),
+                    "file": attrs.get("FileName", "")})
+    return out[:music_pack.MAX_SONGS]
+
+
+def read_music():
+    """Your songs by slot: a list of eight, each (artist, title, name, ext) or None."""
+    songs = []
+    if MUSIC_FILE.is_file():
+        songs = music_pack.read_list(str(MUSIC_FILE))[0]
+    return (songs + [None] * music_pack.MAX_SONGS)[:music_pack.MAX_SONGS]
+
+
+def music_file(song):
+    """The path of a song's file in the pack, or None."""
+    return music_pack.find_song(str(MODS), song[2], song[3])[0]
+
+
+def list_music():
+    songs, originals = read_music(), original_music()
+    slots = []
+    for i in range(music_pack.MAX_SONGS):
+        song = songs[i]
+        path = music_file(song) if song else None
+        slots.append({"slot": i + 1, "original": originals[i] if i < len(originals) else None,
+                      "mine": {"artist": song[0], "title": song[1], "file": os.path.basename(path) if path else song[2] + (song[3] or ""),
+                               "missing": path is None} if song else None})
+    return {"slots": slots, "game": bool(originals), "folder": str(MUSIC_SONGS)}
+
+
+def save_music(songs):
+    """Write music.txt, then the game's Music.xml for it with the same code as tools/music_pack.py."""
+    while songs and songs[-1] is None:
+        songs = songs[:-1]
+    if not songs:
+        MUSIC_FILE.unlink(missing_ok=True)
+        MUSIC_XML.unlink(missing_ok=True)       # only ever written from music.txt, so the game's own is served again
+        return
+    MODS.mkdir(parents=True, exist_ok=True)
+    lines = ["-" if s is None else "%s | %s | %s%s" % (s[0], s[1], s[2], s[3] or "") for s in songs]
+    MUSIC_FILE.write_text("# Written by the Studio's Music page. Artist | Title | file in Custom (\"-\" keeps the game's song)\n"
+                          + "\n".join(lines) + "\n", "utf-8")
+    problems = music_pack.build(str(MODS), str(DISC / "Setup" / "Music.xml"))
+    if problems:
+        raise ValueError("; ".join(problems))
+
+
+def music_text(value, what):
+    value = " ".join(str(value or "").replace("|", "/").split())
+    if not value or len(value) > 60:
+        raise ValueError("%s must be 1 to 60 characters" % what)
+    return value
+
+
+def music_slot(value):
+    slot = int(value)
+    if not 1 <= slot <= music_pack.MAX_SONGS:
+        raise ValueError("there are %d song slots" % music_pack.MAX_SONGS)
+    return slot - 1
+
+
+def music_in_use(songs, name, ext, except_slot):
+    return any(s and i != except_slot and s[2].lower() == name.lower() for i, s in enumerate(songs))
+
+
+def music_clean(songs, old):
+    """Delete the file of a song that no slot uses any more."""
+    if old and not any(s and s[2].lower() == old[2].lower() for s in songs):
+        path = music_file(old)
+        if path:
+            Path(path).unlink(missing_ok=True)
+
+
+def set_music_song(slot, artist, title, file_name, data):
+    """Put a song file in a slot (copied into the Custom folder) or, with no file, change the text of the slot's song."""
+    index = music_slot(slot)
+    artist, title = music_text(artist, "the artist"), music_text(title, "the title")
+    songs = read_music()
+    old = songs[index]
+    if data is None:
+        if not old:
+            raise ValueError("choose a song file first")
+        songs[index] = (artist, title, old[2], old[3])
+        save_music(songs)
+        return list_music()
+    stem, ext = os.path.splitext(os.path.basename(str(file_name)))
+    ext = ext.lower()
+    if ext not in music_pack.KINDS:
+        raise ValueError("the song must be a .wav, .ogg, .mp3 or .flac file")
+    name = re.sub(r"[^A-Za-z0-9_-]+", "_", stem).strip("_")[:music_pack.MAX_NAME] or "song"
+    base, n = name, 1
+    while music_in_use(songs, name, ext, index) or (
+            (MUSIC_SONGS / (name + ext)).exists() and not (old and old[2] == name and old[3] == ext)):
+        n += 1
+        name = base[:music_pack.MAX_NAME - len(str(n)) - 1] + "_" + str(n)
+    MUSIC_SONGS.mkdir(parents=True, exist_ok=True)
+    target = MUSIC_SONGS / (name + ext)
+    staged = MUSIC_SONGS / (name + ext + ".new")
+    staged.write_bytes(data)
+    problems = music_pack.check_wav(str(staged)) if ext == ".wav" else music_pack.check_compressed(str(staged), ext)
+    if problems:
+        staged.unlink(missing_ok=True)
+        raise ValueError(problems[0].replace(str(staged), os.path.basename(str(file_name))))
+    os.replace(staged, target)
+    songs[index] = (artist, title, name, ext)
+    try:
+        save_music(songs)
+    except ValueError:
+        target.unlink(missing_ok=True)
+        raise
+    music_clean(songs, old)
+    return list_music()
+
+
+def reset_music_slot(slot):
+    index = music_slot(slot)
+    songs = read_music()
+    old, songs[index] = songs[index], None
+    save_music(songs)
+    music_clean(songs, old)
+    return list_music()
+
+
 CARDS_SETUP = DISC / "Setup" / "VehicleSetup.xml"
 
 
@@ -1898,6 +2041,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"vehicles": list_vehicles()})
             if self.path == "/api/riders":
                 return self.reply(list_riders())
+            if self.path == "/api/music":
+                return self.reply(list_music())
             if self.path.startswith("/api/vehicle/"):
                 return self.reply(load_vehicle(unquote(self.path[len("/api/vehicle/"):])))
             if self.path.startswith("/api/layout/"):
@@ -1947,7 +2092,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "refused"}, status=403)
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if length > 32 << 20:
+            if length > (MUSIC_UPLOAD_LIMIT if self.path == "/api/music-song" else 32 << 20):
                 return self.reply({"error": "too large"}, status=400)
             changes = json.loads(self.rfile.read(length) or b"{}")
             if self.path == "/api/model":
@@ -1990,6 +2135,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(copy_vehicle(str(changes["base"]), changes["name"]))
             if self.path.startswith("/api/vehicle-delete/"):
                 return self.reply(delete_copy(unquote(self.path[len("/api/vehicle-delete/"):])))
+            if self.path == "/api/music-song":
+                return self.reply(set_music_song(changes["slot"], changes.get("artist"), changes.get("title"),
+                                                 changes.get("file", ""),
+                                                 base64.b64decode(changes["data"]) if changes.get("data") else None))
+            if self.path == "/api/music-reset":
+                return self.reply(reset_music_slot(changes["slot"]))
             if self.path == "/api/rider-copy":
                 return self.reply(copy_rider(str(changes["base"]), changes["name"]))
             if self.path.startswith("/api/rider-delete/"):

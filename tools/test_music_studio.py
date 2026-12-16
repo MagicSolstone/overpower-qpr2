@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Tests of the Studio's Music page server calls (tools/track_editor.py) with a made-up game folder and a
+temporary mods folder: no game data, no network beyond localhost."""
+import base64, json, os, struct, sys, tempfile, threading, urllib.request, wave
+tmp = tempfile.mkdtemp()
+game, mods = os.path.join(tmp, "game"), os.path.join(tmp, "mods")
+os.makedirs(os.path.join(game, "ATV", "Setup"))
+with open(os.path.join(game, "ATV", "Setup", "Music.xml"), "w") as f:
+    f.write('<Root FileVersion="1.0000000">\n' + "".join(
+        f'\t<Track{n} ArtistName="Made Up {n}" SongName="Piece {n}" LevelSpecific="0" FileName="Licensed\\Track{n}"/>\n'
+        for n in range(1, 9)) + "</Root>\n")
+import socket
+probe = socket.socket(); probe.bind(("127.0.0.1", 0)); port = probe.getsockname()[1]; probe.close()
+os.environ.update(QPR2_GAME=game, QPR2_MODS_HOME=mods, PORT=str(port))     # the editor checks the Host header against PORT
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import track_editor as te
+
+server = te.Server(("127.0.0.1", port), te.Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+base = "http://127.0.0.1:%d" % port
+
+def call(path, body=None):
+    req = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(),
+                                 {"Content-Type": "application/json"} if body is not None else {})
+    try:
+        return 200, json.load(urllib.request.urlopen(req))
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+def wav_bytes(rate=44100, ch=2, bits=16, frames=60000):
+    p = os.path.join(tmp, "t.wav"); w = wave.open(p, "wb"); w.setnchannels(ch); w.setsampwidth(bits // 8)
+    w.setframerate(rate); w.writeframes(b"\0" * (frames * ch * bits // 8)); w.close()
+    return open(p, "rb").read()
+
+def b64(b): return base64.b64encode(b).decode()
+OGG = b"OggS" + b"\0" * 20 + b"\x01vorbis" + b"\0" * 5000
+res = []
+def expect(ok, what):
+    print(("ok   " if ok else "FAIL ") + what); res.append(ok)
+
+code, r = call("/api/music")
+expect(code == 200 and len(r["slots"]) == 8 and r["slots"][4]["original"]["title"] == "Piece 5"
+       and all(s["mine"] is None for s in r["slots"]), "empty list shows the game's eight songs")
+code, r = call("/api/music-song", {"slot": 1, "artist": "Band | X", "title": "Song", "file": "My Song!.wav", "data": b64(wav_bytes())})
+expect(code == 200 and r["slots"][0]["mine"]["file"] == "My_Song.wav" and r["slots"][0]["mine"]["artist"] == "Band / X",
+       "a WAV goes into slot 1 with a safe name")
+expect(os.path.isfile(os.path.join(mods, "files", "Custom", "My_Song.wav")), "the file was copied into Custom")
+txt = open(os.path.join(mods, "files", "music.txt")).read()
+expect("Band / X | Song | My_Song.wav" in txt, "music.txt written")
+xml = open(os.path.join(mods, "files", "Setup", "Music.xml")).read()
+expect('FileName="Custom\\My_Song"' in xml and 'FileName="Licensed\\Track2"' in xml and 'ArtistName="Made Up 2"' in xml,
+       "Music.xml built from the game's own, other slots kept")
+code, r = call("/api/music-song", {"slot": 3, "artist": "A", "title": "B", "file": "x.ogg", "data": b64(OGG)})
+expect(code == 200 and r["slots"][2]["mine"]["file"] == "x.ogg" and r["slots"][1]["mine"] is None, "an OGG goes into slot 3")
+expect(open(os.path.join(mods, "files", "music.txt")).read().splitlines()[2:3] == ["-"], "slot 2 kept with a dash")
+code, r = call("/api/music-song", {"slot": 3, "artist": "New Artist", "title": "New Title"})
+expect(code == 200 and r["slots"][2]["mine"]["artist"] == "New Artist" and r["slots"][2]["mine"]["file"] == "x.ogg", "text edit keeps the file")
+code, r = call("/api/music-song", {"slot": 4, "artist": "A", "title": "B", "file": "My Song.wav", "data": b64(wav_bytes())})
+expect(code == 200 and r["slots"][3]["mine"]["file"] == "My_Song_2.wav", "same name in another slot gets a new name")
+for what, body in (("bad type refused", {"slot": 5, "artist": "A", "title": "B", "file": "a.aac", "data": b64(b"xx")}),
+                   ("8-bit WAV refused", {"slot": 5, "artist": "A", "title": "B", "file": "a.wav", "data": b64(wav_bytes(bits=8))}),
+                   ("fake OGG refused", {"slot": 5, "artist": "A", "title": "B", "file": "a.ogg", "data": b64(b"RIFF" + b"\0" * 6000)}),
+                   ("empty artist refused", {"slot": 5, "artist": " ", "title": "B", "file": "a.wav", "data": b64(wav_bytes())}),
+                   ("slot 9 refused", {"slot": 9, "artist": "A", "title": "B", "file": "a.wav", "data": b64(wav_bytes())}),
+                   ("text edit of an empty slot refused", {"slot": 6, "artist": "A", "title": "B"})):
+    code, r = call("/api/music-song", body)
+    expect(code == 400 and "error" in r, what)
+expect(sorted(os.listdir(os.path.join(mods, "files", "Custom"))) == ["My_Song.wav", "My_Song_2.wav", "x.ogg"],
+       "refused songs left no files behind")
+code, r = call("/api/music-reset", {"slot": 1})
+expect(code == 200 and r["slots"][0]["mine"] is None and not os.path.exists(os.path.join(mods, "files", "Custom", "My_Song.wav")),
+       "slot 1 back to the game's song, its file deleted")
+code, r = call("/api/music-reset", {"slot": 3}); code, r = call("/api/music-reset", {"slot": 4})
+expect(not os.path.exists(os.path.join(mods, "files", "music.txt")) and not os.path.exists(os.path.join(mods, "files", "Setup", "Music.xml")),
+       "with no songs left music.txt and the generated Music.xml are gone")
+print("all passed" if all(res) else "FAILED"); sys.exit(0 if all(res) else 1)
