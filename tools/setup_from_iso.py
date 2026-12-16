@@ -174,13 +174,16 @@ def updated_since_setup():
 
 def apply_patches():
     os.makedirs(APPLIED, exist_ok=True)
+    # Take off what the last run applied, newest first: some patches change the
+    # same file as an earlier one, and the earlier one can then be neither
+    # recognised as applied nor replaced while the later one sits on top.
+    for folder, name in reversed(PATCHES):
+        used = os.path.join(APPLIED, name)      # the copy applied last time
+        if os.path.exists(used) and fits(folder, used, "--reverse"):
+            run(["git", "-C", folder, "apply", "--reverse", "--ignore-whitespace", used])
     for folder, name in PATCHES:
         patch = os.path.join(ROOT, "patches", name)
-        used = os.path.join(APPLIED, name)      # the copy applied last time
-        if (os.path.exists(used) and not filecmp.cmp(used, patch, shallow=False)
-                and fits(folder, used, "--reverse")):
-            run(["git", "-C", folder, "apply", "--reverse", "--ignore-whitespace", used])
-            print("removed the older: " + name)
+        used = os.path.join(APPLIED, name)
         if fits(folder, patch, "--reverse"):
             print("already applied: " + name)
         elif fits(folder, patch):
