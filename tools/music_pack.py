@@ -13,6 +13,14 @@ game's profile keeps eight on/off bits). A line holding just `-` keeps that
 song as it is. Songs after the last line keep the licensed ones. Lines
 starting with # and empty lines are ignored.
 
+Menu and level music are replaced by lines of their own, anywhere in the file:
+
+    menu = name            also dunes, forest, glacier, indust, swamp, stadium
+
+They name a song in Custom the same way and do not count as playlist lines.
+No Music.xml is needed for them: the game asks for its own file and is given
+yours.
+
     music_pack.py check FILES            report problems, write nothing
     music_pack.py build FILES [--original Music.xml]
                                          check, then write FILES/Setup/Music.xml
@@ -39,6 +47,11 @@ MAX_NAME = 22        # the game copies "Custom\<name>" into a 30-byte slot
 FOLDER = "Custom"
 KINDS = (".wav", ".ogg", ".mp3", ".flac")
 RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
+# place lines, and the disc file each replaces (src/decomp/music_files.c has the same list)
+PLACES = {"menu": r"Music\FrontEnd\FrontEnd.wav", "dunes": r"Music\Dunes\Dunes1.wav",
+          "forest": r"Music\Forest\Forest1.wav", "glacier": r"Music\Glacier\Glacier1.wav",
+          "indust": r"Music\Indust\Indust1.wav", "swamp": r"Music\Swamp\Swamp1.wav",
+          "stadium": r"Music\Stadium\Stadium.wav"}
 
 
 def attr(text):
@@ -47,13 +60,53 @@ def attr(text):
                   .replace('"', "&quot;")) + '"'
 
 
+def is_place_line(line):
+    return "=" in line and "|" not in line
+
+
+def split_name(name):
+    """('song', '.ogg') from 'song.ogg'; ('song', None) from 'song'."""
+    for k in KINDS:
+        if name.lower().endswith(k) and len(name) > len(k):
+            return name[:-len(k)], k
+    return name, None
+
+
+def name_problem(name):
+    if re.fullmatch(r"[A-Za-z0-9_-]{1,%d}" % MAX_NAME, name):
+        return None
+    return f"name '{name}' must be 1 to {MAX_NAME} letters, digits, _ or -"
+
+
+def read_places(path):
+    """{place: (name, ext or None)} from the place lines, and a list of problems."""
+    places, problems = {}, []
+    with open(path, encoding="utf-8-sig") as f:
+        for number, line in enumerate(f, 1):
+            line = line.strip()
+            if line.startswith("#") or not is_place_line(line):
+                continue
+            place, value = [p.strip() for p in line.split("=", 1)]
+            place = place.lower()
+            name, ext = split_name(value)
+            if place not in PLACES:
+                problems.append(f"music.txt line {number}: '{place}' is not one of {', '.join(PLACES)}")
+            elif place in places:
+                problems.append(f"music.txt line {number}: {place} is given twice")
+            elif name_problem(name):
+                problems.append(f"music.txt line {number}: {name_problem(name)}")
+            else:
+                places[place] = (name, ext)
+    return places, problems
+
+
 def read_list(path):
-    """[(artist, title, name) or None for a kept song] and a list of problems."""
+    """[(artist, title, name, ext) or None for a kept song] and a list of problems."""
     songs, problems = [], []
     with open(path, encoding="utf-8-sig") as f:
         for number, line in enumerate(f, 1):
             line = line.strip()
-            if not line or line.startswith("#"):
+            if not line or line.startswith("#") or is_place_line(line):
                 continue
             if line == "-":
                 songs.append(None)
@@ -64,14 +117,9 @@ def read_list(path):
                 songs.append(None)
                 continue
             artist, title, name = parts
-            ext = None
-            for k in KINDS:
-                if name.lower().endswith(k) and len(name) > len(k):
-                    name, ext = name[:-len(k)], k
-                    break
-            if not re.fullmatch(r"[A-Za-z0-9_-]{1,%d}" % MAX_NAME, name):
-                problems.append(f"music.txt line {number}: name '{name}' must be 1 to {MAX_NAME} "
-                                "letters, digits, _ or -")
+            name, ext = split_name(name)
+            if name_problem(name):
+                problems.append(f"music.txt line {number}: {name_problem(name)}")
             for what, text in (("artist", artist), ("title", title)):
                 if len(text) > 60 or any(ord(c) < 32 for c in text):
                     problems.append(f"music.txt line {number}: {what} is too long or has control characters")
@@ -151,17 +199,18 @@ def check(files):
     if not os.path.isfile(listing):
         return [], [f"{listing} not found"]
     songs, problems = read_list(listing)
-    for song in songs:
-        if not song:
-            continue
-        path, kind = find_song(files, song[2], song[3])
+    places, place_problems = read_places(listing)
+    problems += place_problems
+    wanted = [(s[2], s[3]) for s in songs if s] + list(places.values())
+    for name, ext in dict.fromkeys(wanted):
+        path, kind = find_song(files, name, ext)
         if not path:
-            problems.append(f"{os.path.join(files, FOLDER, song[2])}: no {song[3] or '.wav, .ogg, .mp3 or .flac'} file")
+            problems.append(f"{os.path.join(files, FOLDER, name)}: no {ext or '.wav, .ogg, .mp3 or .flac'} file")
         elif kind == ".wav":
             problems += check_wav(path)
         else:
             problems += check_compressed(path, kind)
-    if not any(songs):
+    if not any(songs) and not places:
         problems.append("music.txt has no song")
     return songs, problems
 
@@ -205,6 +254,9 @@ def build(files, original=None):
     songs, problems = check(files)
     if problems:
         return problems
+    target = os.path.join(files, "Setup", "Music.xml")
+    if not any(songs) and not os.path.isfile(target):
+        return []                       # menu and level music need no Music.xml
     path = find_original(original)
     if not path:
         return ["the game's own Setup\\Music.xml was not found; give it with --original"]
@@ -214,7 +266,6 @@ def build(files, original=None):
         xml = build_xml(songs, text)
     except ValueError as e:
         return [str(e)]
-    target = os.path.join(files, "Setup", "Music.xml")
     os.makedirs(os.path.dirname(target), exist_ok=True)
     with open(target, "w", encoding="utf-8", newline="") as f:
         f.write(xml)

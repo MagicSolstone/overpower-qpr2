@@ -74,4 +74,16 @@ d = pack("A|T|a.mp3\n"); raw(d, "a.ogg", b"OggS" + b"\0" * 20 + b"\x01vorbis" + 
 res.append(expect(bool(mp.check(d)[1]), "explicit extension must exist"))
 d = pack("A|T|a.ogg\nB|U|a.mp3\n"); raw(d, "a.ogg", b"OggS" + b"\0" * 20 + b"\x01vorbis" + b"\0" * 5000); raw(d, "a.mp3", b"ID3" + b"\0" * 5000)
 res.append(expect(bool(mp.check(d)[1]), "same stem twice refused"))
+# menu and level music: not slots, no Music.xml needed
+d = pack("menu = m.wav\nA|T|a\nStadium=m\n", a={}, m={})
+songs, problems = mp.check(d)
+res.append(expect(not problems and len(songs) == 1, "place lines are not slots"))
+res.append(expect(mp.read_places(os.path.join(d, "music.txt"))[0] == {"menu": ("m", ".wav"), "stadium": ("m", None)},
+                  "place lines read, one song may serve two places and a slot"))
+d = pack("menu = m\n", m={})
+res.append(expect(mp.check(d)[1] == [] and mp.build(d) == [] and not os.path.exists(os.path.join(d, "Setup")),
+                  "a pack with only menu music is good and writes no Music.xml"))
+for what, listing in (("unknown place refused", "moon = m\n"), ("place given twice refused", "menu = m\nmenu = m\n"),
+                      ("missing place song reported", "swamp = gone\n"), ("bad place name refused", "menu = a b\n")):
+    res.append(expect(bool(mp.check(pack(listing, m={}))[1]), what))
 print("all passed" if all(res) else "FAILED"); sys.exit(0 if all(res) else 1)

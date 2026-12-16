@@ -7,6 +7,10 @@
  * the file overlay serves the cache file (the runtime asks through
  * xbox_set_file_resolver, patches/xboxrecomp-file-resolver.patch).
  *
+ * Menu and level music are the disc's own files, which music.txt replaces with
+ * lines such as "menu = name": the runtime asks for the disc path and gets the
+ * pack's file, so neither Music.xml nor Sound.xml has to change.
+ *
  * A song that cannot be decoded is never fatal: the game is given the
  * licensed song of the same slot instead (Licensed\Track<slot>.wav), and the
  * reason is logged. Decoding streams in small chunks, so the memory used is the
@@ -310,6 +314,148 @@ done:
 
 /* ---- finding the song ---- */
 
+/* "menu = name" and the like: a line with '=' and no '|'. It names music for a
+ * place and is not one of the eight slots. */
+static int is_place_line(const char *line)
+{
+    return !strchr(line, '|') && strchr(line, '=');
+}
+
+/* The disc files a place line can replace (tools/music_pack.py PLACES). */
+static const struct { const char *place, *disc; } s_places[] = {
+    {"menu",    "music/frontend/frontend.wav"},
+    {"dunes",   "music/dunes/dunes1.wav"},
+    {"forest",  "music/forest/forest1.wav"},
+    {"glacier", "music/glacier/glacier1.wav"},
+    {"indust",  "music/indust/indust1.wav"},
+    {"swamp",   "music/swamp/swamp1.wav"},
+    {"stadium", "music/stadium/stadium.wav"},
+};
+
+/* The place whose disc file relative is (either separator, any case), or NULL. */
+static const char *place_of(const char *relative)
+{
+    char norm[64];
+    size_t i, n = strlen(relative);
+
+    if (n >= sizeof norm)
+        return NULL;
+    for (i = 0; i <= n; i++)
+        norm[i] = relative[i] == '\\' ? '/' : (char)tolower((unsigned char)relative[i]);
+    for (i = 0; i < sizeof s_places / sizeof s_places[0]; i++)
+        if (!strcmp(norm, s_places[i].disc))
+            return s_places[i].place;
+    return NULL;
+}
+
+/* The value of music.txt's line for a place, as written (with any extension). */
+static int place_name(const char *folder, const char *place, char *name, size_t size)
+{
+    char path[1024], line[512];
+    FILE *f;
+    int first = 1, found = 0;
+
+    snprintf(path, sizeof path, "%s%cmusic.txt", folder, SEP);
+    f = fopen(path, "r");
+    if (!f)
+        return 0;
+    while (!found && fgets(line, sizeof line, f)) {
+        char *p = line, *eq;
+        size_t n;
+        if (first && !strncmp(p, "\xEF\xBB\xBF", 3))
+            p += 3;
+        first = 0;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p == '#' || !is_place_line(p))
+            continue;
+        n = strcspn(p, " \t=");
+        if (strlen(place) != n || strncasecmp(p, place, n))
+            continue;
+        eq = strchr(p, '=') + 1;
+        while (*eq == ' ' || *eq == '\t')
+            eq++;
+        n = strcspn(eq, " \t\r\n");
+        if (n && n < size) {
+            memcpy(name, eq, n);
+            name[n] = 0;
+            found = 1;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
+/* Where decoded songs are kept. */
+static void cache_folder(char *out, size_t size, const char *folder)
+{
+    const char *home = getenv("QPR2_HOME");
+    if (home && *home)
+        snprintf(out, size, "%s%cmusic-cache", home, SEP);
+    else
+        snprintf(out, size, "%s%c..%cmusic-cache", folder, SEP, SEP);
+}
+
+/* Menu or level music. 1 and a path in out when the pack replaces it; 0 leaves
+ * the disc's own file, also when the pack's song cannot be used. */
+static int resolve_place(const char *folder, const char *place, char *out, size_t size)
+{
+    static const char *const kinds[] = {".wav", ".ogg", ".mp3", ".flac"};
+    char name[64], source[1100], cache_dir[1100], why[1200], decoded[1100];
+    const char *want = NULL;
+    size_t n;
+    int i, k;
+
+    if (!place_name(folder, place, name, sizeof name))
+        return 0;
+    n = strlen(name);
+    for (i = 0; i < 4; i++) {                          /* the name may carry the extension */
+        size_t e = strlen(kinds[i]);
+        if (n > e && !strcasecmp(name + n - e, kinds[i])) {
+            want = kinds[i];
+            name[n - e] = 0;
+            break;
+        }
+    }
+    if (strpbrk(name, "/\\:") || strstr(name, ".."))
+        return 0;
+    for (i = 0; i < 4; i++) {
+        if (want && want != kinds[i])
+            continue;
+        for (k = 0; k < 2; k++) {                      /* ".ogg", then ".OGG" */
+            struct stat st;
+            char ext[8], *p;
+            snprintf(ext, sizeof ext, "%s", kinds[i]);
+            for (p = ext; k && *p; p++)
+                *p = (char)toupper((unsigned char)*p);
+            snprintf(source, sizeof source, "%s%c%s%c%s%s", folder, SEP, FOLDER, SEP, name, ext);
+            if (stat(source, &st) != 0 || S_ISDIR(st.st_mode))
+                continue;
+            why[0] = 0;
+            if (i == 0) {                              /* a WAV is served as it is */
+                if (strlen(source) >= size)
+                    return 0;
+                memcpy(out, source, strlen(source) + 1);
+            } else {
+                cache_folder(cache_dir, sizeof cache_dir, folder);
+                if (!decode(source, name, cache_dir, decoded, sizeof decoded, why, sizeof why) ||
+                    strlen(decoded) >= size) {
+                    fprintf(stderr, "[MUSIC] %s music '%s' not used: %s; the game's own plays\n",
+                            place, name, why[0] ? why : "no room for the path");
+                    return 0;
+                }
+                memcpy(out, decoded, strlen(decoded) + 1);
+            }
+            if (debug())
+                fprintf(stderr, "[MUSIC] %s music comes from %s\n", place, out);
+            return 1;
+        }
+    }
+    fprintf(stderr, "[MUSIC] %s music '%s' not used: no such file in %s; the game's own plays\n",
+            place, name, FOLDER);
+    return 0;
+}
+
 /* The slot (1 to 8) a pack name has in music.txt, 0 when unknown. Same
  * reading as tools/music_pack.py: blank and # lines skipped, "-" keeps a slot. */
 static int slot_of(const char *folder, const char *name)
@@ -329,7 +475,7 @@ static int slot_of(const char *folder, const char *name)
             p += 3;                                 /* a byte order mark */
         while (*p == ' ' || *p == '\t')
             p++;
-        if (*p == '#' || *p == '\r' || *p == '\n' || !*p)
+        if (*p == '#' || *p == '\r' || *p == '\n' || !*p || is_place_line(p))
             continue;
         slot++;
         last = strrchr(p, '|');
@@ -354,12 +500,17 @@ static int slot_of(const char *folder, const char *name)
 int MusicFiles_Resolve(const char *relative, char *out, size_t size)
 {
     static const char *const kinds[] = {".ogg", ".mp3", ".flac"};
-    const char *folder = getenv("RECOMP_FILE_OVERLAY"), *home = getenv("QPR2_HOME");
+    const char *folder = getenv("RECOMP_FILE_OVERLAY"), *place;
     char name[64], source[1100], cache_dir[1100], why[1200], decoded[1100];
     size_t flen = strlen(FOLDER), n = strlen(relative);
     int i, slot, found = 0;
 
-    if (!folder || !*folder || n < flen + 6 || strncasecmp(relative, FOLDER, flen) ||
+    if (!folder || !*folder)
+        return 0;
+    place = place_of(relative);
+    if (place)
+        return resolve_place(folder, place, out, size);
+    if (n < flen + 6 || strncasecmp(relative, FOLDER, flen) ||
         (relative[flen] != '/' && relative[flen] != '\\') || n - flen - 1 - 4 >= sizeof name)
         return 0;
     snprintf(name, sizeof name, "%.*s", (int)(n - flen - 1 - 4), relative + flen + 1);
@@ -382,10 +533,7 @@ int MusicFiles_Resolve(const char *relative, char *out, size_t size)
     }
     if (!found)
         return 0;                                   /* a .wav or nothing: the overlay's business */
-    if (home && *home)
-        snprintf(cache_dir, sizeof cache_dir, "%s%cmusic-cache", home, SEP);
-    else
-        snprintf(cache_dir, sizeof cache_dir, "%s%c..%cmusic-cache", folder, SEP, SEP);
+    cache_folder(cache_dir, sizeof cache_dir, folder);
     why[0] = 0;
     if (decode(source, name, cache_dir, decoded, sizeof decoded, why, sizeof why) &&
         strlen(decoded) < size) {
