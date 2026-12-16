@@ -172,6 +172,8 @@ static void extend_table(void)
 /* Entry hook of the game's allocator: the vehicle manager is made bigger. */
 void Vehicles_SelectExtras(void);
 void CustomTracks_SelectExtras(void);
+void Riders_SelectExtras(void);
+uint32_t Riders_ManagerSize(uint32_t size);
 void Vehicles_Alloc(void)
 {
     if (MEM32(g_esp) == 0x00046617u) {      /* the ATV Select page's constructor, past its loops */
@@ -182,6 +184,11 @@ void Vehicles_Alloc(void)
         CustomTracks_SelectExtras();        /* (an entry hook is one per function: this one serves both pages) */
         return;
     }
+    if (MEM32(g_esp) == 0x0005F938u) {      /* the Rider Select page's constructor, past its two loops of 24 */
+        Riders_SelectExtras();
+        return;
+    }
+    MEM32(g_esp + 4u) = Riders_ManagerSize(MEM32(g_esp + 4u));     /* the rider manager (rider_ext.c) */
     if (MEM32(g_esp + 4u) != MANAGER_SIZE)
         return;
     extend_table();

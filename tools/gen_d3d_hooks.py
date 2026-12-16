@@ -52,7 +52,15 @@ out += ["",
         "void sub_00057B40_enter(void) { Vehicles_CarouselCount(); }",
         # the text of a locked copy on the ATV Select screen (vehicle_select.c)
         "void Vehicles_LockedText(void);",
-        "void sub_0010FCF0_enter(void) { Vehicles_LockedText(); }"]
+        "void sub_0010FCF0_enter(void) { Vehicles_LockedText(); }",
+        # the rider select page and the rider manager (rider_select.c)
+        "void Riders_PageInit(void);",
+        "void sub_0005F310_enter(void) { Riders_PageInit(); }",
+        "void Riders_RingAngle(void);",
+        "void Riders_RingPlace(void);",
+        "void sub_00038B20_enter(void) { Riders_RingAngle(); }",
+        "void sub_00038B90_enter(void) { Riders_RingPlace(); }",
+        "void sub_00038EA0_enter(void) { Riders_RingPlace(); }"]
 
 # The DirectSound calls the project's sound mixer listens to (audio_game.c).
 out += ["",

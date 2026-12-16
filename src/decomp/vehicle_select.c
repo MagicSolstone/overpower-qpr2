@@ -48,6 +48,8 @@ uint32_t Vehicles_GuestCall(void (*function)(void), uint32_t self, int count, co
 int Vehicles_Count(void);
 int Vehicles_RequiredIndex(int extra);
 const char *Vehicles_NameOf(int index);
+int Riders_ExtraOf(uint32_t guest_name);
+const char *Riders_ExtraName(int extra);
 
 static uint32_t s_pictures[MAX_VEHICLES];   /* picture widgets of vehicles 11.. */
 static uint32_t unlocked_depth(uint32_t unlocks, uint32_t index, int depth);
@@ -154,9 +156,11 @@ void decomp_00064AF0(void)
 }
 
 /* Entry hook of 0x00065030, which frees the eleven in the table: free the rest. */
+void Riders_FreeWidgets(void);
 void Vehicles_FreePictures(void)
 {
     uint32_t i;
+    Riders_FreeWidgets();                   /* the same function frees the rider widgets (rider_select.c) */
     for (i = BASE_COUNT; i < MAX_VEHICLES; i++) {
         if (s_pictures[i]) {
             uint32_t flag = 1;
@@ -179,10 +183,13 @@ void Vehicles_RingCount(void)
  * the item count): the ATV Select page's call, which returns to 0x000464FE, builds
  * for every vehicle. */
 void CustomTracks_CarouselCount(void);
+void Riders_CarouselCount(void);
 void Vehicles_CarouselCount(void)
 {
     if (MEM32(g_esp) == 0x000464FEu)
         MEM32(MEM32(g_esp + 8u)) = (uint32_t)vehicle_count();
+    else if (MEM32(g_esp) == 0x0005F888u)
+        Riders_CarouselCount();             /* the Rider Select page's call */
     else
         CustomTracks_CarouselCount();       /* the Track Select page's call (an entry hook is one per function) */
 }
@@ -277,11 +284,17 @@ static int32_t text_key_id(uint32_t table, uint32_t name)
  * of the table puts a new array there, which is noticed and extended again. */
 static uint32_t s_text_array;
 
-static int32_t extra_text_id(uint32_t table, int extra)
+/* The array has room for the new vehicles' names (slots 0..20) and the new riders' (slots
+ * 21..28, see rider_ext.c). `name` is what goes on the screen: capitals, and a rider's
+ * underscores are spaces. */
+#define RIDER_SLOT0 (MAX_VEHICLES - BASE_COUNT)
+#define TEXT_SLOTS (RIDER_SLOT0 + 8)
+
+static int32_t extra_text_id(uint32_t table, int slot, const char *name)
 {
     uint32_t count = MEM32(table + 0x10u), array = MEM32(table + 4u), i, size;
     if (array != s_text_array) {
-        uint32_t n = (uint32_t)(MAX_VEHICLES - BASE_COUNT), bytes = (count + n) * 4u, extended;
+        uint32_t n = TEXT_SLOTS, bytes = (count + n) * 4u, extended;
         extended = gcall(sub_0012B267, 0, 1, &bytes);
         if (!extended)
             return -1;
@@ -291,16 +304,15 @@ static int32_t extra_text_id(uint32_t table, int extra)
         s_text_array = extended;
         array = extended;
     }
-    i = count + (uint32_t)extra;
+    i = count + (uint32_t)slot;
     if (!MEM32(array + i * 4u)) {
-        const char *name = Vehicles_ExtraName(extra);
         uint32_t len = (uint32_t)strlen(name), k, at;
         size = len + 1u;
         at = gcall(sub_0012B267, 0, 1, &size);
         if (!at)
             return -1;
         for (k = 0; k <= len; k++) {
-            char c = name[k] >= 'a' && name[k] <= 'z' ? (char)(name[k] - 32) : name[k];
+            char c = name[k] >= 'a' && name[k] <= 'z' ? (char)(name[k] - 32) : name[k] == '_' ? ' ' : name[k];
             ((uint8_t *)XBOX_PTR(at))[k] = (uint8_t)c;
         }
         MEM32(array + i * 4u) = at;
@@ -315,7 +327,9 @@ void decomp_0006B060(void)
     int32_t id = text_key_id(table, name);
     int extra;
     if (id < 0 && (extra = Vehicles_ExtraOf(name)) >= 0)
-        id = extra_text_id(table, extra);
+        id = extra_text_id(table, extra, Vehicles_ExtraName(extra));
+    else if (id < 0 && (extra = Riders_ExtraOf(name)) >= 0)
+        id = extra_text_id(table, RIDER_SLOT0 + extra, Riders_ExtraName(extra));
     g_eax = (uint32_t)id;
     g_esp += 8u;
 }
