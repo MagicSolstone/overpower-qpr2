@@ -137,7 +137,8 @@ When both `Characters\<Name>\` and `FrontEnd\Characters\<Name>.rom` exist in the
 (`Characters\<Name>\<Name>.rom/.shm/.bas` plus the texture `.bog`) and the page (`FrontEnd\Characters\<Name>.rom/.bas`)
 then load those files instead of the base's. Without them it loads the base's. Vehicle Studio's "Copy this rider"
 makes them: the base's files, with the ones named like the model renamed to `<Name>` (the `.bog` keeps its name,
-the model refers to it). Textures can then be edited with the existing texture tools.
+the model refers to it). Editing that `.bog` does **not** change the rider: pictures are not looked for in the copy's
+folder (see "Where a rider's picture is looked for"). A new shape (below) brings its own picture.
 
 ### Studio
 
@@ -151,14 +152,72 @@ Debug log: `QPR2_RIDERS_DEBUG=1`. With 2 copies (`Bob_Smith=Dana_Creech`, `Dana2
 scrolling right shows BOB SMITH (the locked silhouette, Dana's stats and unlock text) and DANA2 (Amber's model, her picture
 in the strip, her stats); choosing Dana2 goes through ATV Select and Track Select into a race with Amber's model.
 With `files\riders.txt` (`Bob=Amber_Nash`) and an own folder: "25 rider widgets made", and the game opened
-`FrontEnd\Characters\Bob.rom` and `.bas`. Without copies the page keeps its 24 widgets. Not tested: Windows, an own-model
-copy in the race, a saved profile with a copy chosen, the other rider pages, computer opponents.
+`FrontEnd\Characters\Bob.rom` and `.bas`. Without copies the page keeps its 24 widgets. Not tested: Windows, a saved profile with a copy chosen, the other rider pages, computer opponents.
+
+## A shape of your own (December 2026)
+
+A copy can be given any mesh: `tools/rider_mesh.py`, and in the Studio's Riders page "Use this shape".
+
+### What the writer relies on
+
+* Mesh 0 of a rider `.rom` is an ordinary indexed mesh. Header (12 ints): kind (0 works; the game has 0 to 3, odd
+  ones are patches), texture number, second texture number (`CH_quadmud_01`, the mud), -1, -1, triangles, patches,
+  extra, vertices, -1, -1, -1.
+* A vertex is **56 bytes**: position, normal, uv (+24), mud uv (+32), 8 zero bytes, colour 0x808080 (+48), bone
+  (+52). (A 52-byte record was tried first: the rider came out as shards.)
+* A vertex follows one bone of the 31 (`atvrider.skel`; bones 15 to 26 are the character's right side). Corners of
+  one triangle may follow different bones (the game's own riders do), and the triangle stretches.
+* The Bezier patches are not needed (some of the game's riders are patches only; a mesh with none draws the same
+  way). The written file has one mesh and no patches.
+* The model space is the standing pose of the `.bas`: arms out, +x the character's right, +z forward, soles near
+  y = -1.04, crown near 0.74. Outward triangles are counter-clockwise in these numbers.
+* `.shm` is left as the base's. No run opened any rider's `.shm`.
+
+### Where a rider's picture is looked for
+
+The `.rom` names textures without a folder. The race searches a fixed list of folders that the game builds at start
+(`0x000A05B0`: `Characters\Male1..18`, `Female1..6`, `Characters\GEN` and others), **not** the folder the model came
+from. A picture with a new name in `Characters\<Name>\` is never opened: the rider is drawn as a flat dark shape
+(seen in the race; Rider Select was fine). The page looks in `FrontEnd\Characters`. So an imported picture is written
+twice: `Characters\GEN\rider_<Name>.bog` and `FrontEnd\Characters\rider_<Name>.bog`.
+
+### Import
+
+`.obj`, `.glb` or `.gltf`, up to 4000 triangles, one picture (the model's own PNG, or one chosen for the whole
+model) or plain material colours (made into a picture of colour squares). The picture becomes 512x512 DXT1.
+
+* **Bones** are chosen by nearest bone line, less the body's thickness there. A separate piece under 0.4 m stays
+  whole on one bone; an object or group named `head`, `chest`, `hips`, `r_hand`, `l_foot`, ... (or `bone4`) follows
+  that bone whole. On the game's own `MALE1` mesh the rule puts 646 of 702 vertices in the same body part as the
+  game does (the spine and collar bones counted as one part).
+* **Place**: "as built" keeps the file's coordinates (for models made around the mannequin, which the Studio hands
+  out); otherwise the model is stood on the soles, centred, and made the given height (1.78 m if none, hat
+  included). A model facing +Z, as Blender's glTF export of a character facing its front view does, faces forward.
+* The pose must be arms straight out. An A-pose or arms-down model is not re-posed: its arms follow the arm bones
+  from the wrong place.
+
+Command line: `py -3 tools\rider_mesh.py template <ATV> mannequin.obj`, then
+`py -3 tools\rider_mesh.py import <ATV> <mods files> <copy> model.glb [picture.png] --keep`.
+Tests: `py -3 tools\test_rider_mesh.py` (with `QPR2_GAME` set it also measures the bone rule).
+
+### Tested (Linux harness, loose files, December 2026)
+
+A wizard of 1424 triangles (hand-made tubes) and one of 3890 triangles (`.glb` with six material colours and a staff
+on `r_hand`), as copies of Cletus Jones: shown and animated on Rider Select, and in a Dunes Lagoon race: sitting,
+leaning with the steering, driving, a jump, a crash and respawn; the staff is on his right. The Studio page: copy,
+import of the mannequin with a picture, and over its API the wizard import, reset and delete.
+
+**Not tested**: Windows; a real Blender export (the test files were written by a script in Blender's layout); a
+`.obj` with a picture or a `.glb` with an embedded picture in the game (unit tests only); trick and celebration
+animations; replays; the podium (it has its own models); the dirt building up on an imported shape over a long race;
+two imported riders at once; more than 3890 triangles. The strip picture at the bottom of Rider Select is still the
+base's, as are the rider's stats.
 
 ## Not done
 
 * Copies in the **other** pages that choose a rider (multiplayer, profile, career, the champ pages): they keep
   their 24. A copy can only be chosen on the Rider Select page, which every single-race flow uses.
-* Per-rider texture or colour editing in the Studio: the copy's files are there to edit, but there is no page for it.
+* Per-rider texture or colour editing in the Studio (an imported shape brings its own picture).
 * A copy of a copy (the base must be one of the 24).
 * Unlock requirements of a copy of its own (it follows its base).
 * Computer riders: the race chooses the opponents' numbers from the original 24.

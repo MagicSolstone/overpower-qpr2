@@ -29,6 +29,7 @@ import anim
 import meshio
 import blank_map
 import models
+import rider_mesh
 import music_pack
 import romwalk
 import terrain
@@ -1208,16 +1209,16 @@ RIDER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,23}")
 MAX_RIDER_COPIES = 8                      # the profile's unlock mask has 32 bits: 24 riders + 8
 
 
-def original_riders():
+def original_riders(disc=None):
     """The game's own riders: the element names of Setup/Riders.xml, with their model folder."""
-    text = (DISC / "Setup" / "Riders.xml").read_text("utf-8", "replace")
+    text = ((disc or DISC) / "Setup" / "Riders.xml").read_text("utf-8", "replace")
     return [(m.group(1), m.group(2)) for m in re.finditer(r'<([A-Za-z0-9_]+) mAvailable="[^"]*"[^>]*?mModelFilename="([^"]+)"', text)]
 
 
-def read_rider_copies():
-    out = {}
-    if RIDERS_FILE.is_file():
-        for line in RIDERS_FILE.read_text("utf-8").splitlines():
+def read_rider_copies(path=None):
+    out, path = {}, path or RIDERS_FILE
+    if path.is_file():
+        for line in path.read_text("utf-8").splitlines():
             if "=" in line:
                 k, b = line.split("=", 1)
                 if k.strip() and b.strip():
@@ -1235,7 +1236,9 @@ def write_rider_copies(copies):
 
 def list_riders():
     return {"originals": [{"name": n, "model": m} for n, m in original_riders()],
-            "copies": [{"name": k, "base": b} for k, b in read_rider_copies().items()],
+            "copies": [{"name": k, "base": b,
+                        "shape": (MODS / rider_mesh.shape_files(k)[1][0]).is_file()}
+                       for k, b in read_rider_copies().items()],
             "max": MAX_RIDER_COPIES}
 
 
@@ -1253,24 +1256,77 @@ def copy_rider(base, name):
         raise ValueError("there is already a rider called " + name)
     if len(copies) >= MAX_RIDER_COPIES:
         raise ValueError("the game can hold %d rider copies" % MAX_RIDER_COPIES)
-    model = riders[base]
-    source = DISC / "Characters" / model
-    if source.is_dir():
-        folder = MODS / "Characters" / name
-        folder.mkdir(parents=True, exist_ok=True)
-        for f in source.iterdir():
-            if f.is_file():
-                target = folder / (name + f.suffix if f.stem.lower() == model.lower() else f.name)
-                if not target.exists():
-                    shutil.copy2(f, target)
-        shown = DISC / "FrontEnd" / "Characters"
-        (MODS / "FrontEnd" / "Characters").mkdir(parents=True, exist_ok=True)
-        for ext in (".rom", ".bas"):
-            if (shown / (model + ext)).is_file():
-                shutil.copy2(shown / (model + ext), MODS / "FrontEnd" / "Characters" / (name + ext))
+    copy_rider_files(riders[base], name)
     copies[name] = base
     write_rider_copies(copies)
     return {"name": name, "base": base}
+
+
+def copy_rider_files(model, name, replace=False):
+    """The base's model files under the copy's own name, so the game loads them for it."""
+    source = DISC / "Characters" / model
+    if not source.is_dir():
+        return
+    folder = MODS / "Characters" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    for f in source.iterdir():
+        if f.is_file():
+            target = folder / (name + f.suffix if f.stem.lower() == model.lower() else f.name)
+            if replace or not target.exists():
+                shutil.copy2(f, target)
+    shown = DISC / "FrontEnd" / "Characters"
+    (MODS / "FrontEnd" / "Characters").mkdir(parents=True, exist_ok=True)
+    for ext in (".rom", ".bas"):
+        if (shown / (model + ext)).is_file():
+            shutil.copy2(shown / (model + ext), MODS / "FrontEnd" / "Characters" / (name + ext))
+
+
+def rider_copy_model(name):
+    """The model folder name of a rider copy's base."""
+    base = read_rider_copies().get(name)
+    if not base:
+        raise ValueError("only copies you made can have a new shape")
+    return dict(original_riders())[base]
+
+
+def import_rider_shape(name, sent):
+    """A new shape for a rider copy from an uploaded .obj/.glb/.gltf (docs/rider-format.md)."""
+    model = rider_copy_model(name)
+    picture = None
+    if sent.get("picture"):
+        p = sent["picture"]
+        rgba = base64.b64decode(p["rgba"])
+        rgb = bytearray(len(rgba) // 4 * 3)
+        rgb[0::3], rgb[1::3], rgb[2::3] = rgba[0::4], rgba[1::4], rgba[2::4]
+        picture = (int(p["width"]), int(p["height"]), bytes(rgb))
+        if len(rgb) != picture[0] * picture[1] * 3 or not rgb:
+            raise ValueError("the picture did not arrive whole")
+    height = float(sent["height"]) if sent.get("height") else None
+    if height is not None and not 0.5 <= height <= 4:
+        raise ValueError("the height can be 0.5 to 4 metres")
+    report = rider_mesh.import_model(DISC / "Characters" / model, MODS, name, str(sent["file"]),
+                                     base64.b64decode(sent["data"]), picture, height,
+                                     bool(sent.get("keep")), bool(sent.get("turn")))
+    use_loose_files()
+    return report
+
+
+def remove_rider_shape(name):
+    """The imported picture files of a copy (its .rom files go with its model files)."""
+    for path in rider_mesh.shape_files(name)[1]:
+        (MODS / path).unlink(missing_ok=True)
+
+
+def reset_rider_shape(name):
+    model = rider_copy_model(name)
+    remove_rider_shape(name)
+    copy_rider_files(model, name, replace=True)
+    return {"reset": True}
+
+
+def rider_mannequin():
+    bas = (DISC / "Characters" / "Male1" / "MALE1.bas").read_bytes()
+    return rider_mesh.mannequin(rider_mesh.joints(bas))
 
 
 def delete_rider_copy(name):
@@ -1279,6 +1335,7 @@ def delete_rider_copy(name):
         raise ValueError("only copies you made can be deleted")
     del copies[name]
     write_rider_copies(copies)
+    remove_rider_shape(name)
     folder = MODS / "Characters" / name
     if folder.is_dir():
         shutil.rmtree(folder)
@@ -2250,6 +2307,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/pose" or self.path.startswith("/api/pose?"):
                 q = parse_qs(urlsplit(self.path).query)
                 return self.reply(pose_info(q.get("vehicle", [""])[0], q.get("file", [""])[0] or None))
+            if self.path == "/api/rider-mannequin.obj":
+                return self.reply(rider_mannequin().encode(), "text/plain")
             if self.path == "/api/rider-model":
                 return self.reply(rider_model())
             if self.path == "/api/anims" or self.path.startswith("/api/anims?"):
@@ -2351,6 +2410,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(remove_music_extra(changes["extra"]))
                 return self.reply(reset_music_place(changes["place"]) if "place" in changes
                                   else reset_music_slot(changes["slot"]))
+            if self.path.startswith("/api/rider-shape/"):
+                return self.reply(import_rider_shape(unquote(self.path[len("/api/rider-shape/"):]), changes))
+            if self.path.startswith("/api/rider-shape-reset/"):
+                return self.reply(reset_rider_shape(unquote(self.path[len("/api/rider-shape-reset/"):])))
             if self.path == "/api/rider-copy":
                 return self.reply(copy_rider(str(changes["base"]), changes["name"]))
             if self.path.startswith("/api/rider-delete/"):
