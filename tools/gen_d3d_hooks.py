@@ -29,6 +29,8 @@ out += ["",
         '#include "custom_tracks.h"',
         "void sub_00037010_enter(void) { CustomTracks_Page(); }",
         "void sub_0011E860_enter(void) { CustomTracks_Mode(); }",
+        # the matrix copy, watched for the Studio's stretched shapes (custom_tracks.c)
+        "void sub_00019100_enter(void) { CustomTracks_ObjectStretch(); }",
         # the options menu: a "Graphics" entry in the game's own list (menu_gfx.c)
         "void MenuGfx_Button(void);",
         "void MenuGfx_AddChild(void);",

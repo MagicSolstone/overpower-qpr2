@@ -980,6 +980,47 @@ void CustomTracks_CarouselCount(void)
     MEM32(MEM32(g_esp + 8u)) += (uint32_t)n;
 }
 
+/* Entry hook of 0x00019100, the matrix copy. The loader of placed objects
+ * (0x000311E0) builds an object's matrix from its first stretch number alone,
+ * for all three sides, so a Studio ramp made taller or longer did not change in
+ * the game. For the Studio's own shapes (names starting "mod_") the second and
+ * third rows of the matrix, the object's own height and depth, get theirs; the
+ * game draws the object and builds its collision from this matrix. The disc's
+ * objects stay as the game has always shown them: many carry uneven numbers
+ * (1116 on the original tracks) that it never used.
+ * At this point ebx is the record (name +0x20, stretch +0x4C..0x54), esi the
+ * object being made (+0x0C its one stretch, which also sizes what it is culled
+ * by) and the argument the finished 3x3 matrix. */
+void CustomTracks_ObjectStretch(void)
+{
+    uint32_t record = g_ebx, matrix;
+    float stretch[3], size, most = 1.0f;
+    int row, i;
+    if (MEM32(g_esp) != 0x00031355u || strncmp((const char *)XBOX_PTR(record + 0x20u), "mod_", 4))
+        return;
+    memcpy(stretch, (const void *)XBOX_PTR(record + 0x4Cu), sizeof stretch);
+    if (!(stretch[0] > 0.0f))
+        return;
+    matrix = ARG(0);
+    for (row = 1; row < 3; row++) {
+        float k = stretch[row] / stretch[0];
+        if (!(k > 0.0f))
+            continue;
+        if (k > most)
+            most = k;
+        for (i = 0; i < 3; i++) {
+            float value;
+            memcpy(&value, (const void *)XBOX_PTR(matrix + 4u * (3u * row + i)), 4);
+            value *= k;
+            memcpy((void *)XBOX_PTR(matrix + 4u * (3u * row + i)), &value, 4);
+        }
+    }
+    /* the longest side, so that it is not left undrawn while still in view */
+    memcpy(&size, (const void *)XBOX_PTR(g_esi + 0x0Cu), 4);
+    size *= most;
+    memcpy((void *)XBOX_PTR(g_esi + 0x0Cu), &size, 4);
+}
+
 /* The number of the original track a name stands for, or -1. */
 static int track_number(const char *name)
 {

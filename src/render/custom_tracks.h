@@ -18,5 +18,7 @@ int CustomTracks_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_
 /* Entry hooks on game functions (see tools\gen_d3d_hooks.py). */
 void CustomTracks_Page(void);
 void CustomTracks_Mode(void);
+/* Your own shapes (mod_*) stretched along each side, not by the width alone. */
+void CustomTracks_ObjectStretch(void);
 
 #endif

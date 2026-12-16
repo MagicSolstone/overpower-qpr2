@@ -138,6 +138,7 @@ void sub_001A0C30_enter(void) { D3DTrace_Call(63); }
 #include "custom_tracks.h"
 void sub_00037010_enter(void) { CustomTracks_Page(); }
 void sub_0011E860_enter(void) { CustomTracks_Mode(); }
+void sub_00019100_enter(void) { CustomTracks_ObjectStretch(); }
 void MenuGfx_Button(void);
 void MenuGfx_AddChild(void);
 void MenuGfx_Handler(void);
