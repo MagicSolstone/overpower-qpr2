@@ -36,6 +36,7 @@ int main(void)
     SceneryCamera camera, guess;
     float model[16], sky[16];
     double eye[3] = { 2000, 40, -900 }, got[3], origin[3] = { 3, -1, 6 };
+    GameCamera cameras[2] = { { 0x200, { 0, 0, 0 } }, { 0x100, { 0, 0, 0 } } };    /* the second is this view's */
 
     memset(&memory, 0, sizeof memory);
     memset(&camera, 0, sizeof camera);
@@ -44,7 +45,10 @@ int main(void)
         camera_rows(camera.sky_rows, eye, 0.4 - TURN, -0.2, 1000);
         camera_rows(camera.rows, eye, 0.4, -0.2, 1);
         CHECK(GroundCamera_Accepts(&memory, camera.sky_rows, camera.rows, 1));
-        GroundCamera_Note(&memory, &camera);
+        cameras[1].at[0] = eye[0];
+        cameras[1].at[1] = eye[1];
+        cameras[1].at[2] = eye[2] + 0.75;                   /* the game is a frame ahead */
+        GroundCamera_Note(&memory, &camera, cameras, 2);
     }
     /* a model's matrix faces its own way; one facing the right way by chance is in the wrong place */
     camera_rows(model, origin, 1.3, -0.2, 1);
@@ -54,25 +58,30 @@ int main(void)
     camera_rows(model, origin, 0.4, -0.2, 1);
     CHECK(!GroundCamera_Accepts(&memory, sky, model, 0));
 
-    /* half a second with no draw, while the camera travels on and turns */
-    for (int view = 1; view <= 30; view++) {
+    /* a jump with no draw at all, far longer than five seconds: the game's camera says where it is */
+    for (int view = 1; view <= 600; view++) {
         float truth[16];
-        double at[3] = { eye[0], eye[1], eye[2] + 0.75 * view };
+        double at[3] = { eye[0], eye[1] + 0.5 * view - 0.002 * view * view, eye[2] + 0.75 * view };
+        cameras[1].at[0] = at[0];
+        cameras[1].at[1] = at[1];
+        cameras[1].at[2] = at[2] + 0.75;
         memset(&guess, 0, sizeof guess);
-        camera_rows(guess.sky_rows, at, 0.4 + view * 0.01 - TURN, -0.2, 1000);
-        camera_rows(truth, at, 0.4 + view * 0.01, -0.2, 1);
-        CHECK(GroundCamera_Guess(&memory, &guess));
-        for (int i = 0; i < 16; i++)
-            CHECK(fabsf(guess.rows[i] - truth[i]) < 0.05f);
+        camera_rows(guess.sky_rows, at, 0.4 + view * 0.001 - TURN, -0.2, 1000);
+        camera_rows(truth, at, 0.4 + view * 0.001, -0.2, 1);
+        CHECK(GroundCamera_Guess(&memory, &guess, cameras, 2));
+        for (int i = 0; i < 16; i += 4)
+            for (int k = 0; k < 3; k++)
+                CHECK(fabsf(guess.rows[i + k] - truth[i + k]) < 0.05f);
         GroundCamera_Eye(guess.rows, got);
-        CHECK(fabs(got[2] - at[2]) < 0.05 && fabs(got[0] - at[0]) < 0.05);
+        for (int k = 0; k < 3; k++)
+            CHECK(fabs(got[k] - at[k]) < 0.05);
     }
-    /* not for ever */
+    /* without the game's camera the last place is held, and not for ever */
     for (int view = 0; view < 400; view++) {
         camera_rows(guess.sky_rows, eye, 0.4 - TURN, -0.2, 1000);
-        GroundCamera_Guess(&memory, &guess);
+        GroundCamera_Guess(&memory, &guess, NULL, 0);
     }
-    CHECK(!GroundCamera_Guess(&memory, &guess));
+    CHECK(!GroundCamera_Guess(&memory, &guess, NULL, 0));
 
     /* a sky that spins never earns the right to overrule a draw */
     memset(&memory, 0, sizeof memory);

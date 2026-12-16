@@ -10,6 +10,7 @@
 #define RECOMP_GENERATED_CODE
 #include "recomp/gen/recomp_types.h"
 #include "guest.h"
+#include "../render/cameras.h"
 
 static int s_on = -1;
 static unsigned s_seq, s_frame;
@@ -55,8 +56,50 @@ static void words(uint32_t object)
 void Riders_BorrowSlot(uint32_t va);
 void Riders_ReturnSlot(uint32_t va);
 
+/* The objects the camera step (7EC80) has been called on. Each keeps its camera's world position at +78, +7C, +80
+ * (matched against the matrices of its draws to millimetres). Our ground is placed from it when a view's draws
+ * carry no camera (render\ground_camera.c). Kept whether or not the call log is on. */
+static uint32_t s_cameras[GAME_CAMERAS];
+static unsigned s_next_camera;
+
+static void note_camera(uint32_t object)
+{
+    unsigned i;
+
+    if (object < 0x10000u || object > 0x03F00000u)
+        return;
+    for (i = 0; i < GAME_CAMERAS; i++)
+        if (s_cameras[i] == object)
+            return;
+    s_cameras[s_next_camera++ % GAME_CAMERAS] = object;
+}
+
+int Cameras_Read(GameCamera *out)
+{
+    int count = 0, i, k;
+
+    for (i = 0; i < GAME_CAMERAS; i++) {
+        uint32_t object = s_cameras[i];
+        float at[3];
+
+        if (!object)
+            continue;
+        for (k = 0; k < 3; k++)
+            at[k] = GFLOAT(object + 0x78 + 4 * k);
+        if (!(at[0] > -1e6f && at[0] < 1e6f && at[1] > -1e6f && at[1] < 1e6f && at[2] > -1e6f && at[2] < 1e6f))
+            continue;           /* the memory is something else by now */
+        out[count].object = object;
+        for (k = 0; k < 3; k++)
+            out[count].at[k] = at[k];
+        count++;
+    }
+    return count;
+}
+
 void qpr2_trace_enter(uint32_t va)
 {
+    if (va == 0x0007EC80u)
+        note_camera(g_ecx);
     Riders_BorrowSlot(va);
     if (!tracing())
         return;

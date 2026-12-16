@@ -222,7 +222,10 @@ static void look(SceneryCamera *camera, const float (*constants)[4], int world, 
             camera->fog_colour[2] = (*fog & 255) / 255.0f;
         }
         camera->known = 1;
-        GroundCamera_Note(&s_memory[camera->place], camera);
+        {
+            GameCamera cameras[GAME_CAMERAS];
+            GroundCamera_Note(&s_memory[camera->place], camera, cameras, Cameras_Read(cameras));
+        }
     }
 }
 
@@ -237,7 +240,8 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     if (!track)
         return 0;
     if (!camera->known) {
-        if (!GroundCamera_Guess(&s_memory[camera->place], camera))
+        GameCamera cameras[GAME_CAMERAS];
+        if (!GroundCamera_Guess(&s_memory[camera->place], camera, cameras, Cameras_Read(cameras)))
             return 0;
         if (s_guessed++ % 300 == 0)
             fprintf(stderr, "[WORLD] no draw gave the camera: placed from the sky (%u views so far)\n", s_guessed);

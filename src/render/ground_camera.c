@@ -4,7 +4,8 @@
 #include "ground_camera.h"
 
 #define TRUSTED 30          /* agreements before the sky may overrule a draw */
-#define GUESSES 300         /* views in a row to carry on without a draw: 5 s */
+#define GUESSES 300         /* views in a row to carry on without a draw or a game camera: 5 s */
+#define NEAR 30.0           /* metres: the game may be a frame or two ahead of the draws */
 
 static double dot(const float *a, const float *b)
 {
@@ -89,19 +90,24 @@ int GroundCamera_Accepts(GroundCamera *memory, const float *sky, const float *ro
     return 1;
 }
 
-void GroundCamera_Note(GroundCamera *memory, const SceneryCamera *camera)
+void GroundCamera_Note(GroundCamera *memory, const SceneryCamera *camera, const GameCamera *cameras, int count)
 {
     const float *z = camera->rows + 8, *w = camera->rows + 12;
-    double eye[3], moved = 0;
+    double eye[3], nearest = NEAR * NEAR;
 
     GroundCamera_Eye(camera->rows, eye);
-    for (int k = 0; k < 3; k++) {
-        memory->step[k] = memory->have && !memory->missed ? eye[k] - memory->eye[k] : 0;
-        moved += memory->step[k] * memory->step[k];
-        memory->eye[k] = eye[k];
+    memory->object = 0;
+    for (int i = 0; i < count; i++) {           /* which of the game's cameras drew this view */
+        double far = 0;
+        for (int k = 0; k < 3; k++)
+            far += (cameras[i].at[k] - eye[k]) * (cameras[i].at[k] - eye[k]);
+        if (far < nearest) {
+            nearest = far;
+            memory->object = cameras[i].object;
+            memcpy(memory->game, cameras[i].at, sizeof memory->game);
+        }
     }
-    if (moved > 5.0 * 5.0)          /* a cut, not travel */
-        memset(memory->step, 0, sizeof memory->step);
+    memcpy(memory->eye, eye, sizeof memory->eye);
     memory->depth_a = dot(w, w) > 0 ? dot(z, w) / dot(w, w) : 1;
     memory->depth_b = z[3] - memory->depth_a * w[3];
     memory->last = *camera;
@@ -109,20 +115,24 @@ void GroundCamera_Note(GroundCamera *memory, const SceneryCamera *camera)
     memory->missed = 0;
 }
 
-int GroundCamera_Guess(GroundCamera *memory, SceneryCamera *camera)
+int GroundCamera_Guess(GroundCamera *memory, SceneryCamera *camera, const GameCamera *cameras, int count)
 {
     static const int row[3] = { 0, 4, 12 };
     double scale = sqrt(dot(camera->sky_rows + 12, camera->sky_rows + 12)), eye[3];
+    const GameCamera *game = NULL;
 
     if (!memory->have || memory->agreed < TRUSTED || !(scale > 0))
         return 0;
-    if (memory->missed >= GUESSES) {
+    for (int i = 0; i < count; i++)
+        if (cameras[i].object == memory->object)
+            game = &cameras[i];
+    if (!game && memory->missed >= GUESSES) {
         memory->agreed = 0;         /* so long without a draw: the check itself may be wrong */
         return 0;
     }
     memory->missed++;
     for (int k = 0; k < 3; k++)
-        eye[k] = memory->eye[k] + memory->step[k] * memory->missed;
+        eye[k] = memory->eye[k] + (game ? game->at[k] - memory->game[k] : 0);
     for (int i = 0; i < 3; i++) {
         float *out = camera->rows + row[i];
         turn_back(camera->sky_rows + row[i], memory->turn, out);

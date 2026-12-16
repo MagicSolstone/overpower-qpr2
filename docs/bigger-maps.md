@@ -370,3 +370,14 @@ fall alone does not do it. Not tried: a jump off a ramp that lands, the Windows 
 it, neither shown to happen: a draw accepted with a camera left over from before the take-off (the ground would
 stand still), and `scenery_view_end` drawing the ground after the display (it would cover it). Next: the game's log
 from a session where it happens, saved before the game is started again.
+
+**Found and fixed (2026-12-16).** The user's log from a session with several freezes: at least 301 views with no draw
+carrying the camera, none refused. So the freeze was the fallback, which carried on in a straight line from the last
+two good views (and stood still when they were alike). The game's camera object (the one `Camera_ModeStep`, `0x7EC80`,
+is called on) keeps its world position at `+0x78`, matching the matrices of its draws to millimetres. A view without
+a camera is now placed at the last good place plus how far that object has moved since, with the sky's directions, and
+for as long as it takes (`ground_camera.c`, `Cameras_Read` in `decomp\trace.c`).
+
+Tested (Linux, every good draw hidden on purpose for 6000 views): within 0.65 m of the drawn camera, apart from one
+single view at what looked like a camera cut, and a few metres while falling very fast. Not tried: split screen, a
+ramp jump, Windows.
