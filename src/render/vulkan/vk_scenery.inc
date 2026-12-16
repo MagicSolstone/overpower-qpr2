@@ -1,15 +1,25 @@
-/* Our own objects in the game's scene (../scenery.h), drawn by vk_renderer.c,
- * which includes this. Our shaders put the game's points where its matrix does,
- * so ours only need that matrix, the viewport of the view and its depth buffer.
- * Each view of a split screen gets them. */
+/* Our own objects and ground in the game's scene (../scenery.h), drawn by
+ * vk_renderer.c, which includes this. Our shaders put the game's points where
+ * its matrix does, so ours only need that matrix, the viewport of the view and
+ * its depth buffer. Each view of a split screen gets them.
+ *
+ * The ground is shaded as the game shades its own, as far as that was read off
+ * its draws: a texture times the track's sun and ambient light, then linear fog
+ * over the distance along the view. Its textures are the disc's, one for each
+ * kind of surface, laid down in shifted patches so that no repeat shows. */
+
+#define SCENERY_STRUCTS \
+    "[[vk::push_constant]] cbuffer Frame { float4 row0; float4 row1; float4 row2; float4 row3;\n" \
+    "    float4 fog; float4 fog_colour; float4 ambient; float4 sun; };\n" \
+    "struct Out { float4 position : SV_Position; float3 colour : TEXCOORD0; float3 world : TEXCOORD1;\n" \
+    "    float3 normal : TEXCOORD2; float depth : TEXCOORD3; float ground : TEXCOORD4; };\n"
 
 static const char scenery_code[] =
 "struct Vertex { float3 position; float pad0; float3 normal; float pad1; float3 colour; float tinted; };\n"
 "struct Instance { float3 position; float height; float yaw; float red; float green; float blue; };\n"
 "StructuredBuffer<Instance> instances : register(t0);\n"
 "StructuredBuffer<Vertex> mesh : register(t1);\n"
-"[[vk::push_constant]] cbuffer Camera { float4 row0; float4 row1; float4 row2; float4 row3; };\n"
-"struct Out { float4 position : SV_Position; float3 colour : COLOR; };\n"
+SCENERY_STRUCTS
 "Out main(uint v : SV_VertexID, uint i : SV_InstanceID) {\n"
 "  Vertex m = mesh[v]; Instance at = instances[i];\n"
 "  float s = sin(at.yaw), c = cos(at.yaw);\n"
@@ -19,13 +29,95 @@ static const char scenery_code[] =
 "  float4 q = float4(p, 1);\n"
 "  Out o;\n"
 "  o.position = float4(dot(row0, q), dot(row1, q), dot(row2, q), dot(row3, q));\n"
+"  o.world = p;\n"
+"  o.normal = n;\n"
+"  o.depth = o.position.w;\n"
+"  o.ground = m.tinted > 1.5 ? 1 : 0;\n"
 "  float light = 0.55 + 0.45 * saturate(dot(n, normalize(float3(0.4, 0.8, 0.3))));\n"
-"  o.colour = (m.tinted > 0 ? float3(at.red, at.green, at.blue) : m.colour) * light;\n"
+"  o.colour = m.tinted > 1.5 ? m.colour : (m.tinted > 0 ? float3(at.red, at.green, at.blue) : m.colour) * light;\n"
 "  return o;\n"
 "}\n";
+
 static const char scenery_pixels[] =
-"struct Out { float4 position : SV_Position; float3 colour : COLOR; };\n"
-"float4 main(Out i) : SV_Target { return float4(i.colour, 1); }\n";
+SCENERY_STRUCTS
+"Texture2D sand : register(t2);\n"
+"Texture2D grass : register(t3);\n"
+"Texture2D dirt : register(t4);\n"
+"Texture2D rock : register(t5);\n"
+"SamplerState repeating : register(s2);\n"
+/* a random number for each whole point of a plane: nothing repeats */
+"float chance(int2 p) {\n"
+"  uint h = ((uint)p.x * 0x8da6b343u) ^ ((uint)p.y * 0xd8163841u);\n"
+"  h ^= h >> 13; h *= 0x7f4a7c15u; h ^= h >> 16;\n"
+"  return (float)(h & 0xFFFFu) / 65535.0;\n"
+"}\n"
+"float noise(float2 p) {\n"
+"  int2 i = (int2)floor(p);\n"
+"  float2 f = p - floor(p);\n"
+"  f = f * f * (3 - 2 * f);\n"
+"  return lerp(lerp(chance(i), chance(i + int2(1, 0)), f.x),\n"
+"              lerp(chance(i + int2(0, 1)), chance(i + int2(1, 1)), f.x), f.y);\n"
+"}\n"
+"float2 shift(int2 p) { return float2(chance(p), chance(p + int2(5711, 937))); }\n"
+/* The picture cut into a triangle grid of patches, each corner of the grid
+ * taking it from somewhere else, and the three round a point blended. */
+"float3 patches(Texture2D image, float2 uv, float2 dx, float2 dy) {\n"
+"  float2 q = float2(uv.x - 0.57735 * uv.y, 1.1547 * uv.y) * 1.3;\n"
+"  int2 cell = (int2)floor(q);\n"
+"  float2 f = q - floor(q);\n"
+"  bool low = f.x + f.y < 1;\n"
+"  int2 a = low ? cell : cell + int2(1, 1);\n"
+"  int2 b = cell + (low ? int2(1, 0) : int2(0, 1));\n"
+"  int2 c = cell + (low ? int2(0, 1) : int2(1, 0));\n"
+"  float3 w = low ? float3(1 - f.x - f.y, f.x, f.y) : float3(f.x + f.y - 1, 1 - f.x, 1 - f.y);\n"
+"  w *= w; w *= w;\n"
+"  w /= w.x + w.y + w.z;\n"
+"  return image.SampleGrad(repeating, uv + shift(a), dx, dy).rgb * w.x\n"
+"       + image.SampleGrad(repeating, uv + shift(b), dx, dy).rgb * w.y\n"
+"       + image.SampleGrad(repeating, uv + shift(c), dx, dy).rgb * w.z;\n"
+"}\n"
+/* the surfaces round a point on one plane; the pictures are twice as wide as
+ * high, `metres` being their width on the ground */
+"float3 surfaces(float2 at, float2 dx, float2 dy, float4 share) {\n"
+"  float3 c = 0;\n"
+"  if (share.x > 0.004) { float2 k = 1 / float2(9, 4.5); c += share.x * patches(sand, at * k, dx * k, dy * k); }\n"
+"  if (share.y > 0.004) { float2 k = 1 / float2(7, 3.5); c += share.y * patches(grass, at * k, dx * k, dy * k); }\n"
+"  if (share.z > 0.004) { float2 k = 1 / float2(8, 4); c += share.z * patches(dirt, at * k, dx * k, dy * k); }\n"
+"  if (share.w > 0.004) { float2 k = 1 / float2(12, 6); c += share.w * patches(rock, at * k, dx * k, dy * k); }\n"
+"  return c;\n"
+"}\n"
+"float4 main(Out i) : SV_Target {\n"
+"  float3 c = i.colour;\n"
+"  float3 dx = ddx(i.world), dy = ddy(i.world);\n"
+"  if (i.ground > 0.5) {\n"
+"    float4 share = saturate(float4(i.colour, 1 - i.colour.x - i.colour.y - i.colour.z));\n"
+"    share /= max(share.x + share.y + share.z + share.w, 0.001);\n"
+"    float3 n = normalize(i.normal);\n"
+"    float3 w = n * n; w *= w;\n"               /* from above, and from the sides where steep */
+"    w /= w.x + w.y + w.z;\n"
+"    c = 0;\n"
+"    if (w.y > 0.02) c += w.y * surfaces(i.world.xz, dx.xz, dy.xz, share);\n"
+"    if (w.x > 0.02) c += w.x * surfaces(i.world.zy, dx.zy, dy.zy, share);\n"
+"    if (w.z > 0.02) c += w.z * surfaces(i.world.xy, dx.xy, dy.xy, share);\n"
+"    c /= (w.y > 0.02 ? w.y : 0) + (w.x > 0.02 ? w.x : 0) + (w.z > 0.02 ? w.z : 0);\n"
+/* lighter and darker stretches, so that far ground is not one tone */
+"    c *= 1 + 0.16 * (noise(i.world.xz / 23) - 0.5) + 0.22 * (noise(i.world.xz / 157) - 0.5);\n"
+/* the game's sun direction, the same on the tracks looked at; flat ground
+ * comes out as bright as the texture */
+"    float3 to_sun = float3(-0.1751, 0.8267, -0.5348);\n"
+"    float flat = dot(ambient.rgb + sun.rgb * to_sun.y, float3(0.299, 0.587, 0.114));\n"
+"    c = saturate(c * (ambient.rgb + sun.rgb * saturate(dot(n, to_sun))) / max(flat, 0.01));\n"
+"  }\n"
+"  return float4(lerp(fog_colour.rgb, c, saturate(i.depth * fog.x + fog.y)), 1);\n"
+"}\n";
+
+/* from the runtime: where a file of the disc is, a custom track's first */
+#ifdef _WIN32
+typedef wchar_t HostPath;
+#else
+typedef char HostPath;
+#endif
+int xbox_translate_path(const char *xbox_path, HostPath *host_path, uint32_t size);
 
 static const Scenery *scenery;
 static struct {
@@ -39,17 +131,110 @@ static struct {
     VkDescriptorPool pool;
     VkDescriptorSet objects, ground;
     Buffer instances, shape, heights, identity;
+    Texture pictures[4];                /* sand, grass, dirt, rock */
+    VkSampler repeating;
     uint32_t count, shape_vertices, ground_vertices, version, used_in;
     int failed;
 } extra;
 
+/* The disc's picture `name` (a .bog holding a DDS), or one plain colour. */
+static void ground_picture(Texture *t, const char *name, uint32_t plain)
+{
+    HostPath path[1024];
+    uint8_t head[168], *data = NULL;
+    uint32_t *pixels = NULL;
+    char wanted[256];
+    TextureInfo info;
+    FILE *f = NULL;
+
+    snprintf(wanted, sizeof wanted, "D:\\ATV\\Levels\\%s.bog", name);
+    memset(&info, 0, sizeof info);
+    if (xbox_translate_path(wanted, path, 1024))
+#ifdef _WIN32
+        f = _wfopen(path, L"rb");
+#else
+        f = fopen(path, "rb");
+#endif
+    if (f && fread(head, 1, sizeof head, f) == sizeof head && !memcmp(head + 40, "DDS ", 4)) {
+        memcpy(&info.height, head + 52, 4);
+        memcpy(&info.width, head + 56, 4);
+        info.format = !memcmp(head + 124, "DXT1", 4) ? 0x0C : !memcmp(head + 124, "DXT3", 4) ? 0x0E
+                    : !memcmp(head + 124, "DXT5", 4) ? 0x0F : 0;
+        if (info.format && info.width - 1 < 2048 && info.height - 1 < 2048) {
+            uint32_t bytes = Texture_Bytes(&info);
+            data = malloc(bytes);
+            pixels = malloc((size_t)info.width * info.height * 4);
+            if (!data || !pixels || fread(data, 1, bytes, f) != bytes
+                || !Texture_Decode(&info, data, NULL, pixels)) {
+                free(pixels);
+                pixels = NULL;
+            }
+        }
+    }
+    if (f)
+        fclose(f);
+    if (pixels) {
+        set_texture(t, info.width, info.height, VK_FORMAT_R8G8B8A8_UNORM, pixels);
+    } else {
+        fprintf(stderr, "[WORLD] ground texture %s not read: plain colour\n", name);
+        set_texture(t, 1, 1, VK_FORMAT_R8G8B8A8_UNORM, &plain);
+    }
+    free(pixels);
+    free(data);
+}
+
+static void make_ground_pictures(VkDescriptorSet first, VkDescriptorSet second)
+{
+    static const struct { const char *name; uint32_t plain; } of[4] = {  /* plain: ABGR */
+        { "Dunes\\Textures\\DU_sand_smooth", 0xFF9CC1DAu },
+        { "Forest\\Textures\\FO_grass1", 0xFF5A8286u },
+        { "Swamp\\Textures\\Dry_Mud_track", 0xFF8697A0u },
+        { "Dunes\\Textures\\DU_newRock_plain", 0xFF6D7A7Eu },
+    };
+    VkSamplerCreateInfo sampler = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+    VkDescriptorImageInfo image[5];
+    VkWriteDescriptorSet write[5];
+    int i, k;
+
+    sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
+    sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sampler.maxLod = VK_LOD_CLAMP_NONE;
+    if (anisotropy > 1.0f) {
+        sampler.anisotropyEnable = VK_TRUE;
+        sampler.maxAnisotropy = anisotropy;
+    }
+    CHECK(vkCreateSampler(device, &sampler, NULL, &extra.repeating));
+    memset(image, 0, sizeof image);
+    memset(write, 0, sizeof write);
+    for (i = 0; i < 4; i++) {
+        ground_picture(&extra.pictures[i], of[i].name, of[i].plain);
+        image[i].imageView = extra.pictures[i].image.view;
+        image[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+    image[4].sampler = extra.repeating;
+    for (k = 0; k < 2; k++) {
+        for (i = 0; i < 5; i++) {
+            write[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write[i].dstSet = k ? second : first;
+            write[i].dstBinding = i < 4 ? SLOT_TEXTURES + 2 + i : SLOT_SAMPLERS + 2;
+            write[i].descriptorCount = 1;
+            write[i].descriptorType = i < 4 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
+            write[i].pImageInfo = &image[i];
+        }
+        vkUpdateDescriptorSets(device, 5, write, 0, NULL);
+    }
+}
+
 static void make_scenery_pipeline(void)
 {
-    VkDescriptorSetLayoutBinding two[2];
+    VkDescriptorSetLayoutBinding binding[7];
     VkDescriptorSetLayoutCreateInfo slots = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-    VkPushConstantRange camera = { VK_SHADER_STAGE_VERTEX_BIT, 0, 64 };
-    VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 };
+    VkPushConstantRange frame = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128 };
+    VkDescriptorPoolSize sizes[3] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 },
+                                      { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 8 },
+                                      { VK_DESCRIPTOR_TYPE_SAMPLER, 2 } };
     VkDescriptorPoolCreateInfo pool = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     VkDescriptorSetAllocateInfo sets_of = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
     VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
@@ -68,24 +253,30 @@ static void make_scenery_pipeline(void)
     VkDescriptorSet made[2];
     int i;
 
-    memset(two, 0, sizeof two);
-    for (i = 0; i < 2; i++) {           /* the shader's t0 and t1 */
-        two[i].binding = SLOT_VERTEX_DATA + i;
-        two[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        two[i].descriptorCount = 1;
-        two[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    memset(binding, 0, sizeof binding);
+    for (i = 0; i < 2; i++) {           /* the vertex shader's t0 and t1 */
+        binding[i].binding = SLOT_VERTEX_DATA + i;
+        binding[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        binding[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
     }
-    slots.bindingCount = 2;
-    slots.pBindings = two;
+    for (i = 2; i < 7; i++) {           /* the pixel shader's t2 to t5 and s2 */
+        binding[i].binding = i < 6 ? SLOT_TEXTURES + i : SLOT_SAMPLERS + 2;
+        binding[i].descriptorType = i < 6 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
+        binding[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    for (i = 0; i < 7; i++)
+        binding[i].descriptorCount = 1;
+    slots.bindingCount = 7;
+    slots.pBindings = binding;
     CHECK(vkCreateDescriptorSetLayout(device, &slots, NULL, &extra.slots));
     layout.setLayoutCount = 1;
     layout.pSetLayouts = &extra.slots;
     layout.pushConstantRangeCount = 1;
-    layout.pPushConstantRanges = &camera;
+    layout.pPushConstantRanges = &frame;
     CHECK(vkCreatePipelineLayout(device, &layout, NULL, &extra.layout));
     pool.maxSets = 2;
-    pool.poolSizeCount = 1;
-    pool.pPoolSizes = &size;
+    pool.poolSizeCount = 3;
+    pool.pPoolSizes = sizes;
     CHECK(vkCreateDescriptorPool(device, &pool, NULL, &extra.pool));
     both[0] = both[1] = extra.slots;
     sets_of.descriptorPool = extra.pool;
@@ -94,6 +285,7 @@ static void make_scenery_pipeline(void)
     CHECK(vkAllocateDescriptorSets(device, &sets_of, made));
     extra.objects = made[0];
     extra.ground = made[1];
+    make_ground_pictures(made[0], made[1]);
 
     memset(stages, 0, sizeof stages);
     for (i = 0; i < 2; i++) {
@@ -158,7 +350,7 @@ static void draw_scenery(void)
     SceneryData data;
     VkViewport vp;
     VkRect2D inside;
-    float x, y;
+    float x, y, frame[32];
 
     if (extra.failed || !extra.target || !scenery->data(&extra.camera, &data))
         return;
@@ -202,7 +394,14 @@ static void draw_scenery(void)
     vkCmdSetViewport(now->cb, 0, 1, &vp);
     vkCmdSetScissor(now->cb, 0, 1, &inside);
     vkCmdBindPipeline(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, extra.pipeline);
-    vkCmdPushConstants(now->cb, extra.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 64, extra.camera.rows);
+    memset(frame, 0, sizeof frame);
+    memcpy(frame, extra.camera.rows, 64);
+    memcpy(frame + 16, extra.camera.fog, 8);
+    memcpy(frame + 20, extra.camera.fog_colour, 12);
+    memcpy(frame + 24, extra.camera.ambient, 12);
+    memcpy(frame + 28, extra.camera.sun, 12);
+    vkCmdPushConstants(now->cb, extra.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                       0, sizeof frame, frame);
     if (extra.count) {
         vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, extra.layout, 0, 1,
                                 &extra.objects, 0, NULL);
@@ -234,7 +433,7 @@ static void scenery_view_end(void)
 /* Before each of the game's draws to the screen. Ours go just ahead of the
  * first see-through effect, so that dust goes over them. */
 static void scenery_before(const CaptureDraw *d, Target *target, const float (*constants)[4],
-                           int world)
+                           int world, int lit)
 {
     if (!scenery || extra.drawn || d->target.width != 640 || d->target.height != 480)
         return;
@@ -242,7 +441,8 @@ static void scenery_before(const CaptureDraw *d, Target *target, const float (*c
         draw_scenery();
     if (!extra.drawn && d->depth_test) {
         int knew = extra.camera.known;
-        scenery->look(&extra.camera, constants, world, d->depth_write != 0, d->blend != 0);
+        scenery->look(&extra.camera, constants, world, lit, d->depth_write != 0, d->blend != 0,
+                      d->fog_enable ? &d->fog_color : NULL);
         if (extra.camera.known && !knew) {
             extra.target = target;
             Draw_Area(&d->target, d->viewport, extra.area);

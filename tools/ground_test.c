@@ -1,11 +1,12 @@
-/* Checks src\render\ground_grid.c on a tiled ground that test_ground_tiles.py
- * wrote: heights and surfaces across tile edges, holes, box and line queries
- * against a search of every cell. usage: ground_test FILE */
+/* Checks src\render\ground_grid.c and ground_mesh.c on tiled grounds that
+ * test_ground_tiles.py wrote: heights and surfaces across tile edges, holes, box
+ * and line queries against a search of every cell, and a drawn mesh with no gap
+ * between its levels of detail. usage: ground_test FILE BIGFILE */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "ground_grid.h"
+#include "ground_mesh.h"
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { failures++; printf("line %d: %s\n", __LINE__, #c); } } while (0)
@@ -38,6 +39,60 @@ static float slow_ray(GroundGrid *g, const float *start, const float *delta)
     return best;
 }
 
+/* The mesh round a camera on a 16 x 16 tile ground of 8 cells a tile: every
+ * corner that lies on another triangle's straight edge is at its height (else
+ * there is a crack between them), and every level of detail is there. */
+static void check_mesh(const char *path)
+{
+    GroundGrid g;
+    SceneryVertex *mesh;
+    size_t most, count, cracks = 0, met = 0, wide[3] = { 0, 0, 0 };
+
+    if (!Ground_Open(&g, path)) {
+        CHECK(!"the big ground opens");
+        return;
+    }
+    most = GroundMesh_Most(&g, 7, 7);
+    mesh = malloc(most * sizeof *mesh);
+    count = GroundMesh_Build(&g, 7, 7, mesh);
+    CHECK(count > 0 && count <= most && count % 3 == 0);
+    for (size_t t = 0; t < count; t += 3) {
+        /* the first edge of each triangle runs along z: its length is the step */
+        float side = fabsf(mesh[t + 1].position[2] - mesh[t].position[2]);
+        wide[side > 6 ? 2 : side > 2 ? 1 : 0]++;
+    }
+    CHECK(wide[0] && wide[1] && wide[2]);
+    for (size_t i = 0; i < count; i++) {
+        const SceneryVertex *v = &mesh[i];
+        float sum = v->colour[0] + v->colour[1] + v->colour[2];
+        float length = v->normal[0] * v->normal[0] + v->normal[1] * v->normal[1] + v->normal[2] * v->normal[2];
+        CHECK(v->tinted == SCENERY_TEXTURED && sum > -1e-4f && sum < 1.0001f);
+        CHECK(fabsf(length - 1) < 1e-3f && v->normal[1] > 0);
+    }
+    for (size_t t = 0; t < count; t += 3)
+        for (int e = 0; e < 3; e++) {
+            const float *a = mesh[t + e].position, *b = mesh[t + (e + 1) % 3].position;
+            int axis = a[0] == b[0] ? 2 : a[2] == b[2] ? 0 : -1;    /* the way it runs */
+            if (axis < 0)
+                continue;
+            for (size_t i = 0; i < count; i++) {
+                const float *p = mesh[i].position;
+                float along;
+                if (p[2 - axis] != a[2 - axis])
+                    continue;
+                along = (p[axis] - a[axis]) / (b[axis] - a[axis]);
+                if (along <= 0 || along >= 1)
+                    continue;
+                met++;
+                cracks += fabsf(a[1] + (b[1] - a[1]) * along - p[1]) > 1e-3f;
+            }
+        }
+    CHECK(met > 100 && !cracks);
+    printf("%zu triangles, %zu corners on longer edges, %zu off them\n", count / 3, met, cracks);
+    free(mesh);
+    Ground_Close(&g);
+}
+
 int main(int argc, char **argv)
 {
     GroundGrid g;
@@ -47,7 +102,7 @@ int main(int argc, char **argv)
     float bounds[6];
     int left, hits = 0;
 
-    if (argc < 2 || !Ground_Open(&g, argv[1]))
+    if (argc < 3 || !Ground_Open(&g, argv[1]))
         return 2;
     /* 3 x 2 tiles of 8 cells, 2 m apart from (-24, -16); height = column/4 + row/8;
      * surface = tile number + 1; tile 5 (the last) absent */
@@ -88,7 +143,15 @@ int main(int argc, char **argv)
         CHECK(!Ground_Ray(&g, start, delta, &ignore, 1, &limit, one) && limit == 2);
         CHECK(Ground_Ray(&g, start, delta, NULL, 0, &limit, one) && limit < 1);
     }
+    {   /* the same heights and surfaces, one point or cell at a time */
+        float y;
+        CHECK(Ground_Point(&g, 8, 0, &y) && fabsf(y - 2.0f) < 1e-4f);
+        CHECK(Ground_Surface(&g, 7, 0) == 1 && Ground_Surface(&g, 8, 0) == 2);
+        CHECK(Ground_Surface(&g, 20, 12) == -1 && !Ground_Point(&g, 24, 16, &y));
+        CHECK(Ground_Point(&g, 16, 12, &y));    /* held by the tile beside the absent one */
+    }
     Ground_Close(&g);
+    check_mesh(argv[2]);
     printf("%d rays hit, %d failures\n", hits, failures);
     return failures != 0;
 }

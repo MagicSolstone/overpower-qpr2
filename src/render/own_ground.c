@@ -2,8 +2,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include "custom_tracks.h"
 #include "host.h"
+#include "live.h"
 #include "xbox_memory_layout.h"
 #include "own_ground.h"
 
@@ -70,9 +74,35 @@ void OwnGround_Follow(OwnGround *ground)
                 ground->grid.rows, ground->grid.spacing, path);
 }
 
+/* Direct3D 11 draws no ground of our own. The launcher starts Vulkan when a large
+ * map is installed, so this is for a PC where Vulkan would not start, or a game
+ * started some other way: say so while the track loads, before anyone rides on
+ * ground they cannot see. */
+static void warn_unseen(const OwnGround *ground)
+{
+    static int told;
+
+    if (told || !ground->grid.n || !Live_GroundUnseen())    /* n: a tiled ground */
+        return;
+    told = 1;
+    fprintf(stderr, "[GROUND] this map's ground is not drawn with Direct3D 11\n");
+#ifdef _WIN32
+    MessageBoxA(NULL,
+                "This is a large map, and only the Vulkan renderer draws its ground.\n\n"
+                "The game is using Direct3D 11, so the ground will be INVISIBLE.\n"
+                "Choose Vulkan in the launcher (and update your graphics driver if it would not start), "
+                "or pick another track.",
+                "QPR2: this map needs Vulkan", MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND);
+#endif
+}
+
 OwnGround *OwnGround_Get(void)
 {
     static OwnGround ground;
+    unsigned was = ground.version;
+
     OwnGround_Follow(&ground);
+    if (ground.version != was)
+        warn_unseen(&ground);
     return &ground;
 }

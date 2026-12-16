@@ -33,6 +33,7 @@ import models
 import music_pack
 import romwalk
 import terrain
+import tiled
 import track_data
 import track_view
 import vehicles
@@ -48,6 +49,7 @@ PREFABS = MODS_HOME / "prefabs"      # groups of objects kept for any map: one .
 PAGE = Path(__file__).with_name("track_editor.html")
 VEHICLE_PAGE = Path(__file__).with_name("vehicle_editor.html")
 SCRIPT = Path(__file__).with_name("editor3d.js")
+TILED_SCRIPT = Path(__file__).with_name("tiled.js")
 PORT = int(os.environ.get("PORT") or 8137)
 SETTINGS = Path("Setup/Tracks.xml")
 
@@ -1781,6 +1783,59 @@ def terrain_file(target):
     return TRACKS / target.custom["key"][1:] / "terrain.json"
 
 
+def ground_file(target):
+    """A large map's tiles (tiled.py), among the files the game reads."""
+    return target.folder / "ground.tiles"
+
+
+def large_ground(key):
+    """The tile file of a custom track that has one."""
+    if key not in [t["key"] for t in custom_tracks()]:
+        raise ValueError("no such track")
+    target = Target(key)
+    if not ground_file(target).is_file():
+        raise ValueError("this track has no large ground")
+    return ground_file(target)
+
+
+def read_tiles(key, query):
+    """query: t=x.z,x.z of the tiles wanted."""
+    words = [w for w in parse_qs(query).get("t", [""])[0].split(",") if w]
+    if not 0 < len(words) <= 512:
+        raise ValueError("ask for 1 to 512 tiles")
+    return tiled.read(large_ground(key), [tuple(int(v) for v in w.split(".")) for w in words])
+
+
+def write_tiles(key, changes):
+    """changes["tiles"]: [{x, z, data: base64 of the tile's bytes}]"""
+    changed = {(int(t["x"]), int(t["z"])): base64.b64decode(t["data"]) for t in changes["tiles"]}
+    tiled.write(large_ground(key), changed)
+    use_loose_files()
+    return {"saved": len(changed)}
+
+
+def build_large(target, size):
+    """Rolling country of `size` metres: the tiles, and in place of the game's
+    ground only the walls round the edge. The models and settings come from a
+    small flat ground of our own, whose models then stand far underneath."""
+    apply_terrain(target, blank_map.ground(256))
+    loop = blank_map.loop_for(tiled.LOOP_SIZE)
+    spec = tiled.spec(size)
+    target.folder.mkdir(parents=True, exist_ok=True)
+    tiled.create(ground_file(target), size, max(abs(p[0]) for p in loop.points),
+                 max(abs(p[1]) for p in loop.points), blank_map.HEIGHT)
+    target.write(kdt_path(target.base), tiled.walls(spec["x"], spec["z"], spec["size"],
+                                                    blank_map.HEIGHT - 100, blank_map.HEIGHT + 100))
+    row = bytearray((target.folder / row_path(target.base)).read_bytes())
+    for item in track_data.objects(bytes(row)):
+        if item["name"].startswith(terrain.PREFIX):
+            item["position"][1] = -5000.0
+            item["kind"] = "object"
+            track_data.write_box(row, item)
+    target.write(row_path(target.base), bytes(row))
+    terrain_file(target).write_text(json.dumps(spec), "utf-8")
+
+
 def load_terrain(target):
     if not target.custom or not terrain_file(target).exists():
         return None
@@ -1890,6 +1945,8 @@ def apply_terrain(target, wanted):
     if not target.custom:
         raise ValueError("make your own track first: originals keep their ground")
     base = target.base
+    if ground_file(target).exists():
+        raise ValueError("a large map keeps its ground: sculpt and paint it instead")
     disc_row = (DISC / row_path(base)).read_bytes()
     data = bytearray((target.folder / row_path(base)).read_bytes())
     had = terrain_file(target).exists()
@@ -2084,7 +2141,8 @@ def load(key):
     # also left out: the vast flat catch floor under some tracks, which would
     # colour everything around them
     drive = target.find(kdt_path(target.base)) if ground else DISC / kdt_path(target.base)
-    mesh = [t for t in track_view.triangles(drive)
+    # a large map's collision file is only its walls; its ground comes by tiles
+    mesh = [t for t in ([] if ground and ground.get("tiled") else track_view.triangles(drive))
             if t[0] not in own and not (t[1][1] > 0.99 and flat_area(t[0]) > 10000)]
     mesh.sort(key=lambda t: max(p[1] for p in t[0]))          # lowest first, for painting
     boxes = [box for box in track_data.boxes(data) if box["position"][1] > -4000]   # not sunk
@@ -2243,6 +2301,8 @@ def new_track(name, mode, source):
         shutil.copy2(terrain_file(origin), terrain_file(target))
         shutil.copytree(origin.folder / "Levels" / environment(origin.base),
                         target.folder / "Levels" / environment(origin.base), dirs_exist_ok=True)
+    if origin.custom and ground_file(origin).exists():
+        shutil.copy2(ground_file(origin), ground_file(target))
     supply_track(target)
     use_loose_files()
     return key          # no picture is copied: the editor makes the new track its own
@@ -2253,15 +2313,18 @@ def blank_track(name, mode, size, sky):
     start, checkpoints and a driving line on a loop, under the chosen sky. The
     textures and settings come from BLANK_BASE."""
     size = int(size)
-    if size not in terrain.SIZES:
-        raise ValueError(f"size must be one of {terrain.SIZES}")
+    large = size in tiled.SIZES
+    if not large and size not in terrain.SIZES:
+        raise ValueError(f"size must be one of {terrain.SIZES + tiled.SIZES}")
     if mode not in ("race", "freestyle"):
         raise ValueError("a blank map is a race or a freestyle map")
     if sky not in setting_choices()["pick"]["mSkyFilename"]:
         raise ValueError("unknown sky")
     base = BLANK_BASE
     disc_row = (DISC / row_path(base)).read_bytes()
-    moved, removed = blank_map.layout(track_data.boxes(disc_row), size)
+    # on a large map the race is a 1 km blank map's, in the middle of the country
+    course = tiled.LOOP_SIZE if large else size
+    moved, removed = blank_map.layout(track_data.boxes(disc_row), course)
     removed += [o["at"] for o in track_data.objects(disc_row)]
     key = new_track(name, mode, base)
     target = Target(key)
@@ -2275,7 +2338,7 @@ def blank_track(name, mode, size, sky):
         track_data.write_box(data, box)
     track_data.restructure(data, [], removed)
     target.write(row_path(base), data)
-    loop = blank_map.loop_for(size)
+    loop = blank_map.loop_for(course)
     text = target.find(SETTINGS).read_bytes().decode("latin-1")
     wanted = {"mSkyFilename": sky, "mMovingCloudsFilename": "", "mUseNinjaOcclusion": "0",
               "mLength": str(round(loop.length))}
@@ -2283,11 +2346,14 @@ def blank_track(name, mode, size, sky):
     for slot in target.slots[1:]:
         new = put_block(new, slot, block(new, target.slots[0]).group(0))
     target.write(SETTINGS, new.encode("latin-1"))
-    apply_terrain(target, blank_map.ground(size))
-    target.write(aid_path(base), track_data.make_driving_line(blank_map.driving_line(size)))
+    if large:
+        build_large(target, size)
+    else:
+        apply_terrain(target, blank_map.ground(size))
+    target.write(aid_path(base), track_data.make_driving_line(blank_map.driving_line(course)))
     shots = intro_shots(base)
     if shots:
-        apply_intro(target, blank_map.flyover(size, len(shots)))
+        apply_intro(target, blank_map.flyover(course, len(shots)))
     cover_objects(target)
     supply_track(target)
     use_loose_files()
@@ -2413,6 +2479,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(VEHICLE_PAGE.read_bytes(), "text/html; charset=utf-8")
         if self.path == "/editor3d.js":
             return self.reply(SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/tiled.js":
+            return self.reply(TILED_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/api/choices":
             return self.reply(setting_choices())
         if self.path == "/api/tracks":
@@ -2421,6 +2489,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.key("/api/track/"):
             return self.reply(load(self.key("/api/track/")))
         try:
+            if self.path.startswith("/api/tiles/"):
+                path, _, query = self.path[len("/api/tiles/"):].partition("?")
+                name, _, what = path.partition("/")
+                if what == "overview":
+                    return self.reply(tiled.overview(large_ground(name)), "application/octet-stream")
+                return self.reply(read_tiles(name, query), "application/octet-stream")
             if self.path == "/api/prefabs":
                 return self.reply({"prefabs": list_prefabs()})
             if self.path == "/api/vehicles":
@@ -2550,6 +2624,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(copy_rider(str(changes["base"]), changes["name"]))
             if self.path.startswith("/api/rider-delete/"):
                 return self.reply(delete_rider_copy(unquote(self.path[len("/api/rider-delete/"):])))
+            if self.key("/api/tiles/"):
+                return self.reply(write_tiles(self.key("/api/tiles/"), changes))
             if self.path == "/api/blank":
                 return self.reply({"key": blank_track(changes["name"], changes["mode"], changes["size"],
                                                       str(changes["sky"]))})

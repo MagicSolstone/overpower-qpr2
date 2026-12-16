@@ -166,6 +166,9 @@
       <label>Strength <input type="range" id="bstrength" min="1" max="30" value="8"></label>
       <div>Flatten levels to where you press. Cliff lifts a plateau that many metres above where you press.</div>
       <h2>Paint</h2><div class="swatches" id="swatches"></div>
+      <div id="largenote" style="display:none">A large map: paint sets how the ground looks and drives. Changes are
+        kept in 128 m tiles; Save writes the ones you touched. It is drawn by the Vulkan renderer, without shadows.</div>
+      <div class="small-only">
       <label>How the selected texture drives <select id="surface"></select></label>
       <div>Auto drives like the original tracks that use it. Grip and dust follow the surface.</div>
       <label>Add game texture <select id="addtexture"></select></label>
@@ -178,6 +181,7 @@
       <label>Mountain colour <input type="color" id="mcolour" value="#6a6f80"></label>
       <label>Mountain height <input type="number" id="mheight" value="90" min="5" max="400"></label>
       <p><button id="gremove">Back to the original ground</button></p>
+      </div>
     </div>
   </section>
 
@@ -240,8 +244,8 @@
     <label>Mode <select id="newmode"><option value="race">Race</option><option value="freestyle">Freestyle</option><option value="challenge">Challenge</option></select></label>
     <label>Start from <select id="newfrom"></select></label>
     <div id="blankbox" style="display:none">
-      <div>Flat ground with a start, checkpoints and a driving line on a loop. No scenery or objects.</div>
-      <label>Size <select id="blanksize"><option value="256">256 m</option><option value="512" selected>512 m</option><option value="1024">1024 m</option></select></label>
+      <div>Ground with a start, checkpoints and a driving line on a loop. No scenery or objects.</div>
+      <label>Size <select id="blanksize"><option value="256">256 m, flat</option><option value="512" selected>512 m, flat</option><option value="1024">1024 m, flat</option><option value="2048">2 km, rolling country</option><option value="4096">4 km, rolling country</option><option value="8192">8 km, rolling country</option></select></label>
       <label>Sky <select id="blanksky"></select></label>
     </div>
     <label>Look <select id="newlook"><option value="">As the original</option></select></label>
@@ -307,6 +311,11 @@ function meanColour(choice){
   return means.get(choice.game);
 }
 function paintOwnGround(){
+  if(track.terrain.tiled){
+    const image=Tiled.picture(), t=track.terrain;
+    if(image) paintedGround={image,left:t.x,top:t.z+t.size,scale:image.width/t.size};
+    return;
+  }
   const t=track.terrain, N=128, cell=6, colours=t.textures.map(meanColour);
   const c=document.createElement("canvas"); c.width=c.height=N*cell;
   const g=c.getContext("2d");
@@ -324,6 +333,8 @@ function paintGround(){
     paintOwnGround();
     const t=track.terrain;
     view={x:t.x+t.size/2,z:t.z+t.size/2,scale:Math.min(innerWidth-340,innerHeight)/t.size*0.95};
+    const start=t.tiled&&track.boxes.find(b=>b.kind==="grid");       // the race is a small part of it
+    if(start) view={x:start.position[0],z:start.position[2],scale:view.scale*4};
     return;
   }
   const xs=track.triangles.flatMap(t=>[t[0],t[3],t[6]]), zs=track.triangles.flatMap(t=>[t[2],t[5],t[8]]);
@@ -542,15 +553,21 @@ function showBox(){
 // ---- undo -----------------------------------------------------------------
 // undo and redo keep whole copies of what can change
 const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked),track.terrain,!!track.terrainChanged,track.lighting||null,!!track.lightingChanged]);
-function remember(){past.push(snapshot()); if(past.length>60) past.shift(); future=[]}
+// (a large map's ground is not in them: a stroke keeps the tiles it changes, in .tiles)
+function remember(){past.push({state:snapshot()}); if(past.length>60) past.shift(); future=[]}
 function restore(state){
   const [boxes,removed,settings,colours,at,terrain,terrainChanged,lighting,lightingChanged]=JSON.parse(state);
   const groundDiffers=JSON.stringify(terrain)!==JSON.stringify(track.terrain);
   Object.assign(track,{boxes,removed,settings,colours,terrain,terrainChanged:terrainChanged||groundDiffers,lighting:lighting||undefined,lightingChanged:!!lightingChanged}); picked=boxes[at]||null; dirty=true;
   showBox(); showSettings(); showGround(); showLighting(); View3D.groundChanged(); redraw();
 }
-function undo(){if(past.length){future.push(snapshot()); restore(past.pop())}}
-function redo(){if(future.length){past.push(snapshot()); restore(future.pop())}}
+function step(from,to){
+  if(!from.length) return;
+  const e=from.pop();
+  to.push({state:snapshot(), tiles:e.tiles&&Tiled.swap(e.tiles)}); restore(e.state);
+}
+function undo(){step(past,future)}
+function redo(){step(future,past)}
 
 // ---- adding and removing ---------------------------------------------------
 // a copy is written by duplicating the file record it came from
@@ -945,7 +962,22 @@ function groundEdited(){track.terrainChanged=true; dirty=true; showGround(); Vie
 function showGround(){
   const t=track.terrain;
   $("#noground").style.display=t?"none":"block"; $("#hasground").style.display=t?"block":"none";
+  const large=!!(t&&t.tiled);
+  $("#largenote").style.display=large?"block":"none";
+  for(const el of document.querySelectorAll(".small-only")) el.style.display=large?"none":"";
+  $("#bradius").max=large?300:80;
   if(!t) return;
+  if(large){
+    if(brush.texture>=Tiled.KINDS.length) brush.texture=0;
+    const el=$("#swatches"); el.textContent="";
+    Tiled.KINDS.forEach((kind,n)=>{
+      const b=document.createElement("button"), i=document.createElement("img"), [env,name]=kind.game.split("/");
+      b.className=n===brush.texture?"on":""; b.title=kind.name; i.src=`/api/png/${env}/${encodeURIComponent(name)}`; i.alt=kind.name;
+      b.append(i); b.onclick=()=>{brush.texture=n; setTool("paint"); showGround(); say("Painting "+kind.name.toLowerCase()+".")};
+      el.append(b);
+    });
+    return;
+  }
   $("#blend").checked=!!t.blend; $("#blend").disabled=!!t.blocky;
   $("#blocky").checked=!!t.blocky; $("#mountains").checked=!!t.mountains;
   if(t.mountains){$("#mcolour").value=t.mountains.colour; $("#mheight").value=t.mountains.height}
@@ -1239,6 +1271,8 @@ function showSettings(){
 async function openTrack(name,keepView){
   say("Loading..."); picked=null; dirty=false; past=[]; future=[]; listed="";
   track=await api("/api/track/"+name);
+  Tiled.close();
+  if(track.terrain&&track.terrain.tiled) await Tiled.open(name,track.terrain);
   track.name=name; track.removed=[]; track.terrainChanged=false; track.lighting=track.custom&&track.custom.lighting; track.lightingChanged=false;
   track.boxes.push(...(track.line||[]).map((p,i)=>linePoint(i+1,p.slice(0,3),p[3].map(n=>n+1),p[4])));
   delete track.line;
@@ -1283,6 +1317,7 @@ async function showBlank(){
 // [{level:"error"|"warning", text, things:[boxes to select]}]
 function groundAt(x,z){
   const t=track.terrain; if(!t) return null;
+  if(t.tiled){const y=Tiled.height(x,z); return y===null?undefined:y}
   const step=t.size/128, gx=(x-t.x)/step, gz=(z-t.z)/step;
   if(gx<0||gz<0||gx>128||gz>128) return undefined;           // off the map
   const i=Math.min(127,Math.floor(gx)), k=Math.min(127,Math.floor(gz)), fx=gx-i, fz=gz-k, h=(a,b)=>t.heights[(k+b)*129+i+a];
@@ -1340,7 +1375,8 @@ function checkWorld(out,add,of){
       else if(y!==null&&b.position[1]<y-3) add("warning",`${b.name} is ${Math.round(y-b.position[1])} m under the ground.`,[b]);
     }
   }
-  const far=track.boxes.filter(b=>b.kind==="object"&&(Math.abs(b.position[0])>3000||Math.abs(b.position[2])>3000||b.position[1]<-800||b.position[1]>2000));
+  const edge=track.terrain&&track.terrain.tiled?track.terrain.size/2+500:3000;
+  const far=track.boxes.filter(b=>b.kind==="object"&&(Math.abs(b.position[0])>edge||Math.abs(b.position[2])>edge||b.position[1]<-800||b.position[1]>2000));
   if(far.length) add("warning",`${far.length} objects are very far away or very deep.`,far);
   // settings
   const num=k=>parseFloat(s[k]);
@@ -1378,10 +1414,11 @@ async function save(){
   if(lineState()!==track.lineWas) changes.line=lineForSaving();
   try{
     say("Saving...");
+    const tiles=await Tiled.save(api);       // a large map's ground, the changed tiles only
     const r=await api("/api/track/"+track.name,changes);
     await openTrack(track.name,true);      // the file's layout may have changed
     await autoCard();
-    say(r.saved.length?"Saved. Start the game to see it.":"Nothing changed.");
+    say(r.saved.length||tiles?"Saved. Start the game to see it.":"Nothing changed.");
   }catch(err){say("Not saved: "+err.message)}
 }
 
@@ -1681,6 +1718,7 @@ $("#create").onclick=async()=>{
   }catch(err){say("Not created: "+err.message)}
 };
 </script>
+<script src="/tiled.js"></script>
 <script src="/editor3d.js"></script>
 <script>
 (async()=>{

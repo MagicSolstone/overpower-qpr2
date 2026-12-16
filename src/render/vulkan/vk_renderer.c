@@ -93,6 +93,7 @@ typedef struct {
     VkShaderModule module;
     int broken;
     int world;                  /* places points with the matrix in c96..c99 */
+    int lit;                    /* and lights them with c101..c103 */
 } Shader;
 static Shader shaders[MAX_SHADERS];
 static int shader_count;
@@ -1540,6 +1541,7 @@ static void draw(const CaptureDraw *d)
         vs->module = make_module(code, 0);
         vs->broken = !vs->module;
         vs->world = strstr(code, "k[96]") && strstr(code, "k[99]");
+        vs->lit = vs->world && strstr(code, "k[101]") && strstr(code, "k[102]") && strstr(code, "k[103]");
     }
     for (k = 0; k < pixel_count; k++)
         if (pixels_of[k].handle == d->pixel_shader)
@@ -1587,7 +1589,7 @@ static void draw(const CaptureDraw *d)
         if (depth_on && vs->world)
             depth_log(d, (const float (*)[4])constants->data);
     }
-    scenery_before(d, target, (const float (*)[4])constants->data, vs->world);
+    scenery_before(d, target, (const float (*)[4])constants->data, vs->world, vs->lit);
     atmo_note(d, target, (const float (*)[4])constants->data, vs->world);
 
     begin_pass(target);
