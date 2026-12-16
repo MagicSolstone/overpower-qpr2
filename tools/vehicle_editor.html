@@ -443,15 +443,29 @@ function drawLayout(main){
       const sel=document.createElement("select"); sel.innerHTML="<option value=''>"+(part.own?"back to this vehicle's own":"its own")+"</option>"+vehicleNames.filter(n=>n!==current).map(n=>`<option>${n}</option>`).join("");
       sel.onchange=async()=>{try{await api("/api/swap-part",{name:current,part:part.part,source:sel.value}); await loadLayout(); draw(); say("Part model changed. Save is not needed for parts.")}catch(e){say(e.message)}};
       l.append(sel); ph.append(l)}
-    const ih=document.createElement("div"); ih.style.cssText="margin-top:14px"; ih.innerHTML="<b>Import a model</b><div class='h' style='color:#7d8791;font-size:12px'>Replace a part's shape with a model from Blender (.obj, .glb or .gltf). Export with Blender's defaults (Y up, -Z forward). The model is painted from this vehicle's picture (see Paint), so UV-unwrap it on that. A body is modelled around the middle of the vehicle, other parts around their own point.</div>";
+    const ih=document.createElement("div"); ih.style.cssText="margin-top:14px"; ih.innerHTML="<b>Import a model</b><div class='h' style='color:#7d8791;font-size:12px'>Replace a part's shape with a model from Blender (.obj, .glb or .gltf). Export with Blender's defaults (Y up, -Z forward). The model is painted from this vehicle's picture (see Paint), so UV-unwrap it on that. A body is modelled around the middle of the vehicle, other parts around their own point. You can choose several files at once: name each after its part (my_quad_Body.glb, my_quad_FLMudguard.glb) and each goes to its own part; a single file with no part in its name goes to the part picked here.</div>";
     const ipart=document.createElement("select"); ipart.innerHTML=layout.parts.map(p=>`<option>${p.part}</option>`).join("");
     const iscale=document.createElement("input"); iscale.type="number"; iscale.step="0.1"; iscale.value="1"; iscale.style.width="60px";
-    const ifile=document.createElement("input"); ifile.type="file"; ifile.accept=".obj,.glb,.gltf";
-    ifile.onchange=async()=>{const f=ifile.files[0]; if(!f) return; try{const buf=new Uint8Array(await f.arrayBuffer()); let s=""; for(let i=0;i<buf.length;i+=8192) s+=String.fromCharCode.apply(null,buf.subarray(i,i+8192));
-      const r=await api("/api/import-mesh/"+encodeURIComponent(current),{part:ipart.value,file:f.name,data:btoa(s),scale:parseFloat(iscale.value)||1}); await loadLayout(); drawNav(); draw(); say(`Imported: ${r.triangles} triangles. Quit to the menu and start a race.`)}catch(e){say("Not imported: "+e.message)}};
+    const ifile=document.createElement("input"); ifile.type="file"; ifile.accept=".obj,.glb,.gltf"; ifile.multiple=true;
+    ifile.title="Choose one file, or several at once: a file whose name contains a part's name (Body, FLMudguard...) goes to that part";
+    ifile.onchange=()=>importParts([...ifile.files],ipart.value,parseFloat(iscale.value)||1,layout.parts.map(p=>p.part));
     const il=document.createElement("div"); il.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px"; il.append("Part",ipart,"Scale",iscale,ifile); ih.append(il); nums.append(ih)}
   paint(); fill();
   const wbx=document.createElement("div"); wbx.style.cssText="margin-top:22px;border-top:1px solid #333;padding-top:8px"; main.append(wbx); drawWheels(wbx)}
+// Which part a file is for, by its name: the longest part name found in it (letters and digits only, any case).
+function partForFile(file,parts){const plain=t=>t.toLowerCase().replace(/[^a-z0-9]/g,""), n=plain(file.replace(/\.[^.]*$/,""));
+  return parts.filter(p=>n.includes(plain(p))).sort((a,b)=>b.length-a.length)[0]}
+async function importParts(files,picked,scale,parts){
+  if(!files.length) return; const done=[], failed=[], used={};
+  for(const f of files){ const part=partForFile(f.name,parts)||(files.length===1?picked:null);
+    if(!part){failed.push(f.name+": no part name in the file name"); continue}
+    if(used[part]){failed.push(f.name+": "+part+" already came from "+used[part]); continue}
+    say("Importing "+f.name+" as "+part+"...");
+    try{const buf=new Uint8Array(await f.arrayBuffer()); let s=""; for(let i=0;i<buf.length;i+=8192) s+=String.fromCharCode.apply(null,buf.subarray(i,i+8192));
+      const r=await api("/api/import-mesh/"+encodeURIComponent(current),{part,file:f.name,data:btoa(s),scale}); used[part]=f.name; done.push(part+" ("+r.triangles+" triangles)")}
+    catch(e){failed.push(f.name+" as "+part+": "+e.message)}}
+  await loadLayout(); drawNav(); draw();
+  say((done.length?"Imported: "+done.join(", ")+". Quit to the menu and start a race. ":"")+(failed.length?"Not imported: "+failed.join("; "):""))}
 async function saveLayout(){
   try{if(dirty) await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))}); // the wheel numbers that moved with the points
     await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))});
