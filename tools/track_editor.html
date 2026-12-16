@@ -378,7 +378,8 @@ function drawMap(){
       ctx.fill();
     } else if(b.kind==="object"){
       const m=library.get(b.name.slice(0,-4).toLowerCase());
-      if(m){outline(corners(b.position,b.rotation,m.low[0]*b.size[0],m.high[0]*b.size[0],m.low[2]*b.size[2],m.high[2]*b.size[2])); ctx.stroke()}
+      const s=drawnSize(b);
+      if(m){outline(corners(b.position,b.rotation,m.low[0]*s[0],m.high[0]*s[0],m.low[2]*s[2],m.high[2]*s[2])); ctx.stroke()}
       ctx.fillRect(sx-2,sy-2,4,4);
       if(b===picked) label(b.name,sx+9,sy-7);
       continue;
@@ -470,6 +471,11 @@ function field(parent,text,value,onchange,type="text"){
   l.append(text,i); i.type=type; i.value=value; i.title=text; i.onchange=()=>{remember();onchange(i.value);dirty=true;redraw()};
   parent.append(l); return i;
 }
+// The game uses all three stretch numbers only for your own shapes (mod_*, see
+// custom_tracks.c). Its own models it stretches by the first one on every side,
+// so those are drawn, picked and scaled that way here too.
+const ownShape=b=>/^mod_/i.test(b.name);
+const drawnSize=b=>b.kind!=="object"||ownShape(b)?b.size:[b.size[0],b.size[0],b.size[0]];
 const heading=b=>Math.atan2(b.rotation[6],b.rotation[8])*180/Math.PI;
 function turn(b,degrees){
   const d=(degrees-heading(b))*Math.PI/180, c=Math.cos(d), s=Math.sin(d), r=b.rotation;
@@ -514,7 +520,9 @@ function showBox(){
   const object=b.kind==="object", arch=b.kind==="arch";
   const named=field(el,"Name",b.name,v=>b.name=v); named.maxLength=63; named.disabled=object||arch;
   ["X","Height","Z"].forEach((t,i)=>field(el,t,n(b.position[i]),v=>b.position[i]=+v,"number"));
-  if(!arch) (object?["Stretch wide","Stretch tall","Stretch deep"]:["Width","Tall","Depth"]).forEach((t,i)=>
+  if(object&&!ownShape(b))           // one number; the others keep their proportion to it
+    field(el,"Size",Math.round(b.size[0]*1000)/1000,v=>{const k=Math.max(0.002,+v)/b.size[0]; b.size=b.size.map(s=>s*k)},"number");
+  else if(!arch) (object?["Stretch wide","Stretch tall","Stretch deep"]:["Width","Tall","Depth"]).forEach((t,i)=>
     field(el,t,object?Math.round(b.size[i]*1000)/1000:n(b.size[i]),v=>b.size[i]=Math.max(object?0.002:0,+v),"number"));
   field(el,arch?"Turned by (degrees)":"Heading (degrees)",n(heading(b)),v=>turn(b,+v),"number");
 }
@@ -1369,7 +1377,7 @@ function turnPicked(degrees){
 function sizePicked(factor){
   const chosen=View3D.selection().filter(b=>b.kind==="object");
   if(!chosen.length) return say("Select an object first.");
-  remember(); for(const b of chosen) b.size=b.size.map(v=>Math.max(0.05,Math.round(v*factor*1000)/1000)); dirty=true; showBox(); redraw();
+  remember(); for(const b of chosen) b.size=b.size.map(v=>Math.max(0.002,v*factor)); dirty=true; showBox(); redraw();
 }
 function slide(dx,dz){                   // arrows with Alt: along the view, not the world
   const chosen=View3D.selection(); if(!chosen.length) return;

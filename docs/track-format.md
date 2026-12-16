@@ -14,7 +14,7 @@ updating the project.
 | To do this | Use |
 |---|---|
 | Look around | Right drag turns, wheel zooms, dragging the ground moves. **Map** gives the flat view |
-| Move, turn, scale | **G**, **R**, **S**, then **X**, **Y** or **Z** and a number if wanted; click or Enter keeps, Esc cancels. Or drag the coloured handles, or the thing itself. **Snap** (or Ctrl) steps by 0.5 m, 15 degrees, 0.1 |
+| Move, turn, scale | **G**, **R**, **S**, then **X**, **Y** or **Z** and a number if wanted; click or Enter keeps, Esc cancels. Or drag the coloured handles, or the thing itself. **Snap** (or Ctrl) steps by 0.5 m, 15 degrees, 0.1. Your own shapes stretch wide, tall and deep separately; the game's models only have one size (see Placed objects) |
 | Lower or raise | Page Down / Page Up, End puts it on the ground |
 | Select several | Shift+click, or Shift+drag a box. The **In this track** list finds things by name |
 | Look at the selection | **F**. Arrow keys move the view; WASD, Q and E fly while the right button is held |
@@ -163,6 +163,30 @@ squarely across the track. `tools\track_data.py` reads and writes them.
 | 32 | Position x, y, z |
 | 44 | Stretch along each axis |
 | 56 | Rotation, 3x3 |
+
+The disc's program uses **only the first stretch number**, for all three sides
+(loader `0x000311E0`: first number, times a factor of the model's own, on the
+diagonal of the scale matrix). 1116 of the 6485 objects on the original tracks
+have uneven numbers it never uses. So a Studio ramp made taller or longer saved
+correctly but looked unchanged in the game (and one made wider grew in every
+direction). Now:
+
+- For your own shapes (names starting `mod_`) `CustomTracks_ObjectStretch`
+  (`src\render\custom_tracks.c`, a hook on the matrix copy the loader calls)
+  gives the matrix's height and depth rows their own numbers. The collision
+  triangles are built from the same matrix, so they follow. This needs a build
+  of the game with the hook; older builds still use the first number only.
+- The disc's models are left as they always looked, and the editor shows and
+  scales them that way (one **Size** field, any scale handle).
+
+Not covered: the game's other two ways of making an object (names tagged
+`SCENERY` or `FREE` in the 32 bytes before the model name) do not pass through
+the hook; the Studio does not add such tags to its own shapes.
+
+**Check by hand** after changing this: on your own race track place a ramp from
+**My shapes**, type 4 in *Stretch tall* only, save and start a race there. The
+ramp must be four times as high and no wider or longer than an untouched one.
+The record side is covered by `tools\test_object_stretch.py`.
 
 ## World mesh (in `.row`)
 

@@ -290,7 +290,7 @@ const View3D = (() => {
       if (b.kind !== "object" || !shown.has("object")) continue;
       const m = mesh(b.name.slice(0, -4));
       const tint = chosen.has(b) && !plain ? [1.5, 1.35, 0.7, 1] : white;
-      for (const part of m.parts) paint(part, modelMatrix(b.position, b.rotation, b.size), part.image ? tint : [0.7, 0.6, 0.45, 1]);
+      for (const part of m.parts) paint(part, modelMatrix(b.position, b.rotation, drawnSize(b)), part.image ? tint : [0.7, 0.6, 0.45, 1]);
     }
     if (env) drawWater(env);
     if (plain) return;
@@ -308,7 +308,7 @@ const View3D = (() => {
     }
     // a frame round every chosen model, and a thin one round the model under the pointer
     const frame = (b, colour) => {
-      const m = mesh(b.name.slice(0, -4)), r = b.rotation, s = b.size;
+      const m = mesh(b.name.slice(0, -4)), r = b.rotation, s = drawnSize(b);
       const mid = [0, 1, 2].map(k => (m.low[k] + m.high[k]) / 2 * s[k]);
       const centre = [0, 1, 2].map(i => b.position[i] + r[i] * mid[0] + r[3 + i] * mid[1] + r[6 + i] * mid[2]);
       const size = [0, 1, 2].map(k => Math.max(0.05, (m.high[k] - m.low[k]) * s[k]));
@@ -611,7 +611,8 @@ const View3D = (() => {
       for (const {b} of op.items) {
         if (b.kind === "arch") continue;
         for (let i = 0; i < 3; i++) {
-          if (op.axis !== null && op.axis !== i) continue;
+          // a model of the game's has one size, whichever handle is pulled
+          if (op.axis !== null && op.axis !== i && (b.kind !== "object" || ownShape(b))) continue;
           b.size[i] = Math.max(b.kind === "object" ? 0.002 : 0.2, b.size[i] * f);
         }
         if (op.axis === null) for (let i = 0; i < 3; i++) b.position[i] = op.pivot[i] + (b.position[i] - op.pivot[i]) * f;
@@ -658,7 +659,7 @@ const View3D = (() => {
       const start = [0, 0, 0], way = [0, 0, 0];       // the ray as the model sees it
       for (let axis = 0; axis < 3; axis++) {
         const row = [b.rotation[axis * 3], b.rotation[axis * 3 + 1], b.rotation[axis * 3 + 2]];
-        const o = dot(from, row) / b.size[axis], d = dot(r.d, row) / b.size[axis];
+        const o = dot(from, row) / drawnSize(b)[axis], d = dot(r.d, row) / drawnSize(b)[axis];
         start[axis] = o; way[axis] = d;
         const pad = Math.max(0, 0.6 - (m.high[axis] - m.low[axis])) / 2;
         let t0 = (m.low[axis] - pad - o) / d, t1 = (m.high[axis] + pad - o) / d;
@@ -667,7 +668,7 @@ const View3D = (() => {
       }
       if (enter > leave) continue;
       // a near miss counts if no shape is hit: the smallest box wins
-      const bulk = [0, 1, 2].reduce((v, i) => v * Math.max(0.3, (m.high[i] - m.low[i]) * b.size[i]), 1);
+      const bulk = [0, 1, 2].reduce((v, i) => v * Math.max(0.3, (m.high[i] - m.low[i]) * drawnSize(b)[i]), 1);
       if (bulk < smallest) { smallest = bulk; close = b }
       if (enter >= nearest) continue;
       // inside its box: now the shape itself, so gaps can be clicked through
