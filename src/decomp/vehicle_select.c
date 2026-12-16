@@ -175,10 +175,13 @@ void Vehicles_RingCount(void)
 /* Entry hook of 0x00057B40 (the carousel's builder; its second argument points at
  * the item count): the ATV Select page's call, which returns to 0x000464FE, builds
  * for every vehicle. */
+void CustomTracks_CarouselCount(void);
 void Vehicles_CarouselCount(void)
 {
     if (MEM32(g_esp) == 0x000464FEu)
         MEM32(MEM32(g_esp + 8u)) = (uint32_t)vehicle_count();
+    else
+        CustomTracks_CarouselCount();       /* the Track Select page's call (an entry hook is one per function) */
 }
 
 /* Called from the allocator's entry hook at the ATV Select page's constructor, just

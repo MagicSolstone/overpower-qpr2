@@ -59,7 +59,8 @@ static struct {
     char art[40];               /* its picture's file name, or empty */
     uint32_t title, picture;    /* guest copy of the name, loaded texture */
     char author[48], about[160];
-    uint32_t *thumb;            /* its picture as a small square, once read */
+    char base[24];              /* the original track it is made from (track.json "base") */
+    uint32_t *thumb;           /* its picture as a small square, once read */
     int thumb_tried;
     float light[3];             /* its lighting: red, green, blue multipliers of the picture */
 } tracks[MOST];
@@ -696,7 +697,16 @@ void CustomTracks_Page(void)
         mode = NONE;
     m = mode;
     if (m == RACE) {
-        show = last = !strcmp(page, "ID_TRACK_SELECT_PAGE");
+        /* No switch here any more: the page's own carousel lists the custom maps
+         * (see "The Track Select carousel"). It starts on the first original track,
+         * so nothing of ours is chosen yet, and the pictures we loaded for an earlier
+         * visit went with the page that held them. */
+        if (!strcmp(page, "ID_TRACK_SELECT_PAGE")) {
+            int i;
+            chosen[RACE] = NONE;
+            for (i = 0; i < track_count; i++)
+                tracks[i].picture = 0;
+        }
     } else if (m == FREESTYLE) {
         show = !strcmp(page, "ID_FREESTYLE_TIME_SELECT") || !strcmp(page, "ID_RIDER_SELECT_PAGE") ||
                !strcmp(page, "ID_ATV_SELECT");
@@ -710,6 +720,14 @@ void CustomTracks_Page(void)
     showing = show;
     if (show)
         redo = 1;
+    /* Freestyle has one original map, so its screens have no strip to scroll: the first
+     * of them opens the list of maps by itself (original first) when there are custom ones.
+     * A picks, B keeps the original; Y opens it again later. */
+    if (m == FREESTYLE && !strcmp(page, "ID_FREESTYLE_TIME_SELECT")) {
+        int list[MOST + 1];
+        if (picker_list(FREESTYLE, list) > 1)
+            picker_open_now();
+    }
     fprintf(stderr, "[CUSTOM] page %s%s\n", page, show ? " (switch shown)" : "");
 }
 
@@ -900,6 +918,152 @@ void CustomTracks_Frame(void)
     applied = wanted;
 }
 
+/* ---- the Track Select carousel -------------------------------------------- *
+ *
+ * The Track Select page is page 4 (constructor 0x00036110, init 0x00060D70). Its strip
+ * is a carousel (builder 0x00057B40) of 15 items, one per race track: item i is track
+ * number i, and its selection callback (0x00061800) stores the carousel's selected
+ * item (0x00057E30) in 0x001D8654, the number of the track that will be raced, and
+ * fills the card from the 19 settings records (name keys, picture list) at that number.
+ *
+ * Custom race maps are added after the fifteen:
+ *   - the builder's item count is raised (entry hook, see CustomTracks_CarouselCount);
+ *   - after the page's loop of 15 (the allocator call that follows it returns to
+ *     0x00061582) one item per custom map is added with 0x00057E60 (SelectExtras);
+ *   - the selected-item function answers for the callback: a custom item chooses that
+ *     map (the card is set up by CustomTracks_Frame as the old LB/RB switch did: name,
+ *     picture, settings of all records, files in front of the disc) and the callback
+ *     is handed the number of an unlocked original track, so every record it reads
+ *     (all of them now describe the custom map) and the number the race loads are valid.
+ * The strip's small pictures are cells of one sheet of track outlines (fifteen cells),
+ * so a custom item takes the cell of the original track it was made from. */
+#define TRACK_ITEMS 15
+#define TRACK_NAMES 0x1CCB10u           /* 19 pairs: number, pointer to folder name */
+#define PAGE_CAROUSEL 0x150u
+#define BACK_FROM_COUNT 0x00060E5Cu     /* the page's call of the carousel builder returns here */
+#define BACK_FROM_LOOP 0x00061582u      /* the allocator call after the page's loop of 15 */
+#define BACK_FROM_SELECTED 0x00061814u  /* the selection callback asks for the selected item */
+
+uint32_t Vehicles_GuestCall(void (*function)(void), uint32_t self, int count, const uint32_t *args);
+
+static int debug_on(void)
+{
+    static int on = -1;
+    if (on < 0)
+        on = getenv("QPR2_TRACKS_DEBUG") != NULL;
+    return on;
+}
+
+/* The custom race maps, in order: how many, and the track behind item TRACK_ITEMS + k. */
+static int race_maps(int *list)
+{
+    int i, n = 0;
+    for (i = 0; i < track_count; i++)
+        if (tracks[i].mode == RACE) {
+            if (list)
+                list[n] = i;
+            n++;
+        }
+    return n;
+}
+
+/* Entry hook of 0x00057B40 (its second argument points at the item count). */
+void CustomTracks_CarouselCount(void)
+{
+    int n;
+    if (MEM32(g_esp) != BACK_FROM_COUNT || mode != RACE)
+        return;
+    n = race_maps(NULL);
+    if (debug_on())
+        fprintf(stderr, "[TRACKS] Track Select carousel: %d items + %d custom\n",
+                (int)MEM32(MEM32(g_esp + 8u)), n);
+    MEM32(MEM32(g_esp + 8u)) += (uint32_t)n;
+}
+
+/* The number of the original track a name stands for, or -1. */
+static int track_number(const char *name)
+{
+    int i;
+    for (i = 0; i < (int)SLOTS && name[0]; i++)
+        if (!strcmp(name, (const char *)XBOX_PTR(MEM32(TRACK_NAMES + 8u * (uint32_t)i + 4u))))
+            return (int)MEM32(TRACK_NAMES + 8u * (uint32_t)i);
+    return -1;
+}
+
+/* Called from the allocator's entry hook at BACK_FROM_LOOP (the page is g_esi). */
+void CustomTracks_SelectExtras(void)
+{
+    uint32_t page = g_esi, carousel = MEM32(page + PAGE_CAROUSEL), saved_esp = g_esp, items;
+    int list[MOST], n, k;
+    if (mode != RACE || !carousel || (n = race_maps(list)) == 0)
+        return;
+    for (k = 0; k < n; k++) {
+        uint32_t args[2], index = TRACK_ITEMS + (uint32_t)k;
+        g_esp -= 8u;                        /* 0x00057E60 takes pointers to the index and the flag */
+        MEM32(g_esp) = index;
+        MEM32(g_esp + 4u) = 1;              /* unlocked */
+        args[0] = g_esp;
+        args[1] = g_esp + 4u;
+        Vehicles_GuestCall(sub_00057E60, carousel, 2, args);
+        g_esp = saved_esp;
+    }
+    /* the strip cell (four floats at +0x30 of the item's sprite, +0x70 of the item) */
+    items = MEM32(carousel + 0xB8u);
+    for (k = 0; k < n; k++) {
+        int base = track_number(tracks[list[k]].base);
+        uint32_t from, to, c;
+        if (base < 0 || base >= TRACK_ITEMS)
+            base = 0;
+        from = MEM32(MEM32(items + 4u * (uint32_t)base) + 0x70u);
+        to = MEM32(MEM32(items + 4u * (uint32_t)(TRACK_ITEMS + k)) + 0x70u);
+        if (!from || !to)
+            continue;
+        for (c = 0x30u; c < 0x40u; c += 4u)
+            MEM32(to + c) = MEM32(from + c);
+    }
+    fprintf(stderr, "[TRACKS] Track Select page %08X: %d custom maps in the carousel\n", page, n);
+}
+
+/* 0x00057E30, the selected item of a carousel (ecx), a plain `ret`. Written here so
+ * the Track Select page's callback can be answered (see above); every other caller
+ * gets the game's own answer. */
+void decomp_00057E30(void)
+{
+    uint32_t self = g_ecx, selected;
+    if (MEM32(self + 0xB4u) == 2) {
+        int32_t half = (int32_t)MEM32(self + 0xC4u) / 2;
+        selected = half ? (uint32_t)((int32_t)MEM32(self + 0xCCu) % half) : 0;
+    } else {
+        selected = MEM32(self + 0xCCu);
+    }
+    if (MEM32(g_esp) == BACK_FROM_SELECTED && mode == RACE && track_count) {
+        int list[MOST], n = race_maps(list), want = NONE, number = (int)selected;
+        if (selected >= TRACK_ITEMS && (int)(selected - TRACK_ITEMS) < n) {
+            uint32_t flags = MEM32(self + 0xC0u), i;
+            int base;
+            want = list[selected - TRACK_ITEMS];
+            base = track_number(tracks[want].base);
+            /* The number the callback gets: the map's base track when that one is open (a
+             * map without a picture of its own then shows the base's), else the first open one. */
+            if (base >= 0 && base < TRACK_ITEMS && MEM32(flags + 4u * (uint32_t)base)) {
+                number = base;
+            } else {
+                for (i = 0; i < TRACK_ITEMS && !MEM32(flags + 4u * i); i++)
+                    ;
+                number = i < TRACK_ITEMS ? (int)i : 0;
+            }
+        }
+        if (debug_on())
+            fprintf(stderr, "[TRACKS] selected item %u -> %s, track number %d\n", selected,
+                    want == NONE ? "original" : tracks[want].name, number);
+        chosen[RACE] = want;
+        CustomTracks_Frame();               /* the cards the callback is about to read */
+        selected = (uint32_t)number;
+    }
+    g_eax = selected;
+    g_esp += 4u;
+}
+
 /* ---- start ---------------------------------------------------------------- */
 
 /* The value of "key": "value" in the editor's small json file. */
@@ -958,6 +1122,8 @@ static void add_track(const char *folder, const char *name)
     tracks[track_count].mode = m;
     if (!json_value(json, "picture", tracks[track_count].art, sizeof tracks[0].art))
         tracks[track_count].art[0] = 0;
+    if (!json_value(json, "base", tracks[track_count].base, sizeof tracks[0].base))
+        tracks[track_count].base[0] = 0;
     if (!json_value(json, "author", tracks[track_count].author, sizeof tracks[0].author))
         tracks[track_count].author[0] = 0;
     if (!json_value(json, "about", tracks[track_count].about, sizeof tracks[0].about))

@@ -160,10 +160,15 @@ static void extend_table(void)
 
 /* Entry hook of the game's allocator: the vehicle manager is made bigger. */
 void Vehicles_SelectExtras(void);
+void CustomTracks_SelectExtras(void);
 void Vehicles_Alloc(void)
 {
     if (MEM32(g_esp) == 0x00046617u) {      /* the ATV Select page's constructor, past its loops */
         Vehicles_SelectExtras();
+        return;
+    }
+    if (MEM32(g_esp) == 0x00061582u) {      /* the Track Select page's constructor, past its loop of 15 */
+        CustomTracks_SelectExtras();        /* (an entry hook is one per function: this one serves both pages) */
         return;
     }
     if (MEM32(g_esp + 4u) != MANAGER_SIZE)
