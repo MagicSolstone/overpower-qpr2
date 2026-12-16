@@ -7,6 +7,7 @@ decoded yet. Format notes: docs\\track-format.md.
 
     py -3 tools\\track_data.py <Track.row>     lists them
 """
+import bisect
 import itertools
 import math
 import re
@@ -92,30 +93,59 @@ def materials(data):
     return names
 
 
+# A chunk or patch header ends in three texture numbers for further layers (surf,
+# wet sand, water), each -1 where there is none. Most parts have none.
+LAYERS = re.compile(rb"(?=(?:\xff{4}|.\0{3}){3})", re.S)
+
+
 def chunks(data):
     """The visible world mesh. Each chunk is a 44-byte header (flags, material,
-    second material, -1, triangles, vertices, 0, 0, -1, -1, -1), then three
-    32-bit indices per triangle, then 52 bytes per vertex (position first)."""
-    marker = b"\0" * 8 + b"\xff" * 12
-    found, end, at = [], 0, data.find(marker)
-    while at != -1:
-        start = at - 24
-        at = data.find(marker, at + 1)
-        if start < end:
-            continue
+    second material, -1, triangles, vertices, 0, 0, three layer materials or -1),
+    then three 32-bit indices per triangle, then 52 bytes per vertex (position
+    first). The sea, its surf and the beach's edge are the layered ones."""
+    count = struct.unpack_from("<I", data, 0x10)[0]
+
+    def read(start):
         material = struct.unpack_from("<I", data, start + 4)[0]
         triangles, vertices = struct.unpack_from("<2I", data, start + 16)
         points = start + 44 + 12 * triangles
         stop = points + 52 * vertices
         if not (0 < triangles < 65536 and 0 < vertices < 65536 and stop <= len(data)):
-            continue
+            return None
         indices = struct.unpack_from(f"<{3 * triangles}I", data, start + 44)
         if max(indices) >= vertices:
+            return None
+        return {"at": start, "material": material, "indices": indices,
+                "points": [points + 52 * i for i in range(vertices)], "end": stop}
+
+    marker = b"\0" * 8 + b"\xff" * 12
+    found, end, at = [], 0, data.find(marker)
+    while at != -1:
+        start = at - 24
+        at = data.find(marker, at + 1)
+        chunk = read(start) if start >= end else None
+        if chunk:
+            found.append(chunk)
+            end = chunk["end"]
+    spans = sorted((c["at"], c["end"]) for c in found)
+    starts = [a for a, _ in spans]
+    end = 0
+    for match in re.finditer(rb"(?=\0{8}(?:\xff{4}|.\0{3}){3})", data, re.S):
+        start = match.start() - 24
+        if start < end or start < 0 or data[start + 12:start + 16] != b"\xff" * 4:
             continue
-        found.append({"at": start, "material": material, "indices": indices,
-                      "points": [points + 52 * i for i in range(vertices)]})
-        end = stop
-    return found
+        head = struct.unpack_from("<11i", data, start)
+        if not (0 <= head[1] < count and all(-1 <= v < count for v in (head[2], *head[8:]))):
+            continue
+        chunk = read(start)
+        if not chunk:
+            continue
+        before = bisect.bisect_right(starts, start) - 1
+        if (before >= 0 and start < spans[before][1]) or (before + 1 < len(spans) and chunk["end"] > starts[before + 1]):
+            continue
+        found.append(chunk)
+        end = chunk["end"]
+    return sorted(found, key=lambda c: c["at"])
 
 
 PATCH = 604     # three words, x[16], y[16], z[16], 3 x 16 pairs of UVs, 4 colours
@@ -127,15 +157,15 @@ def patches(data):
     counts, then 604 bytes per patch: 4x4 Bezier control points. The first four
     UV pairs belong to control points 0, 12, 15 and 3."""
     count = struct.unpack_from("<I", data, 0x10)[0]
-    marker = b"\xff" * 12
-    found, end, at = [], 0, data.find(marker)
-    while at != -1:
-        start = at - 32
-        at = data.find(marker, at + 1)
-        if start < end or start < 0:
+    found, end = [], 0
+    for match in LAYERS.finditer(data):
+        start = match.start() - 32
+        if start < end or start < 0 or start + 44 > len(data):
             continue
-        head = struct.unpack_from("<8i", data, start)
+        head = struct.unpack_from("<11i", data, start)
         if head[3] != -1 or head[4] or head[5] or not 0 <= head[1] < count:
+            continue
+        if not all(-1 <= v < count for v in (head[2], *head[8:])):
             continue
         number = head[6] + head[7]
         stop = start + 44 + PATCH * number

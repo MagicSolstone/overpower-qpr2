@@ -123,7 +123,8 @@ static void upload(void)
     RELEASE(ID3D11ShaderResourceView, d.ground_view);
     RELEASE(ID3D11Buffer, d.ground);
     s_uploaded = s_data.version;
-    d.mesh = buffer(s_data.shape, s_data.shape_vertices, sizeof *s_data.shape, &d.mesh_view);
+    if (s_data.count)           /* no objects, no shape */
+        d.mesh = buffer(s_data.shape, s_data.shape_vertices, sizeof *s_data.shape, &d.mesh_view);
     if (s_data.count)
         d.instances = buffer(s_data.instances, s_data.count, sizeof *s_data.instances,
                              &d.instance_view);
@@ -132,7 +133,7 @@ static void upload(void)
                           &d.ground_view);
     if (!d.one)
         d.one = buffer(s_data.identity, 1, sizeof *s_data.identity, &d.one_view);
-    d.failed = !d.mesh || (s_data.count && !d.instances);
+    d.failed = s_data.count && (!d.mesh || !d.instances);
 }
 
 static int ready(void)

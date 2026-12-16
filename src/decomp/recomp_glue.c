@@ -747,14 +747,14 @@ void decomp_000188B0(void)
  * Both answer from the game's data first, then add ground of our own
  * (own_ground.h). Object: +0x20 triangles, +0x28 root node, +0x34 last hit. */
 
-#define BLOCKS 64                   /* answers kept before one is reused */
-#define BLOCK_TRIANGLES 64
+#define BLOCKS 32                   /* answers kept before one is reused */
+#define BLOCK_TRIANGLES 256         /* a box of 16 x 8 cells */
 #define NODE_BYTES 48
 #define MOST_LEAVES 128
 
 static uint32_t s_track_tree;       /* the object holding the track itself */
 static uint32_t s_scratch;          /* console memory for our triangles */
-static struct { unsigned rays, rays_ours, boxes, boxes_ours; } s_asked;
+static struct { unsigned rays, rays_ours, boxes, boxes_ours, left_out; } s_asked;
 
 /* Our answer's triangles. The game finds a leaf's triangles by number from its
  * own list, so ours must sit a whole number of records away from that list. */
@@ -767,7 +767,7 @@ static uint32_t block_of(uint32_t tree, unsigned block)
 
 static int own_ground_in(uint32_t tree)
 {
-    if (tree != s_track_tree || !OwnGround_Get()->columns)
+    if (tree != s_track_tree || !OwnGround_Get()->grid.columns)
         return 0;
     if (!s_scratch)
         s_scratch = xbox_HeapAlloc(BLOCKS * ((BLOCK_TRIANGLES + 1) * OWN_TRIANGLE_BYTES + NODE_BYTES), 16);
@@ -778,11 +778,13 @@ static void report(void)
 {
     static DWORD last;
     DWORD now = GetTickCount();
-    if (now - last < 5000 || !OwnGround_Get()->columns)
+    const GroundGrid *g;
+    if (now - last < 5000 || !(g = &OwnGround_Get()->grid)->columns)
         return;
     last = now;
-    fprintf(stderr, "[GROUND] asked: %u lines (%u hit ours), %u boxes (%u touched ours)\n",
-            s_asked.rays, s_asked.rays_ours, s_asked.boxes, s_asked.boxes_ours);
+    fprintf(stderr, "[GROUND] asked: %u lines (%u hit ours), %u boxes (%u touched ours, %u triangles left out); "
+            "%u tiles read, %zu KB\n", s_asked.rays, s_asked.rays_ours, s_asked.boxes, s_asked.boxes_ours,
+            s_asked.left_out, g->loaded, g->bytes / 1024);
 }
 
 /* QPR2_WORLD_DEBUG=1: what each track's collision holds and how far out the game
@@ -871,10 +873,12 @@ void decomp_000D3790(void)
         unsigned block = next % BLOCKS;
         uint32_t triangles = block_of(tree, block);
         float query[6], bounds[6];
-        int made;
+        int made, more;
 
         memcpy(query, GUEST(const float, box), sizeof query);
-        made = OwnGround_Triangles(query, GUEST(uint8_t, triangles), BLOCK_TRIANGLES, bounds);
+        made = Ground_Triangles(&OwnGround_Get()->grid, query, GUEST(uint8_t, triangles),
+                                BLOCK_TRIANGLES, bounds, &more);
+        s_asked.left_out += more;
         if (made > 0) {
             uint32_t leaf = s_scratch + BLOCKS * (BLOCK_TRIANGLES + 1) * OWN_TRIANGLE_BYTES + block * NODE_BYTES;
             memset(GUEST(void, leaf), 0, NODE_BYTES);
@@ -941,16 +945,15 @@ void decomp_000D37D0(void)
     s_asked.rays++;
     if (own_ground_in(tree)) {
         static unsigned next;
-        uint32_t i = 0;
-        while (i < ignored && MEM32(ignore + 4 * i) != (OwnGround_Get()->surface & 0xFF))
-            i++;
-        if (i == ignored) {
+        {
             /* the last record of a block is the line test's */
             uint32_t record = block_of(tree, next % BLOCKS) + BLOCK_TRIANGLES * OWN_TRIANGLE_BYTES;
             float from[3], along[3];
             memcpy(from, GUEST(const float, start), sizeof from);
             memcpy(along, GUEST(const float, delta), sizeof along);
-            if (OwnGround_Ray(from, along, &result, GUEST(uint8_t, record))) {
+            if (Ground_Ray(&OwnGround_Get()->grid, from, along,
+                           ignored ? GUEST(const uint32_t, ignore) : NULL, ignored, &result,
+                           GUEST(uint8_t, record))) {
                 MEM32(tree + 0x34) = record;
                 next++;
                 s_asked.rays_ours++;

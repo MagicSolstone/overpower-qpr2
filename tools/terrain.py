@@ -313,6 +313,11 @@ def collision(spec, textures):
                     leaf.append(_triangle([quad[0], quad[1], quad[2]], WALL_TYPE))
                     leaf.append(_triangle([quad[0], quad[2], quad[3]], WALL_TYPE))
 
+    return tree(leaves)
+
+
+def tree(leaves):
+    """A .kdt from the triangles of its 64 x 64 leaves, rows running along x."""
     records, nodes = [], []
 
     def build(x, z, width):             # x, z, width in leaves

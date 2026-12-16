@@ -23,6 +23,7 @@ updating the project.
 | Draw the race route | **Route**: each click adds the next checkpoint. The dashed yellow line shows the order |
 | Change where computer riders drive | **AI line**: click the ground to add a point after the selected one; drag or delete points. **Make it from the checkpoints** gives a rough start, **Draw a new one** starts empty |
 | Make your own ramp or shape | **My shapes**: ready-made shapes or an `.obj` file, textured with a colour, picture or game texture; solid or not |
+| An empty map | **Track** tab, Make a new track, Start from **Blank map**: size and sky; flat ground, start, checkpoints and driving line, nothing else |
 | New ground (your own tracks only) | **Ground**: hills, flat, volcano or canyon, 256 to 1024 m. Then Raise, Lower, Smooth, Flatten, Cliff, and Paint. Blocky style and distant mountains are options |
 | Track card picture | **Track** tab: from the 3D view or a picture file |
 
@@ -199,6 +200,9 @@ Texture names are 140-byte records from offset `0x38`; their count is at
 | Indices | Three 32-bit numbers per triangle |
 | Vertices, 52 bytes each | Position, normal, texture coordinates, unused zeros, colour in the last 4 bytes |
 
+A header's last three numbers are -1 unless the piece has further texture layers
+(the sea, surf, wet sand and river edges do); then they are texture numbers.
+
 Much of the ground is curved patches instead: the same header with no triangles
 or vertices and one or two patch counts, then 604 bytes per patch (three words,
 x for 16 Bezier control points, then y, then z, three sets of 16 texture
@@ -308,8 +312,9 @@ list. A leaf can therefore point at triangles elsewhere in memory, as long as
 they sit a whole number of records from the list. So other ground can be added
 to the answers without touching the file.
 
-`src\render\own_ground.c` makes such triangles from a grid of heights in PC
-memory. The three functions are listed in `functions.def`, with adapters in
+`src\render\ground_grid.c` makes such triangles from a grid of heights in PC
+memory, read from a custom track's `files\ground.tiles` (tiles, for very large maps:
+[bigger-maps.md](bigger-maps.md)) or a `.ground` file. The three functions are listed in `functions.def`, with adapters in
 `src\decomp\recomp_glue.c` that run the original search and then add our ground
 to the answer. Without a `.ground` file the answer is the original one. These
 are hooks, not full decompilations, although an earlier progress counter counted them,
@@ -328,8 +333,7 @@ powershell -ExecutionPolicy Bypass -File tools\bench_race.ps1 -Scenery mods\hill
 In the first test the player's quad and the computer riders rode up the hill.
 Not checked: respawning on it, the chase camera against it, riders' shadows
 (none were visible on it), and ground that replaces the original rather than
-sitting above it. Line tests visit every grid cell under the line, which is fine
-for a hill and too slow for a large map.
+sitting above it.
 
 ## Viewer
 

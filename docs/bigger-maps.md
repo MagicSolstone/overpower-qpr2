@@ -179,6 +179,96 @@ project of its own.
 | 7 | Native ground drawing with the game's textures, fog, light and shadows, in chunks with levels of detail, on both renderers | L | matching the look; shadows on our ground are not there today |
 | 8 | Riders and races at that scale: generated AI lines, checkpoints, times, respawns | M | unexplored limits |
 
+## Blank maps and tiled ground (December 2026)
+
+The direction chosen: very large maps with 2 m detail, the ground a grid of tiles in
+PC memory, only the tiles near the camera drawn finely. Everything "tried" below ran
+on the Linux harness (virtual display, software drawing, a private build). The changed
+C files pass a syntax check with the Windows compiler; **nothing was run on Windows.**
+
+### Done: blank maps
+
+**Make a new track > Start from > Blank map** (race or freestyle; 256, 512 or 1024 m;
+any of the seven skies): flat ground of your own, a start grid, ten checkpoints and a
+driving line on an oval loop painted as a dirt road. No scenery, objects, water,
+weather or mountains (`tools/blank_map.py`). The settings and textures come from
+Dunes1; its visibility culling is off and its camera boxes and bird places are moved
+far underneath. The result is an ordinary custom track, so every Studio tool works on it.
+
+**The beach seen outside new ground** was part of the original world mesh. World
+pieces with extra texture layers (the sea, the surf, the wet sand, river edges) end
+their header in texture numbers instead of -1, and the reader skipped them, so "new
+ground" never emptied them: 137 of Dunes1's 1133 pieces, and a few on the Forest,
+Swamp and Stadium tracks. `track_data.chunks` and `patches` now find them. A track
+saved earlier loses them on its next Save.
+
+### Tiled ground: what works (prototype)
+
+```powershell
+py -3 tools\make_tiles.py mods\tracks\<a blank map> --size 8192
+```
+
+writes `files\ground.tiles` (rolling country, flat round the loop), sinks the Studio's
+ground models and leaves the game's collision file with only the edge walls, which
+still give the game the size of its world. Physics (`src/render/ground_grid.c`) reads a
+tile the first time it is asked about it, and line tests walk the cells under the line
+instead of the whole rectangle around it. The renderer draws every height within one
+tile of the camera's, every 4th to three tiles, every 8th to six (768 m), flat colours
+by surface.
+
+| Map (2 m spacing) | `ground.tiles` | Guest heap peak (of 49,664 KB) | Physics tiles read | Frame rate |
+|---|---|---|---|---|
+| blank 512 m, game's ground | none | 23.0 MB | none | 60 fps |
+| tiled 2048 m | 3 MB | 19.7 MB, later 36.1 MB | 8 (98 KB) | 60 fps |
+| tiled 8192 m | 51 MB | 19.7 MB | 9 (110 KB) | 60 fps, worst frame 22 ms in the race |
+
+The later 16 MB on the 2 km run is one request made by the game while loading the
+riders' vehicles; which vehicles are drawn is random, and the ground is not part of
+it. The guest heap no longer depends on the map's size.
+
+Only the middle of the map was driven: the game puts a quad back on the track once it
+is a few hundred metres from the route. The computer riders stayed on the flat loop.
+
+### File format (`ground.tiles`)
+
+Little-endian, metres, y up. Header, 40 bytes: `"QGT1"`, u32 n (cells along a tile,
+64 written), u32 tiles along x, u32 tiles along z, f32 x0, f32 z0 (the low corner),
+f32 spacing, f32 y0, f32 y_step, u32 0. Then a u32 file offset per tile, rows along x
+(0: no tile there). A tile: i16 heights[n+1][n+1] (y = y0 + value x y_step; -32768: no
+ground), then u8 surface[n][n] (the game's surface numbers). A tile holds its far edge
+too and neighbours store the same numbers there, so there are no seams and a tile can
+be read alone. 8 km at 2 m is 4096 tiles of 12.5 KB.
+
+The game looks for `files\ground.tiles` in the chosen custom track.
+
+### Stage plan
+
+| # | Stage | State |
+|---|---|---|
+| 1 | Blank map | done |
+| 2 | Tiled physics ground, file format, coarse drawing | prototype done |
+| 3 | Renderer (below) | not started |
+| 4 | Studio: create a tiled map, edit it tile by tile (load and redraw only the tiles in view), paint, place objects on it | not started |
+| 5 | Races across it: draw a long route, driving line and checkpoints following the hills; respawns; lap times | not started |
+| 6 | Objects at scale: the 1024 limits of the world grid (above), objects kept per tile | not started |
+
+### Renderer work remaining
+
+- The game's textures, blended as the Studio does, in place of flat colours.
+- The game's light, sun colour, fog and draw distance. Ours has a fixed light, no fog
+  and a fixed 768 m.
+- Shadows of quads and riders on our ground (none are drawn).
+- Where two levels of detail meet there can be cracks, and the change is a visible
+  step: skirts or morphing.
+- One buffer per tile, made off the drawing thread and culled to the view. Now the
+  whole near ground (about 330,000 vertices) is rebuilt and uploaded, waiting for the
+  GPU, each time the camera enters another tile. No hitch showed in the frame times
+  here; not measured on a real GPU.
+- Split screen: one set of tiles is kept, so two cameras over different tiles would
+  rebuild it at every view. Not tried.
+- The older Direct3D 11 renderer draws the same buffer; not tried.
+- Dust, spray and tyre tracks on our ground: not looked at.
+
 ## Looking at it again
 
 `QPR2_WORLD_DEBUG=1` logs each track's collision (triangles, nodes, extent), where the

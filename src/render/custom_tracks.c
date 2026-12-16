@@ -55,6 +55,7 @@ static struct {
     char folder[64];            /* its folder under mods/tracks */
     int mode;
     HostPath files[MAX_PATH];
+    char files_name[1024];      /* the same folder, for fopen */
     uint32_t settings;          /* the game's own settings object for it */
     char art[40];               /* its picture's file name, or empty */
     uint32_t title, picture;    /* guest copy of the name, loaded texture */
@@ -664,6 +665,11 @@ static const char *text_at(uint32_t address)
            ? (const char *)XBOX_PTR(address) : "";
 }
 
+const char *CustomTracks_Files(void)
+{
+    return applied == NONE ? NULL : tracks[applied].files_name;
+}
+
 void CustomTracks_Mode(void)
 {
     static const struct { const char *name; int mode; } MODES_SEEN[] = {
@@ -1185,6 +1191,7 @@ static void add_track(const char *folder, const char *name)
             tracks[track_count].light[2] = (float)(rgb & 255) / 255.0f * bright;
         }
     }
+    snprintf(tracks[track_count].files_name, sizeof tracks[0].files_name, "%s/%s/files", folder, name);
 #ifdef _WIN32
     snprintf(path, sizeof path, "%s\\%s\\files", folder, name);
     MultiByteToWideChar(CP_ACP, 0, path, -1, tracks[track_count].files, MAX_PATH);

@@ -232,6 +232,11 @@
     <label>Name <input id="newname" maxlength="32"></label>
     <label>Mode <select id="newmode"><option value="race">Race</option><option value="freestyle">Freestyle</option><option value="challenge">Challenge</option></select></label>
     <label>Start from <select id="newfrom"></select></label>
+    <div id="blankbox" style="display:none">
+      <div>Flat ground with a start, checkpoints and a driving line on a loop. No scenery or objects.</div>
+      <label>Size <select id="blanksize"><option value="256">256 m</option><option value="512" selected>512 m</option><option value="1024">1024 m</option></select></label>
+      <label>Sky <select id="blanksky"></select></label>
+    </div>
     <label>Look <select id="newlook"><option value="">As the original</option></select></label>
     <p><button id="create">Create</button></p>
     <div id="cardbox">
@@ -1254,7 +1259,18 @@ function showSources(){
   from.textContent="";
   for(const t of list.custom) if(allowed.includes(t.base)) from.add(new Option(`your ${t.name}`,t.key));
   for(const n of allowed) from.add(new Option(n,n));
+  if(mode!=="challenge") from.add(new Option("Blank map",BLANK));
   from.value=mode==="freestyle"?"Stadium1":mode==="challenge"?"Stadium2":allowed[0];
+  showBlank();
+}
+const BLANK="(blank)";
+async function showBlank(){
+  const blank=$("#newfrom").value===BLANK, sky=$("#blanksky");
+  $("#blankbox").style.display=blank?"block":"none";
+  if(!blank||sky.options.length) return;
+  const choices=await api("/api/choices");
+  for(const s of choices.pick.mSkyFilename) sky.add(new Option(s.split("\\").pop().replace(/\.rom$/i,""),s));
+  const dunes=[...sky.options].find(o=>/du_sky/i.test(o.value)); if(dunes) sky.value=dunes.value;
 }
 // ---- is the track fit to play ---------------------------------------------------
 // [{level:"error"|"warning", text, things:[boxes to select]}]
@@ -1278,7 +1294,7 @@ function checkTrack(){
 function checkRace(out,add,of,grid,checkpoints,line){
   const s=track.settings;
   if(of("start line").length!==1) add("error",`The track needs one start line; it has ${of("start line").length}.`,of("start line"));
-  if(of("arch").length<1) add("error","The track has no start arch.");
+  if(!track.terrain&&of("arch").length<1) add("error","The track has no start arch.");    // new ground has none
   if(grid.length<8) add("error",`The game needs 8 start slots; there are ${grid.length}. Copy one with Ctrl+D.`,grid);
   // the race route
   const wanted=order();
@@ -1639,10 +1655,13 @@ function renderLibrary(){
 $("#maps").onclick=async()=>{await refreshList(); renderLibrary(); $("#library").style.display="flex"};
 $("#libclose").onclick=()=>{$("#library").style.display="none"};
 $("#newmode").onchange=showSources;
+$("#newfrom").onchange=showBlank;
 $("#create").onclick=async()=>{
   if(dirty&&!confirm("Discard unsaved changes?")) return;
   try{
-    const r=await api("/api/new",{name:$("#newname").value,mode:$("#newmode").value,from:$("#newfrom").value});
+    const name=$("#newname").value, mode=$("#newmode").value, from=$("#newfrom").value;
+    const r=from===BLANK?await api("/api/blank",{name,mode,size:+$("#blanksize").value,sky:$("#blanksky").value})
+      :await api("/api/new",{name,mode,from});
     await refreshList(); await openTrack(r.key); $("#newname").value=""; setTab("build");
     const lk=$("#newlook").value;
     if(lk){$("#look").value=lk; showLooks(); $("#lookapply").click()}

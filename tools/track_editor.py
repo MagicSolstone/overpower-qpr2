@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import anim
 import meshio
+import blank_map
 import models
 import music_pack
 import romwalk
@@ -52,6 +53,7 @@ SETTINGS = Path("Setup/Tracks.xml")
 # mode: the slots the game plays it on, and the tracks a new one may start from
 RACE_SLOTS = [f"{place}{n}" for place in ("Dunes", "Forest", "Glacier", "Industrial", "Swamp") for n in (1, 2, 3)]
 STADIUMS = ["Stadium1", "Stadium2", "Stadium3", "Stadium4"]
+BLANK_BASE = "Dunes1"       # whose settings and textures a blank map starts with
 MODES = {
     "race": {"slots": RACE_SLOTS, "from": RACE_SLOTS},
     "freestyle": {"slots": ["Stadium1"], "from": STADIUMS + RACE_SLOTS},
@@ -1582,6 +1584,21 @@ def intro_shots(base):
     return shots
 
 
+def sink_extras(base, binary):
+    """A blank map keeps the level's binary object file for its camera shots; the
+    camera boxes (they steer the race camera) and bird places in it belong to the
+    original ground, so they go far underneath."""
+    text = (DISC / xml_path(base)).read_text("latin-1")
+    for m in re.finditer(r"<Object(\d+) ([^>]*)>(.*?)</Object\1>", text, re.S):
+        at = re.search(r'<Position X="([-\d.e+]+)" Y="([-\d.e+]+)" Z="([-\d.e+]+)"', m.group(3))
+        if at and dict(re.findall(r'(\w+)="([^"]*)"', m.group(2))).get("ManipulatorType") in (
+                "Camera Box", "Bird Roost", "Bird Trigger"):
+            raw = struct.pack("<3f", *(float(v) for v in at.groups()))
+            found = binary.find(raw)
+            if found >= 0:
+                struct.pack_into("<f", binary, found + 4, -20000.0)
+
+
 def intro_state(target):
     """(the shots as they are now, as the game has them), or ([], []) where a track has none."""
     shots = intro_shots(target.base)
@@ -1603,10 +1620,13 @@ def apply_intro(target, wanted):
             raise ValueError("a flyover point needs three sensible numbers")
     binary = bytearray((DISC / bin_path(target.base)).read_bytes())
     target_file = target.folder / bin_path(target.base)
-    if clean == original:
+    blank = info.get("blank")
+    if clean == original and not blank:
         info.pop("intro", None)
         target_file.unlink(missing_ok=True)
     else:
+        if blank:
+            sink_extras(target.base, binary)
         for shot, new in zip(shots, clean):
             for key, spots in zip(("camera", "node", "focus"), shot["offsets"]):
                 for at, v in zip(spots, new[key]):
@@ -1911,6 +1931,8 @@ def save(key, changes):
             target.write(kdt_path(base), kdt)
             done.append(str(kdt_path(base)))
     track_data.restructure(data, changes.get("added", []), changes.get("removed", []))
+    if target.custom and terrain_file(target).exists():
+        terrain.empty_world(data)       # ground saved by an older editor kept the sea and beach
     if bytes(data) != before:
         target.write(row_path(base), data)
         done.append(str(row_path(base)))
@@ -1963,7 +1985,7 @@ def new_track(name, mode, source):
 
     folder.mkdir(parents=True)
     info = {"name": name, "mode": mode, "base": origin.base}
-    for kept in ("lighting", "author", "about"):         # what describes the map goes with its copy
+    for kept in ("lighting", "author", "about", "blank"):         # what describes the map goes with its copy
         if origin.custom and origin.custom.get(kept):
             info[kept] = origin.custom[kept]
     (folder / "track.json").write_text(json.dumps(info, indent=1) + "\n", "utf-8")
@@ -1986,6 +2008,52 @@ def new_track(name, mode, source):
     supply_track(target)
     use_loose_files()
     return key          # no picture is copied: the editor makes the new track its own
+
+
+def blank_track(name, mode, size, sky):
+    """A custom track with nothing of the original: flat ground of its own, a
+    start, checkpoints and a driving line on a loop, under the chosen sky. The
+    textures and settings come from BLANK_BASE."""
+    size = int(size)
+    if size not in terrain.SIZES:
+        raise ValueError(f"size must be one of {terrain.SIZES}")
+    if mode not in ("race", "freestyle"):
+        raise ValueError("a blank map is a race or a freestyle map")
+    if sky not in setting_choices()["pick"]["mSkyFilename"]:
+        raise ValueError("unknown sky")
+    base = BLANK_BASE
+    disc_row = (DISC / row_path(base)).read_bytes()
+    moved, removed = blank_map.layout(track_data.boxes(disc_row), size)
+    removed += [o["at"] for o in track_data.objects(disc_row)]
+    key = new_track(name, mode, base)
+    target = Target(key)
+    record = TRACKS / key[1:] / "track.json"
+    info = json.loads(record.read_text("utf-8"))
+    info["blank"] = True
+    record.write_text(json.dumps(info, indent=1) + "\n", "utf-8")
+    # start from the disc's files, not from an edit of the base track in mods
+    data = bytearray(disc_row)
+    for box in moved:
+        track_data.write_box(data, box)
+    track_data.restructure(data, [], removed)
+    target.write(row_path(base), data)
+    loop = blank_map.loop_for(size)
+    text = target.find(SETTINGS).read_bytes().decode("latin-1")
+    wanted = {"mSkyFilename": sky, "mMovingCloudsFilename": "", "mUseNinjaOcclusion": "0",
+              "mLength": str(round(loop.length))}
+    new = write_settings(text, target.slots[0], wanted, {})
+    for slot in target.slots[1:]:
+        new = put_block(new, slot, block(new, target.slots[0]).group(0))
+    target.write(SETTINGS, new.encode("latin-1"))
+    apply_terrain(target, blank_map.ground(size))
+    target.write(aid_path(base), track_data.make_driving_line(blank_map.driving_line(size)))
+    shots = intro_shots(base)
+    if shots:
+        apply_intro(target, blank_map.flyover(size, len(shots)))
+    cover_objects(target)
+    supply_track(target)
+    use_loose_files()
+    return key
 
 
 def picture_path(name):
@@ -2229,6 +2297,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(copy_rider(str(changes["base"]), changes["name"]))
             if self.path.startswith("/api/rider-delete/"):
                 return self.reply(delete_rider_copy(unquote(self.path[len("/api/rider-delete/"):])))
+            if self.path == "/api/blank":
+                return self.reply({"key": blank_track(changes["name"], changes["mode"], changes["size"],
+                                                      str(changes["sky"]))})
             if self.path == "/api/new":
                 return self.reply({"key": new_track(changes["name"], changes["mode"], changes["from"])})
             if self.key("/api/track/"):
