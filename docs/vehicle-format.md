@@ -301,7 +301,7 @@ Tested after this step (Linux harness): ATV Select with Bandit2 selected shows t
 - `files\Setup\VehicleSetup.xml`: the Studio adds an element named like the copy, a copy of its base's, so the menu ratings (Menu card page) are the copy's own; the game looks its own name up first and falls back to the base's element.
 - `files\FrontEnd\Cars\<Name>.rom`: the 3D model on the select screen (the base's, or the one chosen on the Menu card page).
 
-The copy's unlock rule is on the Menu card page ("Available"); see "Locked copies" below. The select screen shows a copy's own name; its small picture in the strip is still the base's (see above).
+The copy's unlock rule is on the Menu card page ("Available"); see "Locked copies" below. The select screen shows a copy's own name; its small picture in the strip is still the base's (see above). A copy can be given another name to show (Menu card page, spaces allowed, up to 16): it is kept in `vehicle_cards.json` and written as ` title=...`, last on the copy's line of `vehicles.txt`. The folder and files keep the copy's internal name.
 
 ## How the game unlocks vehicles, and locked copies (December 2026)
 
