@@ -6,7 +6,7 @@ ATV Quad Power Racing 2 on PC
 
 An unofficial fan project that lets you play the Xbox game **ATV: Quad Power Racing 2** natively on
 **Windows and Linux**, with a modern renderer, higher resolutions, widescreen, split screen and
-controller settings. It is early software: expect rough edges.
+controller settings. The **Studio** for making mods is in beta.
 
 **This project contains no game.** You need your own disc image (ISO) of the North American Xbox
 release. The game's art, sound, music and tracks come from your disc and never leave your PC. Please do
@@ -24,7 +24,9 @@ not share what the setup builds from it.
 3. Press **Play**.
 
 The first start can stutter for a short while. About 3 to 5 GB of free space is needed.
-Your game files, settings and saves live in your user folder (on Linux, `~/.local/share/qpr2`).
+Your game files, settings and saves stay on your PC: inside the game's folder on Windows, in
+`~/.local/share/qpr2` on Linux. To move your mods, save and records to another of your computers, use
+**Export all** and **Import all** on the launcher's Mods tab.
 
 For split screen, plug in every controller before pressing Play.
 
@@ -36,7 +38,7 @@ For split screen, plug in every controller before pressing Play.
   (haze, glow, colour grading, richer sky). Each is explained in the launcher.
 - New sound mixer, volume sliders, button pictures for Xbox, PlayStation or Nintendo pads.
 - Controller deadzone, steering feel and trigger settings; button remapping (Pads page); keyboard play.
-- Optional **mods**, made with the built-in **Studio** (the launcher's Map editor button opens it in
+- Optional **mods**, made with the built-in **Studio** (beta; the launcher's Map editor button opens it in
   your web browser; it runs only on your PC): your own maps (large ones too), vehicle changes and paint,
   new riders, your own songs and sound clips, and a Library for your models and pictures. Wheels and vehicle parts can
   be downloaded for Blender as a starting point.
@@ -52,7 +54,7 @@ For split screen, plug in every controller before pressing Play.
 
 Tested most on Linux and on one Windows PC. Not yet tested widely: several real controllers at once,
 other graphics cards, and the vehicle and animation editors, which still need work. Bug reports and
-test results are welcome.
+test results are welcome. Known problems are in the [release notes](docs/release-notes.md).
 
 ## Credits and licence
 
