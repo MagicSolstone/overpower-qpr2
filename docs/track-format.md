@@ -22,7 +22,7 @@ updating the project.
 | Add an object | **Objects** tab: pick from the pictured list, click the ground. Any object from any level. It comes in at the size the game's own tracks use (the models are built at very different scales) |
 | See what a map still needs | The top of the **Objects** tab. A race needs a start line, 8 start positions, checkpoints and an AI line; **Move the start to the middle of the view** takes the start line and positions together. Freestyle needs start positions only |
 | Draw the race route | **Route**: each click adds the next checkpoint. The dashed yellow line shows the order |
-| Change where computer riders drive | **AI line**: click the ground to add a point after the selected one; drag or delete the orange points. Teal lines show the room on each side (drag a selected point's white handles; Shift sets both); past the dashed red line riders are put back. **Make it from the checkpoints** gives a rough start, **Draw a new one** starts empty |
+| Change where computer riders drive | **AI line**: click the ground to add a point after the selected one; drag or delete the orange points. Teal lines show the room on each side (drag a selected point's white handles; Shift sets both); past the dashed red line riders are put back. To fork it, select a point, **Start a fork here**, click out the other way and click a point further along to join it; **Remove this side of the fork** takes one away. **Make it from the checkpoints** gives a rough start, **Draw a new one** starts empty |
 | Make your own ramp or shape | **My shapes**: ready-made shapes or an `.obj` file, textured with a colour, picture or game texture; solid or not |
 | An empty map | **Track** tab, Make a new track, Start from **Blank map**: size and sky; flat ground (256 to 1024 m) or rolling country (2, 4, 8 km, drawn only by Vulkan), start, checkpoints and driving line, nothing else |
 | New ground (your own tracks only) | **Ground**: hills, flat, volcano or canyon, 256 to 1024 m. Then Raise, Lower, Smooth, Flatten, Cliff, and Paint. Blocky style and distant mountains are options |
@@ -36,7 +36,6 @@ updating the project.
 | Maps over 1024 m |
 | Water, weather or lighting zones on new ground |
 | Add or remove grid slots, the start line or the arch; edit cameras |
-| Draw forks in the driving line (existing ones are kept) |
 
 ## Custom tracks
 

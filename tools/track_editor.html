@@ -528,6 +528,7 @@ cv.onpointerdown=e=>{
     if(h!==null) addLinePoint([wx,h,wz]);
     return;
   }
+  if(tool==="line"&&best?.kind==="AI line"&&!e.shiftKey&&joinFork(best)) return;
   if(best?.kind==="AI line"&&e.shiftKey){
     const chosen=View3D.selection();
     View3D.choose(chosen.includes(best)?chosen.filter(q=>q!==best):[best,...chosen]); showBox(); drawMap(); return;
@@ -628,6 +629,12 @@ function showBox(){
     const all=document.createElement("button"); all.textContent="Select the whole line";
     all.title="To give every point the same room"; all.onclick=()=>{View3D.choose([b,...linePoints().filter(q=>q!==b)]); showBox(); redraw()};
     el.append(all);
+    if(points.length<2){
+      const button=(text,title,act)=>{const e=document.createElement("button"); e.textContent=text; e.title=title; e.onclick=act; el.append(e)};
+      if(b.next.length&&b.next.length<4) button("Start a fork here","Another way on from this point; computer riders take one or the other",()=>startFork(b));
+      if(forkSide(b)) button("Remove this side of the fork","Takes away every point on this way between the split and the join",()=>removeSide(b));
+      if(deadEnd(b)){const p=document.createElement("p"); p.textContent="This way ends here. Click the ground to carry on, or an orange point to join it up. It cannot be saved unfinished."; el.append(p)}
+    }
     const note=document.createElement("p");
     note.textContent=`A point of the computer riders' line. Drag its white handles to set the room (Shift: both sides). A rider beyond the dashed red line, ${RESET_MARGIN} m past the room, is put back after 5 seconds. Copy adds a point after it; Delete joins its neighbours.`;
     el.append(note); return;
@@ -730,36 +737,87 @@ function setRoom(p,side,x,z,both){
   dirty=true; showBox();
 }
 
-// puts a new point after `from`, between it and where it led
-function lineAfter(from,position){
-  const added=linePoint(lineId(),position,from.next.length?[from.next[0]]:[from.id],[...from.widths]);
-  from.next=[added.id,...from.next.slice(1)];
+// puts a new point after `from`, on the way to `to` (the first way on, unless told)
+function lineAfter(from,position,to=from.next[0]){
+  const added=linePoint(lineId(),position,to===undefined?[from.id]:[to],[...from.widths]);
+  from.next=to===undefined?[added.id]:from.next.map(n=>n===to?added.id:n);
   track.boxes.push(added); return added;
 }
-// the point whose onward stretch passes closest to a spot
+// the stretch passing closest to a spot: {from, to}
 function nearestStretch(at){
   const byId=new Map(linePoints().map(b=>[b.id,b]));
   let best=null, dist=Infinity;
-  for(const p of byId.values()){
-    const q=byId.get(p.next[0])||p, dx=q.position[0]-p.position[0], dz=q.position[2]-p.position[2];
+  for(const p of byId.values()) for(const to of p.next.length?p.next:[undefined]){
+    const q=byId.get(to)||p, dx=q.position[0]-p.position[0], dz=q.position[2]-p.position[2];
     const t=Math.max(0,Math.min(1,((at[0]-p.position[0])*dx+(at[2]-p.position[2])*dz)/(dx*dx+dz*dz||1)));
     const d=Math.hypot(p.position[0]+dx*t-at[0],p.position[2]+dz*t-at[2]);
-    if(d<dist){best=p; dist=d}
+    if(d<dist){best={from:p,to}; dist=d}
   }
   return best;
+}
+// ---- forks: a point with two ways on. The other way is laid from the fork and
+// stays a dead end until it is clicked onto a point further along.
+let forkFrom=null;                       // the id of the point a fork is about to leave
+const leadingTo=p=>linePoints().filter(q=>q.next.includes(p.id));
+const deadEnd=p=>p?.kind==="AI line"&&!p.next.length&&leadingTo(p).length>0;
+// the points between a fork and where the ways meet again that p is one of
+function sideOf(p){
+  const byId=new Map(linePoints().map(b=>[b.id,b])), run=[p];
+  for(let q=p,back;(back=leadingTo(q)).length===1&&back[0].next.length===1&&!run.includes(back[0]);q=back[0]) run.unshift(back[0]);
+  for(let q=p,on;q.next.length===1&&(on=byId.get(q.next[0]))&&leadingTo(on).length===1&&!run.includes(on);q=on) run.push(on);
+  return run;
+}
+// the side p is on, if it is one of two ways (or one still being drawn)
+function forkSide(p){
+  const run=sideOf(p), first=run[0], last=run[run.length-1], back=leadingTo(first);
+  if(back.length!==1||back[0].next.length<2) return null;
+  const on=linePoints().find(q=>q.id===last.next[0]);
+  return !last.next.length||(on&&leadingTo(on).length>1)?run:null;
+}
+function startFork(p){
+  setTool("line"); forkFrom=p.id;
+  say("Click the ground to lay the other way, then click an orange point further along to join it up.");
+}
+// a click on a point while a side is being drawn ends it there
+function joinFork(to){
+  const end=picked;
+  if(!deadEnd(end)||to===end) return false;
+  const side=sideOf(end);
+  if(side.includes(to)||leadingTo(side[0]).includes(to)) say("Join it to a point further along than where it left.");
+  else if(leadingTo(to).length>=4) say("Four ways already meet at that point.");
+  else{remember(); end.next=[to.id]; dirty=true; showBox(); redraw(); View3D.redraw(); say("The ways are joined. Save to keep it.")}
+  return true;
+}
+function removeSide(p){
+  const run=forkSide(p); if(!run) return;
+  remember();
+  const gone=new Set(run.map(q=>q.id));
+  for(const q of linePoints()) q.next=q.next.filter(n=>!gone.has(n));
+  track.boxes=track.boxes.filter(b=>b.kind!=="AI line"||!gone.has(b.id));
+  View3D.choose([]); dirty=true; showBox(); redraw(); View3D.redraw();
 }
 // after the selected point if there is one, else into the nearest stretch
 function addLinePoint(at){
   const above=lineHeight();
   remember();
   const position=[at[0],at[1]+above,at[2]];
-  const from=picked&&picked.kind==="AI line"?picked:nearestStretch(at);
+  const from=picked&&picked.kind==="AI line"?picked:null;
+  const branching=from&&(from.id===forkFrom||deadEnd(from));
   let added;
-  if(from) added=lineAfter(from,position);
-  else{added=linePoint(lineId(),position,[],[-6,6,0]); track.boxes.push(added)}
+  if(branching){
+    added=linePoint(lineId(),position,[],[...from.widths]);
+    from.next=[...from.next,added.id]; track.boxes.push(added);
+  }else if(from) added=lineAfter(from,position);
+  else{
+    const near=nearestStretch(at);
+    if(near) added=lineAfter(near.from,position,near.to);
+    else{added=linePoint(lineId(),position,[],[-6,6,0]); track.boxes.push(added)}
+  }
+  forkFrom=null;
   picked=added; dirty=true; shown.add("AI line"); showBox(); redraw();
   const count=linePoints().length;
-  say(count<3?`${count} of at least 3 points. Keep clicking along the track.`:`${count} points. The line closes into a loop by itself.`);
+  say(branching?"Keep clicking along the other way, then click an orange point to join it up."
+    :count<3?`${count} of at least 3 points. Keep clicking along the track.`:`${count} points. The line closes into a loop by itself.`);
 }
 function removeLinePoint(p){
   for(const q of linePoints()){

@@ -1022,6 +1022,7 @@ const View3D = (() => {
         if (at) addLinePoint(at);
         return;
       }
+      if (joinFork(on)) return;
     }
     const axis = handleAt(...mouse);
     if (axis !== null && begin(gizmo, axis, mouse, false)) { held = {op: true}; return }
