@@ -550,17 +550,31 @@ function showBox(){
   else if(!arch) (object?["Stretch wide","Stretch tall","Stretch deep"]:["Width","Tall","Depth"]).forEach((t,i)=>
     field(el,t,object?Math.round(b.size[i]*1000)/1000:n(b.size[i]),v=>b.size[i]=Math.max(object?0.002:0,+v),"number"));
   field(el,arch?"Turned by (degrees)":"Heading (degrees)",n(heading(b)),v=>turn(b,+v),"number");
+  if(object) showCollision(el,b);
+}
+// the models the game gives no collision can be made solid, on your own maps
+function showCollision(el,b){
+  const model=b.name.replace(/\.clm$/i,"").toLowerCase(), note=document.createElement("p");
+  if(!(track.passable||[]).includes(model)) return;      // the game's own, or your own shape
+  if(!track.custom){note.textContent="You drive through this one. Make your own copy of the track to make it solid."; el.append(note); return}
+  const label=document.createElement("label"), pick=document.createElement("select");
+  label.textContent="Collision";
+  pick.add(new Option("None: drive through it","")); pick.add(new Option("Solid","solid"));
+  pick.value=track.solid.includes(model)?"solid":"";
+  pick.onchange=()=>{remember(); track.solid=track.solid.filter(m=>m!==model); if(pick.value) track.solid.push(model); dirty=true; showBox()};
+  label.append(pick); el.append(label);
+  note.textContent="For every copy of this object on this map."; el.append(note);
 }
 
 // ---- undo -----------------------------------------------------------------
 // undo and redo keep whole copies of what can change
-const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked),track.terrain,!!track.terrainChanged,track.lighting||null,!!track.lightingChanged]);
+const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked),track.terrain,!!track.terrainChanged,track.lighting||null,!!track.lightingChanged,track.solid]);
 // (a large map's ground is not in them: a stroke keeps the tiles it changes, in .tiles)
 function remember(){past.push({state:snapshot()}); if(past.length>60) past.shift(); future=[]}
 function restore(state){
-  const [boxes,removed,settings,colours,at,terrain,terrainChanged,lighting,lightingChanged]=JSON.parse(state);
+  const [boxes,removed,settings,colours,at,terrain,terrainChanged,lighting,lightingChanged,solid]=JSON.parse(state);
   const groundDiffers=JSON.stringify(terrain)!==JSON.stringify(track.terrain);
-  Object.assign(track,{boxes,removed,settings,colours,terrain,terrainChanged:terrainChanged||groundDiffers,lighting:lighting||undefined,lightingChanged:!!lightingChanged}); picked=boxes[at]||null; dirty=true;
+  Object.assign(track,{boxes,removed,settings,colours,terrain,terrainChanged:terrainChanged||groundDiffers,lighting:lighting||undefined,lightingChanged:!!lightingChanged,solid}); picked=boxes[at]||null; dirty=true;
   showBox(); showSettings(); showGround(); showLighting(); View3D.groundChanged(); redraw();
 }
 function step(from,to){
@@ -1344,6 +1358,7 @@ async function openTrack(name,keepView){
   track.boxes.push(...(track.line||[]).map((p,i)=>linePoint(i+1,p.slice(0,3),p[3].map(n=>n+1),p[4])));
   delete track.line;
   track.lineWas=lineState();
+  track.solidWas=JSON.stringify(track.solid);
   track.original=JSON.stringify(track.boxes);
   const was=view; paintGround(); if(keepView) view=was;
   showBox(); showSettings(); showGround(); showCard(); showLighting(); showLooks(); fillNewLooks(); showWeather(); showIntro();
@@ -1517,6 +1532,7 @@ async function save(){
   const added=track.boxes.filter(b=>b.at===undefined&&b.kind!=="AI line");
   const changes={boxes,added,removed:track.removed,settings:track.settings,colours:track.colours};
   if(track.lightingChanged) changes.lighting=track.lighting;
+  if(JSON.stringify(track.solid)!==track.solidWas) changes.solid=track.solid;
   if(track.introChanged) changes.intro=track.intro;
   if(track.terrainChanged){
     changes.terrain=track.terrain;

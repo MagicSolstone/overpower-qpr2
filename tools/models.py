@@ -23,9 +23,10 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,22}")
 
 # --- reading ---------------------------------------------------------------
 
-def read_parts(data):
-    """[(texture number, [(a, b, c)], [(position, uv)])]. Stops at a part laid
-    out in a way not understood (a few of the disc's models have one)."""
+def read_parts(data, normals=False):
+    """[(texture number, [(a, b, c)], [(position, uv)])], each corner also with its
+    normal when `normals`. Stops at a part laid out in a way not understood (a few
+    of the disc's models have one)."""
     if len(data) < 0x48 or data[:4] != b"ROM ":
         return []
     count, total = struct.unpack_from("<I", data, 0x0C)[0], struct.unpack_from("<I", data, 0x20)[0]
@@ -40,7 +41,9 @@ def read_parts(data):
             break
         tris = [struct.unpack_from("<3I", data, at + PART + 12 * i) for i in range(triangles)]
         verts = [(struct.unpack_from("<3f", data, start + VERTEX * i),
-                  struct.unpack_from("<2f", data, start + VERTEX * i + 24)) for i in range(vertices)]
+                  struct.unpack_from("<2f", data, start + VERTEX * i + 24))
+                 + ((struct.unpack_from("<3f", data, start + VERTEX * i + 12),) if normals else ())
+                 for i in range(vertices)]
         found.append((head[1], tris, verts))
         at = start + VERTEX * vertices
     return found
@@ -99,6 +102,44 @@ def custom_models(folder):
             found[rom.stem.lower()] = {"name": rom.stem, "label": path.parent.name,
                                        "folder": path.parent, "rom": rom, "about": about}
     return found
+
+
+def passable(disc):
+    """{stem: entry} of the disc's models the game gives no collision: you drive through them."""
+    return {key: entry for key, entry in disc_models(disc).items()
+            if not any(p.suffix.lower() in (".ink", ".hsc")
+                       for rom in entry["envs"].values() for p in companions(rom))}
+
+
+def solid_triangles(data):
+    """A model's own surface as the game's solid shape (.ink): each triangle wound
+    so that its front is the side its normals face."""
+    found = []
+    for _, triangles, vertices in read_parts(data, normals=True):
+        for corners in triangles:
+            a, b, c = (vertices[i][0] for i in corners)
+            face = _cross(_sub(b, a), _sub(c, a))
+            if not any(face):
+                continue
+            facing = sum(face[k] * vertices[i][2][k] for i in corners for k in range(3))
+            found.append((a, c, b) if facing < 0 else (a, b, c))
+    return found
+
+
+def make_solid(disc, files, env, placed, wanted):
+    """Give the track's own files a solid shape for each model of `wanted` that is
+    `placed` on it, and take away the shapes no longer wanted. Only models the
+    game gives none are touched, so any such file there is one written here."""
+    wanted = {n.lower() for n in wanted} & {n.lower() for n in placed}
+    for key, entry in passable(disc).items():
+        folder = home(entry, env)
+        rom = entry["envs"][folder]
+        ink = files / "Levels" / (folder if folder in (env, "Generic") else env) / "Models" / (rom.stem + ".ink")
+        if key not in wanted:
+            ink.unlink(missing_ok=True)
+            continue
+        ink.parent.mkdir(parents=True, exist_ok=True)
+        ink.write_bytes(write_ink(solid_triangles(rom.read_bytes())))
 
 
 def supply(disc, folder, files, env, names):

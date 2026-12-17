@@ -257,6 +257,22 @@ of a model: `0x00CEFDAB`, a triangle count, 9 floats per triangle. `.hsc` is
 the shape of knockable things (copied, not decoded). Some `.bog` files hold
 plain 32-bit pixels instead of a DDS file (the baked shadows).
 
+### Making a passable model solid
+
+The game decides what a model does by the files beside it: `.ink` (solid), `<name>_Collision.hsc` (knocked about),
+or neither, in which case you drive through it (57 of the disc's models: the lighthouse, the beach huts, fences, the
+hay bale). On your own maps the Studio offers **Collision: Solid** on a selected object of the last kind. It writes
+a `.ink` from the model's own triangles, wound to face the way their normals do, into that track's files only, so the
+original tracks do not change. The choice is kept in `track.json` (`"solid"`), is for every copy of the model on the
+map, and is taken along when the map is copied.
+
+Tested in the game on Linux, on a 512 m and a 2 km map with a row of `hut_01`: solid, the quad hits the porch and
+crashes; without the file it drives straight through. The detailed shape can hold the quad against posts and rails
+for a while. Not tried: the lighthouse, driving on top, Windows.
+
+A shared mod pack carries the `.ink`, which is shape taken from the game's model. Without it, another PC gets it
+again at the next save of the map.
+
 New ground is 64 models of 16 x 16 cells plus a new `.kdt`
 (`tools\terrain.py`). The game looks files up before opening them, in a way that
 cannot see files only a mod has; `File_Exists` (`0xF67C0`) is replaced for that.

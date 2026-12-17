@@ -2711,6 +2711,24 @@ def supply_track(target, only=None):
         names &= {only.lower()}
     if names:
         models.supply(DISC, MODELS, target.folder, environment(target.base), names)
+    if only is None and target.custom:
+        models.make_solid(DISC, target.folder, environment(target.base), names, target.custom.get("solid", []))
+
+
+def set_solid(target, wanted):
+    """Which of the passable models on this map are solid here; kept in track.json."""
+    if not target.custom:
+        raise ValueError("make your own track first: the originals stay as the game has them")
+    passable = models.passable(DISC)
+    chosen = sorted({str(n).lower() for n in wanted})
+    unknown = [n for n in chosen if n not in passable]
+    if unknown:
+        raise ValueError(f"the game already gives {unknown[0]} its collision")
+    record = TRACKS / target.custom["key"][1:] / "track.json"
+    info = json.loads(record.read_text("utf-8"))
+    info["solid"] = chosen
+    record.write_text(json.dumps(info, indent=1) + "\n", "utf-8")
+    target.custom["solid"] = chosen
 
 
 def terrain_file(target):
@@ -3093,6 +3111,7 @@ def load(key):
     return {"boxes": boxes, "settings": settings, "colours": colours, "intro": intro,
             "introOriginal": intro_original, "custom": target.custom, "base": target.base, "modded": target.edited(),
             "env": environment(target.base), "terrain": ground, "line": ai_line(target),
+            "passable": sorted(models.passable(DISC)), "solid": (target.custom or {}).get("solid", []),
             "triangles": [[round(v, 1) for p in corners for v in p] for corners, _, _ in mesh],
             "shades": ["#" + track_view.shade(normal, kind).hex() for _, normal, kind in mesh]}
 
@@ -3160,12 +3179,16 @@ def save(key, changes):
         if bytes(kdt) != old_kdt:
             target.write(kdt_path(base), kdt)
             done.append(str(kdt_path(base)))
+    if "solid" in changes:
+        set_solid(target, changes["solid"])
+        done.append("collision")
     track_data.restructure(data, changes.get("added", []), changes.get("removed", []))
     if target.custom and terrain_file(target).exists():
         terrain.empty_world(data)       # ground saved by an older editor kept the sea and beach
     if bytes(data) != before:
         target.write(row_path(base), data)
         done.append(str(row_path(base)))
+    if bytes(data) != before or "solid" in changes:
         supply_track(target)
 
     text = target.find(SETTINGS).read_bytes().decode("latin-1")
@@ -3234,7 +3257,7 @@ def new_track(name, mode, source):
 
     folder.mkdir(parents=True)
     info = {"name": name, "mode": mode, "base": origin.base}
-    for kept in ("lighting", "author", "about", "blank"):         # what describes the map goes with its copy
+    for kept in ("lighting", "author", "about", "blank", "solid"):         # what describes the map goes with its copy
         if origin.custom and origin.custom.get(kept):
             info[kept] = origin.custom[kept]
     (folder / "track.json").write_text(json.dumps(info, indent=1) + "\n", "utf-8")
