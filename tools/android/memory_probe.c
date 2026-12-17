@@ -5,7 +5,11 @@
  * xbox_memory_layout.c does on Linux with RECOMP_EXT_VMA=1: reserve 4 GB, map
  * one 64 MB file 29 times inside it, a second file twice, plain memory where
  * the hardware registers are, and catch the faults that stand in for those
- * registers. It holds no game data. See docs/arm64.md. */
+ * registers. It holds no game data. See docs/arm64.md.
+ *
+ * It is a program on Linux and part of the probe app on Android
+ * (probe_app.c), where it shares its process with Android's own fault
+ * handling and may be run again: so it puts back what it changed. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <signal.h>
@@ -37,6 +41,7 @@
 static uint8_t *base;
 static int failures;
 static volatile int faults;
+static struct sigaction before_segv, before_bus;
 
 static void check(const char *what, int ok)
 {
@@ -71,7 +76,8 @@ static void on_fault(int sig, siginfo_t *info, void *context)
     uint8_t *at = info->si_addr;
 
     if (at < base || at >= base + WINDOW) {
-        signal(sig, SIG_DFL);
+        /* Not ours: put the old handler back and let the fault happen again. */
+        sigaction(sig, sig == SIGBUS ? &before_bus : &before_segv, NULL);
         return;
     }
     faults++;
@@ -111,9 +117,10 @@ int main(void)
 {
     struct utsname host;
     struct sigaction action;
-    int ram, contig, i, mirrors = 0;
+    int ram, contig, i, mirrors = 0, handlers = 0;
     uint32_t vmem = (MIRRORS + 1u) * RAM;
 
+    failures = faults = 0;
     setvbuf(stdout, NULL, _IONBF, 0);
     if (!uname(&host)) printf("      kernel %s %s\n", host.release, host.machine);
     printf("      page size %ld\n", sysconf(_SC_PAGESIZE));
@@ -148,8 +155,9 @@ int main(void)
     memset(&action, 0, sizeof action);
     action.sa_sigaction = on_fault;
     action.sa_flags = SA_SIGINFO;
-    check("fault handlers",
-          !sigaction(SIGSEGV, &action, NULL) && !sigaction(SIGBUS, &action, NULL));
+    handlers = !sigaction(SIGSEGV, &action, &before_segv)
+            && !sigaction(SIGBUS, &action, &before_bus);
+    check("fault handlers", handlers);
     check("block the sound registers", !mprotect(base + MCPX, 0x30000, PROT_NONE));
     check("catch a register read",
           trapped_read(base + MCPX + 0x100) == 0x600DF00D && faults == 1);
@@ -158,6 +166,13 @@ int main(void)
     check("catch a register write", faults == 2);
 
 done:
+    if (handlers) {
+        sigaction(SIGSEGV, &before_segv, NULL);
+        sigaction(SIGBUS, &before_bus, NULL);
+    }
+    if (base != MAP_FAILED && base) munmap(base, WINDOW);
+    if (ram >= 0) close(ram);
+    if (contig >= 0) close(contig);
     printf("%s\n", failures ? "THE LAYOUT DOES NOT WORK HERE" : "ALL OK");
     return failures != 0;
 }

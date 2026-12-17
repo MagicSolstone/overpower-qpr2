@@ -65,3 +65,17 @@ qemu-aarch64-static ./memory_probe
 
 It passes on x86-64 Linux and on ARM64 under emulation, both on a WSL kernel.
 That checks the probe, **not Android**: it has not run on any Android system.
+
+### On Android
+
+The same probe as an app, which shows its report on one screen. It needs the
+Android NDK r27c, build tools 35 and platform 35 (from Google, under the
+Android SDK license) and Java 17, on x86-64 Linux:
+
+```sh
+ANDROID_HOME=/root/android sh tools/android/build_probe.sh
+```
+
+This writes `dist/overpower-memory-probe.apk`, signed with a throwaway key.
+Install it on a 64-bit ARM device (Android 8 or later), open it, and keep a
+screenshot: the last line is `ALL OK` or `THE LAYOUT DOES NOT WORK HERE`.
