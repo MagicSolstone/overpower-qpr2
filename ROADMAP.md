@@ -31,19 +31,7 @@ it: the first 41 functions (well under 1% of the game's code by size; a
 progress counter was retired because the aim is not a full decompilation) are the graphics layer, math, collision, physics,
 timing, strings and files.
 
-## What exists (2026-12-09)
-
-- A Windows installer, `v0.3.1`, ready to play: the player adds only their disc
-  image. Made on a PC with `tools\make_prebuilt.py`; it is a prerelease on the
-  private repository. [docs/releases.md](docs/releases.md)
-- A launcher: graphics, sound and control settings, set-up from a disc image,
-  and the map editor.
-- A 3D map editor: any of the game's objects or your own shapes, new ground up
-  to 1 km, track pictures, switchable in the menus with LB / RB.
-  [docs/track-format.md](docs/track-format.md)
-- Texture replacement. [docs/textures.md](docs/textures.md)
-- Split screen on our renderer, and a native Linux build path (tried only on
-  Ubuntu under WSL).
+What exists now and what comes next for mods: [docs/modding-roadmap.md](docs/modding-roadmap.md).
 
 ## Decisions
 
@@ -59,19 +47,6 @@ timing, strings and files.
   pages. This replaces the earlier decision to keep settings only in the
   launcher.
 - **Replace the edges, keep the core.** See above.
-
-## Order of work
-
-| # | Milestone | Notes |
-|---|---|---|
-| 1 | In-game options screen, prototype | Started 2026-12-09 (`src/render/options_menu.c`): opens with F1 or L3 + R3, sound levels, reverb and smoothing rate change live. Still to do: saving, the game's own fonts and button pictures, resolution and view distance, music level, keyboard no longer reaching the game |
-| 2 | Measure a four-rider race on the processor | Where the game spends its time without the old graphics emulation: scene gathering, physics, computer riders |
-| 3 | Decompile what that shows | Chosen by measurement, each function checked against the original |
-| 4 | Menu code | The game's own options and menu pages, so our settings sit in them and the old sound pages go |
-| 5 | Collision and bigger maps | Needed for the 10 km map; stages 2 to 4 of [docs/history.md](docs/history.md) |
-| 6 | Four-player split screen, tried with four pads | Runs on our renderer; four real pads untested |
-| 7 | More riders, vehicles and mods | After 3 and 5 |
-| 8 | Linux and Steam Deck, then Android | [docs/releases.md](docs/releases.md) |
 
 ## Open questions
 

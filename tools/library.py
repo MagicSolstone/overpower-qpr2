@@ -1,4 +1,4 @@
-"""The Studio's library (docs/studio-redesign.md): your own source files, kept as you gave them, so that one import can
+"""The Studio's library: your own source files, kept as you gave them, so that one import can
 be used in more than one place. It lives beside the built mod files, never among them: the game does not read it.
 
     mods/library/<name>/item.json   {"kind": "model" | "picture" | "song", "file": "source.glb", "added": "2026-12-16"}

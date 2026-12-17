@@ -1,4 +1,4 @@
-// The Studio's frame, shared by every screen (docs/studio-redesign.md): the section menu on the left and the name at
+// The Studio's frame, shared by every screen: the section menu on the left and the name at
 // the top left. A page loads this right after its <header id="head">, and leaves its first grid column for the menu.
 (() => {
   const SECTIONS = [

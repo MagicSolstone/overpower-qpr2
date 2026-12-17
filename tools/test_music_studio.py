@@ -124,7 +124,7 @@ code, r = call("/api/music-reset", {"slot": 2})
 expect(not os.path.exists(os.path.join(files, "music.txt")) and not os.listdir(os.path.join(files, "Custom")),
        "no files left after removing everything")
 
-# songs in the Library (docs/studio-redesign.md, step 4)
+# songs in the Library (docs/music-format.md)
 first, second = wav_bytes(), wav_bytes(frames=70000)
 code, r = call("/api/library-add", {"name": "Tune", "file": "Some Band - Some Tune.wav", "data": b64(first)})
 item = next(i for i in call("/api/library")[1]["items"] if i["name"] == "Tune")
