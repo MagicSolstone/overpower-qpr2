@@ -148,5 +148,5 @@ int GroundCamera_Guess(GroundCamera *memory, SceneryCamera *camera, const GameCa
     memcpy(camera->fog, memory->last.fog, sizeof camera->fog);
     memcpy(camera->fog_colour, memory->last.fog_colour, sizeof camera->fog_colour);
     camera->known = 1;
-    return 1;
+    return game ? 1 : 2;
 }

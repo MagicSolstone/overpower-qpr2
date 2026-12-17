@@ -41,6 +41,7 @@ void GroundCamera_Note(GroundCamera *memory, const SceneryCamera *camera, const 
 
 /* This view gave none: fills camera->rows (and fog) from camera->sky_rows and
  * what is remembered. 0 if there is not enough to go on. */
+/* Returns 0 if it cannot, 1 if it followed the game's camera, 2 if it could only hold the last place. */
 int GroundCamera_Guess(GroundCamera *memory, SceneryCamera *camera, const GameCamera *cameras, int count);
 
 #endif

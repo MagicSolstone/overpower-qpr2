@@ -381,3 +381,11 @@ for as long as it takes (`ground_camera.c`, `Cameras_Read` in `decomp\trace.c`).
 Tested (Linux, every good draw hidden on purpose for 6000 views): within 0.65 m of the drawn camera, apart from one
 single view at what looked like a camera cut, and a few metres while falling very fast. Not tried: split screen, a
 ramp jump, Windows.
+
+**Still open (2026-12-16, beta13).** The user, at 100 to 150 mph with a modified quad, saw what looked like a second
+map, and the ground vanishing. Their log shows 14% or so of views without a camera in the draws, but nothing about
+what was on screen. A minute of flat-out driving on the same map with the standard quad (Linux) did not show it. The
+log now records it: `[WORLD] the ground's camera jumped ...` (where from, and how far from the game's camera),
+`[WORLD] a view without ground ...`, and every 600 views how many came from a draw, the game's camera, or were held.
+One known weak point, not shown to be the cause: a draw is not compared with the game's camera before it is believed
+(only the sky's direction, and in some cases the last place).

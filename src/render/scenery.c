@@ -33,9 +33,8 @@ static unsigned s_count, s_vertices;
 static unsigned s_ground_vertices, s_ground_version, s_version = 1;
 static OwnGround s_own;             /* the renderer's copy of the ground */
 static int s_near_x, s_near_z;      /* the tile the camera was over */
-static unsigned long long s_views;
 static GroundCamera s_memory[4];    /* one for each part of the screen */
-static unsigned s_guessed, s_refused;
+static unsigned s_refused;
 
 /* ---- the shape ------------------------------------------------------------ */
 
@@ -181,6 +180,54 @@ static void make_ground(void)
  * values here are the ones most of the disc's tracks have. */
 static float s_ambient[3] = { 0.4f, 0.4f, 0.5f }, s_sun[3] = { 0.8f, 0.8f, 0.7f };
 
+/* What a player's log needs when the ground doubles, jumps or vanishes: where each view's camera came from, and
+ * every sudden move of it. Cameras cut at a race's start and end, so a few of these lines are normal. */
+static unsigned s_from_draw, s_followed, s_held, s_none, s_jumps;
+static double s_last_eye[4][3];
+static int s_had_eye[4];
+
+static double game_camera_distance(const double *eye)
+{
+    GameCamera cameras[GAME_CAMERAS];
+    int count = Cameras_Read(cameras);
+    double nearest = -1;
+
+    for (int i = 0; i < count; i++) {
+        double far = 0;
+        for (int k = 0; k < 3; k++)
+            far += (cameras[i].at[k] - eye[k]) * (cameras[i].at[k] - eye[k]);
+        if (nearest < 0 || far < nearest)
+            nearest = far;
+    }
+    return nearest < 0 ? -1 : sqrt(nearest);
+}
+
+/* source: 0 a draw, 1 followed the game's camera, 2 held still */
+static void note_view(const SceneryCamera *camera, int source)
+{
+    static const char *const from[] = { "a draw", "the game's camera", "the last place" };
+    double eye[3], moved = 0, *last = s_last_eye[camera->place & 3];
+    unsigned total;
+
+    GroundCamera_Eye(camera->rows, eye);
+    for (int k = 0; k < 3; k++)
+        moved += (eye[k] - last[k]) * (eye[k] - last[k]);
+    if (s_had_eye[camera->place & 3] && moved > 15.0 * 15.0 && s_jumps++ < 400)
+        fprintf(stderr, "[WORLD] the ground's camera jumped %.0f m to %.1f %.1f %.1f, taken from %s; "
+                "%.0f m from the game's camera\n", sqrt(moved), eye[0], eye[1], eye[2], from[source],
+                game_camera_distance(eye));
+    memcpy(last, eye, sizeof eye);
+    s_had_eye[camera->place & 3] = 1;
+    s_from_draw += source == 0;
+    s_followed += source == 1;
+    s_held += source == 2;
+    total = s_from_draw + s_followed + s_held;
+    if (total % 600 == 0)
+        fprintf(stderr, "[WORLD] views so far: %u from a draw, %u from the game's camera, %u held still, "
+                "%u not drawn; now at %.1f %.1f %.1f, %.0f m from the game's camera\n", s_from_draw, s_followed,
+                s_held, s_none, eye[0], eye[1], eye[2], game_camera_distance(eye));
+}
+
 static void look(SceneryCamera *camera, const float (*constants)[4], int world, int lit,
                  int writes_depth, int blended, const uint32_t *fog)
 {
@@ -233,6 +280,7 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
 {
     static const SceneryInstance identity = { { 0, 0, 0 }, 1.0f, 0, { 0, 0, 0 } };
     const char *track;
+    int source = 0;
 
     if (!camera->known && !(last && camera->sky))
         return 0;
@@ -241,10 +289,12 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
         return 0;
     if (!camera->known) {
         GameCamera cameras[GAME_CAMERAS];
-        if (!GroundCamera_Guess(&s_memory[camera->place], camera, cameras, Cameras_Read(cameras)))
+        source = GroundCamera_Guess(&s_memory[camera->place], camera, cameras, Cameras_Read(cameras));
+        if (!source) {
+            if (s_none++ % 300 == 0)
+                fprintf(stderr, "[WORLD] a view without ground: no camera for it (%u so far)\n", s_none);
             return 0;
-        if (s_guessed++ % 300 == 0)
-            fprintf(stderr, "[WORLD] no draw gave the camera: placed from the sky (%u views so far)\n", s_guessed);
+        }
     }
     if (s_folder && strncmp(track, s_track, sizeof s_track - 1))
         load(track);
@@ -274,11 +324,7 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     out->ground_vertices = s_ground_vertices;
     out->identity = &identity;
     out->version = s_version;
-    if (s_views++ % 600 == 0) {
-        double eye[3];
-        GroundCamera_Eye(camera->rows, eye);
-        fprintf(stderr, "[WORLD] drawing, camera at %.1f %.1f %.1f\n", eye[0], eye[1], eye[2]);
-    }
+    note_view(camera, source);
     return 1;
 }
 
