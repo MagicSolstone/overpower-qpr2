@@ -47,6 +47,20 @@ SAVED = os.path.join(DATA, "launcher.json")
 GAME_LOG = os.path.join(DATA, "logs", "game.log")
 # The ready-built download has the program already: no build, no tools.
 PREBUILT = os.path.exists(os.path.join(ROOT, "prebuilt.txt")) or not WINDOWS
+
+
+def release_version():
+    """The release this copy came from, such as "v1.0.0", for the title and bug
+    reports. A copy built from source has none."""
+    try:
+        with open(os.path.join(ROOT, "prebuilt.txt"), encoding="utf-8") as f:
+            word = f.readline().strip()
+    except OSError:
+        return ""
+    return word if word[:1] == "v" and word[1:2].isdigit() else ""
+
+
+VERSION = release_version()
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 TRACKS_DIR = os.path.join(DATA, "mods", "tracks")      # where installed tracks live
 SAVE_DIR = os.path.join(RECOMP, "hdd")                 # the game runs from there
@@ -579,7 +593,7 @@ class Launcher:
         self.scale = window.winfo_fpixels("1i") / 96.0
         px = self.px
 
-        window.title("Overpower Racing")
+        window.title(("Overpower Racing " + VERSION).strip())
         self.set_icon(window)
         window.configure(bg=BACK)
         window.resizable(True, True)
@@ -1285,7 +1299,7 @@ class Launcher:
         Your home folder name is replaced by ~ and the disc image path is left out."""
         import platform
         home = os.path.expanduser("~")
-        out = ["QPR2 report", "launcher folder: " + ROOT, "python: " + sys.version.split()[0],
+        out = ["QPR2 report " + VERSION, "launcher folder: " + ROOT, "python: " + sys.version.split()[0],
                "machine: " + platform.platform()]
         try:
             gpu = subprocess.run(

@@ -128,7 +128,9 @@ def report():
     import subprocess
     home = data_folder()
     (home / "logs").mkdir(parents=True, exist_ok=True)
-    out = ["QPR2 report", "launcher: " + str(HERE), "python: " + sys.version.split()[0],
+    stamp = HERE / "prebuilt.txt"           # holds the release's version
+    version = stamp.read_text(encoding="utf-8").strip() if stamp.exists() else ""
+    out = ["QPR2 report " + version, "launcher: " + str(HERE), "python: " + sys.version.split()[0],
            "machine: " + platform.platform(),
            "session: %s display=%s wayland=%s" % (os.environ.get("XDG_SESSION_TYPE"),
                                                  os.environ.get("DISPLAY"),

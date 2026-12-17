@@ -98,6 +98,8 @@ def main():
     bundle_libraries(program, os.path.join(stage, "lib"))
     shutil.copy2(profile, os.path.join(stage, "runtime.psd1"))
     shutil.copy2(os.path.join(ROOT, "launcher.pyw"), os.path.join(stage, "launcher.pyw"))
+    with open(os.path.join(stage, "prebuilt.txt"), "w") as f:
+        f.write(version + "\n")            # shown in the launcher's title and in reports
     shutil.copy2(os.path.join(ROOT, "tools", "linux_support.py"), os.path.join(stage, "linux_support.py"))
     shutil.copy2(os.path.join(ROOT, "tools", "xiso.py"), os.path.join(stage, "xiso.py"))
     shutil.copy2(os.path.join(ROOT, "tools", "qpr2_icon.py"), os.path.join(stage, "qpr2_icon.py"))

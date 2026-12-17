@@ -60,7 +60,7 @@ def runtime_folder():
     return found[-1]
 
 
-def stage(built, folder):
+def stage(built, folder, version):
     recomp = os.path.join(built, "recomp")
     runtime = os.path.join(recomp, "third_party", "xboxrecomp")
     for name in LAUNCHER:
@@ -93,7 +93,7 @@ def stage(built, folder):
 
     add_python(os.path.join(folder, "python"))
     with open(os.path.join(folder, "prebuilt.txt"), "w") as f:
-        f.write("This copy came with the program built. The launcher reads this.\n")
+        f.write(version + "\n")    # the launcher: the program is built, and which release it is
 
 
 def problems(folder):
@@ -124,7 +124,7 @@ def main():
     folder = os.path.join(dist, name)
     if os.path.exists(folder):
         sys.exit("remove this first: " + folder)
-    stage(built, folder)
+    stage(built, folder, version)
     bad = problems(folder)
     if bad:
         sys.exit("\n".join(bad) + "\nNothing was packaged; see " + folder)
