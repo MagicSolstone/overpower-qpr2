@@ -74,6 +74,8 @@ static void check_mesh(const char *path, int at, int far, float narrow, float mi
     for (size_t i = 0; i < count; i++) {
         const SceneryVertex *v = &mesh[i];
         float sum = v->colour[0] + v->colour[1] + v->colour[2] + v->pad0 + v->pad1 + v->tinted - SCENERY_TEXTURED;
+        for (int k = 0; k < 8; k++)
+            sum += v->extra[k];
         float length = v->normal[0] * v->normal[0] + v->normal[1] * v->normal[1] + v->normal[2] * v->normal[2];
         CHECK(v->tinted >= SCENERY_TEXTURED && v->tinted <= SCENERY_TEXTURED + 1 && sum > -1e-4f && sum < 1.0001f);
         CHECK(fabsf(length - 1) < 1e-3f && v->normal[1] > 0);
@@ -110,6 +112,8 @@ int main(int argc, char **argv)
     uint8_t records[64 * OWN_TRIANGLE_BYTES], one[OWN_TRIANGLE_BYTES];
     float bounds[6];
     int left, hits = 0;
+
+    CHECK(Ground_Drive(10) == 10 && Ground_Drive(64) == 8 && Ground_Drive(68) == 16);
 
     if (argc < 4 || !Ground_Open(&g, argv[1]))
         return 2;

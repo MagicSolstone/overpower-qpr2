@@ -13,10 +13,11 @@
 
 /* As the shaders declare them. */
 typedef struct { float position[3], height, yaw, colour[3]; } SceneryInstance;
-typedef struct { float position[3], pad0, normal[3], pad1, colour[3], tinted; } SceneryVertex;
+typedef struct { float position[3], pad0, normal[3], pad1, colour[3], tinted, extra[8]; } SceneryVertex;
 /* `tinted`: 0 the vertex's own colour, 1 the instance's, or this for textured
  * ground, `colour` then being the shares of sand, grass and dirt, `pad0` of
- * snow, `pad1` of mud and `tinted` - SCENERY_TEXTURED of tarmac. */
+ * snow, `pad1` of mud, `tinted` - SCENERY_TEXTURED of tarmac and `extra` of
+ * ice, wood, sand bank, rock face, moss, gravel, concrete and rocky snow. */
 #define SCENERY_TEXTURED 2.0f
 
 /* One view of the game's, as far as its draws have shown it. Start with zeros. */

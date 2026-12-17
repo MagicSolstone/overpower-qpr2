@@ -124,6 +124,15 @@ static const GroundTile *tile_at(GroundGrid *g, unsigned tx, unsigned tz)
     return t;
 }
 
+/* The game's surface type of a painted one: the numbers from 64 are the
+ * Studio's extra looks (tiled.js), each driving like a type the game has. */
+uint32_t Ground_Drive(uint32_t paint)
+{
+    static const uint8_t like[] = { 8, 9, 8, 2, 16 };  /* rock face, moss, gravel, concrete, rocky snow */
+
+    return paint >= 64 && paint < 64 + sizeof like ? like[paint - 64] : paint;
+}
+
 int Ground_Cell(GroundGrid *g, unsigned column, unsigned row, float corner[2][3][3], uint32_t *surface)
 {
     float p[4][3];      /* (0,0), (1,0), (0,1), (1,1) */
@@ -159,7 +168,7 @@ int Ground_Cell(GroundGrid *g, unsigned column, unsigned row, float corner[2][3]
             memcpy(corner[k][i], p[order[k][i]], sizeof p[0]);
     if (surface) {
         int road = Roads_Surface(&g->roads, g->x0 + (column + 0.5f) * g->spacing, g->z0 + (row + 0.5f) * g->spacing);
-        *surface = road >= 0 ? (uint32_t)road : t ? t->surface[(size_t)r * g->n + c] : g->surface;
+        *surface = road >= 0 ? (uint32_t)road : Ground_Drive(t ? t->surface[(size_t)r * g->n + c] : g->surface);
     }
     return 1;
 }

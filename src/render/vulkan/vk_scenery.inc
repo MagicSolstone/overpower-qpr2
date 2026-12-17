@@ -13,10 +13,11 @@
     "    float4 fog; float4 fog_colour; float4 ambient; float4 sun; };\n" \
     "struct Out { float4 position : SV_Position; float3 colour : TEXCOORD0; float3 world : TEXCOORD1;\n" \
     "    float3 normal : TEXCOORD2; float depth : TEXCOORD3; float ground : TEXCOORD4;\n" \
-    "    float3 more : TEXCOORD5; };\n"
+    "    float3 more : TEXCOORD5; float4 e0 : TEXCOORD6; float4 e1 : TEXCOORD7; };\n"
 
 static const char scenery_code[] =
-"struct Vertex { float3 position; float snow; float3 normal; float mud; float3 colour; float tinted; };\n"
+"struct Vertex { float3 position; float snow; float3 normal; float mud; float3 colour; float tinted;\n"
+"    float4 e0; float4 e1; };\n"
 "struct Instance { float3 position; float height; float yaw; float red; float green; float blue; };\n"
 "StructuredBuffer<Instance> instances : register(t0);\n"
 "StructuredBuffer<Vertex> mesh : register(t1);\n"
@@ -35,6 +36,7 @@ SCENERY_STRUCTS
 "  o.depth = o.position.w;\n"
 "  o.ground = m.tinted > 1.5 ? 1 : 0;\n"
 "  o.more = float3(m.snow, m.mud, m.tinted - 2);\n"      /* ground: SCENERY_TEXTURED + tarmac */
+"  o.e0 = m.e0; o.e1 = m.e1;\n"
 "  float light = 0.55 + 0.45 * saturate(dot(n, normalize(float3(0.4, 0.8, 0.3))));\n"
 "  o.colour = m.tinted > 1.5 ? m.colour : (m.tinted > 0 ? float3(at.red, at.green, at.blue) : m.colour) * light;\n"
 "  return o;\n"
@@ -55,6 +57,14 @@ SCENERY_STRUCTS
 "Texture2D snow_trail : register(t12);\n"
 "Texture2D mud_trail : register(t13);\n"
 "Texture2D tarmac_trail : register(t14);\n"
+"Texture2D ice : register(t15);\n"
+"Texture2D wood : register(t16);\n"
+"Texture2D sand_bank : register(t17);\n"
+"Texture2D rock_face : register(t18);\n"
+"Texture2D moss : register(t19);\n"
+"Texture2D gravel : register(t20);\n"
+"Texture2D concrete : register(t21);\n"
+"Texture2D rocky_snow : register(t22);\n"
 "SamplerState repeating : register(s20);\n"          /* clear of the textures' bindings */
 "struct Segment { float2 a; float2 b; float along; float half; float half_b; float run; uint kind; uint road; };\n"
 "[[vk::binding(30, 0)]] StructuredBuffer<Segment> pieces;\n"
@@ -92,7 +102,7 @@ SCENERY_STRUCTS
 "}\n"
 /* the surfaces round a point on one plane; the pictures are twice as wide as
  * high, `metres` being their width on the ground */
-"float3 surfaces(float2 at, float2 dx, float2 dy, float4 share, float3 more) {\n"
+"float3 surfaces(float2 at, float2 dx, float2 dy, float4 share, float3 more, float4 e0, float4 e1) {\n"
 "  float3 c = 0;\n"
 "  if (share.x > 0.004) { float2 k = 1 / float2(9, 4.5); c += share.x * patches(sand, at * k, dx * k, dy * k); }\n"
 "  if (share.y > 0.004) { float2 k = 1 / float2(7, 3.5); c += share.y * patches(grass, at * k, dx * k, dy * k); }\n"
@@ -101,6 +111,14 @@ SCENERY_STRUCTS
 "  if (more.x > 0.004) { float2 k = 1 / float2(9, 9); c += more.x * patches(snow, at * k, dx * k, dy * k); }\n"
 "  if (more.y > 0.004) { float2 k = 1 / float2(8, 8); c += more.y * patches(mud, at * k, dx * k, dy * k); }\n"
 "  if (more.z > 0.004) { float2 k = 1 / float2(10, 10); c += more.z * patches(tarmac, at * k, dx * k, dy * k); }\n"
+"  if (e0.x > 0.004) { float2 k = 1 / float2(9, 9); c += e0.x * patches(ice, at * k, dx * k, dy * k); }\n"
+"  if (e0.y > 0.004) { float2 k = 1 / float2(6, 3); c += e0.y * patches(wood, at * k, dx * k, dy * k); }\n"
+"  if (e0.z > 0.004) { float2 k = 1 / float2(9, 4.5); c += e0.z * patches(sand_bank, at * k, dx * k, dy * k); }\n"
+"  if (e0.w > 0.004) { float2 k = 1 / float2(12, 6); c += e0.w * patches(rock_face, at * k, dx * k, dy * k); }\n"
+"  if (e1.x > 0.004) { float2 k = 1 / float2(6, 6); c += e1.x * patches(moss, at * k, dx * k, dy * k); }\n"
+"  if (e1.y > 0.004) { float2 k = 1 / float2(6, 6); c += e1.y * patches(gravel, at * k, dx * k, dy * k); }\n"
+"  if (e1.z > 0.004) { float2 k = 1 / float2(8, 8); c += e1.z * patches(concrete, at * k, dx * k, dy * k); }\n"
+"  if (e1.w > 0.004) { float2 k = 1 / float2(12, 6); c += e1.w * patches(rocky_snow, at * k, dx * k, dy * k); }\n"
 "  return c;\n"
 "}\n"
 /* The trails (roads.h) over the colour so far. A trail's pieces follow one
@@ -156,16 +174,17 @@ SCENERY_STRUCTS
 "  float3 dx = ddx(i.world), dy = ddy(i.world);\n"
 "  if (i.ground > 0.5) {\n"
 "    float3 more = saturate(i.more);\n"
-"    float4 share = saturate(float4(i.colour, 1 - dot(i.colour, 1) - dot(more, 1)));\n"    /* the rest is rock */
-"    float all = max(dot(share, 1) + dot(more, 1), 0.001);\n"
-"    share /= all; more /= all;\n"
+"    float4 e0 = saturate(i.e0), e1 = saturate(i.e1);\n"
+"    float4 share = saturate(float4(i.colour, 1 - dot(i.colour, 1) - dot(more, 1) - dot(e0, 1) - dot(e1, 1)));\n"    /* the rest is rock */
+"    float all = max(dot(share, 1) + dot(more, 1) + dot(e0, 1) + dot(e1, 1), 0.001);\n"
+"    share /= all; more /= all; e0 /= all; e1 /= all;\n"
 "    float3 n = normalize(i.normal);\n"
 "    float3 w = n * n; w *= w;\n"               /* from above, and from the sides where steep */
 "    w /= w.x + w.y + w.z;\n"
 "    c = 0;\n"
-"    if (w.y > 0.02) c += w.y * surfaces(i.world.xz, dx.xz, dy.xz, share, more);\n"
-"    if (w.x > 0.02) c += w.x * surfaces(i.world.zy, dx.zy, dy.zy, share, more);\n"
-"    if (w.z > 0.02) c += w.z * surfaces(i.world.xy, dx.xy, dy.xy, share, more);\n"
+"    if (w.y > 0.02) c += w.y * surfaces(i.world.xz, dx.xz, dy.xz, share, more, e0, e1);\n"
+"    if (w.x > 0.02) c += w.x * surfaces(i.world.zy, dx.zy, dy.zy, share, more, e0, e1);\n"
+"    if (w.z > 0.02) c += w.z * surfaces(i.world.xy, dx.xy, dy.xy, share, more, e0, e1);\n"
 "    c /= (w.y > 0.02 ? w.y : 0) + (w.x > 0.02 ? w.x : 0) + (w.z > 0.02 ? w.z : 0);\n"
 "    c = trails(c, i.world.xz, dx.xz, dy.xz);\n"
 /* lighter and darker stretches, so that far ground is not one tone */
@@ -187,7 +206,7 @@ typedef char HostPath;
 #endif
 int xbox_translate_path(const char *xbox_path, HostPath *host_path, uint32_t size);
 
-#define GROUND_PICTURES 13
+#define GROUND_PICTURES 21
 #define ROAD_BINDING 30      /* as the pixel shader declares them */
 
 static const Scenery *scenery;
@@ -202,7 +221,7 @@ static struct {
     VkDescriptorPool pool;
     VkDescriptorSet objects, ground[4];         /* a ground for each view */
     Buffer instances, shape, heights[4], identity, pieces, squares;
-    Texture pictures[GROUND_PICTURES];  /* sand, grass, dirt, rock, snow, mud, tarmac; the trails' six */
+    Texture pictures[GROUND_PICTURES];  /* sand, grass, dirt, rock, snow, mud, tarmac; the trails' six; the eight of SceneryVertex's extra */
     VkSampler repeating;
     uint32_t count, shape_vertices, shared, used_in;
     uint32_t ground_vertices[4], ground_version[4], ground_used_in[4];
@@ -271,6 +290,14 @@ static void make_ground_pictures(const VkDescriptorSet *set, int sets)
         { "Glacier\\Textures\\GL_snow_tracks", 0xFFE0DCDAu },
         { "Swamp\\Textures\\Big_Tracks_Mud", 0xFF3E4A4Au },
         { "Industrial\\Textures\\IN_track_asphalt", 0xFF706E6Cu },
+        { "Glacier\\Textures\\GL_snow_ice_black", 0xFF807060u },
+        { "Stadium\\Textures\\ST_wood_plank2", 0xFF406890u },
+        { "Dunes\\Textures\\DU_sand_grass2", 0xFF70A0A0u },
+        { "Forest\\Textures\\FO_rockface", 0xFF606870u },
+        { "Forest\\Textures\\FO_moss", 0xFF306850u },
+        { "Forest\\Textures\\FO_gravel", 0xFF708088u },
+        { "Stadium\\Textures\\ST_concrete_001", 0xFFA0A0A0u },
+        { "Glacier\\Textures\\GL_rocks_snow_01", 0xFFD0C8C0u },
     };
     VkSamplerCreateInfo sampler = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
     VkDescriptorImageInfo image[GROUND_PICTURES + 1];
@@ -340,7 +367,7 @@ static void make_scenery_pipeline(void)
         binding[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         binding[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
     }
-    for (i = 0; i <= GROUND_PICTURES; i++) {    /* the pixel shader's t2 to t14 and s20 */
+    for (i = 0; i <= GROUND_PICTURES; i++) {    /* the pixel shader's t2 to t22 and s20 */
         VkDescriptorSetLayoutBinding *at = &binding[2 + i];
         at->binding = i < GROUND_PICTURES ? SLOT_TEXTURES + 2 + i : SLOT_SAMPLERS + 20;
         at->descriptorType = i < GROUND_PICTURES ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;

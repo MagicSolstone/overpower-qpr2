@@ -59,7 +59,9 @@ int Ground_Cell(GroundGrid *g, unsigned column, unsigned row, float corner[2][3]
 /* The height at a grid point; 0 where there is no ground. */
 int Ground_Point(GroundGrid *g, unsigned column, unsigned row, float *y);
 
-/* The painted surface type of a cell, or -1 where there is no ground. */
+uint32_t Ground_Drive(uint32_t paint);
+
+/* The paint of a cell, or -1 where there is no ground. */
 int Ground_Surface(GroundGrid *g, unsigned column, unsigned row);
 
 /* Writes collision records for the triangles touching the box {min, max}, at

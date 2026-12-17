@@ -41,7 +41,11 @@ static unsigned widest(const GroundGrid *g, unsigned c, unsigned r, int near_x, 
 }
 
 /* Which picture a surface type is drawn with: 0 sand, 1 grass, 2 dirt, 3 snow,
- * 4 mud, 5 tarmac; 6 the rest (rock). */
+ * 4 mud, 5 tarmac, then SceneryVertex's `extra` in its order: 6 ice, 7 wood,
+ * 8 sand bank, 9 rock face, 10 moss, 11 gravel, 12 concrete, 13 rocky snow;
+ * 14 the rest (rock). The numbers from 64 are paints that only look different
+ * (ground_grid.c says how they drive). */
+#define PICTURES 14     /* besides rock */
 static int picture(int surface)
 {
     switch (surface) {
@@ -51,17 +55,25 @@ static int picture(int surface)
     case 16: case 17: return 3;
     case 13: case 14: return 4;
     case 2: return 5;
-    default: return 6;
+    case 19: return 6;
+    case 21: return 7;
+    case 12: return 8;
+    case 64: return 9;
+    case 65: return 10;
+    case 66: return 11;
+    case 67: return 12;
+    case 68: return 13;
+    default: return PICTURES;
     }
 }
 
 /* The share of each picture in the cells within half a step of a point; rock's
  * is what the others leave. */
-static void shares(GroundGrid *g, unsigned c, unsigned r, unsigned step, float share[6])
+static void shares(GroundGrid *g, unsigned c, unsigned r, unsigned step, float share[PICTURES])
 {
     int reach = step > 1 ? (int)step / 2 : 1;
     int skip = step > 8 ? (int)step / 8 : 1;    /* far off, a few cells stand for all */
-    unsigned counted = 0, of[7] = { 0 };
+    unsigned counted = 0, of[PICTURES + 1] = { 0 };
 
     for (int y = (int)r - reach; y < (int)r + reach; y += skip)
         for (int x = (int)c - reach; x < (int)c + reach; x += skip) {
@@ -71,7 +83,7 @@ static void shares(GroundGrid *g, unsigned c, unsigned r, unsigned step, float s
             counted++;
             of[picture(surface)]++;
         }
-    for (int k = 0; k < 6; k++)
+    for (int k = 0; k < PICTURES; k++)
         share[k] = counted ? (float)of[k] / counted : 0;
 }
 
@@ -98,12 +110,13 @@ static int sample(GroundGrid *g, unsigned c, unsigned r, unsigned step, SceneryV
     v->normal[0] = -slope_x / length;
     v->normal[1] = 1 / length;
     v->normal[2] = -slope_z / length;
-    float share[6];
+    float share[PICTURES];
     shares(g, c, r, step, share);
     memcpy(v->colour, share, sizeof v->colour);
     v->pad0 = share[3];
     v->pad1 = share[4];
     v->tinted = SCENERY_TEXTURED + share[5];
+    memcpy(v->extra, share + 6, sizeof v->extra);
     return 1;
 }
 
@@ -115,6 +128,8 @@ static void between(const SceneryVertex *a, const SceneryVertex *b, float t, Sce
     v->pad0 += (b->pad0 - a->pad0) * t;
     v->pad1 += (b->pad1 - a->pad1) * t;
     v->tinted += (b->tinted - a->tinted) * t;
+    for (int k = 0; k < 8; k++)
+        v->extra[k] += (b->extra[k] - a->extra[k]) * t;
     for (int k = 0; k < 3; k++) {
         v->position[k] += (b->position[k] - a->position[k]) * t;
         v->normal[k] += (b->normal[k] - a->normal[k]) * t;

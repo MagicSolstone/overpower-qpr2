@@ -15,7 +15,18 @@ const Tiled = (() => {
     {name: "Gravel (rock)", surface: 8, game: "Dunes/DU_newRock_plain", colour: [128, 122, 116]},
     {name: "Snow", surface: 16, game: "Glacier/GL_snow_flat_01", colour: [232, 236, 240]},
     {name: "Mud", surface: 13, game: "Swamp/Big_Tracks_Mud", colour: [78, 74, 60]},
-    {name: "Tarmac", surface: 2, game: "Stadium/ST_asphalt", colour: [104, 106, 108]}];
+    {name: "Tarmac", surface: 2, game: "Stadium/ST_asphalt", colour: [104, 106, 108]},
+    {name: "Loose mud", surface: 14, game: "Swamp/Big_Tracks_Mud", colour: [92, 88, 70]},
+    {name: "Loose snow", surface: 17, game: "Glacier/GL_snow_flat_01", colour: [216, 224, 234]},
+    {name: "Ice", surface: 19, game: "Glacier/GL_snow_ice_black", colour: [150, 180, 200]},
+    {name: "Wood planks", surface: 21, game: "Stadium/ST_wood_plank2", colour: [144, 104, 64]},
+    {name: "Sand bank", surface: 12, game: "Dunes/DU_sand_grass2", colour: [160, 160, 112]},
+    // from 64 the number is only a look: ground_grid.c's Ground_Drive says how it drives
+    {name: "Rock face", surface: 64, game: "Forest/FO_rockface", colour: [112, 104, 96]},
+    {name: "Moss", surface: 65, game: "Forest/FO_moss", colour: [80, 104, 48]},
+    {name: "Forest gravel", surface: 66, game: "Forest/FO_gravel", colour: [136, 128, 112]},
+    {name: "Concrete", surface: 67, game: "Stadium/ST_concrete_001", colour: [160, 160, 160]},
+    {name: "Rocky snow", surface: 68, game: "Glacier/GL_rocks_snow_01", colour: [192, 200, 208]}];
   let map = null, serial = 0;
   let arrived = () => {};
 

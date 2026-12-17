@@ -393,6 +393,12 @@ to the answer. Without a `.ground` file the answer is the original one. These
 are hooks, not full decompilations, although an earlier progress counter counted them,
 and they have not been compared with the original on random inputs.
 
+A large map's cell holds one byte, its paint (`tools\tiled.js` lists them). Below
+64 it is the game's surface type. From 64 it is only a look, and `Ground_Drive`
+gives the type it drives as: 64 rock face (gravel), 65 moss (grass), 66 forest
+gravel (gravel), 67 concrete (tarmac), 68 rocky snow (snow). A new look needs that
+list, a picture in `vk_scenery.inc` and its share in `ground_mesh.c`.
+
 To try a test hill past the start of Dunes Lagoon:
 
 ```powershell
