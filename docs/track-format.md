@@ -263,7 +263,10 @@ The game decides what a model does by the files beside it: `.ink` (solid), `<nam
 or neither, in which case you drive through it (57 of the disc's models: the lighthouse, the beach huts, fences, the
 hay bale). On your own maps the Studio offers **Collision: Solid** on a selected object of the last kind. It writes
 a `.ink` from the model's own triangles, wound to face the way their normals do, into that track's files only, so the
-original tracks do not change. The choice is kept in `track.json` (`"solid"`), is for every copy of the model on the
+original tracks do not change. A triangle blocks only from its front, and the lighthouse's model has walls facing
+inwards (seen in play, 2026-12-16: drivable ramp, sides passed through, then blocked from inside), so triangles steeper
+than 45 degrees are written both ways round. Floors facing the wrong way are left as they are. Both ways round has not
+been played yet. The choice is kept in `track.json` (`"solid"`), is for every copy of the model on the
 map, and is taken along when the map is copied.
 
 Tested in the game on Linux, on a 512 m and a 2 km map with a row of `hut_01`: solid, the quad hits the porch and

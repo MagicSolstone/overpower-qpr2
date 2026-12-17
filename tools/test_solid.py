@@ -34,6 +34,11 @@ class Solid(unittest.TestCase):
         (a, b, c), = models.solid_triangles(rom(UP, (0, -1, 0)))
         self.assertEqual((b, c), ((1, 0, 0), (0, 0, 1)))
 
+    def test_a_wall_blocks_from_both_sides(self):
+        wall = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        front, back = models.solid_triangles(rom(wall, (0, 0, 1)))
+        self.assertEqual(back, (front[0], front[2], front[1]))
+
     def test_added_and_taken_away(self):
         with tempfile.TemporaryDirectory() as folder:
             disc, files = Path(folder) / "disc", Path(folder) / "files"

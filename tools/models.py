@@ -113,7 +113,10 @@ def passable(disc):
 
 def solid_triangles(data):
     """A model's own surface as the game's solid shape (.ink): each triangle wound
-    so that its front is the side its normals face."""
+    so that its front is the side its normals face. A triangle only blocks from its
+    front, and some of these models' walls face inwards (the lighthouse: driven into
+    from outside, then solid from within), so a wall is written both ways round.
+    Floors are not: a second face underneath one could catch a quad driving on it."""
     found = []
     for _, triangles, vertices in read_parts(data, normals=True):
         for corners in triangles:
@@ -123,6 +126,9 @@ def solid_triangles(data):
                 continue
             facing = sum(face[k] * vertices[i][2][k] for i in corners for k in range(3))
             found.append((a, c, b) if facing < 0 else (a, b, c))
+            if face[1] * face[1] < 0.49 * sum(v * v for v in face):    # steeper than 45 degrees: a wall
+                first, second, third = found[-1]
+                found.append((first, third, second))
     return found
 
 
