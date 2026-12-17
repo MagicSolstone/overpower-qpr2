@@ -200,11 +200,12 @@ static struct {
     VkPipelineLayout layout;
     VkPipeline pipeline;
     VkDescriptorPool pool;
-    VkDescriptorSet objects, ground;
-    Buffer instances, shape, heights, identity, pieces, squares;
+    VkDescriptorSet objects, ground[4];         /* a ground for each view */
+    Buffer instances, shape, heights[4], identity, pieces, squares;
     Texture pictures[GROUND_PICTURES];  /* sand, grass, dirt, rock, snow, mud, tarmac; the trails' six */
     VkSampler repeating;
-    uint32_t count, shape_vertices, ground_vertices, version, used_in;
+    uint32_t count, shape_vertices, shared, used_in;
+    uint32_t ground_vertices[4], ground_version[4], ground_used_in[4];
     int failed;
 } extra;
 
@@ -254,7 +255,7 @@ static void ground_picture(Texture *t, const char *name, uint32_t plain)
     free(data);
 }
 
-static void make_ground_pictures(VkDescriptorSet first, VkDescriptorSet second)
+static void make_ground_pictures(const VkDescriptorSet *set, int sets)
 {
     static const struct { const char *name; uint32_t plain; } of[GROUND_PICTURES] = {  /* plain: ABGR */
         { "Dunes\\Textures\\DU_sand_smooth", 0xFF9CC1DAu },
@@ -293,10 +294,10 @@ static void make_ground_pictures(VkDescriptorSet first, VkDescriptorSet second)
         image[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
     image[GROUND_PICTURES].sampler = extra.repeating;
-    for (k = 0; k < 2; k++) {
+    for (k = 0; k < sets; k++) {
         for (i = 0; i <= GROUND_PICTURES; i++) {
             write[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            write[i].dstSet = k ? second : first;
+            write[i].dstSet = set[k];
             write[i].dstBinding = i < GROUND_PICTURES ? SLOT_TEXTURES + 2 + i : SLOT_SAMPLERS + 20;
             write[i].descriptorCount = 1;
             write[i].descriptorType = i < GROUND_PICTURES ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
@@ -312,9 +313,9 @@ static void make_scenery_pipeline(void)
     VkDescriptorSetLayoutCreateInfo slots = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
     VkPushConstantRange frame = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128 };
-    VkDescriptorPoolSize sizes[3] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 8 },
-                                      { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * GROUND_PICTURES },
-                                      { VK_DESCRIPTOR_TYPE_SAMPLER, 2 } };
+    VkDescriptorPoolSize sizes[3] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 20 },
+                                      { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 5 * GROUND_PICTURES },
+                                      { VK_DESCRIPTOR_TYPE_SAMPLER, 5 } };
     VkDescriptorPoolCreateInfo pool = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     VkDescriptorSetAllocateInfo sets_of = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
     VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
@@ -329,8 +330,8 @@ static void make_scenery_pipeline(void)
     VkPipelineColorBlendStateCreateInfo blend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
     VkDynamicState moving[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
     VkPipelineDynamicStateCreateInfo dynamic = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
-    VkDescriptorSetLayout both[2];
-    VkDescriptorSet made[2];
+    VkDescriptorSetLayout all[5];       /* the objects' and four views' ground */
+    VkDescriptorSet made[5];
     int i;
 
     memset(binding, 0, sizeof binding);
@@ -361,18 +362,19 @@ static void make_scenery_pipeline(void)
     layout.pushConstantRangeCount = 1;
     layout.pPushConstantRanges = &frame;
     CHECK(vkCreatePipelineLayout(device, &layout, NULL, &extra.layout));
-    pool.maxSets = 2;
+    pool.maxSets = 5;
     pool.poolSizeCount = 3;
     pool.pPoolSizes = sizes;
     CHECK(vkCreateDescriptorPool(device, &pool, NULL, &extra.pool));
-    both[0] = both[1] = extra.slots;
+    for (i = 0; i < 5; i++)
+        all[i] = extra.slots;
     sets_of.descriptorPool = extra.pool;
-    sets_of.descriptorSetCount = 2;
-    sets_of.pSetLayouts = both;
+    sets_of.descriptorSetCount = 5;
+    sets_of.pSetLayouts = all;
     CHECK(vkAllocateDescriptorSets(device, &sets_of, made));
     extra.objects = made[0];
-    extra.ground = made[1];
-    make_ground_pictures(made[0], made[1]);
+    memcpy(extra.ground, made + 1, sizeof extra.ground);
+    make_ground_pictures(made, 5);
 
     memset(stages, 0, sizeof stages);
     for (i = 0; i < 2; i++) {
@@ -445,6 +447,7 @@ static void draw_scenery(void)
     VkViewport vp;
     VkRect2D inside;
     float x, y, frame[32];
+    unsigned n, i;
 
     if (extra.failed || !extra.target || !scenery->data(&extra.camera, &data, 1))
         return;
@@ -452,30 +455,41 @@ static void draw_scenery(void)
         make_scenery_pipeline();
     if (extra.failed)
         return;
-    if (data.version != extra.version) {
+    /* What all views share, then this view's own ground. A buffer this frame
+     * has drawn from cannot be replaced until the next. */
+    n = data.view;
+    if (data.shared != extra.shared) {
         if (extra.used_in == s_frame)
-            return;                     /* in use by this frame: next one */
+            return;
         CHECK(vkDeviceWaitIdle(device));
-        extra.version = data.version;
+        extra.shared = data.shared;
         extra.count = data.count;
         extra.shape_vertices = data.shape_vertices;
-        extra.ground_vertices = data.ground_vertices;
-        /* both sets have the pixel shader, so both need the trails */
+        /* every set has the pixel shader, so every set needs the trails */
         scenery_buffer(&extra.pieces, data.road_segments, data.road_segment_bytes, extra.objects, ROAD_BINDING);
         scenery_buffer(&extra.squares, data.road_cells, data.road_cell_bytes, extra.objects, ROAD_BINDING + 1);
-        share_buffer(&extra.pieces, extra.ground, ROAD_BINDING);
-        share_buffer(&extra.squares, extra.ground, ROAD_BINDING + 1);
+        scenery_buffer(&extra.identity, data.identity, sizeof *data.identity, extra.ground[0], SLOT_VERTEX_DATA);
+        for (i = 0; i < 4; i++) {
+            share_buffer(&extra.pieces, extra.ground[i], ROAD_BINDING);
+            share_buffer(&extra.squares, extra.ground[i], ROAD_BINDING + 1);
+            share_buffer(&extra.identity, extra.ground[i], SLOT_VERTEX_DATA);
+        }
         if (data.count) {
             scenery_buffer(&extra.instances, data.instances,
                            (size_t)data.count * sizeof *data.instances, extra.objects, SLOT_VERTEX_DATA);
             scenery_buffer(&extra.shape, data.shape,
                            (size_t)data.shape_vertices * sizeof *data.shape, extra.objects, SLOT_VERTEX_DATA + 1);
         }
-        if (data.ground_vertices) {
-            scenery_buffer(&extra.identity, data.identity, sizeof *data.identity, extra.ground, SLOT_VERTEX_DATA);
-            scenery_buffer(&extra.heights, data.ground,
-                           (size_t)data.ground_vertices * sizeof *data.ground, extra.ground, SLOT_VERTEX_DATA + 1);
-        }
+    }
+    if (data.ground_version != extra.ground_version[n]) {
+        if (extra.ground_used_in[n] == s_frame)
+            return;
+        CHECK(vkDeviceWaitIdle(device));
+        extra.ground_version[n] = data.ground_version;
+        extra.ground_vertices[n] = data.ground_vertices;
+        if (data.ground_vertices)
+            scenery_buffer(&extra.heights[n], data.ground, (size_t)data.ground_vertices * sizeof *data.ground,
+                           extra.ground[n], SLOT_VERTEX_DATA + 1);
     }
     begin_pass(extra.target);
     x = (float)extra.target->width / 640;
@@ -506,10 +520,11 @@ static void draw_scenery(void)
                                 &extra.objects, 0, NULL);
         vkCmdDraw(now->cb, extra.shape_vertices, extra.count, 0, 0);
     }
-    if (extra.ground_vertices) {
+    if (extra.ground_vertices[n]) {
         vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, extra.layout, 0, 1,
-                                &extra.ground, 0, NULL);
-        vkCmdDraw(now->cb, extra.ground_vertices, 1, 0, 0);
+                                &extra.ground[n], 0, NULL);
+        vkCmdDraw(now->cb, extra.ground_vertices[n], 1, 0, 0);
+        extra.ground_used_in[n] = s_frame;
     }
     extra.used_in = s_frame;
     extra.drawn = 1;
@@ -541,6 +556,7 @@ static void scenery_before(const CaptureDraw *d, Target *target, const float (*c
     if (d->depth_test) {
         int knew = extra.camera.known, saw = extra.camera.sky;
         extra.camera.place = (d->viewport[0] > 0) | (d->viewport[1] > 0) << 1;
+        extra.camera.split = d->viewport[2] < d->target.width * 3 / 4 || d->viewport[3] < d->target.height * 3 / 4;
         scenery->look(&extra.camera, constants, world, lit, d->depth_write != 0, d->blend != 0,
                       d->fog_enable ? &d->fog_color : NULL);
         if ((extra.camera.known && !knew) || (extra.camera.sky && !saw)) {

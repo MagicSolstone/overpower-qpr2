@@ -29,12 +29,18 @@
 static const char *s_folder;
 static char s_track[32];            /* whose objects are loaded */
 static SceneryInstance *s_instances;
-static SceneryVertex *s_ground;
 static unsigned s_count, s_vertices;
-static unsigned s_ground_vertices, s_ground_version, s_version = 1;
+/* The ground each part of the screen is drawn with. One for all did not do:
+ * players apart need different tiles, and rebuilding it for every view left all
+ * but the first with none and cost each frame several rebuilds. */
+static struct View {
+    SceneryVertex *ground;
+    unsigned vertices, own, stamp;      /* built from this ground; changed at */
+    int near_x, near_z, far;            /* the camera's tile, tiles drawn out */
+    GroundMeshCache cache;
+} s_view[4];
+static unsigned s_stamp, s_shared, s_shared_own;    /* one count of changes */
 static OwnGround s_own;             /* the renderer's copy of the ground */
-static int s_near_x, s_near_z;      /* the tile the camera was over */
-static int s_far = GROUND_FAR_TILES, s_split;   /* tiles drawn to each side */
 static GroundCamera s_memory[4];    /* one for each part of the screen */
 static unsigned s_refused;
 
@@ -98,9 +104,7 @@ static void load(const char *track)
     free(s_instances);
     s_instances = NULL;
     s_count = 0;
-    s_far = GROUND_FAR_TILES;
-    s_split = 0;
-    s_version++;
+    s_shared = ++s_stamp;
     snprintf(path, sizeof path, "%s/%s.scenery", s_folder, s_track);
     f = fopen(path, "rb");
     if (!f)
@@ -137,48 +141,48 @@ static void add_triangle(SceneryVertex *mesh, unsigned *count, float corner[3][3
 
 /* How many tiles to each side the fog of a view reaches. The game's fog is
  * linear in the distance along the view; the corners of the screen are a quarter
- * farther off than that. Split screen keeps the usual reach: its views would
- * each rebuild a large mesh every frame. */
-static int tiles_in_sight(const SceneryCamera *camera)
+ * farther off than that. A part of a split screen keeps the usual reach: four
+ * long views would be four large meshes to keep up. */
+static int tiles_in_sight(const SceneryCamera *camera, const struct View *view)
 {
     const GroundGrid *g = &s_own.grid;
     double side = g->n * g->spacing, end;
     int tiles;
 
-    if (camera->place)
-        s_split = 1;
-    if (s_split || camera->fog[0] >= 0 || side <= 0)
-        return s_split ? GROUND_FAR_TILES : s_far;
+    if (camera->split || side <= 0)
+        return GROUND_FAR_TILES;
+    if (camera->fog[0] >= 0)
+        return view->far ? view->far : GROUND_FAR_TILES;
     end = -camera->fog[1] / camera->fog[0];
     tiles = (int)ceil(1.25 * end / side);
     return tiles < GROUND_FAR_TILES ? GROUND_FAR_TILES : tiles > GROUND_MOST_TILES ? GROUND_MOST_TILES : tiles;
 }
 
-static void make_tiles(void)
+static void make_tiles(struct View *view)
 {
     GroundGrid *g = &s_own.grid;
-    size_t most = GroundMesh_Most(g, s_near_x, s_near_z, s_far);
-    static GroundMeshCache cache;
+    size_t most = GroundMesh_Most(g, view->near_x, view->near_z, view->far);
     clock_t began = clock();
     static unsigned told;
 
-    if (s_own.version != s_ground_version)
-        GroundMesh_Forget(&cache);
-    s_ground_version = s_own.version;
-    s_ground_vertices = 0;
-    free(s_ground);
-    s_ground = NULL;
-    s_version++;
-    if (!most || !(s_ground = malloc(most * sizeof *s_ground)))
+    if (view->own != s_own.version)
+        GroundMesh_Forget(&view->cache);
+    view->own = s_own.version;
+    view->vertices = 0;
+    free(view->ground);
+    view->stamp = ++s_stamp;
+    if (!most || !(view->ground = malloc(most * sizeof *view->ground))) {
+        view->ground = NULL;
         return;
-    s_ground_vertices = (unsigned)GroundMesh_Build(g, s_near_x, s_near_z, s_far, &cache, s_ground);
+    }
+    view->vertices = (unsigned)GroundMesh_Build(g, view->near_x, view->near_z, view->far, &view->cache, view->ground);
     if (told++ < 40)
-        fprintf(stderr, "[WORLD] ground built %d tiles out: %u triangles, %.0f ms\n", s_far, s_ground_vertices / 3,
-                1000.0 * (clock() - began) / CLOCKS_PER_SEC);
+        fprintf(stderr, "[WORLD] view %d ground built %d tiles out: %u triangles, %.0f ms\n", (int)(view - s_view),
+                view->far, view->vertices / 3, 1000.0 * (clock() - began) / CLOCKS_PER_SEC);
 }
 
 /* A single grid's triangles, rebuilt when another file has been loaded. */
-static void make_ground(void)
+static void make_ground(struct View *view)
 {
     static const float colours[2][3] = { { 0.90f, 0.50f, 0.15f }, { 0.65f, 0.32f, 0.08f } };
     GroundGrid *g = &s_own.grid;
@@ -186,11 +190,11 @@ static void make_ground(void)
     SceneryVertex *mesh;
     unsigned count = 0;
 
-    s_ground_version = s_own.version;
-    s_ground_vertices = 0;
-    free(s_ground);
-    s_ground = NULL;
-    s_version++;
+    view->own = s_own.version;
+    view->vertices = 0;
+    free(view->ground);
+    view->ground = NULL;
+    view->stamp = ++s_stamp;
     if (!most || most > 4000000 || !(mesh = calloc(most, sizeof *mesh)))
         return;
     for (unsigned r = 0; r + 1 < g->rows; r++)
@@ -201,8 +205,8 @@ static void make_ground(void)
             add_triangle(mesh, &count, corner[0], colours[(r + c) & 1]);
             add_triangle(mesh, &count, corner[1], colours[(r + c) & 1]);
         }
-    s_ground = mesh;
-    s_ground_vertices = count;
+    view->ground = mesh;
+    view->vertices = count;
 }
 
 /* ---- for the renderers ----------------------------------------------------- */
@@ -311,6 +315,7 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
 {
     static const SceneryInstance identity = { { 0, 0, 0 }, 1.0f, 0, { 0, 0, 0 } };
     const char *track;
+    struct View *view;
     int source = 0;
 
     if (!camera->known && !(last && camera->sky))
@@ -330,22 +335,27 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     if (s_folder && strncmp(track, s_track, sizeof s_track - 1))
         load(track);
     OwnGround_Follow(&s_own);
+    if (s_shared_own != s_own.version) {       /* the trails came with it */
+        s_shared_own = s_own.version;
+        s_shared = ++s_stamp;
+    }
+    view = &s_view[camera->place & 3];
     if (s_own.grid.tile) {
         double eye[3];
         int tx, tz, far;
         GroundCamera_Eye(camera->rows, eye);
         tx = (int)floor((eye[0] - s_own.grid.x0) / (s_own.grid.n * s_own.grid.spacing));
         tz = (int)floor((eye[2] - s_own.grid.z0) / (s_own.grid.n * s_own.grid.spacing));
-        far = tiles_in_sight(camera);
-        if (s_own.version != s_ground_version || tx != s_near_x || tz != s_near_z || far != s_far) {
-            s_far = far;
-            s_near_x = tx;
-            s_near_z = tz;
-            make_tiles();
+        far = tiles_in_sight(camera, view);
+        if (s_own.version != view->own || tx != view->near_x || tz != view->near_z || far != view->far) {
+            view->far = far;
+            view->near_x = tx;
+            view->near_z = tz;
+            make_tiles(view);
         }
-    } else if (s_own.version != s_ground_version)
-        make_ground();
-    if (!s_count && !s_ground_vertices)
+    } else if (s_own.version != view->own)
+        make_ground(view);
+    if (!s_count && !view->vertices)
         return 0;
     memcpy(camera->ambient, s_ambient, sizeof s_ambient);
     memcpy(camera->sun, s_sun, sizeof s_sun);
@@ -353,8 +363,8 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     out->count = s_count;
     out->shape = s_shape;
     out->shape_vertices = s_vertices;
-    out->ground = s_ground;
-    out->ground_vertices = s_ground_vertices;
+    out->ground = view->ground;
+    out->ground_vertices = view->vertices;
     out->identity = &identity;
     {
         /* with no trails, one empty piece and a grid of no squares */
@@ -366,7 +376,10 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
         out->road_cells = roads->cells ? roads->cells : no_cells;
         out->road_cell_bytes = roads->cells ? roads->words * sizeof *roads->cells : sizeof no_cells;
     }
-    out->version = s_version;
+    out->shared = s_shared;
+    out->ground_version = view->stamp;
+    out->version = s_shared > view->stamp ? s_shared : view->stamp;
+    out->view = camera->place & 3;
     note_view(camera, source);
     return 1;
 }

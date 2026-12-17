@@ -23,6 +23,7 @@ typedef struct { float position[3], pad0, normal[3], pad1, colour[3], tinted; } 
 typedef struct {
     int sky, known;
     int place;                              /* the quarter of the screen, 0 to 3 */
+    int split;                              /* and whether it is only a part of it */
     float sky_rows[16];                     /* the sky's c96..c99 */
     float rows[16], scale[3], offset[3];    /* c96..c99, c58, c59 */
     /* The game's fog: it shows saturate(w * fog[0] + fog[1]) of a point's own
@@ -43,7 +44,10 @@ typedef struct {
     size_t road_segment_bytes, road_cell_bytes;
     unsigned ground_vertices;
     const SceneryInstance *identity;
-    unsigned version;                       /* changes when any of it does */
+    /* Each view has ground of its own, round its own camera: `view` is which,
+     * `ground_version` changes when that one does, `shared` when the objects,
+     * trails or shape do, and `version` when either does. */
+    unsigned version, shared, ground_version, view;
 } SceneryData;
 
 typedef struct {

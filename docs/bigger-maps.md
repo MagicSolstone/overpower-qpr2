@@ -438,3 +438,7 @@ pressed and dragged the way it is ridden. The height is added to the ground (too
 **Far view (2026-12-16).** The large-map ground was drawn 6 tiles (768 m) out whatever the fog. It now reaches
 where the view's fog ends (the track's draw distance and the View distance setting), to 40 tiles (5 km), with two
 coarser levels: every 16th height past 768 m, every 32nd past 2 km. Split screen stays at 6 tiles.
+
+**Split screen (2026-12-16).** One ground was kept for the whole screen. In a two-player race with the players
+apart, the second view was drawn with none (reproduced in the Linux harness), and each frame rebuilt it. Each part
+of the screen now has its own, rebuilt only when its own camera changes tile.
