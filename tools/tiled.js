@@ -70,6 +70,16 @@ const Tiled = (() => {
     }
   }
 
+  // waits for the full tile under a point; false where the map has none
+  async function ready(x, z) {
+    if (!map) return false;
+    const s = map.spec, across = s.spacing * N, tx = Math.floor((x - s.x) / across), tz = Math.floor((z - s.z) / across);
+    if (tx < 0 || tz < 0 || tx >= map.tiles || tz >= map.tiles) return false;
+    for (let i = 0; i < 100 && !tile(tx, tz); i++) await new Promise(done => setTimeout(done, 50));
+    if (!tile(tx, tz)) throw new Error("the ground there could not be read");
+    return true;
+  }
+
   // ---- what is where --------------------------------------------------------
   // the height in metres at a point of the map, from the full tile where it is
   // loaded (split into triangles as the game splits it), else from the far view
@@ -266,7 +276,7 @@ const Tiled = (() => {
     return c;
   }
 
-  return {N, KINDS, open, close, tile, height, brush, record, swap, save, tileTriangles, farTriangles, picture,
+  return {N, KINDS, open, close, tile, ready, height, brush, record, swap, save, tileTriangles, farTriangles, picture,
     get map() { return map },
     get changed() { return map ? map.changed.size : 0 },
     onArrived(fn) { arrived = fn },

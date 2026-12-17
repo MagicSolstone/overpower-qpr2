@@ -763,9 +763,11 @@ const View3D = (() => {
   function stroke(dt) {
     const t = track.terrain, at = groundHit(...mouse);
     if (!at) return;
+    // what stands near the brush goes up and down with the ground
+    const reach = brush.radius + 2 * (t.tiled ? t.spacing : t.size / CELLS);
     if (t.tiled) {
-      const done = Tiled.brush(at[0], at[2], {tool, mode: brush.mode, radius: brush.radius,
-        strength: brush.strength, kind: brush.texture}, dt, held.level);
+      const done = carryWith(at[0], at[2], reach, () => Tiled.brush(at[0], at[2], {tool, mode: brush.mode,
+        radius: brush.radius, strength: brush.strength, kind: brush.texture}, dt, held.level));
       if (done) dirty = true;
       redraw(); return;
     }
@@ -776,7 +778,7 @@ const View3D = (() => {
         for (let i = from(at[0] - t.x); i <= to(at[0] - t.x, CELLS - 1); i++)
           if (Math.hypot(t.x + (i + 0.5) * step - at[0], t.z + (k + 0.5) * step - at[2]) <= Math.max(R, step * 0.6))
             t.paint[k * CELLS + i] = brush.texture;
-    } else {
+    } else carryWith(at[0], at[2], reach, () => {
       const old = brush.mode === "smooth" ? t.heights.slice() : t.heights;
       for (let k = from(at[2] - t.z); k <= to(at[2] - t.z, CELLS); k++)
         for (let i = from(at[0] - t.x); i <= to(at[0] - t.x, CELLS); i++) {
@@ -799,7 +801,7 @@ const View3D = (() => {
             t.heights[n] += (around - t.heights[n]) * Math.min(1, w * dt * 10);
           }
         }
-    }
+    });
     groundStale = true; track.terrainChanged = true; dirty = true; redraw();
   }
 

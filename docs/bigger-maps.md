@@ -402,3 +402,9 @@ not known: it was not reproduced.
 only from -80 to 120 m. They now run from -600 to 700 m; a map saved before gets them at its next Save. Flatten
 used to stop a few centimetres short of the level (more at the brush's edge); it now ends exactly on it out to 0.7
 of the brush and blends from there.
+
+**Starts, gates and respawns go with the ground (2026-12-16).** The game puts a rider back at a respawn box's own
+height, so one left under raised ground drops the quad through it (seen in a test race: put back at a respawn under
+a slope, it fell without end). Sculpting in the Studio now moves start positions, the start line, checkpoints,
+respawns and driving line points by as much as the ground under them, and Save puts any that are more than half a
+metre under the ground back on it.

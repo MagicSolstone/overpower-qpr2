@@ -1012,7 +1012,7 @@ function makeGround(){
     const p=b.position;
     p[0]=Math.max(x+20,Math.min(x+size-20,p[0])); p[2]=Math.max(z+20,Math.min(z+size-20,p[2]));
     const under=View3D.terrainHeight(p[0],p[2]);
-    p[1]=under+(["grid","start line","respawn"].includes(b.kind)?1.5:Math.min(b.size[1]/2,4));
+    p[1]=above(b,under);
   }
   picked=null; track.terrainChanged=true; dirty=true;
   showBox(); showGround(); View3D.groundChanged(); View3D.focus(start.position,120);
@@ -1405,6 +1405,36 @@ function groundAt(x,z){
   const i=Math.min(127,Math.floor(gx)), k=Math.min(127,Math.floor(gz)), fx=gx-i, fz=gz-k, h=(a,b)=>t.heights[(k+b)*129+i+a];
   return (h(0,0)*(1-fx)+h(1,0)*fx)*(1-fz)+(h(0,1)*(1-fx)+h(1,1)*fx)*fz;
 }
+// What stands on the ground: the game puts a rider back at a respawn, start or
+// gate box's own height, so one left under raised ground drops the quad through it.
+const ON_GROUND=["grid","start line","respawn","checkpoint","AI line"];
+// where one of them goes when it is put on ground of height `under`
+const above=(b,under)=>under+(b.kind==="AI line"?0:["grid","start line","respawn"].includes(b.kind)?1.5:Math.min(b.size[1]/2,4));
+// Runs a change to the ground within `reach` of (x, z), and moves what stands
+// there up or down by as much as the ground under it moved.
+function carryWith(x,z,reach,change){
+  const near=track.boxes.filter(b=>ON_GROUND.includes(b.kind)&&Math.hypot(b.position[0]-x,b.position[2]-z)<=reach)
+    .map(b=>[b,groundAt(b.position[0],b.position[2])]);
+  const done=change();
+  if(done!==false) for(const [b,was] of near){
+    const now=groundAt(b.position[0],b.position[2]);
+    if(Number.isFinite(was)&&Number.isFinite(now)) b.position[1]+=now-was;
+  }
+  return done;
+}
+// Before a save: whatever is already under the ground is put back on it.
+async function liftBuried(){
+  const t=track.terrain; if(!t) return 0;
+  let lifted=0;
+  for(const b of track.boxes.filter(b=>ON_GROUND.includes(b.kind))){
+    const p=b.position;
+    if(t.tiled&&!await Tiled.ready(p[0],p[2])) continue;       // off the map
+    const under=groundAt(p[0],p[2]);
+    if(Number.isFinite(under)&&p[1]<under-0.5){p[1]=above(b,under); lifted++}
+  }
+  if(lifted) dirty=true;
+  return lifted;
+}
 // freestyle and challenge maps (the stadiums) have no race route, arch or computer riders
 const mapMode=()=>track.custom?track.custom.mode:/^stadium1$/i.test(track.name)?"freestyle":/^stadium/i.test(track.name)?"challenge":"race";
 const isRace=()=>mapMode()==="race";
@@ -1523,6 +1553,8 @@ function showProblems(list){
 }
 $("#check").onclick=()=>{const list=checkTrack(); showProblems(list); say(list.length?`${list.length} thing(s) to look at on the Track tab.`:"No problems found.")};
 async function save(){
+  let lifted=0;
+  try{lifted=await liftBuried()}catch(err){return say("Not saved: "+err.message)}
   const found=checkTrack(), errors=found.filter(p=>p.level==="error");
   showProblems(found);
   const NL=String.fromCharCode(10);
@@ -1545,7 +1577,8 @@ async function save(){
     const r=await api("/api/track/"+track.name,changes);
     await openTrack(track.name,true);      // the file's layout may have changed
     await autoCard();
-    say(r.saved.length||tiles?"Saved. Start the game to see it.":"Nothing changed.");
+    const raised=lifted?` ${lifted} start, gate or driving line point(s) were under the ground and are on it again.`:"";
+    say(r.saved.length||tiles?"Saved. Start the game to see it."+raised:"Nothing changed.");
   }catch(err){say("Not saved: "+err.message)}
 }
 
