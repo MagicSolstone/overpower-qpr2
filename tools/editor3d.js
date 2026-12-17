@@ -1015,7 +1015,7 @@ const View3D = (() => {
     if (room) { remember(); held = {room: picked, side: room.side}; return }
     // drawing the driving line: a press on its own points or handles edits them,
     // a press anywhere else adds a point there
-    if (tool === "line" && handleAt(...mouse) === null) {
+    if (tool === "line" && !e.shiftKey && handleAt(...mouse) === null) {
       const on = pickAt(...mouse);
       if (!on || on.kind !== "AI line") {
         const at = groundHit(...mouse);
@@ -1086,7 +1086,7 @@ const View3D = (() => {
     } else if (held && held.band) {
       const [a, b] = held.band, inside = (v, i) => v >= Math.min(a[i], b[i]) && v <= Math.max(a[i], b[i]);
       const found = track.boxes.filter(box => {
-        if (!shown.has(box.kind) || box.kind === "arch") return false;
+        if (!shown.has(box.kind) || box.kind === "arch" || (tool === "line" && box.kind !== "AI line")) return false;
         const s = project(box.position);
         return s && inside(s[0], 0) && inside(s[1], 1);
       });
