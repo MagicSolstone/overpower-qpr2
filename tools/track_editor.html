@@ -106,8 +106,12 @@
   #things div.on{background:#f08020;color:#111}
   #library{position:fixed;inset:0;background:#000c;z-index:50;display:flex;align-items:center;justify-content:center}
   #libpanel{background:#101215;border:1px solid #2b3037;border-radius:6px;width:min(1000px,94vw);max-height:90vh;display:flex;flex-direction:column}
-  #libhead{display:flex;justify-content:space-between;align-items:center;padding:6px 14px;border-bottom:1px solid #333}
+  #libhead,#newpanel .head{display:flex;justify-content:space-between;align-items:center;padding:6px 14px;border-bottom:1px solid #333}
   #libbody{overflow:auto;padding:6px 14px 14px}
+  #newmap{position:fixed;inset:0;background:#000c;z-index:51;display:none;align-items:center;justify-content:center}
+  #newpanel{background:#101215;border:1px solid #2b3037;border-radius:6px;width:min(440px,94vw);max-height:90vh;overflow:auto}
+  #newform{padding:8px 14px}
+  #iconimage{background:#222;border-radius:3px;vertical-align:middle}
   .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
   .card{background:#0a0c0e;border:1px solid #22272d;border-radius:5px;padding:8px;display:flex;flex-direction:column;gap:4px}
   .card.here{border-color:#f08020}
@@ -121,7 +125,7 @@
 <header id="head">
   <label>Track <select id="track"></select></label>
   <button id="maps" title="All your maps and the originals: open, copy to another mode, rename, delete">Map library</button>
-  <button id="mapsetbtn" title="Look, weather, ground, track card, flyover, checks and new tracks">Map settings</button>
+  <button id="mapsetbtn" title="Look, weather, ground, pictures, flyover and checks">Map settings</button>
   <span class="sep"></span>
   <button id="save" class="primary" title="Ctrl+S">Save</button>
   <button id="testgame" title="Saves, then starts the game with this track chosen">Test in game</button>
@@ -276,7 +280,7 @@
   </div>
   <div id="mapset">
     <div class="head"><h2 style="margin:0">Map settings</h2><button id="mapsetclose">Close</button></div>
-    <div id="pages"><button data-page="looks" class="on">Look</button><button data-page="ground">Ground</button><button data-page="camera">Card &amp; flyover</button><button data-page="checks">Check</button><button data-page="all">All settings</button><button data-page="new">New track</button></div>
+    <div id="pages"><button data-page="looks" class="on">Look</button><button data-page="ground">Ground</button><button data-page="camera">Pictures &amp; flyover</button><button data-page="checks">Check</button><button data-page="all">All settings</button></div>
     <div class="page on" data-name="looks">
       <div id="lookbox">
         <h2>Look of the track</h2>
@@ -327,10 +331,17 @@
     <div class="page" data-name="camera">
       <div id="cardbox">
         <h2>Track picture</h2>
-        <div>Shown on the game's track card. Made from the 3D view when you first save.</div>
+        <div>Shown on the game's track card. Made from the 3D view when you first save. The loading screen has no picture, only the map's name.</div>
         <p><img id="cardimage" alt="no picture yet" width="128" height="128"></p>
         <p><button id="cardshot">Use the 3D view</button></p>
         <label>Or a picture file <input type="file" id="cardfile" accept="image/*"></label>
+      </div>
+      <div id="iconbox">
+        <h2>Track Select icon</h2>
+        <div>The small picture for this map in the strip under the track card. Without one of its own it shows the outline of the track it was made from.</div>
+        <p><img id="iconimage" alt="copied outline" width="64" height="64"></p>
+        <p><button id="icondraw">Draw from the driving line</button> <button id="iconclear">Use the copied outline</button></p>
+        <label>Or a picture file <input type="file" id="iconfile" accept="image/*"></label>
       </div>
       <div id="introbox">
         <h2>Flyover camera</h2>
@@ -348,19 +359,6 @@
       <p><button id="clearobjects">Delete all objects</button></p>
     </div>
     <div class="page" data-name="all"><h2>Track settings</h2><div id="trackfields"></div></div>
-    <div class="page" data-name="new">
-      <h2>Make a new track</h2>
-      <label>Name <input id="newname" maxlength="32"></label>
-      <label>Mode <select id="newmode"><option value="race">Race</option><option value="freestyle">Freestyle</option><option value="challenge">Challenge</option></select></label>
-      <label>Start from <select id="newfrom"></select></label>
-      <div id="blankbox" style="display:none">
-        <div>Ground with a start, checkpoints and a driving line on a loop. No scenery or objects.</div>
-        <label>Size <select id="blanksize"><option value="256">256 m, flat</option><option value="512" selected>512 m, flat</option><option value="1024">1024 m, flat</option><option value="2048">2 km, rolling country</option><option value="4096">4 km, rolling country</option><option value="8192">8 km, rolling country</option></select></label>
-        <label>Sky <select id="blanksky"></select></label>
-      </div>
-      <label>Look <select id="newlook"><option value="">As the original</option></select></label>
-      <p><button id="create">Create</button></p>
-    </div>
   </div>
   <div id="info"></div>
 </main>
@@ -386,9 +384,26 @@
     <div id="racebox"></div>
   </div>
 </aside>
+<div id="newmap">
+  <div id="newpanel">
+    <div class="head"><h2>New track</h2><button id="newclose">Cancel</button></div>
+    <div id="newform">
+      <label>Name <input id="newname" maxlength="32"></label>
+      <label>Mode <select id="newmode"><option value="race">Race</option><option value="freestyle">Freestyle</option><option value="challenge">Challenge</option></select></label>
+      <label>Start from <select id="newfrom"></select></label>
+      <div id="blankbox" style="display:none">
+        <div>Ground with a start, checkpoints and a driving line on a loop. No scenery or objects.</div>
+        <label>Size <select id="blanksize"><option value="256">256 m, flat</option><option value="512" selected>512 m, flat</option><option value="1024">1024 m, flat</option><option value="2048">2 km, rolling country</option><option value="4096">4 km, rolling country</option><option value="8192">8 km, rolling country</option></select></label>
+        <label>Sky <select id="blanksky"></select></label>
+      </div>
+      <label>Look <select id="newlook"><option value="">As the original</option></select></label>
+      <p><button id="create" class="primary">Create</button></p>
+    </div>
+  </div>
+</div>
 <div id="library" style="display:none">
   <div id="libpanel">
-    <div id="libhead"><h2>Map library</h2><span><button id="libnew" class="primary" title="A flat blank map of your own, with nothing from an original track">New blank map</button> <button id="libclose">Close</button></span></div>
+    <div id="libhead"><h2>Map library</h2><span><button id="libnew" class="primary" title="A new map of your own: blank, or a copy to build on">New track</button> <button id="libclose">Close</button></span></div>
     <div id="libbody"></div>
   </div>
 </div>
@@ -1576,6 +1591,34 @@ function showCard(){
   const image=$("#cardimage");
   if(track.custom?.picture) image.src=`/api/picture/${track.name}?${track.custom.picture}`;
   else image.removeAttribute("src");
+  // only the race Track Select page has a strip
+  $("#iconbox").style.display=track.custom?.mode==="race"?"block":"none";
+  const icon=$("#iconimage");
+  if(track.custom?.icon) icon.src=`/api/icon/${track.name}?${track.custom.icon}`;
+  else icon.removeAttribute("src");
+  $("#iconclear").disabled=!track.custom?.icon;
+}
+async function setIcon(body){
+  try{
+    await api("/api/icon/"+track.name,body);
+    track.custom=(await api("/api/track/"+track.name)).custom; showCard();
+  }catch(err){say("Icon not set: "+err.message)}
+}
+// the driving line seen from above, drawn as the game's own strip cells are: orange on a blue fade
+function lineIcon(){
+  const points=linePoints();
+  if(points.length<3) return null;
+  const xs=points.map(p=>p.position[0]), zs=points.map(p=>p.position[2]);
+  const mx=(Math.min(...xs)+Math.max(...xs))/2, mz=(Math.min(...zs)+Math.max(...zs))/2;
+  const scale=52/Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...zs)-Math.min(...zs),1);
+  const c=document.createElement("canvas"); c.width=c.height=64; const g=c.getContext("2d");
+  const fade=g.createLinearGradient(0,0,0,64); fade.addColorStop(0,"#187aee"); fade.addColorStop(1,"#185293");
+  g.fillStyle=fade; g.fillRect(0,0,64,64);
+  const byId=new Map(points.map(p=>[p.id,p])), at=p=>[32+(p.position[0]-mx)*scale,32-(p.position[2]-mz)*scale];
+  g.strokeStyle="#e0701c"; g.lineWidth=3; g.lineCap="round"; g.beginPath();
+  for(const p of points) for(const n of p.next) if(byId.has(n)){g.moveTo(...at(p)); g.lineTo(...at(byId.get(n)))}
+  g.stroke();
+  return c;
 }
 // a track with no picture of its own shows the copied track's card in the game: make one from the view
 async function autoCard(){
@@ -1780,6 +1823,7 @@ async function refreshList(){
     for(const [value,text] of items) g.append(new Option(text,value)); select.append(g)};
   group("Your tracks",list.custom.map(t=>[t.key,`${t.name} (${t.mode})`]));
   group("Original tracks",list.original.map(n=>[n,n]));
+  if(track) select.value=track.name;           // the open one stays shown
   showSources();
 }
 function showSources(){
@@ -2109,6 +2153,7 @@ onkeydown=e=>{
   if(key==="6") return setTool("road");
   if(key==="7") return setTool("scatter");
   if(e.key==="Enter"&&tool==="sculpt"&&brush.mode==="slope") return $("#slmake").click();
+  if($("#newmap").style.display==="flex"){if(key==="escape") closeNew(); return}   // no shortcuts behind it
   if(key==="escape"){if($("#keys").style.display==="flex") $("#keys").style.display="none"; else{setTool("select"); openAdd(false); $("#mapset").style.display="none"; $("#layers").style.display="none"} return}
   if(/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if(key==="f1"||(e.key==="?"&&!e.ctrlKey)){e.preventDefault(); return showKeys()}
@@ -2194,6 +2239,13 @@ $("#clearobjects").onclick=()=>{
 $("#gcreate").onclick=makeGround;
 $("#cardshot").onclick=()=>setCard(View3D.capture());
 $("#cardfile").onchange=async e=>{if(e.target.files[0]) await setCard(e.target.files[0]); e.target.value=""};
+$("#icondraw").onclick=async()=>{
+  const drawn=lineIcon();
+  if(!drawn) return say("Draw a driving line of at least three points first.");
+  await setIcon(await picture(drawn,64));
+};
+$("#iconfile").onchange=async e=>{if(e.target.files[0]) await setIcon(await picture(e.target.files[0],64)); e.target.value=""};
+$("#iconclear").onclick=()=>setIcon({remove:true});
 $("#gremove").onclick=()=>{
   if(!confirm("Remove your ground and go back to the original?")) return;
   remember(); track.terrain=null; track.terrainChanged=true; dirty=true;
@@ -2272,7 +2324,7 @@ function renderLibrary(){
   const body=$("#libbody"); body.textContent="";
   const section=(title,items,mine)=>{
     const h=document.createElement("h3"); h.textContent=title; body.append(h);
-    if(!items.length){const p=document.createElement("p"); p.textContent="None yet. Copy an original below, or use New blank map."; body.append(p); return}
+    if(!items.length){const p=document.createElement("p"); p.textContent="None yet. Use New track, or copy an original below."; body.append(p); return}
     const grid=document.createElement("div"); grid.className="cards"; body.append(grid);
     for(const t of items){
       const card=document.createElement("div"); card.className="card"+(track&&track.name===t.key?" here":"");
@@ -2310,10 +2362,11 @@ function renderLibrary(){
 }
 $("#maps").onclick=async()=>{await refreshList(); renderLibrary(); $("#library").style.display="flex"};
 $("#libclose").onclick=()=>{$("#library").style.display="none"};
-$("#libnew").onclick=()=>{ // the form is in Map settings: open it with "Blank map" chosen
-  $("#library").style.display="none"; openSettings("new");
+const closeNew=()=>{$("#newmap").style.display="none"};
+$("#libnew").onclick=()=>{ // over the library, with "Blank map" chosen; Cancel goes back to it
   if($("#newmode").value==="challenge") $("#newmode").value="race";   // no blank challenge
-  showSources(); $("#newfrom").value=BLANK; showBlank(); $("#newname").scrollIntoView({block:"center"}); $("#newname").focus()};
+  showSources(); $("#newfrom").value=BLANK; showBlank(); $("#newmap").style.display="flex"; $("#newname").focus()};
+$("#newclose").onclick=closeNew;
 $("#newmode").onchange=showSources;
 $("#newfrom").onchange=showBlank;
 $("#create").onclick=async()=>{
@@ -2322,7 +2375,7 @@ $("#create").onclick=async()=>{
     const name=$("#newname").value, mode=$("#newmode").value, from=$("#newfrom").value;
     const r=from===BLANK?await api("/api/blank",{name,mode,size:+$("#blanksize").value,sky:$("#blanksky").value})
       :await api("/api/new",{name,mode,from});
-    await refreshList(); await openTrack(r.key); $("#newname").value=""; $("#mapset").style.display="none";
+    await refreshList(); await openTrack(r.key); $("#newname").value=""; closeNew(); $("#library").style.display="none";
     const lk=$("#newlook").value;
     if(lk){$("#look").value=lk; showLooks(); $("#lookapply").click()}
     autoCard();                      // its own card picture, not the copied track's

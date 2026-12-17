@@ -194,6 +194,16 @@ def _block(pixels):
     """One 4x4 block of (r, g, b) as DXT1."""
     low = [min(p[i] for p in pixels) for i in range(3)]
     high = [max(p[i] for p in pixels) for i in range(3)]
+    # The two end colours are opposite corners of the box round the block's colours.
+    # Which corners matters: where one channel falls as another rises (orange on
+    # blue), taking all highest against all lowest gives colours that are in neither.
+    widest = max(range(3), key=lambda k: high[k] - low[k])
+    mean = [sum(p[i] for p in pixels) / len(pixels) for i in range(3)]
+    for k in range(3):
+        if sum((p[k] - mean[k]) * (p[widest] - mean[widest]) for p in pixels) < 0:
+            low[k], high[k] = high[k], low[k]
+    if _pack565(*high) < _pack565(*low):        # the first must be the larger number
+        low, high = high, low
     first, second = _pack565(*high), _pack565(*low)
     if first == second:
         return struct.pack("<HHI", first, second, 0)

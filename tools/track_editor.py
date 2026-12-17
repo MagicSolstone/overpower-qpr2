@@ -3384,24 +3384,26 @@ def picture_path(name):
     return Path("FrontEnd") / f"{name}.bog"
 
 
-def set_picture(key, bog):
-    """The picture on the game's track card. Each one gets its own name, as the
-    game keeps textures it has loaded by name."""
+def set_picture(key, bog, field="picture"):
+    """A picture of your own track: "picture" is the game's track card, "icon" the
+    small one in the Track Select strip. Each gets its own name, as the game keeps
+    textures it has loaded by name. No picture (None) takes it away."""
     target = Target(key)
     if not target.custom:
         raise ValueError("only your own tracks have a picture")
     record = TRACKS / key[1:] / "track.json"
     info = json.loads(record.read_text("utf-8"))
-    if info.get("picture"):
-        (target.folder / picture_path(info["picture"])).unlink(missing_ok=True)
-    info["picture"] = f"mod_pic_{zlib.crc32(bog):08x}"
-    target.write(picture_path(info["picture"]), bog)
+    if info.get(field):
+        (target.folder / picture_path(info.pop(field))).unlink(missing_ok=True)
+    if bog:
+        info[field] = f"mod_{'pic' if field == 'picture' else field}_{zlib.crc32(bog):08x}"
+        target.write(picture_path(info[field]), bog)
     record.write_text(json.dumps(info, indent=1) + "\n", "utf-8")
 
 
-def picture_png(key):
+def picture_png(key, field="picture"):
     target = Target(key)
-    name = target.custom.get("picture") if target.custom else None
+    name = target.custom.get(field) if target.custom else None
     if not name:
         raise ValueError("no picture")
     return png(*decode_texture((target.folder / picture_path(name)).read_bytes()))
@@ -3641,6 +3643,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(world_mesh(name))
             if self.key("/api/picture/"):
                 return self.reply(picture_png(self.key("/api/picture/")), "image/png")
+            if self.key("/api/icon/"):
+                return self.reply(picture_png(self.key("/api/icon/"), "icon"), "image/png")
         except (ValueError, KeyError, OSError, struct.error) as error:
             return self.reply({"error": str(error)}, status=400)
         return self.reply({"error": "not found"}, status=404)
@@ -3752,6 +3756,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.key("/api/picture/"):
                 set_picture(self.key("/api/picture/"), texture_bytes(changes))
                 return self.reply({"set": True})
+            if self.key("/api/icon/"):
+                set_picture(self.key("/api/icon/"), None if changes.get("remove") else texture_bytes(changes), "icon")
+                return self.reply({"ok": True})
             if self.key("/api/revert/"):
                 revert(self.key("/api/revert/"))
                 return self.reply({"reverted": True})

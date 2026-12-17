@@ -61,6 +61,7 @@ static struct {
     char files_name[1024];      /* the same folder, for fopen */
     uint32_t settings;          /* the game's own settings object for it */
     char art[40];               /* its picture's file name, or empty */
+    char icon[40];              /* its Track Select strip picture, or empty */
     uint32_t title, picture;    /* guest copy of the name, loaded texture */
     char author[48], about[160];
     char base[24];              /* the original track it is made from (track.json "base") */
@@ -975,7 +976,9 @@ void CustomTracks_Frame(void)
  *     is handed the number of an unlocked original track, so every record it reads
  *     (all of them now describe the custom map) and the number the race loads are valid.
  * The strip's small pictures are cells of one sheet of track outlines (fifteen cells),
- * so a custom item takes the cell of the original track it was made from. */
+ * so a custom item takes the cell of the original track it was made from, unless the
+ * map has a strip picture of its own (track.json "icon"), which then replaces the
+ * sheet on that item's sprite. */
 #define TRACK_ITEMS 15
 #define TRACK_NAMES 0x1CCB10u           /* 19 pairs: number, pointer to folder name */
 #define PAGE_CAROUSEL 0x150u
@@ -1081,6 +1084,25 @@ static int track_number(const char *name)
     return -1;
 }
 
+/* A map's own strip picture on its item's sprite, in place of the outline sheet.
+ * The game loads by name through its file layer, and a map's folder is only in
+ * front of the disc while that map is chosen, so it is put there for the load.
+ * The sprite releases the sheet and takes this texture (0x00110D80), and releases
+ * it in turn when the page goes, so it is loaded anew on each visit. */
+static void own_icon(uint32_t sprite, int t)
+{
+    static const float whole[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+    uint32_t args[2];
+    xbox_set_file_overlay(tracks[t].files);
+    args[0] = load_picture(tracks[t].icon);
+    xbox_set_file_overlay(applied == NONE ? NULL : tracks[applied].files);
+    args[1] = 0;
+    if (!args[0])
+        return;                 /* the base track's outline stays */
+    Vehicles_GuestCall(sub_00110D80, sprite, 2, args);
+    memcpy((void *)XBOX_PTR(sprite + 0x30u), whole, sizeof whole);
+}
+
 /* Called from the allocator's entry hook at BACK_FROM_LOOP (the page is g_esi). */
 void CustomTracks_SelectExtras(void)
 {
@@ -1111,6 +1133,8 @@ void CustomTracks_SelectExtras(void)
             continue;
         for (c = 0x30u; c < 0x40u; c += 4u)
             MEM32(to + c) = MEM32(from + c);
+        if (tracks[list[k]].icon[0])
+            own_icon(to, list[k]);
     }
     fprintf(stderr, "[TRACKS] Track Select page %08X: %d custom maps in the carousel\n", page, n);
 }
@@ -1213,6 +1237,8 @@ static void add_track(const char *folder, const char *name)
     tracks[track_count].mode = m;
     if (!json_value(json, "picture", tracks[track_count].art, sizeof tracks[0].art))
         tracks[track_count].art[0] = 0;
+    if (!json_value(json, "icon", tracks[track_count].icon, sizeof tracks[0].icon))
+        tracks[track_count].icon[0] = 0;
     if (!json_value(json, "base", tracks[track_count].base, sizeof tracks[0].base))
         tracks[track_count].base[0] = 0;
     if (!json_value(json, "author", tracks[track_count].author, sizeof tracks[0].author))
