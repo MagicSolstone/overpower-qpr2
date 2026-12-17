@@ -943,15 +943,12 @@ static void records_follow(void)
 {
     char file[1100];
     const char *root;
-    int slot;
     if (applied == NONE || !(root = getenv("QPR2_TRACKS"))) {
-        CustomRecords_Frame(NULL, NULL, 0, 0);
+        CustomRecords_Frame(NULL, NULL);
         return;
     }
     snprintf(file, sizeof file, "%s/../records/%s.txt", root, tracks[applied].folder);
-    /* the slot its starting records are read from: freestyle's own, else its base's */
-    slot = tracks[applied].mode == FREESTYLE ? FREESTYLE_SLOT : track_number(tracks[applied].base);
-    CustomRecords_Frame(tracks[applied].folder, file, slot < 0 ? 0 : slot, tracks[applied].settings);
+    CustomRecords_Frame(tracks[applied].folder, file);
 }
 
 void CustomTracks_Frame(void)

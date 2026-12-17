@@ -95,7 +95,7 @@ map is chosen:
 
 | List | Holds | A new map starts with |
 |---|---|---|
-| `lap` | Best lap, longest jump, biggest air, wheelie, bicycle | The values in the map's own `Tracks.xml` |
+| `lap` | Best lap, longest jump, biggest air, wheelie, bicycle | Empty ("No Record"). To set your own to beat, edit the file's `lap` lines |
 | `timetrial` | The five best time trial times | Empty ("No Record") |
 | `freestyle` | Gold, silver and bronze for each of the five times | The game's medal targets |
 

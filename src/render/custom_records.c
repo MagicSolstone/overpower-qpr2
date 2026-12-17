@@ -29,6 +29,7 @@ void sub_0012B267(void);            /* operator new */
 #define PER_TRACK 5
 #define FREESTYLE_N 15              /* five times, each gold, silver and bronze */
 #define TRIAL_N (TRACKS * PER_TRACK)   /* time trial: the best five of every track slot */
+#define NO_TIME 666.66f             /* seconds: the game's time for no time yet */
 
 /* The same as we keep it: names as text, as the game's strings own their memory. */
 typedef struct {
@@ -305,35 +306,42 @@ static void take_out(void)
     CustomRecords_Log("the player's are back");
 }
 
-/* What a map starts with: the records in its own track settings (made up riders,
- * as on the disc), the game's freestyle targets, and no time trial times. */
-static void starting_records(uint32_t records, int slot, uint32_t settings)
+/* A record nobody has set, as the game has its own time trial ones: the name
+ * and no rider. A time is beaten by being shorter, a stunt by being bigger. */
+static void no_record(Record *r, float value)
+{
+    memset(r, 0, sizeof *r);
+    r->value = value;
+    strcpy(r->name, "No Record");
+    r->rider = r->vehicle = 255;
+}
+
+/* What a map starts with: no race records at all (the game's are made up riders
+ * on its own tracks, which nobody drove here), and the freestyle targets, which
+ * are what there is to play for. */
+static void starting_records(uint32_t records)
 {
     uint32_t setup = MEM32(FREESTYLE_SETUP);
     int t, i;
-    read_entries(settings ? settings + 4u + (uint32_t)slot * 700u + 0x114u : track_entries(records, slot),
-                 map.lap, PER_TRACK);
     read_entries(freestyle_entries(records), map.freestyle, FREESTYLE_N);
     if (setup)
         for (t = 0; t < FREESTYLE_N / 3; t++)
             read_entries(setup + 0x10u + 0x4Cu * (uint32_t)t, &map.freestyle[3 * t], 3);
-    for (i = 0; i < PER_TRACK; i++) {           /* as the game has it before any time */
-        Record *r = &map.trial[i];
-        memset(r, 0, sizeof *r);
-        r->value = 666.66f;
-        strcpy(r->name, "No Record");
-        r->rider = r->vehicle = 255;
+    /* in the game's order: best lap, then longest and highest jump, wheelie, bicycle */
+    for (i = 0; i < PER_TRACK; i++) {
+        no_record(&map.lap[i], i == 0 ? NO_TIME : 0.0f);
+        no_record(&map.trial[i], NO_TIME);
     }
 }
 
-static void put_in(uint32_t records, int slot, uint32_t settings)
+static void put_in(uint32_t records)
 {
     int s;
     read_entries(freestyle_entries(records), own.freestyle, FREESTYLE_N);
     read_entries(trial_entries(records), own.trial, TRIAL_N);
     for (s = 0; s < TRACKS; s++)
         read_entries(track_entries(records, s), own.track[s], PER_TRACK);
-    starting_records(records, slot, settings);
+    starting_records(records);
     read_file();
     write_entries(freestyle_entries(records), map.freestyle, FREESTYLE_N);
         for (s = 0; s < TRACKS; s++) {
@@ -345,7 +353,7 @@ static void put_in(uint32_t records, int slot, uint32_t settings)
     CustomRecords_Log("a map's are in");
 }
 
-void CustomRecords_Frame(const char *folder, const char *file, int slot, uint32_t settings)
+void CustomRecords_Frame(const char *folder, const char *file)
 {
     uint32_t records;
     static DWORD written;
@@ -362,7 +370,7 @@ void CustomRecords_Frame(const char *folder, const char *file, int slot, uint32_
             return;
         snprintf(map_folder, sizeof map_folder, "%s", folder);
         snprintf(map_file, sizeof map_file, "%s", file);
-        put_in(records, slot, settings);
+        put_in(records);
     } else {
         gather(records);
         if (unsaved && GetTickCount() - written >= 1000) {
