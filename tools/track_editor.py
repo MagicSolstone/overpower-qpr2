@@ -2776,8 +2776,7 @@ def build_large(target, size):
     target.folder.mkdir(parents=True, exist_ok=True)
     tiled.create(ground_file(target), size, max(abs(p[0]) for p in loop.points),
                  max(abs(p[1]) for p in loop.points), blank_map.HEIGHT)
-    target.write(kdt_path(target.base), tiled.walls(spec["x"], spec["z"], spec["size"],
-                                                    blank_map.HEIGHT - 100, blank_map.HEIGHT + 100))
+    target.write(kdt_path(target.base), tiled.walls(spec["x"], spec["z"], spec["size"]))
     row = bytearray((target.folder / row_path(target.base)).read_bytes())
     for item in track_data.objects(bytes(row)):
         if item["name"].startswith(terrain.PREFIX):
@@ -2786,6 +2785,22 @@ def build_large(target, size):
             track_data.write_box(row, item)
     target.write(row_path(target.base), bytes(row))
     terrain_file(target).write_text(json.dumps(spec), "utf-8")
+
+
+def edge_walls(target):
+    """A large map's collision file is its edge walls. Maps made before they reached
+    over the whole height range have low ones, which high ground goes over: put the
+    present walls in. True if the file was rewritten."""
+    spec = load_terrain(target)
+    if not spec or not spec.get("tiled"):
+        return False
+    wanted = bytearray(tiled.walls(spec["x"], spec["z"], spec["size"]))
+    row = target.find(row_path(target.base)).read_bytes()
+    track_data.cover(wanted, [o["position"] for o in track_data.objects(row)])
+    if target.find(kdt_path(target.base)).read_bytes() == bytes(wanted):
+        return False
+    target.write(kdt_path(target.base), wanted)
+    return True
 
 
 def load_terrain(target):
@@ -3204,6 +3219,8 @@ def save(key, changes):
     if driving:
         target.write(aid_path(base), driving)
         done.append(str(aid_path(base)))
+    if edge_walls(target) and str(kdt_path(base)) not in done:
+        done.append(str(kdt_path(base)))
     if cover_objects(target) and str(kdt_path(base)) not in done:
         done.append(str(kdt_path(base)))
     if done:

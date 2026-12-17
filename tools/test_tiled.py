@@ -125,6 +125,13 @@ class InTheStudio(unittest.TestCase):
                 studio.save(key, {"terrain": None})
             studio.save(key, {})
             self.assertEqual(tiled.read(ground, [(1, 1)]), bytes(tile))
+            # a map made with low edge walls gets the tall ones at its next save
+            target = studio.Target(key)
+            tall = target.find(studio.kdt_path(target.base)).read_bytes()
+            target.write(studio.kdt_path(target.base), tiled.walls(-1024, -1024, 2048, -80, 120))
+            studio.save(key, {})
+            self.assertEqual(target.find(studio.kdt_path(target.base)).read_bytes(), tall)
+            self.assertNotIn(str(studio.kdt_path(target.base)), studio.save(key, {}))
 
             copy = studio.new_track("Big copy", "race", key)
             self.assertEqual((studio.TRACKS / copy[1:] / "files" / "ground.tiles").read_bytes(), ground.read_bytes())

@@ -155,7 +155,15 @@ const Tiled = (() => {
         if (now === -32768) continue;
         if (b.mode === "raise") setHeight(c, r, now + b.strength * 1.5 * w * dt * unit);
         else if (b.mode === "lower") setHeight(c, r, now - b.strength * 1.5 * w * dt * unit);
-        else if (b.mode === "flatten") setHeight(c, r, now + (target - now) * Math.min(1, w * dt * 8));
+        else if (b.mode === "flatten") {
+          // full strength out to 0.7 of the brush, and never less than one step of the
+          // stored height, so the ground ends exactly on the level and not a little off
+          const goal = Math.round(target), diff = goal - now;
+          let move = diff * Math.min(1, (d < 0.7 ? 1 : w / 0.2601) * dt * 8);
+          // (not at the rim, which has to stay a slope however long the brush is held)
+          if (d < 0.7 && Math.abs(move) < 1) move = Math.sign(diff) * Math.min(1, Math.abs(diff));
+          setHeight(c, r, now + move);
+        }
         else if (b.mode === "cliff") setHeight(c, r, target + b.strength * unit);
         else {
           const n = (r - r0 + 1) * width + (c - c0 + 1);

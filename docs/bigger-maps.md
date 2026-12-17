@@ -397,3 +397,8 @@ see-through draw in every view. Reproduced on Linux by hiding the camera from th
 session: camera within about 1 m of the game's throughout, four jumps, all cuts; and in a test the stand-in camera
 projected exactly as the draws' own. Whether the "second terrain" the user saw in big jumps is the same fault is
 not known: it was not reproduced.
+
+**Edge walls and Flatten (2026-12-16).** A large map's ground ranges from -512 to 512 m, and its edge walls ran
+only from -80 to 120 m. They now run from -600 to 700 m; a map saved before gets them at its next Save. Flatten
+used to stop a few centimetres short of the level (more at the brush's edge); it now ends exactly on it out to 0.7
+of the brush and blends from there.

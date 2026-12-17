@@ -785,7 +785,13 @@ const View3D = (() => {
           const n = k * row + i, w = (1 - d * d) ** 2;
           if (brush.mode === "raise") t.heights[n] += brush.strength * 1.5 * w * dt;
           else if (brush.mode === "lower") t.heights[n] -= brush.strength * 1.5 * w * dt;
-          else if (brush.mode === "flatten") t.heights[n] += (held.level - t.heights[n]) * Math.min(1, w * dt * 8);
+          else if (brush.mode === "flatten") {
+            // full strength out to 0.7 of the brush, and the last centimetre in one
+            // go, so the ground ends exactly on the level
+            const diff = held.level - t.heights[n];
+            if (Math.abs(diff) < 0.01) t.heights[n] = held.level;
+            else t.heights[n] += diff * Math.min(1, (d < 0.7 ? 1 : w / 0.2601) * dt * 8);
+          }
           else if (brush.mode === "cliff") t.heights[n] = held.level + brush.strength;
           else {
             const around = (old[k * row + Math.max(0, i - 1)] + old[k * row + Math.min(CELLS, i + 1)] +

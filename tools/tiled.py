@@ -18,6 +18,7 @@ Y_STEP = 1 / 64                 # metres per unit of height: -512 to 512 m
 HOLE = -32768
 HEAD = struct.Struct("<4s3I5fI")
 TILE_BYTES = 2 * (N + 1) ** 2 + N * N
+WALL_LOW, WALL_HIGH = -600.0, 700.0  # the edge walls: past the lowest and the highest ground
 OVERVIEW_EVERY = 8              # cells between the points of the far view
 LOOP_SIZE = 1024                # the start, route and driving line lie as on a 1 km blank map
 SAND, GRASS, DIRT = 10, 9, 5
@@ -165,7 +166,7 @@ def overview(path):
     return heights.tobytes() + bytes(kinds)
 
 
-def walls(x0, z0, size, low, high):
+def walls(x0, z0, size, low=WALL_LOW, high=WALL_HIGH):
     """A .kdt with walls round the square and nothing else: the game's tree of
     64 x 64 leaves, each wall piece in the leaf it stands in."""
     step = size / 64
