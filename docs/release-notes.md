@@ -1,9 +1,14 @@
-# Overpower Racing 1.0.1
+# Overpower Racing 1.0.2
 
 Play ATV: Quad Power Racing 2 natively on Windows and Linux, from your own disc image. This download holds no
 game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 
-## New since 1.0.0
+## New since 1.0.1
+
+- Studio: make forks in the AI line. Select a point, **Start a fork here**, click out the other way, then click a
+  point further along to join it. **Remove this side of the fork** takes one away.
+
+## Also since 1.0.0
 
 - Your own free-roam maps no longer put you back for driving far from where you started.
 - Studio: the AI line shows the room on each side and, in dashed red, where the game puts a rider back. Its
@@ -21,7 +26,7 @@ folder somewhere safe.
 
 - On a free-roam map a crash can still put you back on the map's old driving line. The reset fix has not been
   tried in play.
-- The Studio keeps the forks an AI line already has but cannot make new ones.
+- Computer riders on a fork made in the Studio have not been watched in play.
 - Custom **challenge** maps share the original challenges' medals.
 - Large maps, rarely: in big jumps at high speed, what looks like a second ground has been seen. We could not
   reproduce it. If you see it, use **Save a report** before starting the game again.
