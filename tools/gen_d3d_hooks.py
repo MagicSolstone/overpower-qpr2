@@ -31,6 +31,14 @@ out += ["",
         "void sub_0011E860_enter(void) { CustomTracks_Mode(); }",
         # the matrix copy, watched for the Studio's stretched shapes (custom_tracks.c)
         "void sub_00019100_enter(void) { CustomTracks_ObjectStretch(); }",
+        # the player's records being saved, loaded or reset (custom_records.c)
+        '#include "custom_records.h"',
+        "void sub_00012B50_enter(void) { CustomRecords_Serialize(); }",
+        # ... each list saves and loads itself too: track slots, freestyle, the third
+        "void sub_00014E40_enter(void) { CustomRecords_Serialize(); }",
+        "void sub_00017DF0_enter(void) { CustomRecords_Serialize(); }",
+        "void sub_00017BE0_enter(void) { CustomRecords_Serialize(); }",
+        "void sub_00012B10_enter(void) { CustomRecords_Reset(); }",
         # the options menu: a "Graphics" entry in the game's own list (menu_gfx.c)
         "void MenuGfx_Button(void);",
         "void MenuGfx_AddChild(void);",

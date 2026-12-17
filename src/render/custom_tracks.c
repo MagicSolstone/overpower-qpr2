@@ -20,6 +20,7 @@
 #include "recomp/gen/recomp_types.h"
 #include "recomp/gen/recomp_funcs.h"
 #include "custom_tracks.h"
+#include "custom_records.h"
 
 /* from the runtime */
 #ifdef _WIN32
@@ -36,6 +37,8 @@ void usb_gamepad_set_filter(void (*filter)(int pad, uint8_t *report));
 #define SLOTS 19u
 #define RECORD 700u
 #define SETTINGS_SIZE (4u + SLOTS * RECORD)
+#define FREESTYLE_SLOT 15          /* the track number the freestyle screens set */
+static int track_number(const char *name);
 
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))
 
@@ -608,7 +611,9 @@ static void watch_pad(int pad, uint8_t *report)
                                   before[pad][2]);
             if (pick != -2 && mode != NONE) {
                 chosen[mode] = pick;
-                if (final_page && mode != FREESTYLE)
+                /* the card, or on the freestyle time screen the records and medals,
+                 * is only redrawn when the selection moves */
+                if (mode == FREESTYLE ? list_here : final_page)
                     switched[pad] = GetTickCount() | 1;
             }
             before[pad][2] = a_now;
@@ -741,6 +746,7 @@ void CustomTracks_Page(void)
             picker_open_now();
     }
     fprintf(stderr, "[CUSTOM] page %s%s\n", page, show ? " (your maps offered)" : "");
+    CustomRecords_Log(page);
 }
 
 /* ---- loading a track's settings ------------------------------------------ */
@@ -884,7 +890,8 @@ static void show_card(int wanted)
     }
 }
 
-void CustomTracks_Frame(void)
+/* The chosen map in front of the game, if it has changed. */
+static void apply_choice(void)
 {
     int m = mode, wanted = m == NONE ? NONE : chosen[m], i;
     uint32_t live;
@@ -928,6 +935,29 @@ void CustomTracks_Frame(void)
                 MODE_NAME[tracks[wanted].mode], tracks[wanted].picture);
     }
     applied = wanted;
+}
+
+/* The records go with the map (custom_records.c): kept beside the tracks folder,
+ * in records\<the map's folder>.txt. */
+static void records_follow(void)
+{
+    char file[1100];
+    const char *root;
+    int slot;
+    if (applied == NONE || !(root = getenv("QPR2_TRACKS"))) {
+        CustomRecords_Frame(NULL, NULL, 0, 0);
+        return;
+    }
+    snprintf(file, sizeof file, "%s/../records/%s.txt", root, tracks[applied].folder);
+    /* the slot its starting records are read from: freestyle's own, else its base's */
+    slot = tracks[applied].mode == FREESTYLE ? FREESTYLE_SLOT : track_number(tracks[applied].base);
+    CustomRecords_Frame(tracks[applied].folder, file, slot < 0 ? 0 : slot, tracks[applied].settings);
+}
+
+void CustomTracks_Frame(void)
+{
+    apply_choice();
+    records_follow();
 }
 
 /* ---- the Track Select carousel -------------------------------------------- *

@@ -139,6 +139,12 @@ void sub_001A0C30_enter(void) { D3DTrace_Call(63); }
 void sub_00037010_enter(void) { CustomTracks_Page(); }
 void sub_0011E860_enter(void) { CustomTracks_Mode(); }
 void sub_00019100_enter(void) { CustomTracks_ObjectStretch(); }
+#include "custom_records.h"
+void sub_00012B50_enter(void) { CustomRecords_Serialize(); }
+void sub_00014E40_enter(void) { CustomRecords_Serialize(); }
+void sub_00017DF0_enter(void) { CustomRecords_Serialize(); }
+void sub_00017BE0_enter(void) { CustomRecords_Serialize(); }
+void sub_00012B10_enter(void) { CustomRecords_Reset(); }
 void MenuGfx_Button(void);
 void MenuGfx_AddChild(void);
 void MenuGfx_Handler(void);

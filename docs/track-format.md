@@ -57,7 +57,8 @@ Limits and things to know:
 - A challenge map copied from a stadium carries that stadium's checkpoints for
   all of its challenges; the editor cannot make new challenges yet.
 - A new track appears after the game is restarted.
-- Lap records are filed under the highlighted track.
+- A custom map has its own records (see **Records** below). Challenge maps do
+  not yet: their medals are the original challenges'.
 - Freestyle has no card screen, so your map's name shows only in the list.
 - Computer riders drive the driving line, not the checkpoints: after moving the
   route or making new ground, change the **AI line** to match, or they keep to
@@ -75,6 +76,42 @@ puts `files\` in front of the disc and copies the settings and file paths into
 the game's 19 track records, leaving unlocks and lap records as they were
 (`src\render\custom_tracks.c`).
 
+### Records
+
+Each race and freestyle map keeps its own records in
+`mods\records\<track folder>.txt`, and the game's own screens show them while the
+map is chosen:
+
+| List | Holds | A new map starts with |
+|---|---|---|
+| `lap` | Best lap, longest jump, biggest air, wheelie, bicycle | The values in the map's own `Tracks.xml` |
+| `timetrial` | The five best time trial times | Empty ("No Record") |
+| `freestyle` | Gold, silver and bronze for each of the five times | The game's medal targets |
+
+A line is `<list> <place> <value> <rider> <vehicle> <name>`. Delete the file to
+reset a map. The file is found by the folder name, so renaming the folder starts
+the map afresh. A race map has one set for every track the strip can load it on.
+
+In memory the game keeps all records in one object (pointer at `0x1D3F0C`):
+freestyle scores at `+4`, time trial tables at `+8`, and one object per track
+from `+0xC` (19 of them). An entry is 24 bytes: a float, a game string with the
+name at `+4`, the rider at `+0x14` and the vehicle at `+0x15`. Freestyle medal
+targets come from `Freestyle.xml` (object pointer `0x1DA954`).
+
+`src\render\custom_records.c` puts the map's values into that object while the
+map is chosen and puts the player's own back afterwards. The player's are also
+put back before the game saves, loads or resets records (the hooks on
+`0x12B10`, `0x12B50`, `0x14E40`, `0x17BE0` and `0x17DF0`), so the save keeps
+only the originals. The game's save calls the three list serializers directly,
+not `0x12B50`. `QPR2_RECORDS_DEBUG=1` logs the records at each screen.
+
+Without this, a score set on a custom map was written over the original's: a
+freestyle map plays on the freestyle slot, a race map on a real track's.
+
+Challenge medals are stored in the rider's profile, not in that object, and are
+unchanged. Medals won on a custom freestyle map may still count as before;
+whether they unlock anything was not checked.
+
 ### Tried in game
 
 | Tried | Result |
@@ -87,8 +124,11 @@ the game's 19 track records, leaving unlocks and lap records as they were
 | Custom ramp and cone, stadium ramps, crane, cabin on a Dunes copy | Seen in game; the cone is solid |
 | New ground made with the editor's button, painted, with mountains | Raced on it at speed |
 | Name and picture on the track card, two custom tracks, back to original | Card changes at once |
+| Custom freestyle records and medals (Linux) | Shown on the Time screen and in the HUD; a new score and name saved to the map's file; the originals unchanged in the save and after a restart |
+| Custom race lap and time trial records (Linux) | A hand-written file shown on Track Select |
 
-Not tried in game: jumping a custom ramp, blocky ground, freestyle on new
+Not tried in game: a lap or time set by riding on a custom race map, records on
+Windows (it builds there), jumping a custom ramp, blocky ground, freestyle on new
 ground, going back to the original ground, a challenge card, names near the
 32-letter limit, 1024 m ground, time trial and multiplayer.
 

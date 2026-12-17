@@ -173,7 +173,8 @@ a group for every map (`prefabs\*.json` in the mods folder), placed from Add an 
 
 ### Custom track details (asked for December 2026)
 - Challenges: how a challenge is defined, medal times and scores (bronze, silver, gold), a way to make new ones.
-- Records on custom tracks: lap and best times (races), best score (freeroam), top times and medals (challenges), saved to a file.
+- Records on custom tracks: lap and best times (races) and best score (freeroam) are done, in `mods\records\`
+  (see `docs/track-format.md`). Still to do: top times and medals for challenges.
 - Own track card picture and own loading screen picture (both are the copied map's today), and the selector icon.
 - The camera flyover before the start.
 - Weather per track: snow, rain.
