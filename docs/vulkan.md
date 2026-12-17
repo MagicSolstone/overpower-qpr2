@@ -21,7 +21,7 @@ over if Vulkan will not start, or in a build made without the Vulkan SDK. Step 5
 waits until Vulkan has been raced by hand.
 
 Vulkan is only part of steps 6 and 7. The recomp already builds for Linux x86-64
-(drawing in software at 1 to 2 fps) and refuses ARM64.
+(drawing in software at 1 to 2 fps); ARM64 builds too since 2026-12-17 ([arm64.md](arm64.md)).
 
 ## Native Linux (2026-12-08)
 

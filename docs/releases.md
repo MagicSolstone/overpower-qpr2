@@ -48,6 +48,6 @@ slower first install, needs compilers).
 | Windows | In releases. Direct3D 11 or our Vulkan renderer, chosen in the launcher |
 | Linux x86-64 | In releases (AppImage, tar.gz), Vulkan renderer. The launcher and setup work the same as on Windows |
 | Steam Deck | Not tried separately; it runs the Linux build in principle |
-| Android | Not started; needs an ARM64 build, touch or pad input and a way to import disc files |
+| Android | No app yet. The game compiles for ARM64 ([arm64.md](arm64.md)); still needs the app, touch or pad input and a way to import disc files |
 
 Never ship `recomp\launcher\.ui-profile` (a browser profile).

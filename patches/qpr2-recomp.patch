@@ -1,8 +1,20 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0a990b2..95acf35 100644
+index 0a990b2..fc1814d 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -111,6 +111,86 @@ add_executable(${PROJECT_NAME} WIN32
+@@ -11,9 +11,9 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
+ # the same FIFO executor, frame trace and report counters. It exists so the
+ # guest boot path and the tooling can be exercised without a Windows machine;
+ # its frame rate says nothing about the Windows renderer.
+-if(NOT WIN32 AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64"))
++if(NOT WIN32 AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|aarch64"))
+     message(FATAL_ERROR
+-        "QPR2 clean v1 builds on Windows 10/11 and on Linux x86-64. "
++        "QPR2 clean v1 builds on Windows 10/11 and on Linux x86-64 and ARM64. "
+         "The analysis/lift pipeline can still run on other hosts.")
+ endif()
+ 
+@@ -111,6 +111,87 @@ add_executable(${PROJECT_NAME} WIN32
  )
  
  target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
@@ -83,13 +95,14 @@ index 0a990b2..95acf35 100644
 +    endif()
 +    # capture.c checksums with the processor's own instruction.
 +    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../src/render/capture.c"
-+        PROPERTIES COMPILE_OPTIONS "-msse4.2")
++        PROPERTIES COMPILE_OPTIONS
++        "$<IF:$<STREQUAL:${CMAKE_SYSTEM_PROCESSOR},aarch64>,-march=armv8-a+crc,-msse4.2>")
 +    message(STATUS "QPR2: with the Vulkan renderer")
 +endif()
  if(WIN32)
      target_link_libraries(${PROJECT_NAME} PRIVATE
          d3d11
-@@ -158,3 +238,26 @@ if(MSVC)
+@@ -158,3 +239,26 @@ if(MSVC)
          "$<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>")
  endif()
  

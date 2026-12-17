@@ -1,0 +1,20 @@
+# Cross-compiles the game for ARM64 on an x86-64 Linux PC; see docs/arm64.md.
+# The libraries come from an ARM64 Ubuntu tree (the sysroot).
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+set(QPR2_ARM_SYSROOT "$ENV{QPR2_ARM_SYSROOT}")
+if(NOT QPR2_ARM_SYSROOT)
+    set(QPR2_ARM_SYSROOT /root/arm64root)
+endif()
+set(CMAKE_SYSROOT "${QPR2_ARM_SYSROOT}")
+set(CMAKE_C_COMPILER aarch64-linux-gnu-gcc)
+set(CMAKE_CXX_COMPILER aarch64-linux-gnu-g++)
+set(CMAKE_LIBRARY_ARCHITECTURE aarch64-linux-gnu)
+set(CMAKE_FIND_ROOT_PATH "${QPR2_ARM_SYSROOT}")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+set(ENV{PKG_CONFIG_SYSROOT_DIR} "${QPR2_ARM_SYSROOT}")
+set(ENV{PKG_CONFIG_LIBDIR}
+    "${QPR2_ARM_SYSROOT}/usr/lib/aarch64-linux-gnu/pkgconfig:${QPR2_ARM_SYSROOT}/usr/share/pkgconfig")

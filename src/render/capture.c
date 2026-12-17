@@ -28,7 +28,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <nmmintrin.h>
 #include "host.h"
 #define RECOMP_GENERATED_CODE
 #include "recomp/gen/recomp_types.h"
@@ -37,6 +36,15 @@
 #include "d3d_trace.h"
 #include "live.h"
 #include "texture_format.h"
+#ifdef __aarch64__
+#include <arm_acle.h>
+#define CRC64(crc, v) __crc32cd((uint32_t)(crc), (v))
+#define CRC8(crc, v) __crc32cb((uint32_t)(crc), (v))
+#else
+#include <nmmintrin.h>
+#define CRC64 _mm_crc32_u64
+#define CRC8 _mm_crc32_u8
+#endif
 
 #define GAME_END       0x00171B00u      /* library code starts above this */
 #define LIB_CONSTANTS  0x001A5398u
@@ -236,12 +244,12 @@ static uint64_t hash_all(const uint8_t *p, uint32_t bytes)
 
     for (i = 0; i + 24 <= bytes; i += 24) {
         memcpy(w, p + i, 24);
-        a = _mm_crc32_u64(a, w[0]);
-        b = _mm_crc32_u64(b, w[1]);
-        c = _mm_crc32_u64(c, w[2]);
+        a = CRC64(a, w[0]);
+        b = CRC64(b, w[1]);
+        c = CRC64(c, w[2]);
     }
     for (; i < bytes; i++)
-        a = _mm_crc32_u8((uint32_t)a, p[i]);
+        a = CRC8((uint32_t)a, p[i]);
     return (a << 32 | b) ^ (c + bytes) * 0x9E3779B97F4A7C15ull;
 }
 
