@@ -1,15 +1,23 @@
-# Overpower Racing 1.0.2
+# Overpower Racing 1.0.3
 
 Play ATV: Quad Power Racing 2 natively on Windows and Linux, from your own disc image. This download holds no
 game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 
-## New since 1.0.1
+## New since 1.0.2
 
-- Studio: make forks in the AI line. Select a point, **Start a fork here**, click out the other way, then click a
-  point further along to join it. **Remove this side of the fork** takes one away.
+- Studio: ten more ground paints on large maps: loose mud, loose snow, ice, wood planks, sand bank, rock face,
+  moss, forest gravel, concrete and rocky snow.
+- Studio: respawn boxes no longer end up across the road. Each one is a wall that puts you back when you drive
+  through it. New race maps place them outside the loop, the race route removes any across the road, and
+  **Check** warns about them. On a map you already have, run **Check** and delete or move the ones it names.
+- Studio: a map with more than about 900 objects leaves some of them out of the race, wherever they are. The
+  Scatter brush now stops at 900, and **Save** and **Check** warn above it. If objects are missing in a race,
+  delete some.
 
 ## Also since 1.0.0
 
+- Studio: make forks in the AI line. Select a point, **Start a fork here**, click out the other way, then click a
+  point further along to join it. **Remove this side of the fork** takes one away.
 - Your own free-roam maps no longer put you back for driving far from where you started.
 - Studio: the AI line shows the room on each side and, in dashed red, where the game puts a rider back. Its
   points are orange and bigger, and you can drag the room wider or narrower.
@@ -27,6 +35,8 @@ folder somewhere safe.
 - On a free-roam map a crash can still put you back on the map's old driving line. The reset fix has not been
   tried in play.
 - Computer riders on a fork made in the Studio have not been watched in play.
+- The new ground paints have not been driven on to check their grip. Ice looks almost black.
+- The 900 object limit was measured on Windows with palm trees. Other objects may differ a little.
 - Custom **challenge** maps share the original challenges' medals.
 - Large maps, rarely: in big jumps at high speed, what looks like a second ground has been seen. We could not
   reproduce it. If you see it, use **Save a report** before starting the game again.
