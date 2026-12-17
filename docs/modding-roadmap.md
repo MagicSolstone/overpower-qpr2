@@ -59,7 +59,7 @@ pass to someone else and to play in the real game.
 
 ## Track list in the game (built 2026-12-09)
 
-On the freestyle and challenge screens, **Y** opens a list of your tracks for that mode, with the
+On the first freestyle and challenge screen, **Y** opens a list of your tracks for that mode, with the
 original at the top. Up and down move, **A** picks, **B** or **Y** close. The right
 side shows the track's card picture (read from its `.bog`, DXT1), its author and a
 few lines about it (`author`, `about` in `track.json`, which packs write). It is an

@@ -91,7 +91,10 @@ static int have_original;
  * read only shows up one frame later. */
 static volatile LONG mode = NONE;
 static volatile LONG chosen[MODES] = { NONE, NONE, NONE };
-static volatile LONG showing;           /* your maps can be chosen on this page (Y opens the list) */
+static volatile LONG showing;           /* your maps can be chosen on this page */
+/* Y opens the list only on a mode's first screen: on the later ones it is the game's
+ * own button (Trick Book on Rider Select). */
+static volatile LONG list_here;
 static volatile LONG final_page;        /* confirming here starts the game */
 static int applied = NONE;
 static volatile LONG redo;              /* a menu page was made: set the card again */
@@ -118,10 +121,11 @@ static void banner_text(char *out, size_t size)
     if (!total)
         return;
     if (c == NONE)
-        snprintf(out, size, "ORIGINAL CHALLENGES\nLB / RB: switch to your own (%d).  Y: list", total);
+        snprintf(out, size, "ORIGINAL CHALLENGES\nLB / RB: switch to your own (%d).%s",
+                 total, list_here ? "  Y: list" : "");
     else
-        snprintf(out, size, "CUSTOM: %s  (%d of %d)\nLB / RB: change.  Y: list",
-                 tracks[c].name, place, total);
+        snprintf(out, size, "CUSTOM: %s  (%d of %d)\nLB / RB: change.%s",
+                 tracks[c].name, place, total, list_here ? "  Y: list" : "");
 }
 
 /* Only Windows has the banner so far; elsewhere the track card names the track. */
@@ -466,7 +470,7 @@ static int hint_panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t
         clip_copy(name, sizeof name, tracks[c].name, 18);
         snprintf(first, sizeof first, "CUSTOM: %s (%d/%d)", name, place_no, total);
     }
-    snprintf(second, sizeof second, "E / Q SWITCH     V LIST");
+    snprintf(second, sizeof second, "E / Q SWITCH%s", list_here ? "     V LIST" : "");
     Overlay_Text(pixels, PANEL_W, 34, 8, 6, first, c == NONE ? TEXT : PICK, 1);
     Overlay_Text(pixels, PANEL_W, 34, 8, 20, second, TEXT, 1);
     *width = PANEL_W;
@@ -615,7 +619,7 @@ static void watch_pad(int pad, uint8_t *report)
             memset(report + PAD_DIGITAL, 0, 8);
             return;
         }
-        if (showing && mode != NONE && !quiet[pad] && y_now && !y_was[pad] && track_count)
+        if (showing && list_here && mode != NONE && !quiet[pad] && y_now && !y_was[pad] && track_count)
             picker_open_now();
         y_was[pad] = y_now;
         b_was[pad] = b_now;
@@ -724,12 +728,13 @@ void CustomTracks_Page(void)
         last = !strcmp(page, "ID_FREESTYLE_CH_SELECT");
     }
     final_page = last;
+    list_here = !strcmp(page, "ID_FREESTYLE_TIME_SELECT") || !strcmp(page, "ID_FREESTYLE_CH_SELECT");
     showing = show;
     if (show)
         redo = 1;
     /* Freestyle has one original map, so its screens have no strip to scroll: the first
      * of them opens the list of maps by itself (original first) when there are custom ones.
-     * A picks, B keeps the original; Y opens it again later. */
+     * A picks, B keeps the original; Y there opens it again. */
     if (m == FREESTYLE && !strcmp(page, "ID_FREESTYLE_TIME_SELECT")) {
         int list[MOST + 1];
         if (picker_list(FREESTYLE, list) > 1)

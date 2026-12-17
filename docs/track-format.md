@@ -40,12 +40,12 @@ updating the project.
 ## Custom tracks
 
 **Make a new track** in the editor copies a track into `mods\tracks\<name>\`.
-In the game, a **race** map is a stop in the Track Select strip itself: scroll past the game's fifteen tracks and yours follow, with their own name, picture (the picture of the track it was made from if it has none) and the outline of that track in the strip. **Freestyle** opens a list of its maps (original first) when the first Freestyle screen appears; A picks, B keeps the original, Y opens it again later. On the later Freestyle screens **Y** (keyboard V) opens the list too. **Challenge** still uses **LB / RB** (L1 / R1; keyboard E / Q; Y or V for the list) to switch between the original and your own. The game's track card (and loading screen) shows your track's name and picture; in Challenge an orange banner also says which of yours it is. There is room for 64 custom tracks.
+In the game, a **race** map is a stop in the Track Select strip itself: scroll past the game's fifteen tracks and yours follow, with their own name, picture (the picture of the track it was made from if it has none) and the outline of that track in the strip. **Freestyle** opens a list of its maps (original first) when the first Freestyle screen appears; A picks, B keeps the original, Y opens it again later. **Y** (keyboard V) on that screen opens it again; the later screens leave Y to the game (Trick Book). **Challenge** still uses **LB / RB** (L1 / R1; keyboard E / Q) to switch between the original and your own, with Y or V for the list on its first screen. The game's track card (and loading screen) shows your track's name and picture; in Challenge an orange banner also says which of yours it is. There is room for 64 custom tracks.
 
 | Mode | Where the switch is | Starts from |
 |---|---|---|
 | Race (also time trial) | Track Select: the strip's extra items after the 15 originals (all 19 records become yours while one is highlighted, so any track it loads is yours) | Any of the 15 race tracks |
-| Freestyle | A list that opens on the Time screen; Y reopens it on the Time, rider and quad screens | A stadium, or a race track for free roam |
+| Freestyle | A list that opens on the Time screen; Y reopens it there | A stadium, or a race track for free roam |
 | Challenge | Challenge select screen | A stadium |
 
 Career, arcade, training and the custom championship always play the originals.
