@@ -44,7 +44,24 @@ fallbacks are not optimised for ARM, which may matter for speed.
 ## Next
 
 1. An Android app around the game: screen, controller, sound, saves. The
-   runtime places the game's memory at fixed addresses, which Android may not
-   allow as desktop Linux does; this is the biggest open risk.
+   biggest open risk is whether Android allows the game's memory layout; the
+   probe below answers that.
 2. Testing on a real device (Retroid Pocket 6).
 3. Getting the game files and an exported mod setup onto the device.
+
+## Memory probe
+
+The game does not need its memory at fixed addresses: the system chooses a
+base and everything is placed relative to it. What it does need is to reserve
+4 GB of addresses, map one memory file 29 times inside that, map a second one
+twice, and carry on after a fault on the pages that stand in for hardware
+registers. [`tools/android/memory_probe.c`](../tools/android/memory_probe.c)
+does exactly that and nothing else.
+
+```sh
+aarch64-linux-gnu-gcc -O2 -static -o memory_probe tools/android/memory_probe.c
+qemu-aarch64-static ./memory_probe
+```
+
+It passes on x86-64 Linux and on ARM64 under emulation, both on a WSL kernel.
+That checks the probe, **not Android**: it has not run on any Android system.
