@@ -1068,6 +1068,7 @@ static void texture_of(uint32_t id, const Target *drawing_into, float *uv, VkIma
 {
     const Texture *t = id && id < TEXTURE_IDS ? &textures[id] : NULL;
     TextureInfo info;
+    Target *last = NULL;
     int i, screen;
 
     uv[0] = uv[1] = 1;
@@ -1089,15 +1090,20 @@ static void texture_of(uint32_t id, const Target *drawing_into, float *uv, VkIma
     static int no_targets = -1;
     if (no_targets < 0)
         no_targets = getenv("QPR2_NO_TARGET_TEXTURES") != NULL;
+    /* Several pictures can have been drawn at one address: a race leaves one there
+     * (with another depth buffer or size) and the menu later draws its rider or
+     * ATV over the same memory. The one drawn last is what is there now. */
     for (i = 0; i < target_count && !no_targets; i++)
         if (targets[i].data == t->data && &targets[i] != drawing_into && !targets[i].overwritten
             && targets[i].base_width == info.width && targets[i].base_height == info.height
-            && (!screen || targets[i].frame == s_frame)) {
-            targets[i].sampled = s_frame;
-            *view = targets[i].color.view;
-            *layout = VK_IMAGE_LAYOUT_GENERAL;
-            return;
-        }
+            && (!screen || targets[i].frame == s_frame) && (!last || targets[i].order > last->order))
+            last = &targets[i];
+    if (last) {
+        last->sampled = s_frame;
+        *view = last->color.view;
+        *layout = VK_IMAGE_LAYOUT_GENERAL;
+        return;
+    }
     if (screen) {
         dbg.screens++;
         *view = previous.image.view;

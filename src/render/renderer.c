@@ -553,6 +553,7 @@ static ID3D11ShaderResourceView *texture_of(uint32_t id, const Ref *drawing_into
 {
     const Texture *t = id && id < TEXTURE_IDS ? &textures[id] : NULL;
     TextureInfo info;
+    Ref *last = NULL;
     int i, screen;
 
     uv[0] = uv[1] = 1;
@@ -567,14 +568,20 @@ static ID3D11ShaderResourceView *texture_of(uint32_t id, const Ref *drawing_into
     uv[2] = 1;
     screen = info.linear && previous.view && info.width == previous.base_width
                  && info.height == previous.base_height;
+    /* Several pictures can have been drawn at one address: a race leaves one there
+     * (with another depth buffer or size) and the menu later draws its rider or
+     * ATV over the same memory. The one drawn last is what is there now. */
     for (i = 0; i < targets.count; i++)
         if (targets.ref[i].data == t->data && &targets.ref[i] != drawing_into
             && !targets.ref[i].overwritten
             && targets.ref[i].base_width == info.width && targets.ref[i].base_height == info.height
-            && (!screen || targets.ref[i].frame == s_frame)) {
-            targets.ref[i].sampled = s_frame;
-            return targets.ref[i].view;
-        }
+            && (!screen || targets.ref[i].frame == s_frame)
+            && (!last || targets.ref[i].order > last->order))
+            last = &targets.ref[i];
+    if (last) {
+        last->sampled = s_frame;
+        return last->view;
+    }
     return screen ? previous.view : t->view;
 }
 
