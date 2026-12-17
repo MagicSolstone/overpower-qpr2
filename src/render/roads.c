@@ -20,10 +20,11 @@ void Roads_Close(Roads *r)
 /* The squares a segment's width reaches: {first column, first row, last, last}. */
 static void reached(const RoadSegment *s, float x0, float z0, float side, int out[4])
 {
-    out[0] = (int)((fminf(s->ax, s->bx) - s->half - x0) / side);
-    out[1] = (int)((fminf(s->az, s->bz) - s->half - z0) / side);
-    out[2] = (int)((fmaxf(s->ax, s->bx) + s->half - x0) / side);
-    out[3] = (int)((fmaxf(s->az, s->bz) + s->half - z0) / side);
+    float half = fmaxf(s->half, s->half_b);
+    out[0] = (int)((fminf(s->ax, s->bx) - half - x0) / side);
+    out[1] = (int)((fminf(s->az, s->bz) - half - z0) / side);
+    out[2] = (int)((fmaxf(s->ax, s->bx) + half - x0) / side);
+    out[3] = (int)((fmaxf(s->az, s->bz) + half - z0) / side);
 }
 
 static int make_grid(Roads *r)
@@ -36,12 +37,13 @@ static int make_grid(Roads *r)
     for (unsigned i = 0; i < r->segments; i++) {
         const RoadSegment *s = &r->segment[i];
         if (!(fabsf(s->ax) < 1e5f && fabsf(s->az) < 1e5f && fabsf(s->bx) < 1e5f && fabsf(s->bz) < 1e5f &&
-              s->half > 0 && s->half < 100 && s->kind < ROAD_KINDS))
+              s->half > 0 && s->half < 100 && s->half_b > 0 && s->half_b < 100 && s->run > 0 && s->kind < ROAD_KINDS))
             return 0;
-        low[0] = fminf(low[0], fminf(s->ax, s->bx) - s->half);
-        low[1] = fminf(low[1], fminf(s->az, s->bz) - s->half);
-        high[0] = fmaxf(high[0], fmaxf(s->ax, s->bx) + s->half);
-        high[1] = fmaxf(high[1], fmaxf(s->az, s->bz) + s->half);
+        float half = fmaxf(s->half, s->half_b);
+        low[0] = fminf(low[0], fminf(s->ax, s->bx) - half);
+        low[1] = fminf(low[1], fminf(s->az, s->bz) - half);
+        high[0] = fmaxf(high[0], fmaxf(s->ax, s->bx) + half);
+        high[1] = fmaxf(high[1], fmaxf(s->az, s->bz) + half);
     }
     side = fmaxf(SQUARE, fmaxf(high[0] - low[0], high[1] - low[1]) / (MOST_ACROSS - 1));
     columns = (unsigned)((high[0] - low[0]) / side) + 1;
@@ -82,6 +84,20 @@ static int make_grid(Roads *r)
     return 1;
 }
 
+/* A beta 15 file's segments: one width, and the picture's length from it. */
+static int read_old(RoadSegment *out, uint32_t count, FILE *f)
+{
+    struct { float ax, az, bx, bz, along, half; uint32_t kind, road; } old;
+
+    for (uint32_t i = 0; i < count; i++) {
+        if (fread(&old, sizeof old, 1, f) != 1)
+            return 0;
+        out[i] = (RoadSegment){ old.ax, old.az, old.bx, old.bz, old.along, old.half, old.half,
+                                (old.kind == 4 ? 2 : 4) * old.half, old.kind, old.road };
+    }
+    return 1;
+}
+
 int Roads_Open(Roads *r, const char *path)
 {
     char magic[4];
@@ -93,9 +109,10 @@ int Roads_Open(Roads *r, const char *path)
     f = fopen(path, "rb");
     if (!f)
         return 0;
-    if (fread(magic, 4, 1, f) == 1 && !memcmp(magic, "QRD1", 4) && fread(&count, 4, 1, f) == 1 &&
-        count > 0 && count <= MOST_SEGMENTS && (r->segment = malloc(count * sizeof *r->segment)) &&
-        fread(r->segment, sizeof *r->segment, count, f) == count) {
+    if (fread(magic, 4, 1, f) == 1 && (!memcmp(magic, "QRD1", 4) || !memcmp(magic, "QRD2", 4)) &&
+        fread(&count, 4, 1, f) == 1 && count > 0 && count <= MOST_SEGMENTS &&
+        (r->segment = malloc(count * sizeof *r->segment)) &&
+        (magic[3] == '1' ? read_old(r->segment, count, f) : fread(r->segment, sizeof *r->segment, count, f) == count)) {
         r->segments = count;
         ok = make_grid(r);
     }
@@ -133,10 +150,11 @@ int Roads_Surface(const Roads *r, float x, float z)
         float dx = s->bx - s->ax, dz = s->bz - s->az, length = dx * dx + dz * dz;
         float t = length > 0 ? ((x - s->ax) * dx + (z - s->az) * dz) / length : 0, px, pz;
         t = t < 0 ? 0 : t > 1 ? 1 : t;
+        float half = s->half + (s->half_b - s->half) * t;
         px = x - s->ax - dx * t;
         pz = z - s->az - dz * t;
         /* the soft edge is left as the ground: most of the width drives as the trail */
-        if (px * px + pz * pz < 0.72f * s->half * s->half)
+        if (px * px + pz * pz < 0.72f * half * half)
             found = surface[s->kind];
     }
     return found;

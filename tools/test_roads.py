@@ -37,15 +37,20 @@ class Trails(unittest.TestCase):
         for bad in ({"kind": "lava"}, {"width": 90}, {"points": [[0, 0], [900, 0]]}):
             with self.assertRaises(ValueError):
                 roads.check([dict(TRAILS[0], **bad)], -500, -500, 1000)
-        line = roads.curve(kept[0]["points"])
+        line = roads.curve(kept[0])
         for point in kept[0]["points"]:                                        # it goes through every point
-            self.assertTrue(any(abs(a - point[0]) + abs(b - point[1]) < 1e-6 for a, b in line))
+            self.assertTrue(any(abs(a - point[0]) + abs(b - point[1]) < 1e-6 for a, b, _ in line))
+        # a node's own width, and a race route closing into a loop
+        loop = dict(kept[0], route=True, points=[[0, 0], [100, 0, 20], [50, 80]])
+        line = roads.curve(loop)
+        self.assertEqual(line[-1][:2], [0, 0])
+        self.assertEqual((line[0][2], max(p[2] for p in line)), (10, 20))
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "ground.roads"
             roads.write(path, kept)
             data = path.read_bytes()
             count = struct.unpack_from("<I", data, 4)[0]
-            self.assertEqual((data[:4], len(data)), (b"QRD1", 8 + 32 * count))
+            self.assertEqual((data[:4], len(data)), (b"QRD2", 8 + 40 * count))
             roads.write(path, [])
             self.assertFalse(path.exists())
 

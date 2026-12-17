@@ -311,7 +311,7 @@ const View3D = (() => {
       ctx.strokeStyle = chosen ? "#ffe040" : "rgba(255,255,255,0.55)"; ctx.lineWidth = chosen ? 2 : 1;
       ctx.beginPath();
       let pen = false;
-      for (const p of Roads.curve(trail.points)) {
+      for (const p of Roads.curve(trail)) {
         const s = trailSpot(p);
         if (s) ctx[pen ? "lineTo" : "moveTo"](s[0], s[1]);
         pen = !!s;
@@ -343,8 +343,8 @@ const View3D = (() => {
     held = {trail: true, moved: true};
     for (let n = list.length - 1; n >= 0; n--) {
       const points = list[n].points;
-      for (let i = 0; i + 1 < points.length; i++) {
-        const [a, b] = [points[i], points[i + 1]], dx = b[0] - a[0], dz = b[1] - a[1];
+      for (let i = 0; i + (list[n].route ? 0 : 1) < points.length; i++) {
+        const [a, b] = [points[i], points[(i + 1) % points.length]], dx = b[0] - a[0], dz = b[1] - a[1];
         const t = ((here[0] - a[0]) * dx + (here[1] - a[1]) * dz) / (dx * dx + dz * dz || 1);
         if (t > 0.05 && t < 0.95 && Math.hypot(a[0] + dx * t - here[0], a[1] + dz * t - here[1]) < list[n].width / 2) {
           points.splice(i + 1, 0, here); trailPick = {road: n, point: i + 1}; showTrails(); return;
@@ -369,7 +369,8 @@ const View3D = (() => {
       if (s && Math.hypot(s[0] - mouse[0], s[1] - mouse[1]) < 4) return;
       remember(); held.moved = true; dirty = true;
     }
-    t.points[trailPick.point] = [at[0], at[2]];
+    const own = t.points[trailPick.point][2];
+    t.points[trailPick.point] = own === undefined ? [at[0], at[2]] : [at[0], at[2], own];
   }
 
   // ---- models ------------------------------------------------------------
@@ -471,7 +472,7 @@ const View3D = (() => {
       if (b.kind === "object" && shown.has("object") && chosen.has(b)) frame(b, b === picked ? [1, 0.75, 0.2] : [1, 0.55, 0.1]);
     if (hover && hover.kind === "object" && !chosen.has(hover) && track.boxes.includes(hover)) frame(hover, [0.6, 0.85, 1]);
     gl.enable(gl.DEPTH_TEST);
-    if (tool === "sculpt" || tool === "paint") drawBrush(identity);
+    if (tool === "sculpt" || tool === "paint" || tool === "scatter") drawBrush(identity);
     labels();
     if (tool === "road") drawTrailPoints(over.getContext("2d"));
   }
@@ -904,6 +905,13 @@ const View3D = (() => {
     if (e.button === 2) { held = {orbit: true, x: e.clientX, y: e.clientY}; return }
     if (e.button === 1) { held = {pan: true, x: e.clientX, y: e.clientY}; e.preventDefault(); return }
     if (tool === "road") { pressTrail(); redraw(); return }
+    if (tool === "scatter") {
+      const at = groundHit(...mouse);
+      if (!at) return;
+      remember();
+      held = {scatter: true, erase: e.shiftKey || scatter.erase, last: at};
+      scatterAt(at, held.erase); showBox(); redraw(); return;
+    }
     if ((tool === "sculpt" || tool === "paint") && track.terrain) {
       const at = groundHit(...mouse);
       if (!at) return;
@@ -968,6 +976,10 @@ const View3D = (() => {
       cam.x += -a.r[0] * dx * k + flat[0] * dy * k; cam.z += -a.r[2] * dx * k + flat[2] * dy * k;
       held.x = e.clientX; held.y = e.clientY;
     } else if (held.trail) dragTrail();
+    else if (held.scatter) {                       // a dab every third of the brush
+      const at = groundHit(...mouse);
+      if (at && Math.hypot(at[0] - held.last[0], at[2] - held.last[2]) > brush.radius / 3) { held.last = at; scatterAt(at, held.erase) }
+    }
     else if (held.band) held.band[1] = [...mouse];
     else if (held.box) {                        // dragging a thing over the ground
       if (Math.hypot(mouse[0] - held.from[0], mouse[1] - held.from[1]) < 4) return;
@@ -978,6 +990,7 @@ const View3D = (() => {
   }
   function pointerUp() {
     if (op && !op.modal) end(true);
+    if (held && held.trail && held.moved) courseChanged();
     if (held && held.band && Math.hypot(held.band[1][0] - held.band[0][0], held.band[1][1] - held.band[0][1]) < 4) {
       const b = held.on, chosen = selection();         // add it, or take it away
       if (b) { choose(chosen.includes(b) ? chosen.filter(c => c !== b) : [b, ...chosen]); showBox() }

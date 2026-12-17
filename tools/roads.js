@@ -14,16 +14,19 @@ const Roads = (() => {
     {name: "Tarmac", kind: "tarmac", game: "Industrial/IN_track_asphalt"}];
   const kindOf = kind => KINDS.find(k => k.kind === kind) || KINDS[1];
 
-  // Catmull-Rom through the points, as roads.py's curve()
-  function curve(points) {
-    const out = [points[0]], last = points.length - 1;
-    for (let i = 0; i < last; i++) {
-      const a = points[Math.max(0, i - 1)], b = points[i], c = points[i + 1], d = points[Math.min(last, i + 2)];
+  // Catmull-Rom through the points, as roads.py's curve(): [x, z, width]; a race route closes
+  function curve(trail) {
+    const points = trail.points, count = points.length, closed = !!trail.route && count >= 3;
+    const at = i => points[closed ? (i + count) % count : Math.max(0, Math.min(count - 1, i))];
+    const wide = p => p[2] === undefined ? trail.width : p[2];
+    const out = [[points[0][0], points[0][1], wide(points[0])]];
+    for (let i = 0; i < (closed ? count : count - 1); i++) {
+      const a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2);
       const steps = Math.max(1, Math.ceil(Math.hypot(c[0] - b[0], c[1] - b[1]) / PIECE));
       for (let n = 1; n <= steps; n++) {
         const t = n / steps;
-        out.push([0, 1].map(k => 0.5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t
-          + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t * t * t)));
+        out.push([...[0, 1].map(k => 0.5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t
+          + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t * t * t)), wide(b) + (wide(c) - wide(b)) * t]);
       }
     }
     return out;
@@ -31,8 +34,8 @@ const Roads = (() => {
 
   // triangles (x, y, z, u, v) lying on the ground; height(x, z) is null where it is not known yet
   function strip(trail, height) {
-    const line = curve(trail.points), kind = kindOf(trail.kind), half = trail.width / 2;
-    const across = Math.max(2, Math.ceil(trail.width / 2)), run = kind.square ? trail.width : 2 * trail.width;
+    const line = curve(trail), kind = kindOf(trail.kind);
+    const across = Math.max(2, Math.ceil(Math.max(...line.map(p => p[2])) / 2)), run = kind.square ? trail.width : 2 * trail.width;
     const out = [];
     let along = 0, before = null;
     for (let i = 0; i < line.length; i++) {
@@ -41,7 +44,7 @@ const Roads = (() => {
       if (i) along += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
       const row = [];
       for (let k = 0; k <= across; k++) {
-        const off = (k / across - 0.5) * 2 * half, x = line[i][0] + side[0] * off, z = line[i][1] + side[1] * off;
+        const off = (k / across - 0.5) * line[i][2], x = line[i][0] + side[0] * off, z = line[i][1] + side[1] * off;
         const y = height(x, z), u = along / run, v = k / across;
         row.push(y === null || y === undefined ? null : [x, y + 0.12, z, ...(kind.square ? [v, u] : [u, v])]);
       }

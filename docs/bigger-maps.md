@@ -420,3 +420,9 @@ tiles. The pixel shader finds the trail pieces near a pixel and lays their pictu
 wide, over the painted ground: no geometry, so nothing to sink into the ground or flicker at a distance, and the
 ground's shape is left to the sculpting brushes. The collision records of cells under the middle 85 % of a trail's
 width carry its surface type (src/render/roads.c).
+
+**Point widths, the race route and scattering (2026-12-16).** A trail point can have its own width; the game reads the
+new `ground.roads` form ("QRD2", a width at each end of a piece) and still the old one. One trail of a race map can be
+its route: a closed loop from which the Studio places the start line and grid, checkpoints about every 100 m, respawns
+and the computer riders' line (tools/course.js), again after each change to the trail. The Scatter brush places chosen
+models at random with a minimum spacing, turn and size, keeping trails clear; at most 3000 objects a map.

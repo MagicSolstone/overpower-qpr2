@@ -100,6 +100,7 @@
   <button data-tool="sculpt" title="Raise, lower, smooth the ground (4)"><b>&#9650;</b>Sculpt<kbd>4</kbd></button>
   <button data-tool="paint" title="Paint textures on the ground (5)"><b>&#9680;</b>Paint<kbd>5</kbd></button>
   <button data-tool="road" class="large-only" style="display:none" title="Draw trails on a large map (6)"><b>&#10547;</b>Road<kbd>6</kbd></button>
+  <button data-tool="scatter" title="Scatter rocks, bushes and other objects with a brush (7)"><b>&#10047;</b>Scatter<kbd>7</kbd></button>
 </nav>
 <main>
   <canvas id="view"></canvas><canvas id="over"></canvas><canvas id="map" style="display:none"></canvas>
@@ -118,6 +119,17 @@
   </div>
 
   <section id="build" class="on">
+    <div id="scatterbox" style="display:none">
+      <h2>Scatter</h2>
+      <div id="scatterchosen"></div>
+      <label>Brush size (m) <input type="range" id="sradius" min="3" max="80"> <span></span></label>
+      <label>Room between (m) <input type="range" id="sspacing" min="1" max="40"> <span></span></label>
+      <label>Smallest (%) <input type="range" id="ssmall" min="20" max="300"> <span></span></label>
+      <label>Largest (%) <input type="range" id="slarge" min="20" max="300"> <span></span></label>
+      <label>Keep trails clear <input type="checkbox" id="sclear"></label>
+      <label>Erase (or hold Shift) <input type="checkbox" id="serase"></label>
+      <div>Drag over the ground. Erase takes away only the models chosen here.</div>
+    </div>
     <div id="racebox"></div>
     <h2>Selected</h2><div id="box">Click something in the view.</div>
     <p><button id="copy" title="Ctrl+D">Duplicate</button> <button id="dupmove" title="Shift+D: copies it and lets you move the copy">Duplicate + move</button>
@@ -166,7 +178,11 @@
       <div id="roadbox" style="display:none">
       <h2>Trails</h2>
       <div class="swatches" id="roadkinds"></div>
-      <label>Width (m) <input type="range" id="rwidth" min="3" max="30" value="8"> <span id="rwidthn">8</span></label>
+      <label>Trail width (m) <input type="range" id="rwidth" min="3" max="30" value="8"> <span id="rwidthn">8</span></label>
+      <div id="nodebox" style="display:none"><label>This point's width (m) <input type="range" id="nwidth" min="3" max="30"> <span id="nwidthn"></span></label>
+        <div class="row"><button id="nsame">Same as the trail</button></div></div>
+      <div id="routebox" style="display:none"><label title="The checkpoints, start, respawns and computer riders' line are laid along this trail, and again when you change it">Race route <input type="checkbox" id="rroute"></label>
+        <div class="row"><button id="rlay">Lay out the race again</button></div></div>
       <div class="row"><button id="rnew">New trail (Enter)</button><button id="rpoint">Delete point (Del)</button><button id="rdelete">Delete trail</button></div>
       <div>Click the ground to lay points; the trail curves through them. Drag a point to move it, click on a trail
         to add one in the middle. A trail changes how the ground looks and drives, never its shape.</div>
@@ -392,7 +408,7 @@ function drawMap(){
   ctx.drawImage(paintedGround.image,ix,iy,paintedGround.image.width*k,paintedGround.image.height*k);
   for(const t of trails()) if(t.points.length>1){
     ctx.strokeStyle="#c9a26a"; ctx.lineWidth=3; ctx.beginPath();
-    Roads.curve(t.points).forEach((p,i)=>ctx[i?"lineTo":"moveTo"](...toScreen(p[0],p[1])));
+    Roads.curve(t).forEach((p,i)=>ctx[i?"lineTo":"moveTo"](...toScreen(p[0],p[1])));
     ctx.stroke();
   }
   if(shown.has("AI line")){
@@ -919,9 +935,11 @@ function showPalette(){
     const b=document.createElement("button"), c=document.createElement("canvas"), s=document.createElement("span");
     c.width=300; c.height=212; c.dataset.model=key; s.textContent=m.label;
     b.title=`${m.label}\n${kindOf(m)}; used in ${m.groups.join(", ")}\n${m.solid?"solid":"scenery: you drive through it"}`;
-    b.className=placing===m.name?"on":"";
+    b.className=(tool==="scatter"?scatter.models.has(m.name):placing===m.name)?"on":"";
     b.append(c,s); el.append(b); seen.observe(c);
-    b.onclick=()=>{placing=m.name; setTool("place"); showPalette(); say(`Click the ground to place ${m.label}.`)};
+    b.onclick=()=>{
+      if(tool==="scatter"){scatter.models.delete(m.name)||scatter.models.add(m.name); showScatter(); return showPalette()}
+      placing=m.name; setTool("place"); showPalette(); say(`Click the ground to place ${m.label}.`)};
   }
 }
 async function loadPrefabs(){prefabs=(await api("/api/prefabs")).prefabs; const o=[...$("#group").options].find(o=>o.value==="My groups"); if(o) o.text=`My groups (${prefabs.length})`}
@@ -947,7 +965,7 @@ async function loadLibrary(){
 }
 
 // ---- tools -------------------------------------------------------------------
-const HELP={
+const HELP={scatter:"Drag over the ground to scatter the chosen models; hold Shift to take them away.",road:"Click the ground to lay trail points; drag one to move it.",
   select:"G move, R turn, S scale (then X, Y or Z, or type a number). Drag the coloured handles. Shift+click or Shift+drag selects more. F looks at it. Right drag turns the view (+WASD flies), wheel zooms.",
   line:"Where computer riders drive. Click the ground to add a point after the selected one. Click a point to select it, drag it to move it, Delete removes it. Esc stops.",
   route:"Click the ground to add the next checkpoint there. Select a checkpoint first to add after that one. Esc stops.",
@@ -960,6 +978,11 @@ const trails=()=>track.terrain&&track.terrain.tiled?track.terrain.roads||(track.
 function showTrails(){
   if(trailPick){const t=trails()[trailPick.road]; if(t){trailKind=t.kind; trailWidth=t.width} else trailPick=null}
   $("#rwidth").value=trailWidth; $("#rwidthn").textContent=trailWidth;
+  const chosen=trailPick&&trails()[trailPick.road];
+  $("#nodebox").style.display=chosen?"":"none";
+  if(chosen){const w=chosen.points[trailPick.point]?.[2]??chosen.width; $("#nwidth").value=w; $("#nwidthn").textContent=w}
+  $("#routebox").style.display=chosen&&isRace()?"":"none";
+  $("#rroute").checked=!!chosen?.route;
   const el=$("#roadkinds"); el.textContent="";
   for(const k of Roads.KINDS){
     const b=document.createElement("button"), i=document.createElement("img"), [env,name]=k.game.split("/");
@@ -971,7 +994,7 @@ function changeTrail(what){
   if(what.kind) trailKind=what.kind;
   if(what.width) trailWidth=what.width;
   const t=trailPick&&trails()[trailPick.road];
-  if(t){remember(); Object.assign(t,what); dirty=true}
+  if(t){remember(); Object.assign(t,what); dirty=true; if(t.route) courseChanged()}
   showTrails(); redraw(); View3D.redraw();
 }
 function newTrail(){trailPick=null; showTrails(); View3D.redraw(); say("Click the ground to start a new trail.")}
@@ -981,8 +1004,25 @@ function deleteTrail(pointOnly){
   remember();
   if(pointOnly&&t.points.length>1){t.points.splice(trailPick.point,1); trailPick.point=Math.max(0,trailPick.point-1)}
   else{trails().splice(trailPick.road,1); trailPick=null}
-  dirty=true; showTrails(); View3D.redraw();
+  dirty=true; showTrails(); View3D.redraw(); courseChanged();
 }
+function setNodeWidth(width){
+  const t=trailPick&&trails()[trailPick.road]; if(!t) return;
+  remember(); const p=t.points[trailPick.point];
+  t.points[trailPick.point]=width===null?[p[0],p[1]]:[p[0],p[1],width];
+  dirty=true; showTrails(); View3D.redraw(); if(t.route) courseChanged();
+}
+$("#nwidth").oninput=e=>$("#nwidthn").textContent=e.target.value;
+$("#nwidth").onchange=e=>setNodeWidth(+e.target.value);
+$("#nsame").onclick=()=>setNodeWidth(null);
+$("#rroute").onchange=e=>{
+  const t=trailPick&&trails()[trailPick.road]; if(!t) return;
+  if(e.target.checked&&t.points.length<3){e.target.checked=false; return say("A race route needs three or more points; it closes into a loop.")}
+  remember(); for(const other of trails()) delete other.route;
+  if(e.target.checked) t.route=true;
+  dirty=true; showTrails(); View3D.redraw(); courseChanged();
+};
+$("#rlay").onclick=()=>{remember(); layCourse().catch(err=>say("The race was not laid out: "+err.message))};
 $("#rwidth").oninput=e=>$("#rwidthn").textContent=e.target.value;
 $("#rwidth").onchange=e=>changeTrail({width:+e.target.value});
 $("#rnew").onclick=newTrail;
@@ -999,6 +1039,9 @@ function setTool(name){
   $("#paintbox").style.display=name==="sculpt"||name==="road"?"none":"";
   $("#roadbox").style.display=name==="road"?"":"none";
   if(name!=="road") trailPick=null;
+  $("#scatterbox").style.display=name==="scatter"?"":"none";
+  if(name==="scatter"){setTab("build"); showScatter()}
+  showPalette();
   if(name==="line"){shown.add("AI line"); const box=$("#kinds input[data-kind='AI line']"); if(box) box.checked=true}
   if((name==="sculpt"||name==="paint"||name==="road")&&track){
     setTab("ground");
@@ -1732,6 +1775,7 @@ onkeydown=e=>{
   if(tool==="road"&&(key==="enter"||key==="delete"||key==="backspace")){
     e.preventDefault(); return key==="enter"?newTrail():deleteTrail(true)}
   if(key==="6") return setTool("road");
+  if(key==="7") return setTool("scatter");
   if(key==="escape"){if($("#keys").style.display==="flex") $("#keys").style.display="none"; else setTool("select"); return}
   if(/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if(key==="f1"||(e.key==="?"&&!e.ctrlKey)){e.preventDefault(); return showKeys()}
@@ -1939,6 +1983,7 @@ $("#create").onclick=async()=>{
 </script>
 <script src="/tiled.js"></script>
 <script src="/roads.js"></script>
+<script src="/course.js"></script>
 <script src="/editor3d.js"></script>
 <script>
 (async()=>{

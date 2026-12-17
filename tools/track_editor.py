@@ -63,6 +63,7 @@ VEHICLE_PAGE = Path(__file__).with_name("vehicle_editor.html")
 SCRIPT = Path(__file__).with_name("editor3d.js")
 TILED_SCRIPT = Path(__file__).with_name("tiled.js")
 ROADS_SCRIPT = Path(__file__).with_name("roads.js")
+COURSE_SCRIPT = Path(__file__).with_name("course.js")
 PORT = int(os.environ.get("PORT") or 8137)
 SETTINGS = Path("Setup/Tracks.xml")
 
@@ -3528,6 +3529,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(TILED_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/roads.js":
             return self.reply(ROADS_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/course.js":
+            return self.reply(COURSE_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/api/choices":
             return self.reply(setting_choices())
         if self.path == "/api/tracks":
