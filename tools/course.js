@@ -67,12 +67,10 @@ async function layCourse() {
     c.size = [Math.max(16, place.width + 8), 30, c.size[2]];
   });
   track.settings.Checkpoints = [1, ...checkpoints.map((_, i) => i + 2), 1].join(",");
-  const respawns = exactly("respawn", Math.max(4, Math.min(12, Math.round(length / 250))));
-  respawns.forEach((r, i) => {
-    const place = spot((i + 0.5) * length / respawns.length);
-    stand(r, place, 10);
-    r.size = [place.width + 16, 30, r.size[2]];
-  });
+  // a respawn box is a wall that puts back whoever drives through it: none may
+  // stand across the road, and those elsewhere are yours to keep
+  const road = line.map((p, i) => [p, line[(i + 1) % line.length], p[2] / 2]);
+  for (const wall of wallsAcross(road)) forget(wall);
 
   // the computer riders' line, keeping to the middle three quarters of the trail
   track.boxes = track.boxes.filter(b => b.kind !== "AI line");

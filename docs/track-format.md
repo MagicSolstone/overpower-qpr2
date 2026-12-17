@@ -60,6 +60,8 @@ Limits and things to know:
 - A custom map has its own records (see **Records** below). Challenge maps do
   not yet: their medals are the original challenges'.
 - Freestyle has no card screen, so your map's name shows only in the list.
+- **Respawn boxes** are walls: driving through one puts you back. The game's own
+  stand 30 to 130 m off the line, and Swamp and Glacier have none.
 - **Being put back:** the game measures a rider against the **AI line**, not
   the ground you painted. More than 15 m outside the line's width for 5 seconds
   puts them back (a countdown shows first). On a race map keep the AI line

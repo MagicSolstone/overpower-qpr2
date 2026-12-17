@@ -12,6 +12,7 @@ import track_data
 HEIGHT = 20.0               # of the flat ground
 SPACING = 16.0              # between driving line points, as on the disc
 ROOM = 10.0                 # to each side of the driving line
+OUTSIDE = 40.0              # how far beyond the loop the respawn walls stand
 # grass, the track round the loop (a darker texture, made to drive as dirt),
 # then two to paint with
 TEXTURES = [{"game": "Forest/FO_grass1"}, {"game": "Dunes/DU_newRock_plain", "surface": "Dirt"},
@@ -72,10 +73,13 @@ def heading(forward):
     return [fz, 0.0, -fx, 0.0, 1.0, 0.0, fx, 0.0, fz]
 
 
-def layout(boxes, size):
+def layout(boxes, size, walls=True):
     """What to do with the track's placed boxes: (boxes moved onto the loop,
     offsets of the boxes to remove). The checkpoints keep their names and their
-    order, the grid keeps its shape behind the start line."""
+    order, the grid keeps its shape behind the start line.
+
+    A respawn box is a wall that puts back whoever drives through it, so four
+    stand outside the loop, along it, or none without `walls`."""
     loop = loop_for(size)
     start = next((b for b in boxes if track_data.kind(b["name"]) == "start line"), None)
     checkpoints = sorted((b for b in boxes if track_data.kind(b["name"]) == "checkpoint"),
@@ -109,10 +113,13 @@ def layout(boxes, size):
             number = checkpoints.index(box) + 1
             (x, z), forward = loop.at(20.0 + number * loop.length / (len(checkpoints) + 1))
             put(box, x, z, forward, 10.0, [30.0, 30.0, 0.5])
-        elif kind == "respawn" and respawns < 4:
-            (x, z), forward = loop.at((respawns + 0.5) * loop.length / 4)
+        elif kind == "respawn" and walls and respawns < 4:
+            (x, z), _ = loop.at((respawns + 0.5) * loop.length / 4)
             respawns += 1
-            put(box, x, z, forward, 10.0, [40.0, 30.0, 0.7])
+            out_x, out_z = x / (size * 0.3) ** 2, z / (size * 0.22) ** 2     # the oval's outward normal
+            long = math.hypot(out_x, out_z)
+            out_x, out_z = out_x / long, out_z / long
+            put(box, x + out_x * OUTSIDE, z + out_z * OUTSIDE, (out_x, out_z), 10.0, [40.0, 30.0, 0.7])
         else:
             removed.append(box["at"])
     return moved, removed

@@ -3342,7 +3342,7 @@ def blank_track(name, mode, size, sky):
     disc_row = (DISC / row_path(base)).read_bytes()
     # on a large map the race is a 1 km blank map's, in the middle of the country
     course = tiled.LOOP_SIZE if large else size
-    moved, removed = blank_map.layout(track_data.boxes(disc_row), course)
+    moved, removed = blank_map.layout(track_data.boxes(disc_row), course, walls=mode == "race")
     removed += [o["at"] for o in track_data.objects(disc_row)]
     key = new_track(name, mode, base)
     target = Target(key)

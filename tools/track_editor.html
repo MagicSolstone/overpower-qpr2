@@ -201,7 +201,7 @@
       <label>Trail width (m) <input type="range" id="rwidth" min="3" max="30" value="8"> <span id="rwidthn">8</span></label>
       <div id="nodebox" style="display:none"><label>This point's width (m) <input type="range" id="nwidth" min="3" max="30"> <span id="nwidthn"></span></label>
         <div class="row"><button id="nsame">Same as the trail</button></div></div>
-      <div id="routebox" style="display:none"><label title="The checkpoints, start, respawns and computer riders' line are laid along this trail, and again when you change it">Race route <input type="checkbox" id="rroute"></label>
+      <div id="routebox" style="display:none"><label title="The checkpoints, start and computer riders' line are laid along this trail, and again when you change it. Respawn walls across it are removed">Race route <input type="checkbox" id="rroute"></label>
         <div class="row"><button id="rlay">Lay out the race again</button></div></div>
       <div id="trailshape" style="display:none">
         <h2>Shape the ground to this trail</h2>
@@ -639,6 +639,7 @@ function showBox(){
     note.textContent=`A point of the computer riders' line. Drag its white handles to set the room (Shift: both sides). A rider beyond the dashed red line, ${RESET_MARGIN} m past the room, is put back after 5 seconds. Copy adds a point after it; Delete joins its neighbours.`;
     el.append(note); return;
   }
+  if(b.kind==="respawn"){const p=document.createElement("p"); p.textContent="A wall: whoever drives through it is put back on the track. Stand these along places riders must not go, never across the road."; el.append(p)}
   const object=b.kind==="object", arch=b.kind==="arch";
   const named=field(el,"Name",b.name,v=>b.name=v); named.maxLength=63; named.disabled=object||arch;
   ["X","Height","Z"].forEach((t,i)=>field(el,t,n(b.position[i]),v=>b.position[i]=+v,"number"));
@@ -1762,6 +1763,12 @@ function checkTrack(){
   const grid=of("grid"), checkpoints=of("checkpoint"), line=linePoints();
   if(isRace()) checkRace(out,add,of,grid,checkpoints,line);
   else if(mapMode()==="freestyle"&&raceThings().length) add("warning","A freestyle map has no checkpoints or start line (Objects tab).",raceThings());
+  if(isRace()){
+    const byId=new Map(line.map(b=>[b.id,b])), flat=b=>[b.position[0],b.position[2]];
+    const across=wallsAcross(line.flatMap(p=>p.next.filter(n=>byId.has(n)).map(n=>[flat(p),flat(byId.get(n)),Math.max(...p.widths.map(Math.abs))])));
+    if(across.length) add("warning",`${across.length} respawn box${across.length>1?"es stand":" stands"} across the driving line: driving through one puts you back. Move or delete.`,across);
+  }else if(mapMode()==="freestyle"&&track.terrain&&of("respawn").length)
+    add("warning",`${of("respawn").length} respawn boxes: each is a wall that puts you back when you drive through it. Delete those you do not want.`,of("respawn"));
   checkWorld(out,add,of);
   return out;
 }
@@ -1795,6 +1802,17 @@ function checkRace(out,add,of,grid,checkpoints,line){
     while(front.length){const id=front.pop(); if(reach.has(id)) continue; reach.add(id); const b=line.find(p=>p.id===id); if(b) front.push(...b.next)}
     if(reach.size<line.length) add("warning",`${line.length-reach.size} driving line points cannot be reached from the first one.`,line.filter(b=>!reach.has(b.id)));
   }
+}
+// The respawn boxes a way runs through, as [[x,z] from, [x,z] to, half width]
+// stretches: the game puts back whoever drives through one.
+function wallsAcross(way){
+  return track.boxes.filter(box=>box.kind==="respawn"&&way.some(([a,b,half])=>{
+    const local=p=>{const dx=p[0]-box.position[0], dz=p[1]-box.position[2], r=box.rotation;
+      return [dx*r[0]+dz*r[2],dx*r[6]+dz*r[8]]};
+    const [ax,az]=local(a), [bx,bz]=local(b);
+    if(az*bz>0||az===bz) return false;
+    return Math.abs(ax+(bx-ax)*az/(az-bz))<=box.size[0]/2+half;
+  }));
 }
 function checkWorld(out,add,of){
   const s=track.settings;
