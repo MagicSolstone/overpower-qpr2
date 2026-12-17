@@ -187,11 +187,12 @@
         <div class="row"><button id="slmake">Make the slope (Enter)</button></div>
         <div>Click where it starts, then where it ends. Each height starts as the ground's: raise the end for a climb.</div>
       </div>
-      <div id="brushsliders">
-      <label>Brush size (m) <input type="range" id="bradius" min="3" max="80" value="18"></label>
-      <label>Strength <input type="range" id="bstrength" min="1" max="30" value="8"></label>
-      <div>Flatten levels to the height where you press; hold it until the middle of the brush is exactly flat. Cliff lifts a plateau that many metres above where you press.</div>
       </div>
+      <div id="brushsliders">
+      <label><span>Brush size <b id="bradiusn">18</b> m</span> <input type="range" id="bradius" min="3" max="80" value="18"></label>
+      <label id="bstrengthrow"><span>Strength <b id="bstrengthn">8</b></span> <input type="range" id="bstrength" min="1" max="30" value="8"></label>
+      <div id="bnote">Flatten levels to the height where you press; hold it until the middle of the brush is exactly flat. Cliff lifts a plateau that many metres above where you press.</div>
+      <div id="bkeys">Over the view: Ctrl+wheel changes the size, Alt+wheel the strength.</div>
       </div>
       <div id="roadbox" style="display:none">
       <h2>Trails</h2>
@@ -1064,6 +1065,24 @@ $("#rnew").onclick=newTrail;
 $("#rpoint").onclick=()=>deleteTrail(true);
 $("#rdelete").onclick=()=>deleteTrail(false);
 
+// size and strength belong to sculpting; painting has a size only
+function showBrush(){
+  const paint=tool==="paint", stamp=brush.mode==="slope"||brush.mode==="jump";
+  $("#brushsliders").style.display=tool==="road"||(!paint&&stamp)?"none":"";
+  $("#bstrengthrow").style.display=$("#bnote").style.display=paint?"none":"";
+  $("#bkeys").textContent=paint?"Over the view: Ctrl+wheel changes the size.":"Over the view: Ctrl+wheel changes the size, Alt+wheel the strength.";
+  for(const [id,value] of [["bradius",brush.radius],["bstrength",brush.strength]]){$("#"+id).value=value; $("#"+id+"n").textContent=value}
+}
+// one notch of the wheel over the view; false if this tool has no such setting
+function nudgeBrush(what,way){
+  const sculpt=tool==="sculpt"&&brush.mode!=="slope"&&brush.mode!=="jump";
+  if(!(sculpt||what==="radius"&&(tool==="paint"||tool==="scatter"))) return false;
+  const input=$(what==="radius"?"#bradius":"#bstrength");
+  const step=what==="radius"?Math.max(1,Math.round(brush.radius*0.12)):1;
+  brush[what]=Math.max(+input.min,Math.min(+input.max,brush[what]+way*step));
+  showBrush(); if(tool==="scatter") showScatter();
+  return true;
+}
 function setTool(name){
   if(name==="road"){if(!(track&&track.terrain&&track.terrain.tiled)) return say("Trails are for large maps."); showTrails()}
   if(track&&mapMode()==="freestyle"&&(name==="route"||name==="line")) return say("A freestyle map has no checkpoints or AI line.");
@@ -1074,6 +1093,7 @@ function setTool(name){
   $("#sculptbox").style.display=name==="paint"||name==="road"?"none":"";
   $("#paintbox").style.display=name==="sculpt"||name==="road"?"none":"";
   $("#roadbox").style.display=name==="road"?"":"none";
+  showBrush();
   if(name!=="road") trailPick=null;
   $("#scatterbox").style.display=name==="scatter"?"":"none";
   if(name==="scatter"){setTab("build"); showScatter()}
@@ -1855,12 +1875,12 @@ for(const b of document.querySelectorAll("[data-tab]")) b.onclick=()=>setTab(b.d
 for(const b of document.querySelectorAll("[data-brush]")) b.onclick=()=>{
   brush.mode=b.dataset.brush; for(const o of document.querySelectorAll("[data-brush]")) o.classList.toggle("on",o===b); setTool("sculpt");
   $("#slopebox").style.display=brush.mode==="slope"?"":"none"; $("#jumpbox").style.display=brush.mode==="jump"?"":"none";
-  $("#brushsliders").style.display=brush.mode==="slope"||brush.mode==="jump"?"none":"";
+  showBrush();
   if(brush.mode==="jump") showJump();
   if(brush.mode==="slope"){slope.from=slope.to=null; showSlope(); say("Click where the slope starts.")}
   View3D.redraw()};
-$("#bradius").oninput=e=>{brush.radius=+e.target.value; View3D.redraw()};
-$("#bstrength").oninput=e=>brush.strength=+e.target.value;
+$("#bradius").oninput=e=>{brush.radius=+e.target.value; showBrush(); View3D.redraw()};
+$("#bstrength").oninput=e=>{brush.strength=+e.target.value; showBrush(); View3D.redraw()};
 $("#to3d").onclick=()=>setView(false); $("#to2d").onclick=()=>setView(true);
 $("#undo").onclick=undo; $("#redo").onclick=redo; $("#save").onclick=save;
 $("#testgame").onclick=async()=>{

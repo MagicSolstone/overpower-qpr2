@@ -596,7 +596,10 @@ const View3D = (() => {
     }
     if (ring) drop([ring]);
     ring = buffer(data, gl.LINE_STRIP);
-    gl.disable(gl.DEPTH_TEST); paint(ring, identity, [1, 0.9, 0.2, 1], true); gl.enable(gl.DEPTH_TEST);
+    // sculpting: green for a gentle brush through yellow to red for the strongest
+    const hard = tool === "sculpt" ? (brush.strength - 1) / 29 : null;
+    const colour = hard === null ? [1, 0.9, 0.2, 1] : [Math.min(1, hard * 2), Math.min(1, 2 - hard * 2) * 0.9, 0.15, 1];
+    gl.disable(gl.DEPTH_TEST); paint(ring, identity, colour, true); gl.enable(gl.DEPTH_TEST);
   }
   function labels() {
     ctx.clearRect(0, 0, over.width, over.height);
@@ -933,13 +936,13 @@ const View3D = (() => {
             // go, so the ground ends exactly on the level
             const diff = held.level - t.heights[n];
             if (Math.abs(diff) < 0.01) t.heights[n] = held.level;
-            else t.heights[n] += diff * Math.min(1, (d < 0.7 ? 1 : w / 0.2601) * dt * 8);
+            else t.heights[n] += diff * Math.min(1, (d < 0.7 ? 1 : w / 0.2601) * dt * brush.strength);
           }
           else if (brush.mode === "cliff") t.heights[n] = held.level + brush.strength;
           else {
             const around = (old[k * row + Math.max(0, i - 1)] + old[k * row + Math.min(CELLS, i + 1)] +
               old[Math.max(0, k - 1) * row + i] + old[Math.min(CELLS, k + 1) * row + i]) / 4;
-            t.heights[n] += (around - t.heights[n]) * Math.min(1, w * dt * 10);
+            t.heights[n] += (around - t.heights[n]) * Math.min(1, w * dt * brush.strength * 1.25);
           }
         }
     });
@@ -1138,12 +1141,23 @@ const View3D = (() => {
       unit = buffer(edges, gl.LINES);
       over.onpointerdown = pointerDown; over.onpointermove = pointerMove; over.onpointerup = pointerUp;
       over.oncontextmenu = e => e.preventDefault();
+      let altWheel = false;
       over.onwheel = e => {
-        e.preventDefault();
+        e.preventDefault();               // or Ctrl+wheel zooms the whole page
+        if (e.ctrlKey || e.altKey) {
+          altWheel = altWheel || e.altKey;
+          const turn = e.deltaY || e.deltaX;
+          if (turn && nudgeBrush(e.altKey ? "strength" : "radius", turn < 0 ? 1 : -1)) { redraw(); return }
+          if (e.altKey) return;
+        }
         cam.dist = Math.max(4, Math.min(large() ? 14000 : 2500, cam.dist * Math.exp(e.deltaY * 0.0012))); redraw();
       };
       addEventListener("keydown", e => { if (!e.ctrlKey && !(e.altKey && e.key.startsWith("Arrow")) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) keys.add(e.key.toLowerCase()) });
-      addEventListener("keyup", e => keys.delete(e.key.toLowerCase()));
+      addEventListener("keyup", e => {
+        keys.delete(e.key.toLowerCase());
+        // letting go of Alt after using it must not open the browser's menu
+        if (e.key === "Alt" && altWheel) { e.preventDefault(); altWheel = false }
+      });
       addEventListener("blur", () => keys.clear());
       addEventListener("resize", redraw);
       Tiled.onArrived(redraw);

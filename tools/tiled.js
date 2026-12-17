@@ -172,7 +172,7 @@ const Tiled = (() => {
           // full strength out to 0.7 of the brush, and never less than one step of the
           // stored height, so the ground ends exactly on the level and not a little off
           const goal = Math.round(target), diff = goal - now;
-          let move = diff * Math.min(1, (d < 0.7 ? 1 : w / 0.2601) * dt * 8);
+          let move = diff * Math.min(1, (d < 0.7 ? 1 : w / 0.2601) * dt * b.strength);
           // (not at the rim, which has to stay a slope however long the brush is held)
           if (d < 0.7 && Math.abs(move) < 1) move = Math.sign(diff) * Math.min(1, Math.abs(diff));
           setHeight(c, r, now + move);
@@ -181,7 +181,7 @@ const Tiled = (() => {
         else {
           const n = (r - r0 + 1) * width + (c - c0 + 1);
           const around = (old[n - 1] + old[n + 1] + old[n - width] + old[n + width]) / 4;
-          setHeight(c, r, now + (around - now) * Math.min(1, w * dt * 10));
+          setHeight(c, r, now + (around - now) * Math.min(1, w * dt * b.strength * 1.25));
         }
       }
     return true;
