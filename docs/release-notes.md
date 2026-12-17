@@ -17,7 +17,8 @@ records may still be from custom maps. This version keeps them apart, but cannot
 
 ## Before you update
 
-Use **Export all** first if you have work you care about.
+If you have work or a save you care about, copy your game folder somewhere safe first. **Export all** in the
+betas carries your mods but not your save.
 
 ## Known problems
 
