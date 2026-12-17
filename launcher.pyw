@@ -1067,7 +1067,16 @@ class Launcher:
                                    font=("Segoe UI", 10), activestyle="none", height=10)
         self.mod_list.pack(side="left", fill="both", expand=True)
         self.mod_note = tk.Label(page, bg=PANEL, fg=DIM, font=("Segoe UI", 9), anchor="w")
-        self.mod_note.pack(fill="x", padx=px(16), pady=(px(8), px(12)))
+        self.mod_note.pack(fill="x", padx=px(16), pady=(px(8), px(4)))
+        tk.Label(page, bg=PANEL, fg=TEXT, font=("Segoe UI", 10), justify="left", anchor="w",
+                 wraplength=px(484),
+                 text="Move everything you made (maps, vehicles, riders, music, sounds, library) "
+                      "to another of your computers.").pack(fill="x", padx=px(16))
+        whole = tk.Frame(page, bg=PANEL)
+        whole.pack(anchor="w", padx=px(16), pady=(px(6), px(12)))
+        for text, command in (("Export all...", self.export_all), ("Import all...", self.import_all)):
+            self.flat(whole, text, command, bg=FIELD, fg=TEXT, hover="#2e3443",
+                      font=("Segoe UI", 9), padx=px(12), pady=px(3)).pack(side="left", padx=(0, px(8)))
         self.mod_rows = []
         self.mod_refresh()
 
@@ -1132,6 +1141,89 @@ class Launcher:
             except (modpack.PackError, OSError) as e:
                 messagebox.showerror("QPR2", str(e))
             self.mod_refresh()
+
+    def busy_for_mods(self):
+        """A running game or editor holds files open and would write over an import."""
+        if self.task or (self.editor and self.editor[0].poll() is None):
+            messagebox.showinfo("QPR2", "Close the game first. If you have opened the map editor, "
+                                        "save there, then close this launcher and open it again.")
+            return True
+        return False
+
+    def working(self, message, job, done):
+        """Runs `job` off the window's thread behind a box that takes the clicks."""
+        import threading
+        import modpack
+        box = tk.Toplevel(self.window, bg=PANEL)
+        box.title("QPR2")
+        box.resizable(False, False)
+        box.transient(self.window)
+        box.protocol("WM_DELETE_WINDOW", lambda: None)
+        tk.Label(box, bg=PANEL, fg=TEXT, font=("Segoe UI", 10), text=message,
+                 padx=self.px(28), pady=self.px(18)).pack()
+        box.grab_set()
+        result = []
+
+        def run():
+            try:
+                result.append((job(), None))
+            except (modpack.PackError, OSError) as e:
+                result.append((None, str(e)))
+            except Exception as e:                  # a damaged file: say so, do not hang
+                result.append((None, "That did not work: %s" % e))
+
+        def wait():
+            if not result:
+                self.window.after(100, wait)
+                return
+            box.destroy()
+            value, error = result[0]
+            if error:
+                messagebox.showerror("QPR2", error)
+            else:
+                done(value)
+
+        threading.Thread(target=run).start()
+        wait()
+
+    def export_all(self):
+        import modpack
+        if self.busy_for_mods():
+            return
+        path = filedialog.asksaveasfilename(title="Save everything you made",
+                                            defaultextension=modpack.SETUP_EXTENSION,
+                                            initialfile="my-mods" + modpack.SETUP_EXTENSION,
+                                            filetypes=[("Everything", "*" + modpack.SETUP_EXTENSION)])
+        if not path:
+            return
+
+        def done(value):
+            out, count = value
+            messagebox.showinfo("QPR2", "Saved %d files to\n%s\n\nIt holds some of the game's own data "
+                                        "with your changes, so keep it to your own computers."
+                                % (count, os.path.normpath(out)))
+
+        self.working("Exporting...", lambda: modpack.export_setup(os.path.join(DATA, "mods"), path), done)
+
+    def import_all(self):
+        import modpack
+        if self.busy_for_mods():
+            return
+        path = filedialog.askopenfilename(title="Import everything",
+                                          filetypes=[("Everything", "*" + modpack.SETUP_EXTENSION),
+                                                     ("All files", "*.*")])
+        if not path or not messagebox.askyesno(
+                "QPR2", "This replaces all the maps, vehicles, riders, music and sounds you have "
+                        "here with those in the file. What you have now is moved to a "
+                        "\"mods-backups\" folder, not deleted.\n\nImport?"):
+            return
+
+        def done(backup):
+            self.mod_refresh()
+            messagebox.showinfo("QPR2", "Imported." + ("\n\nWhat you had is in\n%s"
+                                        % os.path.normpath(backup) if backup else ""))
+
+        self.working("Importing...", lambda: modpack.import_setup(path, os.path.join(DATA, "mods")), done)
 
     def mod_folder(self):
         os.makedirs(TRACKS_DIR, exist_ok=True)

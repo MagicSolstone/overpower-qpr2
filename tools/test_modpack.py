@@ -99,5 +99,58 @@ class Pack(unittest.TestCase):
         self.assertEqual(modpack.clean_name("../My <Track>?"), "My Track")
 
 
+class Setup(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.here = os.path.join(self.dir, "here", "mods")
+        self.there = os.path.join(self.dir, "there", "mods")
+
+    def put(self, mods, name, text):
+        path = os.path.join(mods, *name.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def read(self, mods, name):
+        with open(os.path.join(mods, *name.split("/"))) as f:
+            return f.read()
+
+    def test_round_trip_keeps_what_was_there(self):
+        for name in ("files/vehicles.txt", "files/Cars/New/New.pts", "tracks/A/track.json", "vehicle_cards.json"):
+            self.put(self.here, name, "new " + name)
+        self.put(self.here, "scenery/x.bin", "not part of it")
+        out, count = modpack.export_setup(self.here, os.path.join(self.dir, "all"))
+        self.assertTrue(out.endswith(".qpr2setup"))
+        self.assertEqual(count, 4)
+        self.put(self.there, "files/music.txt", "old")
+        self.put(self.there, "scenery/keep.bin", "kept")
+        backup = modpack.import_setup(out, self.there)
+        self.assertEqual(self.read(self.there, "tracks/A/track.json"), "new tracks/A/track.json")
+        self.assertFalse(os.path.exists(os.path.join(self.there, "files", "music.txt")))
+        self.assertEqual(self.read(backup, "files/music.txt"), "old")
+        self.assertEqual(self.read(self.there, "scenery/keep.bin"), "kept")
+        self.assertFalse(os.path.exists(self.there + ".importing"))
+
+    def test_first_import_has_no_backup(self):
+        self.put(self.here, "files/vehicles.txt", "v")
+        out, _ = modpack.export_setup(self.here, os.path.join(self.dir, "all"))
+        self.assertIsNone(modpack.import_setup(out, self.there))
+
+    def test_bad_files_change_nothing(self):
+        self.put(self.there, "files/music.txt", "old")
+        for entries in ({"../out.txt": "x"}, {"elsewhere/x": "x"}, {"files/../../x": "x"}):
+            p = os.path.join(self.dir, "bad.qpr2setup")
+            with zipfile.ZipFile(p, "w") as z:
+                z.writestr("mod.json", '{"format": 1, "kind": "everything"}')
+                for name, text in entries.items():
+                    z.writestr(name, text)
+            with self.assertRaises(modpack.PackError, msg=str(entries)):
+                modpack.import_setup(p, self.there)
+        self.assertEqual(self.read(self.there, "files/music.txt"), "old")
+        with self.assertRaises(modpack.PackError):      # nothing to export
+            modpack.export_setup(os.path.join(self.dir, "empty"), os.path.join(self.dir, "none"))
+
+
 if __name__ == "__main__":
     unittest.main()

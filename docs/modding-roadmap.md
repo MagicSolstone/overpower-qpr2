@@ -15,6 +15,10 @@ pass to someone else and to play in the real game.
   `.qpr2mod` file. Install, Share, Remove, Open folder. Packs are checked before
   unpacking (no paths outside the folder, no links, size limits); tests in
   `tools/test_modpack.py`.
+- **Everything at once (2026-12-16):** Export all / Import all on the same tab writes and reads one `.qpr2setup`
+  holding what the Studio made (maps, vehicles, riders, music, sounds, library), for moving between your own
+  computers. Import replaces what is there after moving it to `mods-backups/<date>`, and changes nothing if a file
+  is in use. It carries game data with your changes in it, so it is not for sharing with others.
 
 ## Next, in this order
 
