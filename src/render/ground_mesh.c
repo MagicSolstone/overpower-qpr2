@@ -6,11 +6,12 @@
  * of a fine edge that the coarse side does not have are laid on the line between
  * the two it does: the sides then meet exactly. */
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "ground_mesh.h"
 
 /* How coarsely a tile is drawn: every `step`th height; 0 if not at all. */
-static unsigned step_of(const GroundGrid *g, int tx, int tz, int near_x, int near_z)
+static unsigned step_of(const GroundGrid *g, int tx, int tz, int near_x, int near_z, int far)
 {
     int dx = tx > near_x ? tx - near_x : near_x - tx, dz = tz > near_z ? tz - near_z : near_z - tz;
     int away = dx > dz ? dx : dz;
@@ -18,20 +19,21 @@ static unsigned step_of(const GroundGrid *g, int tx, int tz, int near_x, int nea
 
     if (tx < 0 || tz < 0 || tx >= (int)g->tiles_x || tz >= (int)g->tiles_z)
         return 0;
-    step = away <= GROUND_NEAR_TILES ? 1 : away <= GROUND_MIDDLE_TILES ? 4 : away <= GROUND_FAR_TILES ? 8 : 0;
+    step = away <= GROUND_NEAR_TILES ? 1 : away <= GROUND_MIDDLE_TILES ? 4 : away <= GROUND_FAR_TILES ? 8 :
+           away > far ? 0 : away <= GROUND_WIDE_TILES ? 16 : 32;
     while (step > 1 && g->n % step)
         step /= 2;
     return step;
 }
 
 /* The widest step of the tiles touching a grid point. */
-static unsigned widest(const GroundGrid *g, unsigned c, unsigned r, int near_x, int near_z)
+static unsigned widest(const GroundGrid *g, unsigned c, unsigned r, int near_x, int near_z, int far)
 {
     unsigned most = 0;
 
     for (int i = 0; i < 4; i++) {
         int tx = ((int)c - (i & 1)) / (int)g->n, tz = ((int)r - (i >> 1)) / (int)g->n;
-        unsigned step = (int)c - (i & 1) < 0 || (int)r - (i >> 1) < 0 ? 0 : step_of(g, tx, tz, near_x, near_z);
+        unsigned step = (int)c - (i & 1) < 0 || (int)r - (i >> 1) < 0 ? 0 : step_of(g, tx, tz, near_x, near_z, far);
         if (step > most)
             most = step;
     }
@@ -58,10 +60,11 @@ static int picture(int surface)
 static void shares(GroundGrid *g, unsigned c, unsigned r, unsigned step, float share[6])
 {
     int reach = step > 1 ? (int)step / 2 : 1;
+    int skip = step > 8 ? (int)step / 8 : 1;    /* far off, a few cells stand for all */
     unsigned counted = 0, of[7] = { 0 };
 
-    for (int y = (int)r - reach; y < (int)r + reach; y++)
-        for (int x = (int)c - reach; x < (int)c + reach; x++) {
+    for (int y = (int)r - reach; y < (int)r + reach; y += skip)
+        for (int x = (int)c - reach; x < (int)c + reach; x += skip) {
             int surface = x < 0 || y < 0 ? -1 : Ground_Surface(g, (unsigned)x, (unsigned)y);
             if (surface < 0)
                 continue;
@@ -123,7 +126,8 @@ static void between(const SceneryVertex *a, const SceneryVertex *b, float t, Sce
 }
 
 /* The vertex a tile drawn `step` wide uses at a grid point. */
-static int vertex(GroundGrid *g, unsigned c, unsigned r, unsigned step, int near_x, int near_z, SceneryVertex *v)
+static int vertex(GroundGrid *g, unsigned c, unsigned r, unsigned step, int near_x, int near_z, int far,
+                  SceneryVertex *v)
 {
     int on_column = c % g->n == 0, on_row = r % g->n == 0;
     unsigned wide, along, from;
@@ -131,34 +135,56 @@ static int vertex(GroundGrid *g, unsigned c, unsigned r, unsigned step, int near
 
     if (!on_column && !on_row)
         return sample(g, c, r, step, v);
-    wide = widest(g, c, r, near_x, near_z);
+    wide = widest(g, c, r, near_x, near_z, far);
     if (on_column && on_row)
         return sample(g, c, r, wide, v);
     along = on_column ? r : c;
     from = along - along % wide;
     if (from == along)
         return sample(g, c, r, wide, v);
-    if (on_column ? !vertex(g, c, from, wide, near_x, near_z, &a) || !vertex(g, c, from + wide, wide, near_x, near_z, &b)
-                  : !vertex(g, from, r, wide, near_x, near_z, &a) || !vertex(g, from + wide, r, wide, near_x, near_z, &b))
+    if (on_column ? !vertex(g, c, from, wide, near_x, near_z, far, &a) ||
+                        !vertex(g, c, from + wide, wide, near_x, near_z, far, &b)
+                  : !vertex(g, from, r, wide, near_x, near_z, far, &a) ||
+                        !vertex(g, from + wide, r, wide, near_x, near_z, far, &b))
         return sample(g, c, r, step, v);    /* a hole beside: nothing to meet */
     between(&a, &b, (float)(along - from) / wide, v);
     return 1;
 }
 
-size_t GroundMesh_Most(const GroundGrid *g, int near_x, int near_z)
+size_t GroundMesh_Most(const GroundGrid *g, int near_x, int near_z, int far)
 {
     size_t most = 0;
 
-    for (int tz = near_z - GROUND_FAR_TILES; tz <= near_z + GROUND_FAR_TILES; tz++)
-        for (int tx = near_x - GROUND_FAR_TILES; tx <= near_x + GROUND_FAR_TILES; tx++) {
-            unsigned step = step_of(g, tx, tz, near_x, near_z);
+    for (int tz = near_z - far; tz <= near_z + far; tz++)
+        for (int tx = near_x - far; tx <= near_x + far; tx++) {
+            unsigned step = step_of(g, tx, tz, near_x, near_z, far);
             if (step)
                 most += (size_t)(g->n / step) * (g->n / step) * 6;
         }
     return most;
 }
 
-size_t GroundMesh_Build(GroundGrid *g, int near_x, int near_z, SceneryVertex *mesh)
+void GroundMesh_Forget(GroundMeshCache *cache)
+{
+    for (unsigned i = 0; i < cache->tiles; i++)
+        free(cache->tile[i].vertex);
+    free(cache->tile);
+    cache->tile = NULL;
+    cache->tiles = 0;
+}
+
+/* The steps of a tile and the eight round it, six bits each. */
+static uint64_t around(const GroundGrid *g, int tx, int tz, int near_x, int near_z, int far)
+{
+    uint64_t steps = 0;
+
+    for (int dz = -1; dz <= 1; dz++)
+        for (int dx = -1; dx <= 1; dx++)
+            steps = steps << 6 | step_of(g, tx + dx, tz + dz, near_x, near_z, far);
+    return steps;
+}
+
+size_t GroundMesh_Build(GroundGrid *g, int near_x, int near_z, int far, GroundMeshCache *cache, SceneryVertex *mesh)
 {
     /* two rows of a tile's vertices at a time: most corners are shared by four
      * squares */
@@ -166,17 +192,37 @@ size_t GroundMesh_Build(GroundGrid *g, int near_x, int near_z, SceneryVertex *me
     static char there[2][257];
     size_t count = 0;
 
-    for (int tz = near_z - GROUND_FAR_TILES; tz <= near_z + GROUND_FAR_TILES; tz++)
-        for (int tx = near_x - GROUND_FAR_TILES; tx <= near_x + GROUND_FAR_TILES; tx++) {
-            unsigned step = step_of(g, tx, tz, near_x, near_z), across;
+    if (cache && cache->tiles != g->tiles_x * g->tiles_z) {
+        GroundMesh_Forget(cache);
+        if ((cache->tile = calloc((size_t)g->tiles_x * g->tiles_z, sizeof *cache->tile)))
+            cache->tiles = g->tiles_x * g->tiles_z;
+    }
+    /* what has gone out of sight is let go */
+    for (unsigned i = 0; cache && i < cache->tiles; i++)
+        if (cache->tile[i].vertex && !step_of(g, (int)(i % g->tiles_x), (int)(i / g->tiles_x), near_x, near_z, far)) {
+            free(cache->tile[i].vertex);
+            cache->tile[i].vertex = NULL;
+        }
+
+    for (int tz = near_z - far; tz <= near_z + far; tz++)
+        for (int tx = near_x - far; tx <= near_x + far; tx++) {
+            unsigned step = step_of(g, tx, tz, near_x, near_z, far), across;
             if (!step)
                 continue;
+            GroundMeshTile *kept = cache && cache->tiles ? &cache->tile[(size_t)tz * g->tiles_x + tx] : NULL;
+            uint64_t steps = kept ? around(g, tx, tz, near_x, near_z, far) : 0;
+            size_t first = count;
+            if (kept && kept->vertex && kept->steps == steps) {
+                memcpy(mesh + count, kept->vertex, kept->count * sizeof *mesh);
+                count += kept->count;
+                continue;
+            }
             across = g->n / step;
             for (unsigned j = 0; j <= across; j++) {
                 unsigned now = j & 1;
                 for (unsigned i = 0; i <= across; i++)
                     there[now][i] = (char)vertex(g, tx * g->n + i * step, tz * g->n + j * step, step,
-                                                 near_x, near_z, &line[now][i]);
+                                                 near_x, near_z, far, &line[now][i]);
                 if (!j)
                     continue;
                 for (unsigned i = 0; i < across; i++) {
@@ -191,6 +237,13 @@ size_t GroundMesh_Build(GroundGrid *g, int near_x, int near_z, SceneryVertex *me
                     mesh[count++] = line[now][i];
                     mesh[count++] = line[now][i + 1];
                 }
+            }
+            if (kept) {
+                free(kept->vertex);
+                kept->count = (unsigned)(count - first);
+                kept->steps = steps;
+                if ((kept->vertex = malloc(kept->count * sizeof *mesh + 1)))
+                    memcpy(kept->vertex, mesh + first, kept->count * sizeof *mesh);
             }
         }
     return count;

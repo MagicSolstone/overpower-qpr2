@@ -434,3 +434,7 @@ outside (tools/shape.js). Race boxes, and objects standing within 1 m of the gro
 
 **Jump stamps (2026-12-16).** Sculpt, then Jump: kicker, tabletop, double or whoops, with height, length and width,
 pressed and dragged the way it is ridden. The height is added to the ground (tools/shape.js); one undo step.
+
+**Far view (2026-12-16).** The large-map ground was drawn 6 tiles (768 m) out whatever the fog. It now reaches
+where the view's fog ends (the track's draw distance and the View distance setting), to 40 tiles (5 km), with two
+coarser levels: every 16th height past 768 m, every 32nd past 2 km. Split screen stays at 6 tiles.

@@ -42,7 +42,7 @@ static float slow_ray(GroundGrid *g, const float *start, const float *delta)
 /* The mesh round a camera on a 16 x 16 tile ground of 8 cells a tile: every
  * corner that lies on another triangle's straight edge is at its height (else
  * there is a crack between them), and every level of detail is there. */
-static void check_mesh(const char *path)
+static void check_mesh(const char *path, int at, int far, float narrow, float middle)
 {
     GroundGrid g;
     SceneryVertex *mesh;
@@ -52,16 +52,25 @@ static void check_mesh(const char *path)
         CHECK(!"the big ground opens");
         return;
     }
-    most = GroundMesh_Most(&g, 7, 7);
+    most = GroundMesh_Most(&g, at, at, far);
     mesh = malloc(most * sizeof *mesh);
-    count = GroundMesh_Build(&g, 7, 7, mesh);
+    count = GroundMesh_Build(&g, at, at, far, NULL, mesh);
+    {   /* with tiles kept from views a few tiles away, the mesh is the same */
+        GroundMeshCache cache = { 0 };
+        SceneryVertex *other = malloc(GroundMesh_Most(&g, at, at, far) * 4 * sizeof *other);
+        for (int move = -2; move <= 0; move++)
+            CHECK(GroundMesh_Build(&g, at + move, at - move, far, &cache, other) > 0);
+        CHECK(GroundMesh_Build(&g, at, at, far, &cache, other) == count && !memcmp(other, mesh, count * sizeof *mesh));
+        free(other);
+        GroundMesh_Forget(&cache);
+    }
     CHECK(count > 0 && count <= most && count % 3 == 0);
     for (size_t t = 0; t < count; t += 3) {
         /* the first edge of each triangle runs along z: its length is the step */
         float side = fabsf(mesh[t + 1].position[2] - mesh[t].position[2]);
-        wide[side > 6 ? 2 : side > 2 ? 1 : 0]++;
+        wide[side > middle ? 2 : side > narrow ? 1 : 0]++;
     }
-    CHECK(wide[0] && wide[1] && wide[2]);
+    CHECK((wide[0] || narrow == 0) && wide[1] && wide[2]);
     for (size_t i = 0; i < count; i++) {
         const SceneryVertex *v = &mesh[i];
         float sum = v->colour[0] + v->colour[1] + v->colour[2] + v->pad0 + v->pad1 + v->tinted - SCENERY_TEXTURED;
@@ -87,7 +96,7 @@ static void check_mesh(const char *path)
                 cracks += fabsf(a[1] + (b[1] - a[1]) * along - p[1]) > 1e-3f;
             }
         }
-    CHECK(met > 100 && !cracks);
+    CHECK(met > 20 && !cracks);
     printf("%zu triangles, %zu corners on longer edges, %zu off them\n", count / 3, met, cracks);
     free(mesh);
     Ground_Close(&g);
@@ -102,7 +111,7 @@ int main(int argc, char **argv)
     float bounds[6];
     int left, hits = 0;
 
-    if (argc < 3 || !Ground_Open(&g, argv[1]))
+    if (argc < 4 || !Ground_Open(&g, argv[1]))
         return 2;
     /* 3 x 2 tiles of 8 cells, 2 m apart from (-24, -16); height = column/4 + row/8;
      * surface = tile number + 1; tile 5 (the last) absent */
@@ -151,7 +160,8 @@ int main(int argc, char **argv)
         CHECK(Ground_Point(&g, 16, 12, &y));    /* held by the tile beside the absent one */
     }
     Ground_Close(&g);
-    check_mesh(argv[2]);
+    check_mesh(argv[2], 7, GROUND_FAR_TILES, 2, 6);
+    check_mesh(argv[3], -10, GROUND_MOST_TILES, 0, 20);     /* from far off: the widest levels */
     printf("%d rays hit, %d failures\n", hits, failures);
     return failures != 0;
 }

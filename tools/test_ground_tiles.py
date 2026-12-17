@@ -51,7 +51,10 @@ class Tiles(unittest.TestCase):
             write(big, 16, 16, -128.0, -128.0, 1.0,
                              lambda c, r: 6 * math.sin(c / 5) * math.cos(r / 7) + c / 16,
                              lambda c, r: (5, 9, 10)[(c // 11 + r // 13) % 3], n=8)
-            done = subprocess.run([str(program), str(ground), str(big)], capture_output=True, text=True)
+            distant = Path(folder) / "distant.tiles"
+            write(distant, 12, 12, -192.0, -192.0, 1.0,
+                             lambda c, r: 9 * math.sin(c / 23) * math.cos(r / 31), lambda c, r: 10, n=32)
+            done = subprocess.run([str(program), str(ground), str(big), str(distant)], capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stdout)
 
 

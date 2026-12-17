@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "ground_camera.h"
 #include "ground_mesh.h"
 #include "own_ground.h"
@@ -33,6 +34,7 @@ static unsigned s_count, s_vertices;
 static unsigned s_ground_vertices, s_ground_version, s_version = 1;
 static OwnGround s_own;             /* the renderer's copy of the ground */
 static int s_near_x, s_near_z;      /* the tile the camera was over */
+static int s_far = GROUND_FAR_TILES, s_split;   /* tiles drawn to each side */
 static GroundCamera s_memory[4];    /* one for each part of the screen */
 static unsigned s_refused;
 
@@ -96,6 +98,8 @@ static void load(const char *track)
     free(s_instances);
     s_instances = NULL;
     s_count = 0;
+    s_far = GROUND_FAR_TILES;
+    s_split = 0;
     s_version++;
     snprintf(path, sizeof path, "%s/%s.scenery", s_folder, s_track);
     f = fopen(path, "rb");
@@ -131,11 +135,35 @@ static void add_triangle(SceneryVertex *mesh, unsigned *count, float corner[3][3
     }
 }
 
+/* How many tiles to each side the fog of a view reaches. The game's fog is
+ * linear in the distance along the view; the corners of the screen are a quarter
+ * farther off than that. Split screen keeps the usual reach: its views would
+ * each rebuild a large mesh every frame. */
+static int tiles_in_sight(const SceneryCamera *camera)
+{
+    const GroundGrid *g = &s_own.grid;
+    double side = g->n * g->spacing, end;
+    int tiles;
+
+    if (camera->place)
+        s_split = 1;
+    if (s_split || camera->fog[0] >= 0 || side <= 0)
+        return s_split ? GROUND_FAR_TILES : s_far;
+    end = -camera->fog[1] / camera->fog[0];
+    tiles = (int)ceil(1.25 * end / side);
+    return tiles < GROUND_FAR_TILES ? GROUND_FAR_TILES : tiles > GROUND_MOST_TILES ? GROUND_MOST_TILES : tiles;
+}
+
 static void make_tiles(void)
 {
     GroundGrid *g = &s_own.grid;
-    size_t most = GroundMesh_Most(g, s_near_x, s_near_z);
+    size_t most = GroundMesh_Most(g, s_near_x, s_near_z, s_far);
+    static GroundMeshCache cache;
+    clock_t began = clock();
+    static unsigned told;
 
+    if (s_own.version != s_ground_version)
+        GroundMesh_Forget(&cache);
     s_ground_version = s_own.version;
     s_ground_vertices = 0;
     free(s_ground);
@@ -143,7 +171,10 @@ static void make_tiles(void)
     s_version++;
     if (!most || !(s_ground = malloc(most * sizeof *s_ground)))
         return;
-    s_ground_vertices = (unsigned)GroundMesh_Build(g, s_near_x, s_near_z, s_ground);
+    s_ground_vertices = (unsigned)GroundMesh_Build(g, s_near_x, s_near_z, s_far, &cache, s_ground);
+    if (told++ < 40)
+        fprintf(stderr, "[WORLD] ground built %d tiles out: %u triangles, %.0f ms\n", s_far, s_ground_vertices / 3,
+                1000.0 * (clock() - began) / CLOCKS_PER_SEC);
 }
 
 /* A single grid's triangles, rebuilt when another file has been loaded. */
@@ -301,11 +332,13 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     OwnGround_Follow(&s_own);
     if (s_own.grid.tile) {
         double eye[3];
-        int tx, tz;
+        int tx, tz, far;
         GroundCamera_Eye(camera->rows, eye);
         tx = (int)floor((eye[0] - s_own.grid.x0) / (s_own.grid.n * s_own.grid.spacing));
         tz = (int)floor((eye[2] - s_own.grid.z0) / (s_own.grid.n * s_own.grid.spacing));
-        if (s_own.version != s_ground_version || tx != s_near_x || tz != s_near_z) {
+        far = tiles_in_sight(camera);
+        if (s_own.version != s_ground_version || tx != s_near_x || tz != s_near_z || far != s_far) {
+            s_far = far;
             s_near_x = tx;
             s_near_z = tz;
             make_tiles();
