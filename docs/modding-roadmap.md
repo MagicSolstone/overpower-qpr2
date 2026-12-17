@@ -19,6 +19,11 @@ pass to someone else and to play in the real game.
   holding what the Studio made (maps, vehicles, riders, music, sounds, library), for moving between your own
   computers. Import replaces what is there after moving it to `mods-backups/<date>`, and changes nothing if a file
   is in use. It carries game data with your changes in it, so it is not for sharing with others.
+- **The save travels too (2026-12-17):** the same file now holds the game save (`UDATA` and `TDATA` from the
+  runtime's `hdd` folder) and the custom map records (`mods/records`). Import moves your own to
+  `mods-backups/<date>` first; a file made before this leaves your save and records where they are. A save
+  exported from a Windows install was imported on Linux and the game showed its profile; not tried the other
+  way round.
 
 ## Next, in this order
 

@@ -137,9 +137,36 @@ class Setup(unittest.TestCase):
         out, _ = modpack.export_setup(self.here, os.path.join(self.dir, "all"))
         self.assertIsNone(modpack.import_setup(out, self.there))
 
+    def test_save_and_records_travel(self):
+        here = os.path.join(self.dir, "here", "hdd")
+        there = os.path.join(self.dir, "there", "hdd")
+        self.put(self.here, "records/A.txt", "best")
+        self.put(here, "UDATA/4143000a/P/Records", "new save")
+        self.put(here, "Partition1.img", "made by the game")
+        self.put(there, "UDATA/4143000a/Q/Records", "old save")
+        self.put(there, "Partition1.img", "kept")
+        out, count = modpack.export_setup(self.here, os.path.join(self.dir, "all"), here)
+        self.assertEqual(count, 2)
+        backup = modpack.import_setup(out, self.there, there)
+        self.assertEqual(self.read(self.there, "records/A.txt"), "best")
+        self.assertEqual(self.read(there, "UDATA/4143000a/P/Records"), "new save")
+        self.assertFalse(os.path.exists(os.path.join(there, "UDATA", "4143000a", "Q")))
+        self.assertEqual(self.read(backup, "save/UDATA/4143000a/Q/Records"), "old save")
+        self.assertEqual(self.read(there, "Partition1.img"), "kept")
+
+    def test_older_file_leaves_save_and_records(self):
+        there = os.path.join(self.dir, "there", "hdd")
+        self.put(self.here, "files/vehicles.txt", "v")
+        self.put(self.there, "records/A.txt", "mine")
+        self.put(there, "UDATA/4143000a/Q/Records", "my save")
+        out, _ = modpack.export_setup(self.here, os.path.join(self.dir, "all"))
+        modpack.import_setup(out, self.there, there)
+        self.assertEqual(self.read(self.there, "records/A.txt"), "mine")
+        self.assertEqual(self.read(there, "UDATA/4143000a/Q/Records"), "my save")
+
     def test_bad_files_change_nothing(self):
         self.put(self.there, "files/music.txt", "old")
-        for entries in ({"../out.txt": "x"}, {"elsewhere/x": "x"}, {"files/../../x": "x"}):
+        for entries in ({"../out.txt": "x"}, {"elsewhere/x": "x"}, {"files/../../x": "x"}, {"save/Partition1.img": "x"}):
             p = os.path.join(self.dir, "bad.qpr2setup")
             with zipfile.ZipFile(p, "w") as z:
                 z.writestr("mod.json", '{"format": 1, "kind": "everything"}')

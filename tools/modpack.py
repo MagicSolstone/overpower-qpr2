@@ -1,5 +1,5 @@
 """Mod packs: one .qpr2mod file that carries a custom track to another PC, or
-one .qpr2setup file that carries everything made in the Studio.
+one .qpr2setup file that carries everything you made and your game save.
 
 A pack is a zip with a small manifest next to the track folder's own files:
 
@@ -14,8 +14,10 @@ touches the game's own files, and a pack holds only what the track changes, not
 the game's data.
 
 A .qpr2setup holds the whole mods folder (SETUP below): mod.json with kind
-"everything", then the folders and files under their own names. Importing it
+"everything", then the folders and files under their own names, and the game
+save under save/ (SAVES below, from the runtime's hdd folder). Importing it
 replaces what is there, after moving that to mods-backups/<date> beside mods.
+A file without a save or without custom map records leaves yours in place.
 Some of it is the game's own data with your changes in it (sound banks, setup
 files), so it is for your own machines, not for giving away.
 
@@ -23,8 +25,8 @@ files), so it is for your own machines, not for giving away.
     py -3 tools/modpack.py pack  FOLDER OUT.qpr2mod [--author NAME] [--about TEXT]
     py -3 tools/modpack.py install PACK.qpr2mod [--tracks DIR] [--replace]
     py -3 tools/modpack.py remove NAME [--tracks DIR]
-    py -3 tools/modpack.py export OUT.qpr2setup [--mods DIR]
-    py -3 tools/modpack.py import PACK.qpr2setup [--mods DIR]
+    py -3 tools/modpack.py export OUT.qpr2setup [--mods DIR] [--saves DIR]
+    py -3 tools/modpack.py import PACK.qpr2setup [--mods DIR] [--saves DIR]
 """
 import argparse
 import json
@@ -41,9 +43,14 @@ MOST_BYTES = 768 * 1024 * 1024          # unpacked
 MOST_FILES = 20000
 MOST_NAME = 64
 SETUP_EXTENSION = ".qpr2setup"
-# What the Studio writes in the mods folder. Anything else there is left alone.
+# What the Studio and the game write in the mods folder. Anything else there is left alone.
 SETUP = ("files", "tracks", "library", "prefabs", "models", "rider_icons", "textures",
-         "vehicle_cards.json", "vehicle_riders.json", "sounds.json")
+         "records", "vehicle_cards.json", "vehicle_riders.json", "sounds.json")
+# Exports made before records were carried lack them; yours then stay where they are.
+KEPT_IF_ABSENT = ("records",)
+# The player's part of the runtime's hdd folder: saves and title data. The partition
+# images and caches beside them are made again by the game.
+SAVES = ("UDATA", "TDATA")
 SETUP_MOST_BYTES = 8 * 1024 ** 3        # many maps and songs
 SETUP_MOST_FILES = 200000
 UNFINISHED = (".installing", ".unpacking", "__pycache__")
@@ -225,11 +232,23 @@ def _setup_files(mods):
                 yield full, os.path.relpath(full, mods).replace(os.sep, "/")
 
 
-def export_setup(mods, out):
-    """Writes everything in the mods folder to one file; returns (path, files)."""
+def _save_files(saves):
+    """(path on disk, name in the pack) of the game save."""
+    for top in SAVES:
+        for base, dirs, files in os.walk(os.path.join(saves, top)):
+            dirs.sort()
+            for file in sorted(files):
+                full = os.path.join(base, file)
+                yield full, "save/" + os.path.relpath(full, saves).replace(os.sep, "/")
+
+
+def export_setup(mods, out, saves=None):
+    """Writes the mods folder and the game save to one file; returns (path, files)."""
     found = list(_setup_files(mods))
+    if saves:
+        found += _save_files(saves)
     if not found:
-        raise PackError("There is nothing to export yet: %s holds no changes." % mods)
+        raise PackError("There is nothing to export yet: no changes and no game save.")
     if len(found) >= SETUP_MOST_FILES or sum(os.path.getsize(f) for f, _ in found) > SETUP_MOST_BYTES:
         raise PackError("There is too much to put in one file (over 8 GB or %d files)." % SETUP_MOST_FILES)
     if not out.lower().endswith(SETUP_EXTENSION):
@@ -247,9 +266,10 @@ def export_setup(mods, out):
     return out, len(found)
 
 
-def import_setup(pack, mods):
-    """Puts an export's contents in the mods folder in place of what is there,
-    which is moved aside; returns the folder it was moved to, or None."""
+def import_setup(pack, mods, saves=None):
+    """Puts an export's contents in the mods folder, and its game save in `saves`,
+    in place of what is there, which is moved aside; returns the folder it was
+    moved to, or None."""
     mods = os.path.abspath(mods)
     z, manifest = _open_checked(pack, SETUP_MOST_FILES, SETUP_MOST_BYTES)
     staging = mods + ".importing"
@@ -257,8 +277,14 @@ def import_setup(pack, mods):
         if manifest.get("kind") != "everything":
             raise PackError("This file holds one track: use Install.")
         entries = [i for i in z.infolist() if i.filename != "mod.json" and not i.filename.endswith("/")]
+        tops, saved = set(), set()      # what the file carries
         for info in entries:
-            if info.filename.replace("\\", "/").split("/")[0] not in SETUP:
+            parts = info.filename.replace("\\", "/").split("/")
+            if parts[0] in SETUP:
+                tops.add(parts[0])
+            elif parts[0] == "save" and len(parts) > 2 and parts[1] in SAVES:
+                saved.add(parts[1])
+            else:
                 raise PackError("The file holds something that does not belong in mods: " + info.filename)
         os.makedirs(mods, exist_ok=True)
         need = sum(i.file_size for i in entries)
@@ -280,10 +306,14 @@ def import_setup(pack, mods):
     while os.path.exists(backup):
         backup += "x"
     moved = []                          # (where it went, where it was)
+    swaps = [(mods, staging, top) for top in SETUP if top in tops or top not in KEPT_IF_ABSENT]
+    if saves:
+        swaps += [(os.path.abspath(saves), os.path.join(staging, "save"), top)
+                  for top in SAVES if top in saved]
     try:
-        for source, target in ((mods, backup), (staging, mods)):
-            for top in SETUP:
-                old = os.path.join(source, top)
+        for here, new, top in swaps:
+            kept = backup if here == mods else os.path.join(backup, "save")
+            for old, target in ((os.path.join(here, top), kept), (os.path.join(new, top), here)):
                 if os.path.exists(old):
                     os.makedirs(target, exist_ok=True)
                     os.rename(old, os.path.join(target, top))
@@ -300,6 +330,11 @@ def import_setup(pack, mods):
 def default_tracks():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(here, "mods", "tracks")
+
+
+def default_saves():
+    """Where a Windows source install keeps the save: the game runs from recomp."""
+    return os.path.join(os.path.dirname(os.path.dirname(default_tracks())), "recomp", "hdd")
 
 
 def main(argv):
@@ -321,13 +356,14 @@ def main(argv):
     for name in ("export", "import"):
         p = sub.add_parser(name)
         p.add_argument("--mods", default=os.path.dirname(default_tracks()))
+        p.add_argument("--saves", default=default_saves())
         p.add_argument("pack")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "export":
-            print("wrote %s (%d files)" % export_setup(args.mods, args.pack))
+            print("wrote %s (%d files)" % export_setup(args.mods, args.pack, args.saves))
         elif args.cmd == "import":
-            print("imported; what was there is in", import_setup(args.pack, args.mods))
+            print("imported; what was there is in", import_setup(args.pack, args.mods, args.saves))
         elif args.cmd == "list":
             for t in listing(args.tracks):
                 print("%-30s %-10s %6.1f MB  %s" % (t["name"], t["mode"], t["megabytes"], t["author"]))

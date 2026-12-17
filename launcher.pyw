@@ -49,6 +49,7 @@ GAME_LOG = os.path.join(DATA, "logs", "game.log")
 PREBUILT = os.path.exists(os.path.join(ROOT, "prebuilt.txt")) or not WINDOWS
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 TRACKS_DIR = os.path.join(DATA, "mods", "tracks")      # where installed tracks live
+SAVE_DIR = os.path.join(RECOMP, "hdd")                 # the game runs from there
 
 BACK, PANEL, FIELD = "#101218", "#171a22", "#232834"
 TEXT, DIM, FAINT = "#eef0f5", "#9aa3b6", "#5b6374"
@@ -1046,7 +1047,7 @@ class Launcher:
         tk.Label(page, bg=PANEL, fg=TEXT, font=("Segoe UI", 10), justify="left", anchor="w",
                  wraplength=px(484),
                  text="Move everything you made (maps, vehicles, riders, music, sounds, library) "
-                      "to another of your computers.").pack(fill="x", padx=px(16))
+                      "and your game save to another of your computers.").pack(fill="x", padx=px(16))
         whole = tk.Frame(page, bg=PANEL)
         whole.pack(anchor="w", padx=px(16), pady=(px(6), px(12)))
         for text, command in (("Export all...", self.export_all), ("Import all...", self.import_all)):
@@ -1178,7 +1179,7 @@ class Launcher:
                                         "with your changes, so keep it to your own computers."
                                 % (count, os.path.normpath(out)))
 
-        self.working("Exporting...", lambda: modpack.export_setup(os.path.join(DATA, "mods"), path), done)
+        self.working("Exporting...", lambda: modpack.export_setup(os.path.join(DATA, "mods"), path, SAVE_DIR), done)
 
     def import_all(self):
         import modpack
@@ -1188,8 +1189,8 @@ class Launcher:
                                           filetypes=[("Everything", "*" + modpack.SETUP_EXTENSION),
                                                      ("All files", "*.*")])
         if not path or not messagebox.askyesno(
-                "QPR2", "This replaces all the maps, vehicles, riders, music and sounds you have "
-                        "here with those in the file. What you have now is moved to a "
+                "QPR2", "This replaces the maps, vehicles, riders, music, sounds, records and game "
+                        "save you have here with those in the file. What you have now is moved to a "
                         "\"mods-backups\" folder, not deleted.\n\nImport?"):
             return
 
@@ -1198,7 +1199,7 @@ class Launcher:
             messagebox.showinfo("QPR2", "Imported." + ("\n\nWhat you had is in\n%s"
                                         % os.path.normpath(backup) if backup else ""))
 
-        self.working("Importing...", lambda: modpack.import_setup(path, os.path.join(DATA, "mods")), done)
+        self.working("Importing...", lambda: modpack.import_setup(path, os.path.join(DATA, "mods"), SAVE_DIR), done)
 
     def mod_folder(self):
         os.makedirs(TRACKS_DIR, exist_ok=True)
