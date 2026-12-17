@@ -426,3 +426,8 @@ new `ground.roads` form ("QRD2", a width at each end of a piece) and still the o
 its route: a closed loop from which the Studio places the start line and grid, checkpoints about every 100 m, respawns
 and the computer riders' line (tools/course.js), again after each change to the trail. The Scatter brush places chosen
 models at random with a minimum spacing, turn and size, keeping trails clear; at most 3000 objects a map.
+
+**Shaping tools (2026-12-16).** Sculpt, then Slope: two clicks and two heights give an even grade with a width and
+a soft edge. Road, with a trail point chosen: the ground under the trail is levelled side to side, bumps shorter than
+about 40 m taken out, optionally raised or dug, banked in corners (full below 40 m radius) and given berms on the
+outside (tools/shape.js). Race boxes, and objects standing within 1 m of the ground, move with it. One undo step.

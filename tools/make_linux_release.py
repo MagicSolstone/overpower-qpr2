@@ -106,7 +106,7 @@ def main():
     vendor = os.path.join(built, "recomp", "tools", "vendor")    # its unpacker, MIT licensed
     shutil.copy2(os.path.join(vendor, "bahhhd_extract.py"), os.path.join(stage, "tools", "bahhhd_extract.py"))
     shutil.copy2(os.path.join(vendor, "BAHHHD_LICENSE"), os.path.join(stage, "tools", "BAHHHD_LICENSE"))
-    for tool in ("track_editor.py", "music_pack.py", "track_editor.html", "shell.js", "libpick.js", "library.py", "library.html", "editor3d.js", "models.py", "terrain.py", "blank_map.py", "tiled.py", "tiled.js", "roads.py", "roads.js", "course.js",
+    for tool in ("track_editor.py", "music_pack.py", "track_editor.html", "shell.js", "libpick.js", "library.py", "library.html", "editor3d.js", "models.py", "terrain.py", "blank_map.py", "tiled.py", "tiled.js", "roads.py", "roads.js", "course.js", "shape.js",
                  "track_data.py", "track_view.py", "vehicles.py", "vehicle_editor.html", "meshio.py", "anim.py", "romwalk.py",
                  "rider_mesh.py", "wavebank.py"):
         shutil.copy2(os.path.join(ROOT, "tools", tool), os.path.join(stage, "tools", tool))

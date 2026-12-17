@@ -472,9 +472,10 @@ const View3D = (() => {
       if (b.kind === "object" && shown.has("object") && chosen.has(b)) frame(b, b === picked ? [1, 0.75, 0.2] : [1, 0.55, 0.1]);
     if (hover && hover.kind === "object" && !chosen.has(hover) && track.boxes.includes(hover)) frame(hover, [0.6, 0.85, 1]);
     gl.enable(gl.DEPTH_TEST);
-    if (tool === "sculpt" || tool === "paint" || tool === "scatter") drawBrush(identity);
+    if (tool === "sculpt" && brush.mode !== "slope" || tool === "paint" || tool === "scatter") drawBrush(identity);
     labels();
     if (tool === "road") drawTrailPoints(over.getContext("2d"));
+    if (tool === "sculpt" && brush.mode === "slope") drawSlope(over.getContext("2d"));
   }
   // a large map is looked at from far off: the track's fog would hide it
   const fogNow = env => large() ? [1500, 14000, 0.7] : env ? env.fog : [250, 1650, 0.75];
@@ -536,6 +537,26 @@ const View3D = (() => {
     return spare;
   }
   let ring = null;
+  // the slope to be made: its middle at the two heights, and its edges
+  function drawSlope(ctx) {
+    const a = slope.from, b = slope.to || (slope.from && groundHit(...mouse));
+    if (!a) return;
+    const long = b ? Math.hypot(b[0] - a[0], b[2] - a[2]) || 1 : 1;
+    const side = b ? [(b[2] - a[2]) / long * slope.width / 2, -(b[0] - a[0]) / long * slope.width / 2] : [0, 0];
+    const line = (from, to, off) => {
+      const p = project([from[0] + side[0] * off, from[1], from[2] + side[1] * off]);
+      const q = project([to[0] + side[0] * off, to[1], to[2] + side[1] * off]);
+      if (p && q) { ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke() }
+    };
+    ctx.strokeStyle = "#ffe040"; ctx.lineWidth = 2;
+    if (b) for (const off of [-1, 0, 1]) line(a, b, off);
+    line(a, a, 0);
+    for (const end of [a, slope.to]) {
+      const s = end && project(end);
+      if (s) { ctx.beginPath(); ctx.arc(s[0], s[1], 6, 0, 7); ctx.fillStyle = "#ffe040"; ctx.fill() }
+    }
+    if (b) { line(a, a, 1); line(a, a, -1); line(b, b, 1); line(b, b, -1) }
+  }
   function drawBrush(identity) {
     const at = track.terrain && groundHit(...mouse);
     if (!at) return;
@@ -915,6 +936,7 @@ const View3D = (() => {
     if ((tool === "sculpt" || tool === "paint") && track.terrain) {
       const at = groundHit(...mouse);
       if (!at) return;
+      if (tool === "sculpt" && brush.mode === "slope") { slopeClick(at); redraw(); return }
       remember();
       if (track.terrain.tiled) { past[past.length - 1].tiles = new Map(); Tiled.record(past[past.length - 1].tiles) }
       held = {stroke: true, level: at[1], time: performance.now()};

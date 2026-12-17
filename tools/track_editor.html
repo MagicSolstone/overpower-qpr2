@@ -170,10 +170,21 @@
       <div id="sculptbox">
       <h2>Sculpt</h2>
       <div class="row" id="brushes"><button data-brush="raise" class="on">Raise</button><button data-brush="lower">Lower</button>
-        <button data-brush="smooth">Smooth</button><button data-brush="flatten">Flatten</button><button data-brush="cliff">Cliff</button></div>
+        <button data-brush="smooth">Smooth</button><button data-brush="flatten">Flatten</button><button data-brush="cliff">Cliff</button><button data-brush="slope">Slope</button></div>
+      <div id="slopebox" style="display:none">
+        <label>Start height (m) <input type="number" id="slfrom" step="0.5"></label>
+        <label>End height (m) <input type="number" id="slto" step="0.5"></label>
+        <label>Width (m) <input type="range" id="slwidth" min="6" max="120"> <span></span></label>
+        <label>Soft edge (m) <input type="range" id="slsoft" min="2" max="60"> <span></span></label>
+        <div id="slinfo"></div>
+        <div class="row"><button id="slmake">Make the slope (Enter)</button></div>
+        <div>Click where it starts, then where it ends. Each height starts as the ground's: raise the end for a climb.</div>
+      </div>
+      <div id="brushsliders">
       <label>Brush size (m) <input type="range" id="bradius" min="3" max="80" value="18"></label>
       <label>Strength <input type="range" id="bstrength" min="1" max="30" value="8"></label>
       <div>Flatten levels to the height where you press; hold it until the middle of the brush is exactly flat. Cliff lifts a plateau that many metres above where you press.</div>
+      </div>
       </div>
       <div id="roadbox" style="display:none">
       <h2>Trails</h2>
@@ -183,6 +194,15 @@
         <div class="row"><button id="nsame">Same as the trail</button></div></div>
       <div id="routebox" style="display:none"><label title="The checkpoints, start, respawns and computer riders' line are laid along this trail, and again when you change it">Race route <input type="checkbox" id="rroute"></label>
         <div class="row"><button id="rlay">Lay out the race again</button></div></div>
+      <div id="trailshape" style="display:none">
+        <h2>Shape the ground to this trail</h2>
+        <label>Raise (m, below 0 digs) <input type="number" id="tsraise" value="0" step="0.5" min="-20" max="20"></label>
+        <label>Bank the corners (degrees) <input type="number" id="tsbank" value="10" min="0" max="30"></label>
+        <label>Corner berms (m) <input type="number" id="tsberm" value="0" step="0.5" min="0" max="6"></label>
+        <label>Soft edge (m) <input type="number" id="tssoft" value="8" min="2" max="60"></label>
+        <div class="row"><button id="tsmake">Shape the ground</button></div>
+        <div>Levels the trail side to side and takes out its bumps; hills stay. Each press adds Raise and berms again.</div>
+      </div>
       <div class="row"><button id="rnew">New trail (Enter)</button><button id="rpoint">Delete point (Del)</button><button id="rdelete">Delete trail</button></div>
       <div>Click the ground to lay points; the trail curves through them. Drag a point to move it, click on a trail
         to add one in the middle. A trail changes how the ground looks and drives, never its shape.</div>
@@ -982,6 +1002,7 @@ function showTrails(){
   $("#nodebox").style.display=chosen?"":"none";
   if(chosen){const w=chosen.points[trailPick.point]?.[2]??chosen.width; $("#nwidth").value=w; $("#nwidthn").textContent=w}
   $("#routebox").style.display=chosen&&isRace()?"":"none";
+  $("#trailshape").style.display=chosen?"":"none";
   $("#rroute").checked=!!chosen?.route;
   const el=$("#roadkinds"); el.textContent="";
   for(const k of Roads.KINDS){
@@ -1022,6 +1043,13 @@ $("#rroute").onchange=e=>{
   if(e.target.checked) t.route=true;
   dirty=true; showTrails(); View3D.redraw(); courseChanged();
 };
+$("#tsmake").onclick=()=>{
+  const t=trailPick&&trails()[trailPick.road]; if(!t) return;
+  const n=(id,low,high)=>Math.max(low,Math.min(high,+$("#"+id).value||0));
+  shapeTrail(t,{raise:n("tsraise",-20,20),bank:n("tsbank",0,30),berm:n("tsberm",0,6),soft:n("tssoft",2,60)})
+    .catch(err=>say("The ground was not shaped: "+err.message));
+};
+$("#slmake").onclick=()=>makeSlope().catch(err=>say("The slope was not made: "+err.message));
 $("#rlay").onclick=()=>{remember(); layCourse().catch(err=>say("The race was not laid out: "+err.message))};
 $("#rwidth").oninput=e=>$("#rwidthn").textContent=e.target.value;
 $("#rwidth").onchange=e=>changeTrail({width:+e.target.value});
@@ -1034,7 +1062,7 @@ function setTool(name){
   if(track&&mapMode()==="freestyle"&&(name==="route"||name==="line")) return say("A freestyle map has no checkpoints or AI line.");
   tool=name; if(name!=="place"&&placing){placing=null; showPalette()}
   for(const b of document.querySelectorAll("[data-tool]")) b.classList.toggle("on",b.dataset.tool===name);
-  $("#help").textContent=HELP[name];
+  $("#help").textContent=name==="sculpt"&&brush.mode==="slope"?"Click where the slope starts, then where it ends. Enter makes it.":HELP[name];
   $("#sculptbox").style.display=name==="paint"||name==="road"?"none":"";
   $("#paintbox").style.display=name==="sculpt"||name==="road"?"none":"";
   $("#roadbox").style.display=name==="road"?"":"none";
@@ -1776,6 +1804,7 @@ onkeydown=e=>{
     e.preventDefault(); return key==="enter"?newTrail():deleteTrail(true)}
   if(key==="6") return setTool("road");
   if(key==="7") return setTool("scatter");
+  if(e.key==="Enter"&&tool==="sculpt"&&brush.mode==="slope") return $("#slmake").click();
   if(key==="escape"){if($("#keys").style.display==="flex") $("#keys").style.display="none"; else setTool("select"); return}
   if(/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if(key==="f1"||(e.key==="?"&&!e.ctrlKey)){e.preventDefault(); return showKeys()}
@@ -1816,7 +1845,10 @@ onbeforeunload=e=>{if(window.studioUnsaved())e.preventDefault()};
 for(const b of document.querySelectorAll("[data-tool]")) b.onclick=()=>setTool(b.dataset.tool);
 for(const b of document.querySelectorAll("[data-tab]")) b.onclick=()=>setTab(b.dataset.tab);
 for(const b of document.querySelectorAll("[data-brush]")) b.onclick=()=>{
-  brush.mode=b.dataset.brush; for(const o of document.querySelectorAll("[data-brush]")) o.classList.toggle("on",o===b); setTool("sculpt")};
+  brush.mode=b.dataset.brush; for(const o of document.querySelectorAll("[data-brush]")) o.classList.toggle("on",o===b); setTool("sculpt");
+  $("#slopebox").style.display=brush.mode==="slope"?"":"none"; $("#brushsliders").style.display=brush.mode==="slope"?"none":"";
+  if(brush.mode==="slope"){slope.from=slope.to=null; showSlope(); say("Click where the slope starts.")}
+  View3D.redraw()};
 $("#bradius").oninput=e=>{brush.radius=+e.target.value; View3D.redraw()};
 $("#bstrength").oninput=e=>brush.strength=+e.target.value;
 $("#to3d").onclick=()=>setView(false); $("#to2d").onclick=()=>setView(true);
@@ -1984,6 +2016,7 @@ $("#create").onclick=async()=>{
 <script src="/tiled.js"></script>
 <script src="/roads.js"></script>
 <script src="/course.js"></script>
+<script src="/shape.js"></script>
 <script src="/editor3d.js"></script>
 <script>
 (async()=>{

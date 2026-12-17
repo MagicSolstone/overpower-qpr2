@@ -187,6 +187,28 @@ const Tiled = (() => {
     return true;
   }
 
+  // ---- for shaping along a line (shape.js) ----------------------------------------
+  // the heights as a grid in metres; load() waits for the tiles under some boxes
+  // [x0, z0, x1, z1]
+  function grid() {
+    const s = map.spec;
+    return {x: s.x, z: s.z, step: s.spacing, cells: map.cells,
+      async load(boxes) {
+        const wanted = new Set(), side = N * s.spacing, last = map.tiles - 1;
+        const part = v => Math.max(0, Math.min(last, Math.floor(v / side)));
+        for (const [x0, z0, x1, z1] of boxes)
+          for (let tz = part(z0 - s.z - 2 * s.spacing); tz <= part(z1 - s.z + 2 * s.spacing); tz++)
+            for (let tx = part(x0 - s.x - 2 * s.spacing); tx <= part(x1 - s.x + 2 * s.spacing); tx++) wanted.add(tz * map.tiles + tx);
+        for (let i = 0; i < 600; i++) {
+          if ([...wanted].filter(at => !tile(at % map.tiles, at / map.tiles | 0)).length === 0) return;
+          await new Promise(done => setTimeout(done, 50));
+        }
+        throw new Error("the ground there could not be read");
+      },
+      get(c, r) { const v = raw(c, r); return v === null || v === -32768 ? null : s.y0 + v * s.yStep },
+      set(c, r, h) { setHeight(c, r, (h - s.y0) / s.yStep) }};
+  }
+
   // ---- undo and saving ----------------------------------------------------------
   // from now on each tile is kept in `into` as it was before its first change
   function record(into) { if (map) map.record = into }
@@ -279,7 +301,7 @@ const Tiled = (() => {
     return c;
   }
 
-  return {N, KINDS, open, close, tile, ready, height, brush, record, swap, save, tileTriangles, farTriangles, picture,
+  return {N, KINDS, open, close, tile, ready, height, brush, grid, record, swap, save, tileTriangles, farTriangles, picture,
     get map() { return map },
     get changed() { return map ? map.changed.size : 0 },
     onArrived(fn) { arrived = fn },
