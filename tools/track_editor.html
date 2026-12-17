@@ -99,6 +99,7 @@
   <hr>
   <button data-tool="sculpt" title="Raise, lower, smooth the ground (4)"><b>&#9650;</b>Sculpt<kbd>4</kbd></button>
   <button data-tool="paint" title="Paint textures on the ground (5)"><b>&#9680;</b>Paint<kbd>5</kbd></button>
+  <button data-tool="road" class="large-only" style="display:none" title="Draw trails on a large map (6)"><b>&#10547;</b>Road<kbd>6</kbd></button>
 </nav>
 <main>
   <canvas id="view"></canvas><canvas id="over"></canvas><canvas id="map" style="display:none"></canvas>
@@ -161,6 +162,14 @@
       <label>Brush size (m) <input type="range" id="bradius" min="3" max="80" value="18"></label>
       <label>Strength <input type="range" id="bstrength" min="1" max="30" value="8"></label>
       <div>Flatten levels to the height where you press; hold it until the middle of the brush is exactly flat. Cliff lifts a plateau that many metres above where you press.</div>
+      </div>
+      <div id="roadbox" style="display:none">
+      <h2>Trails</h2>
+      <div class="swatches" id="roadkinds"></div>
+      <label>Width (m) <input type="range" id="rwidth" min="3" max="30" value="8"> <span id="rwidthn">8</span></label>
+      <div class="row"><button id="rnew">New trail (Enter)</button><button id="rpoint">Delete point (Del)</button><button id="rdelete">Delete trail</button></div>
+      <div>Click the ground to lay points; the trail curves through them. Drag a point to move it, click on a trail
+        to add one in the middle. A trail changes how the ground looks and drives, never its shape.</div>
       </div>
       <div id="paintbox">
       <h2>Paint with</h2><div class="swatches" id="swatches"></div>
@@ -381,6 +390,11 @@ function drawMap(){
   cv.width=cv.clientWidth; cv.height=cv.clientHeight;
   const [ix,iy]=toScreen(paintedGround.left,paintedGround.top), k=view.scale/paintedGround.scale;
   ctx.drawImage(paintedGround.image,ix,iy,paintedGround.image.width*k,paintedGround.image.height*k);
+  for(const t of trails()) if(t.points.length>1){
+    ctx.strokeStyle="#c9a26a"; ctx.lineWidth=3; ctx.beginPath();
+    Roads.curve(t.points).forEach((p,i)=>ctx[i?"lineTo":"moveTo"](...toScreen(p[0],p[1])));
+    ctx.stroke();
+  }
   if(shown.has("AI line")){
     const at=new Map(linePoints().map(b=>[b.id,toScreen(b.position[0],b.position[2])]));
     ctx.strokeStyle=ctx.fillStyle=COLOURS["AI line"]; ctx.lineWidth=2; ctx.beginPath();
@@ -940,15 +954,53 @@ const HELP={
   place:"Click the ground to place it. Shift keeps placing. Esc stops.",
   sculpt:"Hold the left button on the ground. Right drag turns the view.",
   paint:"Hold the left button to paint. Pick the texture on the Ground tab."};
+// ---- trails on a large map (roads.js, editor3d.js) --------------------------------
+let trailPick=null, trailKind="dirt", trailWidth=8;          // the trail and point in hand, and what a new trail gets
+const trails=()=>track.terrain&&track.terrain.tiled?track.terrain.roads||(track.terrain.roads=[]):[];
+function showTrails(){
+  if(trailPick){const t=trails()[trailPick.road]; if(t){trailKind=t.kind; trailWidth=t.width} else trailPick=null}
+  $("#rwidth").value=trailWidth; $("#rwidthn").textContent=trailWidth;
+  const el=$("#roadkinds"); el.textContent="";
+  for(const k of Roads.KINDS){
+    const b=document.createElement("button"), i=document.createElement("img"), [env,name]=k.game.split("/");
+    b.className=k.kind===trailKind?"on":""; b.title=k.name; i.src=`/api/png/${env}/${encodeURIComponent(name)}`; i.alt=k.name;
+    b.append(i,tag(k.name)); b.onclick=()=>changeTrail({kind:k.kind}); el.append(b);
+  }
+}
+function changeTrail(what){
+  if(what.kind) trailKind=what.kind;
+  if(what.width) trailWidth=what.width;
+  const t=trailPick&&trails()[trailPick.road];
+  if(t){remember(); Object.assign(t,what); dirty=true}
+  showTrails(); redraw(); View3D.redraw();
+}
+function newTrail(){trailPick=null; showTrails(); View3D.redraw(); say("Click the ground to start a new trail.")}
+function deleteTrail(pointOnly){
+  const t=trailPick&&trails()[trailPick.road];
+  if(!t) return say("Click a trail point first.");
+  remember();
+  if(pointOnly&&t.points.length>1){t.points.splice(trailPick.point,1); trailPick.point=Math.max(0,trailPick.point-1)}
+  else{trails().splice(trailPick.road,1); trailPick=null}
+  dirty=true; showTrails(); View3D.redraw();
+}
+$("#rwidth").oninput=e=>$("#rwidthn").textContent=e.target.value;
+$("#rwidth").onchange=e=>changeTrail({width:+e.target.value});
+$("#rnew").onclick=newTrail;
+$("#rpoint").onclick=()=>deleteTrail(true);
+$("#rdelete").onclick=()=>deleteTrail(false);
+
 function setTool(name){
+  if(name==="road"){if(!(track&&track.terrain&&track.terrain.tiled)) return say("Trails are for large maps."); showTrails()}
   if(track&&mapMode()==="freestyle"&&(name==="route"||name==="line")) return say("A freestyle map has no checkpoints or AI line.");
   tool=name; if(name!=="place"&&placing){placing=null; showPalette()}
   for(const b of document.querySelectorAll("[data-tool]")) b.classList.toggle("on",b.dataset.tool===name);
   $("#help").textContent=HELP[name];
-  $("#sculptbox").style.display=name==="paint"?"none":"";
-  $("#paintbox").style.display=name==="sculpt"?"none":"";
+  $("#sculptbox").style.display=name==="paint"||name==="road"?"none":"";
+  $("#paintbox").style.display=name==="sculpt"||name==="road"?"none":"";
+  $("#roadbox").style.display=name==="road"?"":"none";
+  if(name!=="road") trailPick=null;
   if(name==="line"){shown.add("AI line"); const box=$("#kinds input[data-kind='AI line']"); if(box) box.checked=true}
-  if((name==="sculpt"||name==="paint")&&track){
+  if((name==="sculpt"||name==="paint"||name==="road")&&track){
     setTab("ground");
     if(!track.terrain) say("Make new ground first (Ground tab).");
   }
@@ -1025,6 +1077,8 @@ function showGround(){
   const large=!!(t&&t.tiled);
   $("#largenote").style.display=large?"block":"none";
   for(const el of document.querySelectorAll(".small-only")) el.style.display=large?"none":"";
+  for(const el of document.querySelectorAll(".large-only")) el.style.display=large?"":"none";
+  if(!large&&tool==="road") setTool("select");
   $("#bradius").max=large?300:80;
   if(!t) return;
   if(large){
@@ -1354,6 +1408,7 @@ async function openTrack(name,keepView){
   track=await api("/api/track/"+name);
   Tiled.close();
   if(track.terrain&&track.terrain.tiled) await Tiled.open(name,track.terrain);
+  trailPick=null; track.roadsWas=JSON.stringify(trails());
   track.name=name; track.removed=[]; track.terrainChanged=false; track.lighting=track.custom&&track.custom.lighting; track.lightingChanged=false;
   track.boxes.push(...(track.line||[]).map((p,i)=>linePoint(i+1,p.slice(0,3),p[3].map(n=>n+1),p[4])));
   delete track.line;
@@ -1566,7 +1621,8 @@ async function save(){
   if(track.lightingChanged) changes.lighting=track.lighting;
   if(JSON.stringify(track.solid)!==track.solidWas) changes.solid=track.solid;
   if(track.introChanged) changes.intro=track.intro;
-  if(track.terrainChanged){
+  if(JSON.stringify(trails())!==track.roadsWas) changes.roads=trails();
+  if(track.terrainChanged&&!track.terrain?.tiled){       // a large map's ground goes by its tiles
     changes.terrain=track.terrain;
     if(track.terrain&&track.terrain.blend&&!track.terrain.blocky) changes.terrain={...track.terrain,bakes:await bakeTiles(track.terrain)};
   }
@@ -1673,6 +1729,9 @@ $("#toprefab").onclick=keepPicked; $("#arrayit").onclick=repeatPicked;
 onkeydown=e=>{
   const key=e.key.toLowerCase();
   if(View3D.modal()){e.preventDefault(); return View3D.opKey(e)}
+  if(tool==="road"&&(key==="enter"||key==="delete"||key==="backspace")){
+    e.preventDefault(); return key==="enter"?newTrail():deleteTrail(true)}
+  if(key==="6") return setTool("road");
   if(key==="escape"){if($("#keys").style.display==="flex") $("#keys").style.display="none"; else setTool("select"); return}
   if(/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if(key==="f1"||(e.key==="?"&&!e.ctrlKey)){e.preventDefault(); return showKeys()}
@@ -1879,6 +1938,7 @@ $("#create").onclick=async()=>{
 };
 </script>
 <script src="/tiled.js"></script>
+<script src="/roads.js"></script>
 <script src="/editor3d.js"></script>
 <script>
 (async()=>{

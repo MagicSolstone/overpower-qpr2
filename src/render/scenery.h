@@ -8,6 +8,7 @@
 #ifndef QPR2_SCENERY_H
 #define QPR2_SCENERY_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* As the shaders declare them. */
@@ -37,6 +38,9 @@ typedef struct {
     const SceneryVertex *shape;
     unsigned shape_vertices;
     const SceneryVertex *ground;            /* placed by `identity` */
+    /* the trails (roads.h) as the pixel shader reads them; never NULL */
+    const void *road_segments, *road_cells;
+    size_t road_segment_bytes, road_cell_bytes;
     unsigned ground_vertices;
     const SceneryInstance *identity;
     unsigned version;                       /* changes when any of it does */

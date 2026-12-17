@@ -412,3 +412,11 @@ metre under the ground back on it.
 **Snow, mud and tarmac (2026-12-16).** A large map had six paints. It now also has Snow (surface type 16), Mud (13)
 and Tarmac (2), each with a game texture, and they drive as those types do on the original tracks. Our renderer
 draws seven pictures: the ground mesh carries snow, mud and tarmac in the vertex fields that were padding.
+
+**Trails (2026-12-16).** The original tracks' ground is a modelled mesh whose pictures are laid along the course;
+a tiled ground holds only a surface per 2 m cell, so its paint runs one way everywhere. A large map can now have
+trails: lines of points (Studio, Road tool), curved through (tools/roads.py), saved as `ground.roads` beside the
+tiles. The pixel shader finds the trail pieces near a pixel and lays their picture along them, twice as long as
+wide, over the painted ground: no geometry, so nothing to sink into the ground or flicker at a distance, and the
+ground's shape is left to the sculpting brushes. The collision records of cells under the middle 85 % of a trail's
+width carry its surface type (src/render/roads.c).

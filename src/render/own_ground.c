@@ -69,9 +69,18 @@ void OwnGround_Follow(OwnGround *ground)
     file_of(path, sizeof path);
     Ground_Close(&ground->grid);
     ground->version++;
-    if (path[0] && Ground_Open(&ground->grid, path))
+    if (path[0] && Ground_Open(&ground->grid, path)) {
+        char *name = strstr(path, "ground.tiles");
+        /* the trails lie beside a tiled ground, under the same name */
+        if (name) {
+            memcpy(name, "ground.roads", 12);
+            if (Roads_Open(&ground->grid.roads, path))
+                fprintf(stderr, "[GROUND] %u pieces of trail\n", ground->grid.roads.segments);
+            memcpy(name, "ground.tiles", 12);
+        }
         fprintf(stderr, "[GROUND] %u x %u heights, %.2f m apart, from %s\n", ground->grid.columns,
                 ground->grid.rows, ground->grid.spacing, path);
+    }
 }
 
 /* Direct3D 11 draws no ground of our own. The launcher starts Vulkan when a large

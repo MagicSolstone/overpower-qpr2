@@ -22,6 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "roads.h"
 
 #define OWN_TRIANGLE_BYTES 92   /* one record of the game's collision format */
 #define GROUND_HOLE (-32768)
@@ -44,20 +45,21 @@ typedef struct {
     FILE *file;
     unsigned loaded;            /* tiles read so far */
     size_t bytes;               /* of PC memory holding heights */
+    Roads roads;                /* the trails over it, if any */
 } GroundGrid;
 
 /* 1 if the file holds a ground; else the grid is left empty. */
 int Ground_Open(GroundGrid *g, const char *path);
 void Ground_Close(GroundGrid *g);
 
-/* The two triangles of a cell, as corner points, and its surface type; 0 if the
- * cell has no ground. */
+/* The two triangles of a cell, as corner points, and the surface type it
+ * drives as (a trail's where one lies over it); 0 if the cell has no ground. */
 int Ground_Cell(GroundGrid *g, unsigned column, unsigned row, float corner[2][3][3], uint32_t *surface);
 
 /* The height at a grid point; 0 where there is no ground. */
 int Ground_Point(GroundGrid *g, unsigned column, unsigned row, float *y);
 
-/* The surface type of a cell, or -1 where there is no ground. */
+/* The painted surface type of a cell, or -1 where there is no ground. */
 int Ground_Surface(GroundGrid *g, unsigned column, unsigned row);
 
 /* Writes collision records for the triangles touching the box {min, max}, at

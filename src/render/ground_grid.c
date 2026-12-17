@@ -19,6 +19,7 @@ void Ground_Close(GroundGrid *g)
     free(g->tile);
     free(g->offset);
     free(g->height);
+    Roads_Close(&g->roads);
     if (g->file)
         fclose(g->file);
     memset(g, 0, sizeof *g);
@@ -156,8 +157,10 @@ int Ground_Cell(GroundGrid *g, unsigned column, unsigned row, float corner[2][3]
     for (int k = 0; k < 2; k++)
         for (int i = 0; i < 3; i++)
             memcpy(corner[k][i], p[order[k][i]], sizeof p[0]);
-    if (surface)
-        *surface = t ? t->surface[(size_t)r * g->n + c] : g->surface;
+    if (surface) {
+        int road = Roads_Surface(&g->roads, g->x0 + (column + 0.5f) * g->spacing, g->z0 + (row + 0.5f) * g->spacing);
+        *surface = road >= 0 ? (uint32_t)road : t ? t->surface[(size_t)r * g->n + c] : g->surface;
+    }
     return 1;
 }
 

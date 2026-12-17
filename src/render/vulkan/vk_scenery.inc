@@ -49,7 +49,16 @@ SCENERY_STRUCTS
 "Texture2D snow : register(t6);\n"
 "Texture2D mud : register(t7);\n"
 "Texture2D tarmac : register(t8);\n"
-"SamplerState repeating : register(s6);\n"           /* clear of the textures' bindings */
+"Texture2D sand_trail : register(t9);\n"
+"Texture2D dirt_trail : register(t10);\n"
+"Texture2D gravel_trail : register(t11);\n"
+"Texture2D snow_trail : register(t12);\n"
+"Texture2D mud_trail : register(t13);\n"
+"Texture2D tarmac_trail : register(t14);\n"
+"SamplerState repeating : register(s20);\n"          /* clear of the textures' bindings */
+"struct Segment { float2 a; float2 b; float along; float half; uint kind; uint road; };\n"
+"[[vk::binding(30, 0)]] StructuredBuffer<Segment> pieces;\n"
+"[[vk::binding(31, 0)]] StructuredBuffer<uint> squares;\n"
 /* a random number for each whole point of a plane: nothing repeats */
 "float chance(int2 p) {\n"
 "  uint h = ((uint)p.x * 0x8da6b343u) ^ ((uint)p.y * 0xd8163841u);\n"
@@ -94,6 +103,53 @@ SCENERY_STRUCTS
 "  if (more.z > 0.004) { float2 k = 1 / float2(10, 10); c += more.z * patches(tarmac, at * k, dx * k, dy * k); }\n"
 "  return c;\n"
 "}\n"
+/* The trails (roads.h) over the colour so far. A trail's pieces follow one
+ * another in a square's list, so the nearest of each is found and laid on in
+ * turn: a later trail goes over an earlier one. Its picture runs along it,
+ * twice as long as wide (the square mud picture as long as wide, turned). */
+"float3 along_trail(uint kind, float2 uv, float2 dx, float2 dy) {\n"
+"  if (kind == 0) return sand_trail.SampleGrad(repeating, uv, dx, dy).rgb;\n"
+"  if (kind == 1) return dirt_trail.SampleGrad(repeating, uv, dx, dy).rgb;\n"
+"  if (kind == 2) return gravel_trail.SampleGrad(repeating, uv, dx, dy).rgb;\n"
+"  if (kind == 3) return snow_trail.SampleGrad(repeating, uv, dx, dy).rgb;\n"
+"  if (kind == 4) return mud_trail.SampleGrad(repeating, uv.yx, dx.yx, dy.yx).rgb;\n"
+"  return tarmac_trail.SampleGrad(repeating, uv, dx, dy).rgb;\n"
+"}\n"
+"float3 trails(float3 c, float2 at, float2 dx, float2 dy) {\n"
+"  float2 origin = asfloat(uint2(squares[0], squares[1]));\n"
+"  float side = asfloat(squares[2]);\n"
+"  uint columns = squares[3], rows = squares[4];\n"
+"  float2 q = (at - origin) / max(side, 1);\n"
+"  if (columns == 0 || q.x < 0 || q.y < 0 || q.x >= columns || q.y >= rows) return c;\n"
+"  uint square = 5 + (uint)q.y * columns + (uint)q.x, list = 6 + columns * rows;\n"
+"  uint first = squares[square], end = squares[square + 1];\n"
+"  float ragged = (noise(at / 1.7) - 0.5) * 0.3;\n"
+"  Segment near = (Segment)0; float best = 1e9, best_t = 0;\n"
+"  for (uint n = first; n <= end; n++) {\n"
+"    Segment s = (Segment)0;\n"
+"    if (n < end) s = pieces[squares[list + n]];\n"
+"    if (best < 1e9 && (n == end || s.road != near.road)) {\n"
+"      float2 way = near.b - near.a; float span = length(way); way /= max(span, 0.001);\n"
+"      float2 across = float2(-way.y, way.x), off = at - near.a - way * (best_t * span);\n"
+"      float cover = 1 - smoothstep(0.68, 1.0, best / near.half + ragged);\n"
+"      if (cover > 0.004) {\n"
+"        float width = 2 * near.half, run = near.kind == 4 ? width : 2 * width;\n"
+"        float2 uv = float2((near.along + best_t * span) / run,\n"
+"                           clamp(0.5 + dot(off, across) / width, 0.02, 0.98));\n"
+"        float2 gx = float2(dot(dx, way) / run, dot(dx, across) / width);\n"
+"        float2 gy = float2(dot(dy, way) / run, dot(dy, across) / width);\n"
+"        c = lerp(c, along_trail(near.kind, uv, gx, gy), cover);\n"
+"      }\n"
+"      best = 1e9;\n"
+"    }\n"
+"    if (n == end) break;\n"
+"    float2 d = s.b - s.a;\n"
+"    float t = saturate(dot(at - s.a, d) / max(dot(d, d), 0.001));\n"
+"    float away = length(at - s.a - d * t);\n"
+"    if (away < best && away < s.half * 1.2) { best = away; best_t = t; near = s; }\n"
+"  }\n"
+"  return c;\n"
+"}\n"
 "float4 main(Out i) : SV_Target {\n"
 "  float3 c = i.colour;\n"
 "  float3 dx = ddx(i.world), dy = ddy(i.world);\n"
@@ -110,6 +166,7 @@ SCENERY_STRUCTS
 "    if (w.x > 0.02) c += w.x * surfaces(i.world.zy, dx.zy, dy.zy, share, more);\n"
 "    if (w.z > 0.02) c += w.z * surfaces(i.world.xy, dx.xy, dy.xy, share, more);\n"
 "    c /= (w.y > 0.02 ? w.y : 0) + (w.x > 0.02 ? w.x : 0) + (w.z > 0.02 ? w.z : 0);\n"
+"    c = trails(c, i.world.xz, dx.xz, dy.xz);\n"
 /* lighter and darker stretches, so that far ground is not one tone */
 "    c *= 1 + 0.16 * (noise(i.world.xz / 23) - 0.5) + 0.22 * (noise(i.world.xz / 157) - 0.5);\n"
 /* the game's sun direction, the same on the tracks looked at; flat ground
@@ -129,6 +186,9 @@ typedef char HostPath;
 #endif
 int xbox_translate_path(const char *xbox_path, HostPath *host_path, uint32_t size);
 
+#define GROUND_PICTURES 13
+#define ROAD_BINDING 30      /* as the pixel shader declares them */
+
 static const Scenery *scenery;
 static struct {
     SceneryCamera camera;
@@ -140,8 +200,8 @@ static struct {
     VkPipeline pipeline;
     VkDescriptorPool pool;
     VkDescriptorSet objects, ground;
-    Buffer instances, shape, heights, identity;
-    Texture pictures[7];                /* sand, grass, dirt, rock, snow, mud, tarmac */
+    Buffer instances, shape, heights, identity, pieces, squares;
+    Texture pictures[GROUND_PICTURES];  /* sand, grass, dirt, rock, snow, mud, tarmac; the trails' six */
     VkSampler repeating;
     uint32_t count, shape_vertices, ground_vertices, version, used_in;
     int failed;
@@ -195,7 +255,7 @@ static void ground_picture(Texture *t, const char *name, uint32_t plain)
 
 static void make_ground_pictures(VkDescriptorSet first, VkDescriptorSet second)
 {
-    static const struct { const char *name; uint32_t plain; } of[7] = {  /* plain: ABGR */
+    static const struct { const char *name; uint32_t plain; } of[GROUND_PICTURES] = {  /* plain: ABGR */
         { "Dunes\\Textures\\DU_sand_smooth", 0xFF9CC1DAu },
         { "Forest\\Textures\\FO_grass1", 0xFF5A8286u },
         { "Swamp\\Textures\\Dry_Mud_track", 0xFF8697A0u },
@@ -203,10 +263,16 @@ static void make_ground_pictures(VkDescriptorSet first, VkDescriptorSet second)
         { "Glacier\\Textures\\GL_snow_flat_01", 0xFFF0ECE8u },
         { "Swamp\\Textures\\Big_Tracks_Mud", 0xFF3E4A4Au },
         { "Stadium\\Textures\\ST_asphalt", 0xFF706E6Cu },
+        { "Dunes\\Textures\\DU_sand_tracks", 0xFF98BCD6u },
+        { "Industrial\\Textures\\IN_tracks_05", 0xFF608098u },
+        { "Forest\\Textures\\FO_track2", 0xFF98AAAEu },
+        { "Glacier\\Textures\\GL_snow_tracks", 0xFFE0DCDAu },
+        { "Swamp\\Textures\\Big_Tracks_Mud", 0xFF3E4A4Au },
+        { "Industrial\\Textures\\IN_track_asphalt", 0xFF706E6Cu },
     };
     VkSamplerCreateInfo sampler = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
-    VkDescriptorImageInfo image[8];
-    VkWriteDescriptorSet write[8];
+    VkDescriptorImageInfo image[GROUND_PICTURES + 1];
+    VkWriteDescriptorSet write[GROUND_PICTURES + 1];
     int i, k;
 
     sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
@@ -220,33 +286,33 @@ static void make_ground_pictures(VkDescriptorSet first, VkDescriptorSet second)
     CHECK(vkCreateSampler(device, &sampler, NULL, &extra.repeating));
     memset(image, 0, sizeof image);
     memset(write, 0, sizeof write);
-    for (i = 0; i < 7; i++) {
+    for (i = 0; i < GROUND_PICTURES; i++) {
         ground_picture(&extra.pictures[i], of[i].name, of[i].plain);
         image[i].imageView = extra.pictures[i].image.view;
         image[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
-    image[7].sampler = extra.repeating;
+    image[GROUND_PICTURES].sampler = extra.repeating;
     for (k = 0; k < 2; k++) {
-        for (i = 0; i < 8; i++) {
+        for (i = 0; i <= GROUND_PICTURES; i++) {
             write[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             write[i].dstSet = k ? second : first;
-            write[i].dstBinding = i < 7 ? SLOT_TEXTURES + 2 + i : SLOT_SAMPLERS + 6;
+            write[i].dstBinding = i < GROUND_PICTURES ? SLOT_TEXTURES + 2 + i : SLOT_SAMPLERS + 20;
             write[i].descriptorCount = 1;
-            write[i].descriptorType = i < 7 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
+            write[i].descriptorType = i < GROUND_PICTURES ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
             write[i].pImageInfo = &image[i];
         }
-        vkUpdateDescriptorSets(device, 8, write, 0, NULL);
+        vkUpdateDescriptorSets(device, GROUND_PICTURES + 1, write, 0, NULL);
     }
 }
 
 static void make_scenery_pipeline(void)
 {
-    VkDescriptorSetLayoutBinding binding[10];
+    VkDescriptorSetLayoutBinding binding[GROUND_PICTURES + 5];
     VkDescriptorSetLayoutCreateInfo slots = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
     VkPushConstantRange frame = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128 };
-    VkDescriptorPoolSize sizes[3] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 },
-                                      { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 14 },
+    VkDescriptorPoolSize sizes[3] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 8 },
+                                      { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * GROUND_PICTURES },
                                       { VK_DESCRIPTOR_TYPE_SAMPLER, 2 } };
     VkDescriptorPoolCreateInfo pool = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     VkDescriptorSetAllocateInfo sets_of = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
@@ -272,14 +338,21 @@ static void make_scenery_pipeline(void)
         binding[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         binding[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
     }
-    for (i = 2; i < 10; i++) {          /* the pixel shader's t2 to t8 and s6 */
-        binding[i].binding = i < 9 ? SLOT_TEXTURES + i : SLOT_SAMPLERS + 6;
-        binding[i].descriptorType = i < 9 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
-        binding[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    for (i = 0; i <= GROUND_PICTURES; i++) {    /* the pixel shader's t2 to t14 and s20 */
+        VkDescriptorSetLayoutBinding *at = &binding[2 + i];
+        at->binding = i < GROUND_PICTURES ? SLOT_TEXTURES + 2 + i : SLOT_SAMPLERS + 20;
+        at->descriptorType = i < GROUND_PICTURES ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
+        at->stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
-    for (i = 0; i < 10; i++)
+    for (i = 0; i < 2; i++) {           /* the trails' pieces and squares */
+        VkDescriptorSetLayoutBinding *at = &binding[GROUND_PICTURES + 3 + i];
+        at->binding = ROAD_BINDING + i;
+        at->descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        at->stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    for (i = 0; i < GROUND_PICTURES + 5; i++)
         binding[i].descriptorCount = 1;
-    slots.bindingCount = 10;
+    slots.bindingCount = GROUND_PICTURES + 5;
     slots.pBindings = binding;
     CHECK(vkCreateDescriptorSetLayout(device, &slots, NULL, &extra.slots));
     layout.setLayoutCount = 1;
@@ -339,22 +412,27 @@ static void make_scenery_pipeline(void)
     CHECK(vkCreateGraphicsPipelines(device, pipeline_cache, 1, &info, NULL, &extra.pipeline));
 }
 
-static void scenery_buffer(Buffer *b, const void *data, size_t bytes, VkDescriptorSet set, int slot)
+static void share_buffer(const Buffer *b, VkDescriptorSet set, int binding)
 {
     VkDescriptorBufferInfo whole = { VK_NULL_HANDLE, 0, VK_WHOLE_SIZE };
     VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
 
-    if (b->buffer)
-        free_buffer(b);
-    make_buffer(b, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    memcpy(b->at, data, bytes);
     whole.buffer = b->buffer;
     write.dstSet = set;
-    write.dstBinding = SLOT_VERTEX_DATA + slot;
+    write.dstBinding = binding;
     write.descriptorCount = 1;
     write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     write.pBufferInfo = &whole;
     vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
+}
+
+static void scenery_buffer(Buffer *b, const void *data, size_t bytes, VkDescriptorSet set, int binding)
+{
+    if (b->buffer)
+        free_buffer(b);
+    make_buffer(b, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    memcpy(b->at, data, bytes);
+    share_buffer(b, set, binding);
 }
 
 /* Draws ours into the current view, if it can by now. If no draw has brought
@@ -381,16 +459,21 @@ static void draw_scenery(void)
         extra.count = data.count;
         extra.shape_vertices = data.shape_vertices;
         extra.ground_vertices = data.ground_vertices;
+        /* both sets have the pixel shader, so both need the trails */
+        scenery_buffer(&extra.pieces, data.road_segments, data.road_segment_bytes, extra.objects, ROAD_BINDING);
+        scenery_buffer(&extra.squares, data.road_cells, data.road_cell_bytes, extra.objects, ROAD_BINDING + 1);
+        share_buffer(&extra.pieces, extra.ground, ROAD_BINDING);
+        share_buffer(&extra.squares, extra.ground, ROAD_BINDING + 1);
         if (data.count) {
             scenery_buffer(&extra.instances, data.instances,
-                           (size_t)data.count * sizeof *data.instances, extra.objects, 0);
+                           (size_t)data.count * sizeof *data.instances, extra.objects, SLOT_VERTEX_DATA);
             scenery_buffer(&extra.shape, data.shape,
-                           (size_t)data.shape_vertices * sizeof *data.shape, extra.objects, 1);
+                           (size_t)data.shape_vertices * sizeof *data.shape, extra.objects, SLOT_VERTEX_DATA + 1);
         }
         if (data.ground_vertices) {
-            scenery_buffer(&extra.identity, data.identity, sizeof *data.identity, extra.ground, 0);
+            scenery_buffer(&extra.identity, data.identity, sizeof *data.identity, extra.ground, SLOT_VERTEX_DATA);
             scenery_buffer(&extra.heights, data.ground,
-                           (size_t)data.ground_vertices * sizeof *data.ground, extra.ground, 1);
+                           (size_t)data.ground_vertices * sizeof *data.ground, extra.ground, SLOT_VERTEX_DATA + 1);
         }
     }
     begin_pass(extra.target);

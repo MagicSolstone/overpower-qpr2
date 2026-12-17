@@ -282,6 +282,96 @@ const View3D = (() => {
     if (more) requestAnimationFrame(redraw);
   }
 
+  // ---- trails on a large map ----------------------------------------------
+  const strips = new Map();                              // trail number -> {key, part}
+  function drawTrails(identity, lit) {
+    const map = Tiled.map, list = trails();
+    let sum = 0;
+    if (map) for (const v of map.versions) sum += v;
+    for (const [n, m] of strips) if (n >= list.length) { drop([m.part]); strips.delete(n) }
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -8);
+    list.forEach((trail, n) => {
+      if (!map || trail.points.length < 2) return;
+      const key = JSON.stringify(trail) + map.key + ":" + sum + ":" + map.loaded.size;
+      let m = strips.get(n);
+      if (!m || m.key !== key) {
+        if (m) drop([m.part]);
+        const [env, name] = Roads.kindOf(trail.kind).game.split("/");
+        m = {key, part: {...buffer(Roads.strip(trail, Tiled.height)), image: texture(`/api/png/${env}/${encodeURIComponent(name)}`)}};
+        strips.set(n, m);
+      }
+      paint(m.part, identity, lit);
+    });
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+  }
+  const trailSpot = p => project([p[0], (Tiled.height(p[0], p[1]) || 0) + 0.3, p[1]]);
+  function drawTrailPoints(ctx) {
+    trails().forEach((trail, n) => {
+      const chosen = trailPick && trailPick.road === n;
+      ctx.strokeStyle = chosen ? "#ffe040" : "rgba(255,255,255,0.55)"; ctx.lineWidth = chosen ? 2 : 1;
+      ctx.beginPath();
+      let pen = false;
+      for (const p of Roads.curve(trail.points)) {
+        const s = trailSpot(p);
+        if (s) ctx[pen ? "lineTo" : "moveTo"](s[0], s[1]);
+        pen = !!s;
+      }
+      ctx.stroke();
+      trail.points.forEach((p, i) => {
+        const s = trailSpot(p);
+        if (!s) return;
+        ctx.beginPath(); ctx.arc(s[0], s[1], chosen && trailPick.point === i ? 7 : 5, 0, 7);
+        ctx.fillStyle = chosen && trailPick.point === i ? "#ffe040" : "#fff"; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = "#000"; ctx.stroke();
+      });
+    });
+  }
+  // a press with the road tool: a point, the middle of a trail, the next point, or a new trail
+  function pressTrail() {
+    const list = trails();
+    for (let n = list.length - 1; n >= 0; n--)
+      for (let i = 0; i < list[n].points.length; i++) {
+        const s = trailSpot(list[n].points[i]);
+        if (s && Math.hypot(s[0] - mouse[0], s[1] - mouse[1]) < 11) {
+          trailPick = {road: n, point: i}; held = {trail: true, moved: false}; showTrails(); return;
+        }
+      }
+    const at = groundHit(...mouse);
+    if (!at) return;
+    const here = [at[0], at[2]];
+    remember(); dirty = true;
+    held = {trail: true, moved: true};
+    for (let n = list.length - 1; n >= 0; n--) {
+      const points = list[n].points;
+      for (let i = 0; i + 1 < points.length; i++) {
+        const [a, b] = [points[i], points[i + 1]], dx = b[0] - a[0], dz = b[1] - a[1];
+        const t = ((here[0] - a[0]) * dx + (here[1] - a[1]) * dz) / (dx * dx + dz * dz || 1);
+        if (t > 0.05 && t < 0.95 && Math.hypot(a[0] + dx * t - here[0], a[1] + dz * t - here[1]) < list[n].width / 2) {
+          points.splice(i + 1, 0, here); trailPick = {road: n, point: i + 1}; showTrails(); return;
+        }
+      }
+    }
+    const t = trailPick && list[trailPick.road];
+    if (t && (trailPick.point === 0 || trailPick.point === t.points.length - 1)) {
+      if (trailPick.point === 0 && t.points.length > 1) t.points.unshift(here);
+      else { t.points.push(here); trailPick.point = t.points.length - 1 }
+    } else {
+      list.push({kind: trailKind, width: trailWidth, points: [here]});
+      trailPick = {road: list.length - 1, point: 0};
+    }
+    showTrails();
+  }
+  function dragTrail() {
+    const at = groundHit(...mouse), t = trailPick && trails()[trailPick.road];
+    if (!at || !t) return;
+    if (!held.moved) {
+      const s = trailSpot(t.points[trailPick.point]);
+      if (s && Math.hypot(s[0] - mouse[0], s[1] - mouse[1]) < 4) return;
+      remember(); held.moved = true; dirty = true;
+    }
+    t.points[trailPick.point] = [at[0], at[2]];
+  }
+
   // ---- models ------------------------------------------------------------
   function boxData(low, high) {       // a solid box as triangles
     const p = i => [i & 1 ? high[0] : low[0], i & 2 ? high[1] : low[1], i & 4 ? high[2] : low[2]];
@@ -346,7 +436,7 @@ const View3D = (() => {
     const lit = [...terrainLight, 1];                  // the track's lighting on its ground
     if (!track.terrain) for (const part of world) paint(part, identity, lit);
     for (const part of ground) paint(part, identity, lit);
-    if (large()) drawTiles(identity, lit);
+    if (large()) { drawTiles(identity, lit); drawTrails(identity, lit) }
     const chosen = new Set(selection());
     for (const b of track.boxes) {
       if (b.kind !== "object" || !shown.has("object")) continue;
@@ -383,6 +473,7 @@ const View3D = (() => {
     gl.enable(gl.DEPTH_TEST);
     if (tool === "sculpt" || tool === "paint") drawBrush(identity);
     labels();
+    if (tool === "road") drawTrailPoints(over.getContext("2d"));
   }
   // a large map is looked at from far off: the track's fog would hide it
   const fogNow = env => large() ? [1500, 14000, 0.7] : env ? env.fog : [250, 1650, 0.75];
@@ -812,6 +903,7 @@ const View3D = (() => {
     if (document.activeElement) document.activeElement.blur();
     if (e.button === 2) { held = {orbit: true, x: e.clientX, y: e.clientY}; return }
     if (e.button === 1) { held = {pan: true, x: e.clientX, y: e.clientY}; e.preventDefault(); return }
+    if (tool === "road") { pressTrail(); redraw(); return }
     if ((tool === "sculpt" || tool === "paint") && track.terrain) {
       const at = groundHit(...mouse);
       if (!at) return;
@@ -875,7 +967,8 @@ const View3D = (() => {
       const k = cam.dist * 0.0017, a = axes(), flat = [Math.sin(cam.yaw), 0, Math.cos(cam.yaw)];
       cam.x += -a.r[0] * dx * k + flat[0] * dy * k; cam.z += -a.r[2] * dx * k + flat[2] * dy * k;
       held.x = e.clientX; held.y = e.clientY;
-    } else if (held.band) held.band[1] = [...mouse];
+    } else if (held.trail) dragTrail();
+    else if (held.band) held.band[1] = [...mouse];
     else if (held.box) {                        // dragging a thing over the ground
       if (Math.hypot(mouse[0] - held.from[0], mouse[1] - held.from[1]) < 4) return;
       begin("move", null, held.from, false); held = {op: true};

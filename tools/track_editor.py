@@ -32,6 +32,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import anim
 import meshio
+import roads
 import blank_map
 import library as lib
 import models
@@ -61,6 +62,7 @@ LIBRARY_PAGE = Path(__file__).with_name("library.html")
 VEHICLE_PAGE = Path(__file__).with_name("vehicle_editor.html")
 SCRIPT = Path(__file__).with_name("editor3d.js")
 TILED_SCRIPT = Path(__file__).with_name("tiled.js")
+ROADS_SCRIPT = Path(__file__).with_name("roads.js")
 PORT = int(os.environ.get("PORT") or 8137)
 SETTINGS = Path("Setup/Tracks.xml")
 
@@ -2803,6 +2805,16 @@ def edge_walls(target):
     return True
 
 
+def set_roads(target, trails):
+    """A large map's trails: kept in terrain.json, written beside its tiles for the game."""
+    spec = load_terrain(target)
+    if not spec or not spec.get("tiled"):
+        raise ValueError("trails are for your own large maps")
+    spec["roads"] = roads.check(trails, spec["x"], spec["z"], spec["size"])
+    roads.write(target.folder / "ground.roads", spec["roads"])
+    terrain_file(target).write_text(json.dumps(spec), "utf-8")
+
+
 def load_terrain(target):
     if not target.custom or not terrain_file(target).exists():
         return None
@@ -3161,6 +3173,11 @@ def save(key, changes):
             raise ValueError("make your own track first: only your own tracks can be relit")
         set_lighting(target, light)
         done.append("lighting")
+    if "roads" in changes:
+        if not target.custom:
+            raise ValueError("trails are for your own large maps")
+        set_roads(target, changes["roads"])
+        done.append("trails")
     if "intro" in changes:
         if not target.custom:
             raise ValueError("make your own track first: only your own tracks have their own flyover")
@@ -3296,6 +3313,8 @@ def new_track(name, mode, source):
                         target.folder / "Levels" / environment(origin.base), dirs_exist_ok=True)
     if origin.custom and ground_file(origin).exists():
         shutil.copy2(ground_file(origin), ground_file(target))
+        if (origin.folder / "ground.roads").exists():
+            shutil.copy2(origin.folder / "ground.roads", target.folder / "ground.roads")
     if mode == "freestyle":
         clear_race(key)
     supply_track(target)
@@ -3507,6 +3526,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/tiled.js":
             return self.reply(TILED_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/roads.js":
+            return self.reply(ROADS_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/api/choices":
             return self.reply(setting_choices())
         if self.path == "/api/tracks":

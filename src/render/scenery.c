@@ -323,6 +323,16 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     out->ground = s_ground;
     out->ground_vertices = s_ground_vertices;
     out->identity = &identity;
+    {
+        /* with no trails, one empty piece and a grid of no squares */
+        static const RoadSegment no_segment;
+        static const uint32_t no_cells[6];
+        const Roads *roads = &s_own.grid.roads;
+        out->road_segments = roads->cells ? (const void *)roads->segment : &no_segment;
+        out->road_segment_bytes = roads->cells ? (size_t)roads->segments * sizeof *roads->segment : sizeof no_segment;
+        out->road_cells = roads->cells ? roads->cells : no_cells;
+        out->road_cell_bytes = roads->cells ? roads->words * sizeof *roads->cells : sizeof no_cells;
+    }
     out->version = s_version;
     note_view(camera, source);
     return 1;
