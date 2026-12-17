@@ -91,19 +91,21 @@ static int have_original;
  * read only shows up one frame later. */
 static volatile LONG mode = NONE;
 static volatile LONG chosen[MODES] = { NONE, NONE, NONE };
-static volatile LONG showing;           /* the banner is up */
+static volatile LONG showing;           /* your maps can be chosen on this page (Y opens the list) */
 static volatile LONG final_page;        /* confirming here starts the game */
 static int applied = NONE;
 static volatile LONG redo;              /* a menu page was made: set the card again */
 static volatile LONG left_menus;        /* a game was started: our pictures are gone */
 
-/* ---- the banner ---------------------------------------------------------- */
+/* ---- the banner ---------------------------------------------------------- *
+ * Challenge only: race maps are items in the game's Track Select strip, and freestyle
+ * opens the list by itself, where a banner as well would be a second selector. */
 
 static void banner_text(char *out, size_t size)
 {
     int m = mode, c, i, total = 0, place = 0;
     out[0] = 0;
-    if (!showing || m == NONE)
+    if (!showing || m != CHALLENGE)
         return;
     c = chosen[m];
     for (i = 0; i < track_count; i++) {
@@ -116,12 +118,10 @@ static void banner_text(char *out, size_t size)
     if (!total)
         return;
     if (c == NONE)
-        snprintf(out, size, "ORIGINAL %s\nLB / RB: switch to your own (%d).  Y: list",
-                 m == RACE ? "TRACKS" : "MAP", total);
+        snprintf(out, size, "ORIGINAL CHALLENGES\nLB / RB: switch to your own (%d).  Y: list", total);
     else
-        snprintf(out, size, "CUSTOM: %s  (%d of %d)\n%s", tracks[c].name, place, total,
-                 m == RACE ? "Any track you pick loads this one.  LB / RB: change.  Y: list"
-                           : "LB / RB: change.  Y: list");
+        snprintf(out, size, "CUSTOM: %s  (%d of %d)\nLB / RB: change.  Y: list",
+                 tracks[c].name, place, total);
 }
 
 /* Only Windows has the banner so far; elsewhere the track card names the track. */
@@ -445,7 +445,7 @@ static int hint_panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t
     char first[64], second[64], name[24];
     int m = mode, c, i, total = 0, place_no = 0;
 
-    if (!showing || m == NONE || room < PANEL_W * 34)
+    if (!showing || m != CHALLENGE || room < PANEL_W * 34)
         return 0;
     c = chosen[m];
     for (i = 0; i < track_count; i++) {
@@ -461,7 +461,7 @@ static int hint_panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t
         pixels[i] = BACK;
     Overlay_Rect(pixels, PANEL_W, 34, 0, 0, PANEL_W, 2, PICK);
     if (c == NONE) {
-        snprintf(first, sizeof first, "YOUR OWN %s: %d", m == RACE ? "TRACKS" : "MAPS", total);
+        snprintf(first, sizeof first, "YOUR OWN CHALLENGES: %d", total);
     } else {
         clip_copy(name, sizeof name, tracks[c].name, 18);
         snprintf(first, sizeof first, "CUSTOM: %s (%d/%d)", name, place_no, total);
@@ -639,14 +639,15 @@ static void watch_pad(int pad, uint8_t *report)
     rb = report[PAD_RB] > 64;
     a = report[PAD_A] > 64;
     if (showing && mode != NONE) {
-        if (lb && !before[pad][0])
-            step(-1);
-        if (rb && !before[pad][1])
-            step(1);
-        if (final_page && mode != FREESTYLE &&
-            ((lb && !before[pad][0]) || (rb && !before[pad][1])))
-            switched[pad] = GetTickCount() | 1;
-        report[PAD_LB] = report[PAD_RB] = 0;     /* ours while the banner is up */
+        if (mode == CHALLENGE) {
+            if (lb && !before[pad][0])
+                step(-1);
+            if (rb && !before[pad][1])
+                step(1);
+            if (final_page && ((lb && !before[pad][0]) || (rb && !before[pad][1])))
+                switched[pad] = GetTickCount() | 1;
+            report[PAD_LB] = report[PAD_RB] = 0;     /* ours while the banner is up */
+        }
         if (a && !before[pad][2] && final_page) {
             showing = 0;
             left_menus = 1;
@@ -734,7 +735,7 @@ void CustomTracks_Page(void)
         if (picker_list(FREESTYLE, list) > 1)
             picker_open_now();
     }
-    fprintf(stderr, "[CUSTOM] page %s%s\n", page, show ? " (switch shown)" : "");
+    fprintf(stderr, "[CUSTOM] page %s%s\n", page, show ? " (your maps offered)" : "");
 }
 
 /* ---- loading a track's settings ------------------------------------------ */

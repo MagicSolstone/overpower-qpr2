@@ -7,8 +7,8 @@ pass to someone else and to play in the real game.
 
 - A 3D map editor (`tools/track_editor.py`): objects, route, AI line, own shapes, new
   ground, track card picture (`docs/track-format.md`).
-- Custom tracks in the game's own menus: race maps scroll in the Track Select strip after the originals, freestyle opens a list, LB / RB on the track, freestyle and
-  challenge screens switches to yours (`src/render/custom_tracks.c`), up to 64.
+- Custom tracks in the game's own menus: race maps scroll in the Track Select strip after the originals, freestyle opens a list, challenge
+  screens switch to yours with LB / RB (`src/render/custom_tracks.c`), up to 64.
 - Our Graphics page inside the Options menu (`src/render/menu_gfx.c`), which also
   shows how to add pages and rows to the game's menus.
 - **Mod packs (new, `tools/modpack.py`, Mods tab of the launcher):** a track is one
@@ -59,8 +59,7 @@ pass to someone else and to play in the real game.
 
 ## Track list in the game (built 2026-12-09)
 
-On a screen that shows the custom switch (race track select; freestyle and
-challenge map screens), **Y** opens a list of your tracks for that mode, with the
+On the freestyle and challenge screens, **Y** opens a list of your tracks for that mode, with the
 original at the top. Up and down move, **A** picks, **B** or **Y** close. The right
 side shows the track's card picture (read from its `.bog`, DXT1), its author and a
 few lines about it (`author`, `about` in `track.json`, which packs write). It is an
@@ -68,7 +67,7 @@ overlay laid over the window like the F1 options screen (`CustomTracks_Panel` in
 `custom_tracks.c`, drawn with `Overlay_Text` from `options_menu.c`), so it is the same
 on Windows and Linux and follows any controller. The press that closes it is held
 back from the game until released, so picking does not also confirm the track.
-LB / RB still step one at a time. Checked headless on Linux with three race tracks;
+In challenge, LB / RB also step one at a time. Checked headless on Linux with three race tracks;
 not yet checked on Windows, in freestyle or challenge, or with more than eight tracks
 (it scrolls, untried).
 

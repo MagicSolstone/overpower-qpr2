@@ -250,8 +250,8 @@ py -3 tools\track_editor.py
 
 The editor is 3D: place any of the game's objects, make your own ramps and
 shapes, replace the ground and sculpt and paint it, and give a track its menu
-picture. In the game, **LB / RB** switches between the original and your own
-race, freestyle and challenge tracks. How to use it, its limits and the file
+picture. In the game, your race tracks follow the originals in Track Select,
+freestyle opens a list of your maps, and challenge switches with **LB / RB**. How to use it, its limits and the file
 formats are in [docs/track-format.md](docs/track-format.md).
 
 ## PC renderer

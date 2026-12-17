@@ -1052,8 +1052,8 @@ class Launcher:
         tk.Label(page, bg=PANEL, fg=TEXT, font=("Segoe UI", 10), justify="left", anchor="w",
                  wraplength=px(484),
                  text="Tracks made in the map editor. Share one as a single file, or install "
-                      "one someone sent you. In the game, press LB / RB on the track screen "
-                      "to switch to yours.").pack(fill="x", padx=px(16), pady=(px(14), px(8)))
+                      "one someone sent you. In the game, your race tracks follow the "
+                      "originals on the track screen.").pack(fill="x", padx=px(16), pady=(px(14), px(8)))
         row = tk.Frame(page, bg=PANEL)
         row.pack(fill="both", expand=True, padx=px(16))
         side = tk.Frame(row, bg=PANEL)
