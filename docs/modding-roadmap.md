@@ -94,7 +94,7 @@ Wishlist, roughly in order of how achievable it looks:
 
 ## Editor: track checker (2026-12-09)
 
-**Check my track** (Track tab) and every Save look for what would stop a track
+**Check my track** (Map settings) and every Save look for what would stop a track
 playing: start line, arch, 8 start slots, a race route that ends at the arch and uses
 only checkpoints that exist, a driving line with no dead ends or broken links, start
 things outside or far under new ground, impossible positions, bad draw distance. Click a
@@ -167,7 +167,7 @@ swapped track file the second pick showed the new objects and no old tint, and t
 the working flow is Save in the editor, then Pause, Quit, pick the track again (no game restart). Still open: a real
 in-game reload key would need the level loader decompiled.
 
-Texture blending (done, v0.5.11): the Ground tab has a Blend textures box. At Save the page paints each tile where
+Texture blending (done, v0.5.11): Map settings, Ground has a Blend textures box. At Save the page paints each tile where
 textures meet into one 512 px picture, with a ragged soft edge; tiles of one texture keep the sharp tiling texture.
 Saving a fully mixed 512 m ground takes about 20 s. Seen working in game on Linux.
 

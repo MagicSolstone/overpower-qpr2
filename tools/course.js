@@ -134,7 +134,7 @@ function scatterAt(at, erase) {
 
 function showScatter() {
   const el = document.querySelector("#scatterchosen");
-  el.textContent = scatter.models.size ? "Scattering: " + [...scatter.models].join(", ") : "Nothing chosen: click models in the list below.";
+  el.textContent = el.title = scatter.models.size ? "Scattering: " + [...scatter.models].join(", ") : "Nothing chosen yet.";
   for (const [id, key] of [["sradius", null], ["sspacing", "spacing"], ["ssmall", "small"], ["slarge", "large"]]) {
     const input = document.querySelector("#" + id), value = key ? scatter[key] : brush.radius;
     input.value = value; input.nextElementSibling.textContent = value;

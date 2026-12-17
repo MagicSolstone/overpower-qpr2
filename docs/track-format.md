@@ -11,23 +11,34 @@ py -3 tools\track_editor.py
 Open <http://127.0.0.1:8137>, then **Save** when done. Restart the editor after
 updating the project.
 
+The screen is laid out by what a thing belongs to, so changing tool never moves
+the settings of what is selected:
+
+| Place | Holds |
+|---|---|
+| Bar along the top | The settings of the tool in hand |
+| Right panel | What is selected: Put on ground, duplicate, delete, its values. With nothing selected, what the map still needs |
+| **+ Add object** (**A**) | Object pictures, your shapes and saved groups, making a shape |
+| **Layers & list** | What is shown, and finding things by name |
+| **Map settings** | What is set once per map: look, weather, ground, track card, flyover, checks, all settings, new track |
+
 | To do this | Use |
 |---|---|
 | Look around | Right drag turns, wheel zooms, dragging the ground moves. **Map** gives the flat view |
 | Move, turn, scale | **G**, **R**, **S**, then **X**, **Y** or **Z** and a number if wanted; click or Enter keeps, Esc cancels. Or drag the coloured handles, or the thing itself. **Snap** (or Ctrl) steps by 0.5 m, 15 degrees, 0.1. Your own shapes stretch wide, tall and deep separately; the game's models only have one size (see Placed objects) |
 | Lower or raise | Page Down / Page Up, End puts it on the ground |
-| Select several | Shift+click, or Shift+drag a box. The **In this track** list finds things by name |
+| Select several | Shift+click, or Shift+drag a box. **Layers & list** finds things by name |
 | Look at the selection | **F**. Arrow keys move the view; WASD, Q and E fly while the right button is held |
 | Copy, delete, undo | Shift+D (copy and move) or Ctrl+D, Delete or X, Ctrl+Z / Ctrl+Y |
-| Add an object | **Objects** tab: pick from the pictured list, click the ground. Any object from any level. It comes in at the size the game's own tracks use (the models are built at very different scales) |
-| See what a map still needs | The top of the **Objects** tab. A race needs a start line, 8 start positions, checkpoints and an AI line; **Move the start to the middle of the view** takes the start line and positions together. Freestyle needs start positions only |
+| Add an object | **+ Add object**: pick from the pictured list, click the ground. Any object from any level. It comes in at the size the game's own tracks use (the models are built at very different scales) |
+| See what a map still needs | The right panel with nothing selected. A race needs a start line, 8 start positions, checkpoints and an AI line; **Move the start to the middle of the view** takes the start line and positions together. Freestyle needs start positions only |
 | Draw the race route | **Route**: each click adds the next checkpoint. The dashed yellow line shows the order |
 | Change where computer riders drive | **AI line**: click the ground to add a point after the selected one; drag or delete the orange points. Teal lines show the room on each side (drag a selected point's white handles; Shift sets both); past the dashed red line riders are put back. To fork it, select a point, **Start a fork here**, click out the other way and click a point further along to join it; **Remove this side of the fork** takes one away. **Make it from the checkpoints** gives a rough start, **Draw a new one** starts empty |
-| Make your own ramp or shape | **My shapes**: ready-made shapes or an `.obj` file, textured with a colour, picture or game texture; solid or not |
-| An empty map | **Track** tab, Make a new track, Start from **Blank map**: size and sky; flat ground (256 to 1024 m) or rolling country (2, 4, 8 km, drawn only by Vulkan), start, checkpoints and driving line, nothing else |
-| New ground (your own tracks only) | **Ground**: hills, flat, volcano or canyon, 256 to 1024 m. Then Raise, Lower, Smooth, Flatten, Cliff, and Paint. Blocky style and distant mountains are options |
+| Make your own ramp or shape | **+ Add object**, **Make a shape or bring a model**: ready-made shapes or an `.obj` file, textured with a colour, picture or game texture; solid or not |
+| An empty map | **Map settings**, **New track**, Start from **Blank map**: size and sky; flat ground (256 to 1024 m) or rolling country (2, 4, 8 km, drawn only by Vulkan), start, checkpoints and driving line, nothing else |
+| New ground (your own tracks only) | **Map settings**, **Ground**: hills, flat, volcano or canyon, 256 to 1024 m. Then Raise, Lower, Smooth, Flatten, Cliff, and Paint. Blocky style and distant mountains are options |
 | Change the brush without leaving the view | **Ctrl+wheel**: size (sculpt, paint, scatter). **Alt+wheel**: strength (sculpt). The ring goes from green (gentle) to red (strongest). Strength sets how fast Raise, Lower, Smooth and Flatten work, and how high Cliff lifts |
-| Track card picture | **Track** tab: from the 3D view or a picture file |
+| Track card picture | **Map settings**, **Card & flyover**: from the 3D view or a picture file |
 | How many objects | About **900** on a whole map. Past that the game leaves some out of the race, however far apart they are (tested on Windows with palm trees; the originals hold up to 663). The Scatter brush stops there, and Save and **Check** warn |
 | Top-down view | **Map** (or **Tab**): the 3D renderer looking straight down, so ground and models stay sharp at any zoom; drag things to move them. Stadium roofs are cut away. Where 3D cannot draw, it shows the old flat painting |
 
@@ -504,7 +515,7 @@ What it cannot do, and why:
   file is on the disc and the game reads it by number, so this needs the same
   overlay mechanism as tracks; not tried.
 
-Boulders (done): the **My shapes** tab has Boulder and Pile of boulders (lumpy solid
+Boulders (done): **Make a shape** has Boulder and Pile of boulders (lumpy solid
 rocks of any size) and a **Quick boulders** button that makes both with the track's own
 rock texture and starts placing. They are ordinary solid shapes, so the game treats them
 like any placed object. Checked in the editor only; not driven in the game yet.
@@ -522,6 +533,6 @@ camera moves to) and the Camera Focus Point whose `mIndex` equals its `FocusInde
 Every position is three float32 values stored once in the binary, so they are patched in place.
 Tested: a track's own `Levels\Dunes1\World\Dunes1BIN.xml` in its overlay changes both shots.
 `track_editor.py intro_shots` finds them (most tracks have two; where a value occurs more than
-once in the binary the shot is skipped). The editor's Track tab edits them and stores
+once in the binary the shot is skipped). The editor's **Card & flyover** page edits them and stores
 them in `track.json` as `intro`.
 The track card picture is the "small menu picture" list (`FrontEnd\Track_<name>_SMALL`, 15 entries), so there is no separate selector icon.
