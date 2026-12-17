@@ -444,8 +444,21 @@ function drawMap(){
     ctx.strokeStyle=ctx.fillStyle=COLOURS["AI line"]; ctx.lineWidth=2; ctx.beginPath();
     for(const b of linePoints()) for(const n of b.next) if(at.has(n)){ctx.moveTo(...at.get(b.id)); ctx.lineTo(...at.get(n))}
     ctx.stroke();
-    for(const b of linePoints()){const [sx,sy]=at.get(b.id), r=b===picked?5:2;
-      ctx.fillStyle=b===picked?"#fff":COLOURS["AI line"]; ctx.fillRect(sx-r,sy-r,r*2,r*2)}
+    if(showSides()){
+      const sides=lineSides();
+      for(const [key,colour,dash] of [["room","#40f0e0",[]],["reset","#ff5050",[6,5]]]){
+        ctx.strokeStyle=colour; ctx.lineWidth=1; ctx.setLineDash(dash); ctx.beginPath();
+        for(const b of linePoints()) for(const n of b.next) if(sides.has(n)) for(const k of [0,1]){
+          ctx.moveTo(...toScreen(...sides.get(b.id)[key][k])); ctx.lineTo(...toScreen(...sides.get(n)[key][k]))}
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      if(picked?.kind==="AI line") for(const p of sides.get(picked.id).room){const [sx,sy]=toScreen(...p);
+        ctx.fillStyle="#fff"; ctx.fillRect(sx-5,sy-5,10,10); ctx.strokeStyle="#000"; ctx.strokeRect(sx-5,sy-5,10,10)}
+    }
+    for(const b of linePoints()){const [sx,sy]=at.get(b.id), r=b===picked?7:tool==="line"?5:3;
+      ctx.fillStyle=b===picked?"#fff":NODE_COLOUR; ctx.strokeStyle="#000"; ctx.lineWidth=1;
+      ctx.beginPath(); ctx.arc(sx,sy,r,0,7); ctx.fill(); ctx.stroke()}
   }
   for(const b of track.boxes){
     if(!shown.has(b.kind)||b.kind==="AI line") continue;
@@ -497,6 +510,10 @@ cv.onpointerdown=e=>{
     const [hx,hy]=handle(picked);
     if(Math.hypot(hx-x,hy-y)<11){remember(); mapHeld={x,y,turning:picked}; return}
   }
+  if(picked?.kind==="AI line"&&showSides()){
+    const side=lineSides().get(picked.id).room.findIndex(p=>{const [sx,sy]=toScreen(...p); return Math.hypot(sx-x,sy-y)<10});
+    if(side>=0){remember(); mapHeld={x,y,room:picked,side}; return}
+  }
   for(const b of track.boxes){ if(!shown.has(b.kind)) continue;
     const [sx,sy]=toScreen(b.position[0],b.position[2]); let d=Math.hypot(sx-x,sy-y);
     if(b.kind==="arch"){    // anywhere on its shape, though a box's middle wins
@@ -515,6 +532,7 @@ cv.onpointerdown=e=>{
 };
 cv.onpointermove=e=>{
   if(!mapHeld) return; const dx=e.offsetX-mapHeld.x, dy=e.offsetY-mapHeld.y;
+  if(mapHeld.room){setRoom(mapHeld.room,mapHeld.side,...toWorld(e.offsetX,e.offsetY),e.shiftKey); drawMap(); return}
   if(mapHeld.turning){
     const [sx,sy]=toScreen(mapHeld.turning.position[0],mapHeld.turning.position[2]);
     let degrees=Math.atan2(e.offsetX-sx,sy-e.offsetY)*180/Math.PI;
@@ -594,10 +612,10 @@ function showBox(){
   const b=picked, n=v=>Math.round(v*100)/100;
   if(b.kind==="AI line"){
     ["X","Height","Z"].forEach((t,i)=>field(el,t,n(b.position[i]),v=>b.position[i]=+v,"number"));
-    field(el,"Room one side (m)",n(-b.widths[0]),v=>b.widths[0]=-Math.max(0,+v),"number");
-    field(el,"Room other side (m)",n(b.widths[1]),v=>b.widths[1]=Math.max(0,+v),"number");
+    field(el,"Room to the left (m)",n(-b.widths[0]),v=>b.widths[0]=-Math.max(0,+v),"number");
+    field(el,"Room to the right (m)",n(b.widths[1]),v=>b.widths[1]=Math.max(0,+v),"number");
     const note=document.createElement("p");
-    note.textContent="A point of the computer riders' line. Copy adds one after it; Delete joins its neighbours.";
+    note.textContent=`A point of the computer riders' line. Drag its white handles to set the room (Shift: both sides). A rider beyond the dashed red line, ${RESET_MARGIN} m past the room, is put back after 5 seconds. Copy adds a point after it; Delete joins its neighbours.`;
     el.append(note); return;
   }
   const object=b.kind==="object", arch=b.kind==="arch";
@@ -666,6 +684,33 @@ function lineHeight(){
     .filter(v=>v!==null&&Math.abs(v)<5).sort((a,b)=>a-b);
   return above.length?above[above.length>>1]:0;       // the game's own lie on it
 }
+// Where each point's room ends and where the game puts a rider back, as [x, z]
+// on either side (0 left, 1 right of the way the line runs). The game allows
+// RESET_MARGIN metres beyond the room, measured from the middle of it
+// (sub_000AC190, sub_000ABA20), for five seconds.
+const RESET_MARGIN=15, NODE_COLOUR="#ff9020";
+function lineSides(){
+  const mine=linePoints(), byId=new Map(mine.map(b=>[b.id,b])), before=new Map();
+  for(const p of mine) for(const n of p.next) if(!before.has(n)) before.set(n,p);
+  return new Map(mine.map(p=>{
+    const a=before.get(p.id)||p, c=byId.get(p.next[0])||p;
+    const dx=c.position[0]-a.position[0], dz=c.position[2]-a.position[2], long=Math.hypot(dx,dz)||1;
+    const right=[dz/long,-dx/long], mid=(p.widths[0]+p.widths[1])/2;
+    const at=v=>[p.position[0]+right[0]*v,p.position[2]+right[1]*v];
+    return [p.id,{right,room:p.widths.slice(0,2).map(at),
+      reset:[at(mid+p.widths[0]-RESET_MARGIN),at(mid+p.widths[1]+RESET_MARGIN)]}];
+  }));
+}
+// the edges are shown while the line is what is being worked on
+const showSides=()=>shown.has("AI line")&&(tool==="line"||picked?.kind==="AI line");
+// dragging an edge handle: the room on that side reaches to [x, z]
+function setRoom(p,side,x,z,both){
+  const right=lineSides().get(p.id).right, away=(x-p.position[0])*right[0]+(z-p.position[2])*right[1];
+  const room=Math.round(Math.max(0,side?away:-away)*2)/2;
+  for(const k of both?[0,1]:[side]) p.widths[k]=k?room:-room;
+  dirty=true; showBox();
+}
+
 // puts a new point after `from`, between it and where it led
 function lineAfter(from,position){
   const added=linePoint(lineId(),position,from.next.length?[from.next[0]]:[from.id],[...from.widths]);
@@ -995,7 +1040,7 @@ async function loadLibrary(){
 // ---- tools -------------------------------------------------------------------
 const HELP={scatter:"Drag over the ground to scatter the chosen models; hold Shift to take them away.",road:"Click the ground to lay trail points; drag one to move it.",
   select:"G move, R turn, S scale (then X, Y or Z, or type a number). Drag the coloured handles. Shift+click or Shift+drag selects more. F looks at it. Right drag turns the view (+WASD flies), wheel zooms.",
-  line:"Where computer riders drive. Click the ground to add a point after the selected one. Click a point to select it, drag it to move it, Delete removes it. Esc stops.",
+  line:"Where computer riders drive. Click the ground to add a point. Drag an orange point to move it, or its white handles to set the room. Past the red dashes, riders are put back. Delete removes, Esc stops.",
   route:"Click the ground to add the next checkpoint there. Select a checkpoint first to add after that one. Esc stops.",
   place:"Click the ground to place it. Shift keeps placing. Esc stops.",
   sculpt:"Hold the left button on the ground. Right drag turns the view.",

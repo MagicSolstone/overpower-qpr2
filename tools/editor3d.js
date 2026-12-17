@@ -630,6 +630,7 @@ const View3D = (() => {
   function drawAiLine() {
     const mine = linePoints(), seen = new Map(mine.map(b => [b.id, project(b.position)]));
     const chosen = new Set(selection()), far = tool === "line" ? 2500 : 600;
+    if (showSides()) drawSides(mine, far);
     ctx.strokeStyle = ctx.fillStyle = COLOURS["AI line"]; ctx.lineWidth = 2;
     for (const p of mine) for (const n of p.next) {
       const a = seen.get(p.id), b = seen.get(n);
@@ -640,11 +641,37 @@ const View3D = (() => {
       ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(-4, 4); ctx.lineTo(-4, -4); ctx.fill(); ctx.restore();
     }
     for (const p of mine) {
-      const s = seen.get(p.id), big = chosen.has(p) ? 5 : tool === "line" ? 3 : 2;
+      const s = seen.get(p.id), big = chosen.has(p) ? 8 : tool === "line" ? 6 : 3;
       if (!s || s[2] >= (tool === "line" ? 2500 : 250)) continue;
-      ctx.fillStyle = chosen.has(p) ? "#fff" : COLOURS["AI line"];
-      ctx.fillRect(s[0] - big, s[1] - big, big * 2, big * 2);
+      ctx.fillStyle = chosen.has(p) ? "#fff" : NODE_COLOUR; ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(s[0], s[1], big, 0, 7); ctx.fill(); ctx.stroke();
     }
+    for (const h of roomHandles()) {
+      ctx.fillStyle = "#fff"; ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
+      ctx.fillRect(h.s[0] - 6, h.s[1] - 6, 12, 12); ctx.strokeRect(h.s[0] - 6, h.s[1] - 6, 12, 12);
+    }
+  }
+  // a point of the edges: on your own ground, else level with its line point
+  // (searching an original track's triangles for every one of them is too slow)
+  const onGround = ([x, z], y) => project([x, ((track.terrain ? terrainHeight(x, z) : null) ?? y) + 0.3, z]);
+  // the room on each side of the line (teal) and where riders are put back (red)
+  function drawSides(mine, far) {
+    const sides = lineSides(), byId = new Map(mine.map(b => [b.id, b]));
+    for (const [key, colour, dash] of [["room", "#40f0e0", []], ["reset", "#ff5050", [7, 5]]]) {
+      ctx.strokeStyle = colour; ctx.lineWidth = 1.5; ctx.setLineDash(dash); ctx.beginPath();
+      for (const p of mine) for (const n of p.next) for (const k of [0, 1]) {
+        if (!byId.has(n)) continue;
+        const a = onGround(sides.get(p.id)[key][k], p.position[1]), b = onGround(sides.get(n)[key][k], byId.get(n).position[1]);
+        if (a && b && Math.min(a[2], b[2]) < far) { ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]) }
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  // the selected point's two room handles, on screen
+  function roomHandles() {
+    if (picked?.kind !== "AI line" || !showSides()) return [];
+    return lineSides().get(picked.id).room.map((p, side) => ({side, s: onGround(p, picked.position[1])})).filter(h => h.s);
   }
 
   // the race route: a line through the checkpoints in the order they are driven
@@ -851,7 +878,7 @@ const View3D = (() => {
 
   // ---- picking and editing -------------------------------------------------
   function pickAt(x, y) {
-    let best = null, dist = 14;
+    let best = null, dist = tool === "line" ? 18 : 14;        // the line's points are drawn large
     for (const b of track.boxes) {
       if (b.kind === "object" || b.kind === "arch" || !shown.has(b.kind)) continue;
       const s = project(b.position);
@@ -984,6 +1011,8 @@ const View3D = (() => {
       if (at) addCheckpoint(at);
       return;
     }
+    const room = roomHandles().find(h => Math.hypot(h.s[0] - mouse[0], h.s[1] - mouse[1]) < 11);
+    if (room) { remember(); held = {room: picked, side: room.side}; return }
     // drawing the driving line: a press on its own points or handles edits them,
     // a press anywhere else adds a point there
     if (tool === "line" && handleAt(...mouse) === null) {
@@ -1030,6 +1059,10 @@ const View3D = (() => {
       cam.x += -a.r[0] * dx * k + flat[0] * dy * k; cam.z += -a.r[2] * dx * k + flat[2] * dy * k;
       held.x = e.clientX; held.y = e.clientY;
     } else if (held.trail) dragTrail();
+    else if (held.room) {
+      const at = groundHit(...mouse);
+      if (at) setRoom(held.room, held.side, at[0], at[2], e.shiftKey);
+    }
     else if (held.jump) redraw();
     else if (held.scatter) {                       // a dab every third of the brush
       const at = groundHit(...mouse);
