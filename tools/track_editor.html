@@ -346,7 +346,8 @@ async function api(url,body){
 const redraw=()=>{View3D.redraw(); if(cv.style.display!=="none") drawMap()};
 
 // ---- the flat map ---------------------------------------------------------
-// the ground is painted once into a large picture, then moved and scaled
+// What is under the marks is View3D.overhead's picture. Where 3D cannot draw, it
+// is the ground painted once into a large picture, then moved and scaled.
 // ground of your own on the map: each cell in its texture's colour, lighter
 // where higher
 const means=new Map();
@@ -433,8 +434,12 @@ function label(text,x,y){ctx.font="12px system-ui"; ctx.lineWidth=3; ctx.strokeS
 function drawMap(){
   if(!track) return;
   cv.width=cv.clientWidth; cv.height=cv.clientHeight;
-  const [ix,iy]=toScreen(paintedGround.left,paintedGround.top), k=view.scale/paintedGround.scale;
-  ctx.drawImage(paintedGround.image,ix,iy,paintedGround.image.width*k,paintedGround.image.height*k);
+  const scene=View3D.overhead(view,cv.width,cv.height), chosen=new Set(View3D.selection());
+  if(scene) ctx.drawImage(scene,0,0);
+  else{
+    const [ix,iy]=toScreen(paintedGround.left,paintedGround.top), k=view.scale/paintedGround.scale;
+    ctx.drawImage(paintedGround.image,ix,iy,paintedGround.image.width*k,paintedGround.image.height*k);
+  }
   for(const t of trails()) if(t.points.length>1){
     ctx.strokeStyle="#c9a26a"; ctx.lineWidth=3; ctx.beginPath();
     Roads.curve(t).forEach((p,i)=>ctx[i?"lineTo":"moveTo"](...toScreen(p[0],p[1])));
@@ -475,7 +480,8 @@ function drawMap(){
     } else if(b.kind==="object"){
       const m=library.get(b.name.slice(0,-4).toLowerCase());
       const s=drawnSize(b);
-      if(m){outline(corners(b.position,b.rotation,m.low[0]*s[0],m.high[0]*s[0],m.low[2]*s[2],m.high[2]*s[2])); ctx.stroke()}
+      // the models show for themselves; a frame marks only the chosen ones
+      if(m&&(!scene||b===picked||chosen.has(b))){outline(corners(b.position,b.rotation,m.low[0]*s[0],m.high[0]*s[0],m.low[2]*s[2],m.high[2]*s[2])); ctx.stroke()}
       ctx.fillRect(sx-2,sy-2,4,4);
       if(b===picked) label(b.name,sx+9,sy-7);
       continue;

@@ -22,8 +22,9 @@ const View3D = (() => {
   void main(){ vec4 p=model*vec4(pos,1.); w=p.xyz; t=uv; gl_Position=view*p; }`;
   const FS = `#version 300 es
   precision highp float; in vec2 t; in vec3 w; out vec4 colour;
-  uniform sampler2D image; uniform vec4 tint; uniform float flatness; uniform vec3 eye, haze, fog;
+  uniform sampler2D image; uniform vec4 tint; uniform float flatness, ceiling; uniform vec3 eye, haze, fog;
   void main(){
+    if(w.y>ceiling) discard;
     vec4 c = flatness>0.5 ? tint : texture(image,t)*tint;
     if(c.a<0.2) discard;
     if(flatness<0.5){
@@ -235,19 +236,21 @@ const View3D = (() => {
     detailed = new Map(); blocks = new Map();
   }
   const buffers = groups => [...groups].map(([game, data]) => ({...buffer(data), image: terrainTexture({game})}));
-  function drawTiles(identity, lit) {
+  // `look`: the point the tiles are detailed around, the tiles from it drawn with
+  // every height, and those drawn at all (-1: the coarse picture only)
+  function drawTiles(identity, lit, look = {x: cam.x, z: cam.z, near: NEAR, reach: cam.dist > 1500 ? -1 : MIDDLE}) {
     const map = Tiled.map;
     if (!map) return;
     const s = map.spec, side = Tiled.N * s.spacing, across = map.tiles;
-    const fx = Math.floor((cam.x - s.x) / side), fz = Math.floor((cam.z - s.z) / side);
+    const fx = Math.floor((look.x - s.x) / side), fz = Math.floor((look.z - s.z) / side);
     const covered = new Set();
     let budget = 4, more = false;              // tiles built in one picture
-    const reach = cam.dist > 1500 ? -1 : MIDDLE;
+    const reach = look.reach;
     for (let tz = Math.max(0, fz - reach); tz <= Math.min(across - 1, fz + reach); tz++)
       for (let tx = Math.max(0, fx - reach); tx <= Math.min(across - 1, fx + reach); tx++) {
         const t = Tiled.tile(tx, tz);
         if (!t) continue;                      // on its way
-        const step = Math.max(Math.abs(tx - fx), Math.abs(tz - fz)) <= NEAR ? 1 : 4;
+        const step = Math.max(Math.abs(tx - fx), Math.abs(tz - fz)) <= look.near ? 1 : 4;
         let m = detailed.get(t.at);
         if (!m || m.step !== step || m.version !== map.versions[t.at]) {
           if (budget > 0) {
@@ -429,6 +432,7 @@ const View3D = (() => {
     gl.enable(gl.DEPTH_TEST);
     gl.useProgram(program);
     gl.uniformMatrix4fv(loc.view, false, viewMatrix(a, w / h));
+    gl.uniform1f(loc.ceiling, 1e9);
     gl.uniform3fv(loc.eye, a.eye); gl.uniform3fv(loc.haze, sky);
     gl.uniform3fv(loc.fog, fogNow(env));
     const identity = modelMatrix([0, 0, 0], UPRIGHT, ONE), white = [1, 1, 1, 1];
@@ -478,6 +482,51 @@ const View3D = (() => {
     if (tool === "sculpt" && brush.mode === "slope") drawSlope(over.getContext("2d"));
     if (tool === "sculpt" && brush.mode === "jump" && track.terrain) drawJump(over.getContext("2d"));
   }
+  // The map view's picture: the same ground and models, seen straight down with no
+  // perspective, so it lines up with the marks drawn over it at any zoom. Drawn
+  // into the (hidden) 3D canvas, to be copied at once. null if 3D cannot draw.
+  function overhead(look, width, height) {
+    if (!gl || gl.isContextLost() || !track || !width || !height) return null;
+    dirtyFrame = false;
+    if (groundStale) buildGround();
+    cv.width = width; cv.height = height;
+    const sx = 2 * look.scale / width, sy = 2 * look.scale / height;
+    // world x goes right, z up the screen, and whatever is higher hides what is under it
+    const straightDown = new Float32Array([sx, 0, 0, 0, 0, 0, -1 / 5000, 0, 0, sy, 0, 0, -look.x * sx, -look.z * sy, 0, 1]);
+    gl.viewport(0, 0, width, height);
+    gl.clearColor(0.07, 0.08, 0.1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.useProgram(program);
+    gl.uniformMatrix4fv(loc.view, false, straightDown);
+    gl.uniform3fv(loc.eye, [look.x, 0, look.z]); gl.uniform3fv(loc.haze, [0, 0, 0]);
+    gl.uniform3fv(loc.fog, [1e9, 2e9, 0]);
+    const identity = modelMatrix([0, 0, 0], UPRIGHT, ONE), lit = [...terrainLight, 1];
+    // a stadium has a roof: cut its scenery off a little above the highest place raced or started on
+    const roofed = !track.terrain && /^stadium/i.test(track.env);
+    gl.uniform1f(loc.ceiling, roofed ? 12 + Math.max(...track.boxes.filter(b => b.kind === "grid" || b.kind === "AI line").map(b => b.position[1])) : 1e9);
+    if (!track.terrain) for (const part of world) paint(part, identity, lit);
+    gl.uniform1f(loc.ceiling, 1e9);
+    for (const part of ground) paint(part, identity, lit);
+    if (large()) {
+      const map = Tiled.map;
+      const across = map ? Math.ceil(Math.max(width, height) / 2 / look.scale / (Tiled.N * map.spec.spacing)) : 0;
+      drawTiles(identity, lit, {x: look.x, z: look.z, near: across <= 5 ? across : -1, reach: across <= 12 ? across : -1});
+      drawTrails(identity, lit);
+    }
+    const chosen = new Set(selection());
+    for (const b of track.boxes) {
+      if (b.kind !== "object" || !shown.has("object")) continue;
+      const tint = chosen.has(b) ? [1.5, 1.35, 0.7, 1] : [1, 1, 1, 1];
+      for (const part of mesh(b.name.slice(0, -4)).parts)
+        paint(part, modelMatrix(b.position, b.rotation, drawnSize(b)), part.image ? tint : [0.7, 0.6, 0.45, 1]);
+    }
+    // a browser that has given up on 3D leaves the picture empty, not even cleared
+    const corner = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, corner);
+    return corner[3] ? cv : null;
+  }
+
   // a large map is looked at from far off: the track's fog would hide it
   const fogNow = env => large() ? [1500, 14000, 0.7] : env ? env.fog : [250, 1650, 0.75];
   // ---- sky, fog and water, as the track's settings describe them ----------------
@@ -1111,7 +1160,7 @@ const View3D = (() => {
       if (fly && keys.has("q")) { cam.y -= speed; redraw() }
       if (held && held.stroke) { stroke(Math.min(0.1, (now - held.time) / 1000)); held.time = now }
       if (dirtyFrame && track) { dirtyFrame = false; render() }
-    }
+    } else if (dirtyFrame && track) { dirtyFrame = false; drawMap() }   // a picture or model has arrived
     requestAnimationFrame(tick);
   }
   const visible = () => cv && cv.style.display !== "none";
@@ -1121,6 +1170,7 @@ const View3D = (() => {
     // where the view's camera is, and the point it looks at (for placing the flyover camera)
     viewPoint() { return {eye: axes().eye, target: [cam.x, cam.y, cam.z]} },
     redraw,
+    overhead,
     visible,
     selection,
     choose,
@@ -1168,7 +1218,7 @@ const View3D = (() => {
       gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FS));
       gl.linkProgram(program);
       loc = {};
-      for (const n of ["view", "model", "tint", "flatness", "eye", "haze", "fog"]) loc[n] = gl.getUniformLocation(program, n);
+      for (const n of ["view", "model", "tint", "flatness", "ceiling", "eye", "haze", "fog"]) loc[n] = gl.getUniformLocation(program, n);
       const corner = i => [i & 1 ? 0.5 : -0.5, i & 2 ? 0.5 : -0.5, i & 4 ? 0.5 : -0.5];
       const edges = [];
       for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) edges.push(...corner(i), 0, 0, ...corner(i | bit), 0, 0);
