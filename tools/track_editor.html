@@ -170,7 +170,14 @@
       <div id="sculptbox">
       <h2>Sculpt</h2>
       <div class="row" id="brushes"><button data-brush="raise" class="on">Raise</button><button data-brush="lower">Lower</button>
-        <button data-brush="smooth">Smooth</button><button data-brush="flatten">Flatten</button><button data-brush="cliff">Cliff</button><button data-brush="slope">Slope</button></div>
+        <button data-brush="smooth">Smooth</button><button data-brush="flatten">Flatten</button><button data-brush="cliff">Cliff</button><button data-brush="slope">Slope</button><button data-brush="jump">Jump</button></div>
+      <div id="jumpbox" style="display:none">
+        <div class="row" id="jumpkinds"></div>
+        <label>Height (m) <input type="range" id="jheight" min="0.5" max="8" step="0.5"> <span></span></label>
+        <label>Length (m) <input type="range" id="jlength" min="8" max="90"> <span></span></label>
+        <label>Width (m) <input type="range" id="jwidth" min="4" max="40"> <span></span></label>
+        <div>Press where the jump should start, drag the way it is ridden, and let go. A click alone points it away from you. It adds onto the ground, so it follows slopes and banks.</div>
+      </div>
       <div id="slopebox" style="display:none">
         <label>Start height (m) <input type="number" id="slfrom" step="0.5"></label>
         <label>End height (m) <input type="number" id="slto" step="0.5"></label>
@@ -1062,7 +1069,8 @@ function setTool(name){
   if(track&&mapMode()==="freestyle"&&(name==="route"||name==="line")) return say("A freestyle map has no checkpoints or AI line.");
   tool=name; if(name!=="place"&&placing){placing=null; showPalette()}
   for(const b of document.querySelectorAll("[data-tool]")) b.classList.toggle("on",b.dataset.tool===name);
-  $("#help").textContent=name==="sculpt"&&brush.mode==="slope"?"Click where the slope starts, then where it ends. Enter makes it.":HELP[name];
+  $("#help").textContent=name==="sculpt"&&brush.mode==="slope"?"Click where the slope starts, then where it ends. Enter makes it.":
+    name==="sculpt"&&brush.mode==="jump"?"Press where the jump starts, drag the way it is ridden, let go.":HELP[name];
   $("#sculptbox").style.display=name==="paint"||name==="road"?"none":"";
   $("#paintbox").style.display=name==="sculpt"||name==="road"?"none":"";
   $("#roadbox").style.display=name==="road"?"":"none";
@@ -1846,7 +1854,9 @@ for(const b of document.querySelectorAll("[data-tool]")) b.onclick=()=>setTool(b
 for(const b of document.querySelectorAll("[data-tab]")) b.onclick=()=>setTab(b.dataset.tab);
 for(const b of document.querySelectorAll("[data-brush]")) b.onclick=()=>{
   brush.mode=b.dataset.brush; for(const o of document.querySelectorAll("[data-brush]")) o.classList.toggle("on",o===b); setTool("sculpt");
-  $("#slopebox").style.display=brush.mode==="slope"?"":"none"; $("#brushsliders").style.display=brush.mode==="slope"?"none":"";
+  $("#slopebox").style.display=brush.mode==="slope"?"":"none"; $("#jumpbox").style.display=brush.mode==="jump"?"":"none";
+  $("#brushsliders").style.display=brush.mode==="slope"||brush.mode==="jump"?"none":"";
+  if(brush.mode==="jump") showJump();
   if(brush.mode==="slope"){slope.from=slope.to=null; showSlope(); say("Click where the slope starts.")}
   View3D.redraw()};
 $("#bradius").oninput=e=>{brush.radius=+e.target.value; View3D.redraw()};

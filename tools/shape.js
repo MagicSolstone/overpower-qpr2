@@ -14,6 +14,22 @@ function groundGrid() {
     set: (c, r, h) => { t.heights[r * (cells + 1) + c] = h }};
 }
 
+// Race boxes, and objects standing on the ground, in an area about to change:
+// call what this returns afterwards and they ride up or down with it.
+function standingIn(x0, z0, x1, z1) {
+  const standing = track.boxes.filter(b => {
+    const [x, , z] = b.position;
+    return (b.kind === "object" || ON_GROUND.includes(b.kind)) && x > x0 && x < x1 && z > z0 && z < z1;
+  }).map(b => [b, groundAt(b.position[0], b.position[2])])
+    .filter(([b, y]) => Number.isFinite(y) && (b.kind !== "object" || Math.abs(b.position[1] - y) < 1));
+  return () => {
+    for (const [b, was] of standing) {
+      const now = groundAt(b.position[0], b.position[2]);
+      if (Number.isFinite(now)) b.position[1] += now - was;
+    }
+  };
+}
+
 // Sets the ground along `line`: [{x, z, y, half, lean, berm}], y the height
 // wanted in the middle, half the half width kept at it, lean the rise per metre
 // towards the right of travel, berm a ridge's height on the right (+) or left
@@ -47,15 +63,9 @@ async function shapeAlong(line, closed, soft) {
       }
   });
 
-  // what stands on the ground here rides up and down with it
-  const at = p => groundAt(p[0], p[2]);
   const xs = line.map(p => p.x), zs = line.map(p => p.z);
   const reach = Math.max(...line.map(p => p.half)) + soft + 4;
-  const standing = track.boxes.filter(b => {
-    const [x, , z] = b.position;
-    if (b.kind !== "object" && !ON_GROUND.includes(b.kind)) return false;
-    return x > Math.min(...xs) - reach && x < Math.max(...xs) + reach && z > Math.min(...zs) - reach && z < Math.max(...zs) + reach;
-  }).map(b => [b, at(b.position)]).filter(([b, y]) => Number.isFinite(y) && (b.kind !== "object" || Math.abs(b.position[1] - y) < 1));
+  const carry = standingIn(Math.min(...xs) - reach, Math.min(...zs) - reach, Math.max(...xs) + reach, Math.max(...zs) + reach);
 
   let changed = 0;
   for (const p of near.values()) {
@@ -73,10 +83,7 @@ async function shapeAlong(line, closed, soft) {
     }
     if (Math.abs(height - now) > 0.001) { g.set(p.c, p.r, height); changed++ }
   }
-  for (const [b, was] of standing) {
-    const now = at(b.position);
-    if (Number.isFinite(now)) b.position[1] += now - was;
-  }
+  carry();
   return changed;
 }
 
@@ -162,4 +169,81 @@ async function shapeTrail(trail, {raise, bank, berm, soft}) {
   });
   await shapeStep(() => shapeAlong(line, closed, soft));
   say("Ground shaped to the trail. Ctrl+Z takes it back.");
+}
+
+// ---- jump stamps ---------------------------------------------------------------
+// Each is a height added to the ground along the way it is ridden, so it sits on
+// slopes and banks as they are. (The ground has a height every 2 m: lips come
+// out a little rounded.)
+const JUMPS = {
+  kicker: {name: "Kicker", height: 2.5, length: 14, width: 10},
+  tabletop: {name: "Tabletop", height: 3, length: 32, width: 12},
+  double: {name: "Double", height: 3, length: 40, width: 12},
+  whoops: {name: "Whoops", height: 1, length: 48, width: 12},
+};
+const jump = {kind: "kicker", ...JUMPS.kicker};
+
+// how long it is altogether, and its height `u` metres in
+function jumpShape() {
+  const H = jump.height, L = jump.length, rise = t => H * t ** 1.5;
+  if (jump.kind === "kicker") {
+    const back = Math.max(4, H * 1.2);
+    return {total: L + back, at: u => u <= L ? rise(u / L) : H * (1 - (u - L) / back)};
+  }
+  if (jump.kind === "tabletop")
+    return {total: L, at: u => u < L * 0.3 ? rise(u / (L * 0.3)) : u <= L * 0.65 ? H : H * (L - u) / (L * 0.35)};
+  if (jump.kind === "double") {                   // a lip, a gap, a landing
+    const lip = L * 0.3, back = L * 0.1, land = L * 0.62, top = L * 0.7;
+    return {total: L, at: u => u <= lip ? rise(u / lip) : u < lip + back ? H * (1 - (u - lip) / back) :
+      u < land ? 0 : u <= top ? H * (u - land) / (top - land) : H * (L - u) / (L - top)};
+  }
+  const count = Math.max(1, Math.round(L / Math.max(8, H * 7)));
+  return {total: L, at: u => H * Math.sin(Math.PI * count * u / L) ** 2};
+}
+
+// how much of the height is left `v` metres to the side of the middle
+function jumpSide(v) {
+  const past = (Math.abs(v) - jump.width / 2) / Math.max(3, jump.height * 1.5);
+  const t = Math.max(0, Math.min(1, 1 - past));
+  return t * t * (3 - 2 * t);
+}
+
+// stamps the chosen jump starting at `from`, ridden towards `way` ([x, z], length 1)
+async function stampJump(from, way) {
+  const shape = jumpShape(), [dx, dz] = way, reach = jump.width / 2 + Math.max(3, jump.height * 1.5);
+  const corners = [[0, -reach], [0, reach], [shape.total, -reach], [shape.total, reach]]
+    .map(([u, v]) => [from[0] + dx * u + dz * v, from[2] + dz * u - dx * v]);
+  const box = [Math.min(...corners.map(c => c[0])), Math.min(...corners.map(c => c[1])),
+    Math.max(...corners.map(c => c[0])), Math.max(...corners.map(c => c[1]))];
+  await shapeStep(async () => {
+    const g = groundGrid();
+    await g.load([box]);
+    const carry = standingIn(...box);
+    const c1 = Math.min(g.cells, Math.floor((box[2] - g.x) / g.step)), r1 = Math.min(g.cells, Math.floor((box[3] - g.z) / g.step));
+    for (let r = Math.max(0, Math.ceil((box[1] - g.z) / g.step)); r <= r1; r++)
+      for (let c = Math.max(0, Math.ceil((box[0] - g.x) / g.step)); c <= c1; c++) {
+        const px = g.x + c * g.step - from[0], pz = g.z + r * g.step - from[2];
+        const u = px * dx + pz * dz, v = px * dz - pz * dx;
+        if (u < 0 || u > shape.total) continue;
+        const add = shape.at(u) * jumpSide(v), now = g.get(c, r);
+        if (add > 0.001 && now !== null) g.set(c, r, now + add);
+      }
+    carry();
+  });
+  say(`${JUMPS[jump.kind].name} stamped. Ctrl+Z takes it back.`);
+}
+
+function showJump() {
+  const $j = id => document.querySelector("#" + id);
+  const el = $j("jumpkinds"); el.textContent = "";
+  for (const [kind, j] of Object.entries(JUMPS)) {
+    const b = document.createElement("button");
+    b.textContent = j.name; b.className = kind === jump.kind ? "on" : "";
+    b.onclick = () => { Object.assign(jump, {kind}, j); showJump(); View3D.redraw() };
+    el.append(b);
+  }
+  for (const [id, key] of [["jheight", "height"], ["jlength", "length"], ["jwidth", "width"]]) {
+    $j(id).value = jump[key]; $j(id).nextElementSibling.textContent = jump[key];
+    $j(id).oninput = () => { jump[key] = +$j(id).value; $j(id).nextElementSibling.textContent = jump[key]; View3D.redraw() };
+  }
 }

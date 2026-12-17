@@ -431,3 +431,6 @@ models at random with a minimum spacing, turn and size, keeping trails clear; at
 a soft edge. Road, with a trail point chosen: the ground under the trail is levelled side to side, bumps shorter than
 about 40 m taken out, optionally raised or dug, banked in corners (full below 40 m radius) and given berms on the
 outside (tools/shape.js). Race boxes, and objects standing within 1 m of the ground, move with it. One undo step.
+
+**Jump stamps (2026-12-16).** Sculpt, then Jump: kicker, tabletop, double or whoops, with height, length and width,
+pressed and dragged the way it is ridden. The height is added to the ground (tools/shape.js); one undo step.

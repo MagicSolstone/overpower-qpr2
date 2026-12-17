@@ -472,10 +472,11 @@ const View3D = (() => {
       if (b.kind === "object" && shown.has("object") && chosen.has(b)) frame(b, b === picked ? [1, 0.75, 0.2] : [1, 0.55, 0.1]);
     if (hover && hover.kind === "object" && !chosen.has(hover) && track.boxes.includes(hover)) frame(hover, [0.6, 0.85, 1]);
     gl.enable(gl.DEPTH_TEST);
-    if (tool === "sculpt" && brush.mode !== "slope" || tool === "paint" || tool === "scatter") drawBrush(identity);
+    if (tool === "sculpt" && brush.mode !== "slope" && brush.mode !== "jump" || tool === "paint" || tool === "scatter") drawBrush(identity);
     labels();
     if (tool === "road") drawTrailPoints(over.getContext("2d"));
     if (tool === "sculpt" && brush.mode === "slope") drawSlope(over.getContext("2d"));
+    if (tool === "sculpt" && brush.mode === "jump" && track.terrain) drawJump(over.getContext("2d"));
   }
   // a large map is looked at from far off: the track's fog would hide it
   const fogNow = env => large() ? [1500, 14000, 0.7] : env ? env.fog : [250, 1650, 0.75];
@@ -556,6 +557,33 @@ const View3D = (() => {
       if (s) { ctx.beginPath(); ctx.arc(s[0], s[1], 6, 0, 7); ctx.fillStyle = "#ffe040"; ctx.fill() }
     }
     if (b) { line(a, a, 1); line(a, a, -1); line(b, b, 1); line(b, b, -1) }
+  }
+  // the way a jump being placed is ridden: towards the drag, else away from the camera
+  function jumpWay(from) {
+    const to = groundHit(...mouse);
+    let dx = to ? to[0] - from[0] : 0, dz = to ? to[2] - from[2] : 0;
+    if (Math.hypot(dx, dz) < 3) [dx, , dz] = axes().f;
+    const long = Math.hypot(dx, dz) || 1;
+    return [dx / long, dz / long];
+  }
+  // the jump about to be stamped, as three lines over the ground
+  function drawJump(ctx) {
+    const from = held && held.jump || groundHit(...mouse);
+    if (!from) return;
+    const [dx, dz] = jumpWay(from), shape = jumpShape();
+    ctx.strokeStyle = "#ffe040";
+    for (const side of [-1, 0, 1]) {
+      const v = side * jump.width / 2;
+      ctx.lineWidth = side ? 1.5 : 2.5; ctx.beginPath();
+      let pen = false;
+      for (let i = 0; i <= 48; i++) {
+        const u = shape.total * i / 48, x = from[0] + dx * u + dz * v, z = from[2] + dz * u - dx * v;
+        const y = terrainHeight(x, z), p = y !== null && project([x, y + shape.at(u), z]);
+        if (p) ctx[pen ? "lineTo" : "moveTo"](p[0], p[1]);
+        pen = !!p;
+      }
+      ctx.stroke();
+    }
   }
   function drawBrush(identity) {
     const at = track.terrain && groundHit(...mouse);
@@ -937,6 +965,7 @@ const View3D = (() => {
       const at = groundHit(...mouse);
       if (!at) return;
       if (tool === "sculpt" && brush.mode === "slope") { slopeClick(at); redraw(); return }
+      if (tool === "sculpt" && brush.mode === "jump") { held = {jump: at}; redraw(); return }
       remember();
       if (track.terrain.tiled) { past[past.length - 1].tiles = new Map(); Tiled.record(past[past.length - 1].tiles) }
       held = {stroke: true, level: at[1], time: performance.now()};
@@ -998,6 +1027,7 @@ const View3D = (() => {
       cam.x += -a.r[0] * dx * k + flat[0] * dy * k; cam.z += -a.r[2] * dx * k + flat[2] * dy * k;
       held.x = e.clientX; held.y = e.clientY;
     } else if (held.trail) dragTrail();
+    else if (held.jump) redraw();
     else if (held.scatter) {                       // a dab every third of the brush
       const at = groundHit(...mouse);
       if (at && Math.hypot(at[0] - held.last[0], at[2] - held.last[2]) > brush.radius / 3) { held.last = at; scatterAt(at, held.erase) }
@@ -1013,6 +1043,7 @@ const View3D = (() => {
   function pointerUp() {
     if (op && !op.modal) end(true);
     if (held && held.trail && held.moved) courseChanged();
+    if (held && held.jump) stampJump(held.jump, jumpWay(held.jump)).catch(err => say("The jump was not made: " + err.message));
     if (held && held.band && Math.hypot(held.band[1][0] - held.band[0][0], held.band[1][1] - held.band[0][1]) < 4) {
       const b = held.on, chosen = selection();         // add it, or take it away
       if (b) { choose(chosen.includes(b) ? chosen.filter(c => c !== b) : [b, ...chosen]); showBox() }
