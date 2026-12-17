@@ -1814,6 +1814,10 @@ function wallsAcross(way){
     return Math.abs(ax+(bx-ax)*az/(az-bz))<=box.size[0]/2+half;
   }));
 }
+function tooMany(){
+  const count=track.boxes.filter(b=>b.kind==="object").length;
+  return count>MOST_OBJECTS?`${count} objects: the game handles about ${MOST_OBJECTS}, so some will be missing in the race. Delete some.`:"";
+}
 function checkWorld(out,add,of){
   const s=track.settings;
   const nothing=track.boxes.filter(b=>b.position.some(v=>!isFinite(v)));
@@ -1828,6 +1832,8 @@ function checkWorld(out,add,of){
   const edge=track.terrain&&track.terrain.tiled?track.terrain.size/2+500:3000;
   const far=track.boxes.filter(b=>b.kind==="object"&&(Math.abs(b.position[0])>edge||Math.abs(b.position[2])>edge||b.position[1]<-800||b.position[1]>2000));
   if(far.length) add("warning",`${far.length} objects are very far away or very deep.`,far);
+  // no things to select: one press of Delete would then empty the map
+  if(tooMany()) add("warning",tooMany());
   // settings
   const num=k=>parseFloat(s[k]);
   if(!(num("mDrawDistance")>0)) add("error","The draw distance must be more than 0.");
@@ -1873,7 +1879,8 @@ async function save(){
     await openTrack(track.name,true);      // the file's layout may have changed
     await autoCard();
     const raised=lifted?` ${lifted} start, gate or driving line point(s) were under the ground and are on it again.`:"";
-    say(r.saved.length||tiles?"Saved. Start the game to see it."+raised:"Nothing changed.");
+    const crowded=tooMany()?" Warning: "+tooMany():"";    // the list is on a tab that may be closed
+    say((r.saved.length||tiles?"Saved. Start the game to see it."+raised:"Nothing changed.")+crowded);
   }catch(err){say("Not saved: "+err.message)}
 }
 

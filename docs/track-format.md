@@ -28,6 +28,7 @@ updating the project.
 | New ground (your own tracks only) | **Ground**: hills, flat, volcano or canyon, 256 to 1024 m. Then Raise, Lower, Smooth, Flatten, Cliff, and Paint. Blocky style and distant mountains are options |
 | Change the brush without leaving the view | **Ctrl+wheel**: size (sculpt, paint, scatter). **Alt+wheel**: strength (sculpt). The ring goes from green (gentle) to red (strongest). Strength sets how fast Raise, Lower, Smooth and Flatten work, and how high Cliff lifts |
 | Track card picture | **Track** tab: from the 3D view or a picture file |
+| How many objects | About **900** on a whole map. Past that the game leaves some out of the race, however far apart they are (tested on Windows with palm trees; the originals hold up to 663). The Scatter brush stops there, and Save and **Check** warn |
 
 | Cannot yet |
 |---|

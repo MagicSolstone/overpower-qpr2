@@ -425,7 +425,7 @@ width carry its surface type (src/render/roads.c).
 new `ground.roads` form ("QRD2", a width at each end of a piece) and still the old one. One trail of a race map can be
 its route: a closed loop from which the Studio places the start line and grid, checkpoints about every 100 m, respawns
 and the computer riders' line (tools/course.js), again after each change to the trail. The Scatter brush places chosen
-models at random with a minimum spacing, turn and size, keeping trails clear; at most 3000 objects a map.
+models at random with a minimum spacing, turn and size, keeping trails clear; at most 900 objects a map (see track-format.md).
 
 **Shaping tools (2026-12-16).** Sculpt, then Slope: two clicks and two heights give an even grade with a width and
 a soft edge. Road, with a trail point chosen: the ground under the trail is levelled side to side, bumps shorter than

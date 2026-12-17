@@ -85,7 +85,10 @@ async function layCourse() {
 
 // ---- the scatter brush ------------------------------------------------------
 const scatter = {models: new Set(), spacing: 6, small: 80, large: 130, clear: true, erase: false};
-const MOST_OBJECTS = 3000;
+// The game handles about this many objects on a whole map, however far apart:
+// past it some are simply missing in the race. Tested with palm trees: 900 plus
+// the ground's own 64 models all showed, 955 did not. The originals stop at 663.
+const MOST_OBJECTS = 900;
 
 // how far (x, z) is inside a trail: more than 0 on it
 function onTrail(x, z) {
@@ -118,7 +121,7 @@ function scatterAt(at, erase) {
     if (scatter.clear && onTrail(x, z) > 0) continue;
     const y = track.terrain ? groundAt(x, z) : heightAt(x, z, at[1]);
     if (y === null || y === undefined) continue;
-    if (count >= MOST_OBJECTS) return say(`That is ${MOST_OBJECTS} objects: more would slow the game.`);
+    if (count >= MOST_OBJECTS) return say(`That is ${MOST_OBJECTS} objects: the game would not show more.`);
     const name = names[Math.random() * names.length | 0];
     const part = (scatter.small + Math.random() * Math.max(0, scatter.large - scatter.small)) / 100;
     const turned = Math.random() * 2 * Math.PI, c = Math.cos(turned), s = Math.sin(turned);
