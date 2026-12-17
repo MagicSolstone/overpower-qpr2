@@ -12,10 +12,11 @@
     "[[vk::push_constant]] cbuffer Frame { float4 row0; float4 row1; float4 row2; float4 row3;\n" \
     "    float4 fog; float4 fog_colour; float4 ambient; float4 sun; };\n" \
     "struct Out { float4 position : SV_Position; float3 colour : TEXCOORD0; float3 world : TEXCOORD1;\n" \
-    "    float3 normal : TEXCOORD2; float depth : TEXCOORD3; float ground : TEXCOORD4; };\n"
+    "    float3 normal : TEXCOORD2; float depth : TEXCOORD3; float ground : TEXCOORD4;\n" \
+    "    float3 more : TEXCOORD5; };\n"
 
 static const char scenery_code[] =
-"struct Vertex { float3 position; float pad0; float3 normal; float pad1; float3 colour; float tinted; };\n"
+"struct Vertex { float3 position; float snow; float3 normal; float mud; float3 colour; float tinted; };\n"
 "struct Instance { float3 position; float height; float yaw; float red; float green; float blue; };\n"
 "StructuredBuffer<Instance> instances : register(t0);\n"
 "StructuredBuffer<Vertex> mesh : register(t1);\n"
@@ -33,6 +34,7 @@ SCENERY_STRUCTS
 "  o.normal = n;\n"
 "  o.depth = o.position.w;\n"
 "  o.ground = m.tinted > 1.5 ? 1 : 0;\n"
+"  o.more = float3(m.snow, m.mud, m.tinted - 2);\n"      /* ground: SCENERY_TEXTURED + tarmac */
 "  float light = 0.55 + 0.45 * saturate(dot(n, normalize(float3(0.4, 0.8, 0.3))));\n"
 "  o.colour = m.tinted > 1.5 ? m.colour : (m.tinted > 0 ? float3(at.red, at.green, at.blue) : m.colour) * light;\n"
 "  return o;\n"
@@ -44,7 +46,10 @@ SCENERY_STRUCTS
 "Texture2D grass : register(t3);\n"
 "Texture2D dirt : register(t4);\n"
 "Texture2D rock : register(t5);\n"
-"SamplerState repeating : register(s2);\n"
+"Texture2D snow : register(t6);\n"
+"Texture2D mud : register(t7);\n"
+"Texture2D tarmac : register(t8);\n"
+"SamplerState repeating : register(s6);\n"           /* clear of the textures' bindings */
 /* a random number for each whole point of a plane: nothing repeats */
 "float chance(int2 p) {\n"
 "  uint h = ((uint)p.x * 0x8da6b343u) ^ ((uint)p.y * 0xd8163841u);\n"
@@ -78,27 +83,32 @@ SCENERY_STRUCTS
 "}\n"
 /* the surfaces round a point on one plane; the pictures are twice as wide as
  * high, `metres` being their width on the ground */
-"float3 surfaces(float2 at, float2 dx, float2 dy, float4 share) {\n"
+"float3 surfaces(float2 at, float2 dx, float2 dy, float4 share, float3 more) {\n"
 "  float3 c = 0;\n"
 "  if (share.x > 0.004) { float2 k = 1 / float2(9, 4.5); c += share.x * patches(sand, at * k, dx * k, dy * k); }\n"
 "  if (share.y > 0.004) { float2 k = 1 / float2(7, 3.5); c += share.y * patches(grass, at * k, dx * k, dy * k); }\n"
 "  if (share.z > 0.004) { float2 k = 1 / float2(8, 4); c += share.z * patches(dirt, at * k, dx * k, dy * k); }\n"
 "  if (share.w > 0.004) { float2 k = 1 / float2(12, 6); c += share.w * patches(rock, at * k, dx * k, dy * k); }\n"
+"  if (more.x > 0.004) { float2 k = 1 / float2(9, 9); c += more.x * patches(snow, at * k, dx * k, dy * k); }\n"
+"  if (more.y > 0.004) { float2 k = 1 / float2(8, 8); c += more.y * patches(mud, at * k, dx * k, dy * k); }\n"
+"  if (more.z > 0.004) { float2 k = 1 / float2(10, 10); c += more.z * patches(tarmac, at * k, dx * k, dy * k); }\n"
 "  return c;\n"
 "}\n"
 "float4 main(Out i) : SV_Target {\n"
 "  float3 c = i.colour;\n"
 "  float3 dx = ddx(i.world), dy = ddy(i.world);\n"
 "  if (i.ground > 0.5) {\n"
-"    float4 share = saturate(float4(i.colour, 1 - i.colour.x - i.colour.y - i.colour.z));\n"
-"    share /= max(share.x + share.y + share.z + share.w, 0.001);\n"
+"    float3 more = saturate(i.more);\n"
+"    float4 share = saturate(float4(i.colour, 1 - dot(i.colour, 1) - dot(more, 1)));\n"    /* the rest is rock */
+"    float all = max(dot(share, 1) + dot(more, 1), 0.001);\n"
+"    share /= all; more /= all;\n"
 "    float3 n = normalize(i.normal);\n"
 "    float3 w = n * n; w *= w;\n"               /* from above, and from the sides where steep */
 "    w /= w.x + w.y + w.z;\n"
 "    c = 0;\n"
-"    if (w.y > 0.02) c += w.y * surfaces(i.world.xz, dx.xz, dy.xz, share);\n"
-"    if (w.x > 0.02) c += w.x * surfaces(i.world.zy, dx.zy, dy.zy, share);\n"
-"    if (w.z > 0.02) c += w.z * surfaces(i.world.xy, dx.xy, dy.xy, share);\n"
+"    if (w.y > 0.02) c += w.y * surfaces(i.world.xz, dx.xz, dy.xz, share, more);\n"
+"    if (w.x > 0.02) c += w.x * surfaces(i.world.zy, dx.zy, dy.zy, share, more);\n"
+"    if (w.z > 0.02) c += w.z * surfaces(i.world.xy, dx.xy, dy.xy, share, more);\n"
 "    c /= (w.y > 0.02 ? w.y : 0) + (w.x > 0.02 ? w.x : 0) + (w.z > 0.02 ? w.z : 0);\n"
 /* lighter and darker stretches, so that far ground is not one tone */
 "    c *= 1 + 0.16 * (noise(i.world.xz / 23) - 0.5) + 0.22 * (noise(i.world.xz / 157) - 0.5);\n"
@@ -131,7 +141,7 @@ static struct {
     VkDescriptorPool pool;
     VkDescriptorSet objects, ground;
     Buffer instances, shape, heights, identity;
-    Texture pictures[4];                /* sand, grass, dirt, rock */
+    Texture pictures[7];                /* sand, grass, dirt, rock, snow, mud, tarmac */
     VkSampler repeating;
     uint32_t count, shape_vertices, ground_vertices, version, used_in;
     int failed;
@@ -185,15 +195,18 @@ static void ground_picture(Texture *t, const char *name, uint32_t plain)
 
 static void make_ground_pictures(VkDescriptorSet first, VkDescriptorSet second)
 {
-    static const struct { const char *name; uint32_t plain; } of[4] = {  /* plain: ABGR */
+    static const struct { const char *name; uint32_t plain; } of[7] = {  /* plain: ABGR */
         { "Dunes\\Textures\\DU_sand_smooth", 0xFF9CC1DAu },
         { "Forest\\Textures\\FO_grass1", 0xFF5A8286u },
         { "Swamp\\Textures\\Dry_Mud_track", 0xFF8697A0u },
         { "Dunes\\Textures\\DU_newRock_plain", 0xFF6D7A7Eu },
+        { "Glacier\\Textures\\GL_snow_flat_01", 0xFFF0ECE8u },
+        { "Swamp\\Textures\\Big_Tracks_Mud", 0xFF3E4A4Au },
+        { "Stadium\\Textures\\ST_asphalt", 0xFF706E6Cu },
     };
     VkSamplerCreateInfo sampler = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
-    VkDescriptorImageInfo image[5];
-    VkWriteDescriptorSet write[5];
+    VkDescriptorImageInfo image[8];
+    VkWriteDescriptorSet write[8];
     int i, k;
 
     sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
@@ -207,33 +220,33 @@ static void make_ground_pictures(VkDescriptorSet first, VkDescriptorSet second)
     CHECK(vkCreateSampler(device, &sampler, NULL, &extra.repeating));
     memset(image, 0, sizeof image);
     memset(write, 0, sizeof write);
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < 7; i++) {
         ground_picture(&extra.pictures[i], of[i].name, of[i].plain);
         image[i].imageView = extra.pictures[i].image.view;
         image[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
-    image[4].sampler = extra.repeating;
+    image[7].sampler = extra.repeating;
     for (k = 0; k < 2; k++) {
-        for (i = 0; i < 5; i++) {
+        for (i = 0; i < 8; i++) {
             write[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             write[i].dstSet = k ? second : first;
-            write[i].dstBinding = i < 4 ? SLOT_TEXTURES + 2 + i : SLOT_SAMPLERS + 2;
+            write[i].dstBinding = i < 7 ? SLOT_TEXTURES + 2 + i : SLOT_SAMPLERS + 6;
             write[i].descriptorCount = 1;
-            write[i].descriptorType = i < 4 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
+            write[i].descriptorType = i < 7 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
             write[i].pImageInfo = &image[i];
         }
-        vkUpdateDescriptorSets(device, 5, write, 0, NULL);
+        vkUpdateDescriptorSets(device, 8, write, 0, NULL);
     }
 }
 
 static void make_scenery_pipeline(void)
 {
-    VkDescriptorSetLayoutBinding binding[7];
+    VkDescriptorSetLayoutBinding binding[10];
     VkDescriptorSetLayoutCreateInfo slots = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
     VkPushConstantRange frame = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128 };
     VkDescriptorPoolSize sizes[3] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 },
-                                      { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 8 },
+                                      { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 14 },
                                       { VK_DESCRIPTOR_TYPE_SAMPLER, 2 } };
     VkDescriptorPoolCreateInfo pool = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     VkDescriptorSetAllocateInfo sets_of = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
@@ -259,14 +272,14 @@ static void make_scenery_pipeline(void)
         binding[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         binding[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
     }
-    for (i = 2; i < 7; i++) {           /* the pixel shader's t2 to t5 and s2 */
-        binding[i].binding = i < 6 ? SLOT_TEXTURES + i : SLOT_SAMPLERS + 2;
-        binding[i].descriptorType = i < 6 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
+    for (i = 2; i < 10; i++) {          /* the pixel shader's t2 to t8 and s6 */
+        binding[i].binding = i < 9 ? SLOT_TEXTURES + i : SLOT_SAMPLERS + 6;
+        binding[i].descriptorType = i < 9 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
         binding[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
-    for (i = 0; i < 7; i++)
+    for (i = 0; i < 10; i++)
         binding[i].descriptorCount = 1;
-    slots.bindingCount = 7;
+    slots.bindingCount = 10;
     slots.pBindings = binding;
     CHECK(vkCreateDescriptorSetLayout(device, &slots, NULL, &extra.slots));
     layout.setLayoutCount = 1;

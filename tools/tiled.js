@@ -12,11 +12,14 @@ const Tiled = (() => {
     {name: "Loose dirt", surface: 6, game: "Swamp/Dry_Mud_track", colour: [146, 112, 80]},
     {name: "Sand", surface: 10, game: "Dunes/DU_sand_smooth", colour: [186, 160, 110]},
     {name: "Loose sand", surface: 11, game: "Dunes/DU_sand_smooth", colour: [202, 178, 130]},
-    {name: "Gravel (rock)", surface: 8, game: "Dunes/DU_newRock_plain", colour: [128, 122, 116]}];
+    {name: "Gravel (rock)", surface: 8, game: "Dunes/DU_newRock_plain", colour: [128, 122, 116]},
+    {name: "Snow", surface: 16, game: "Glacier/GL_snow_flat_01", colour: [232, 236, 240]},
+    {name: "Mud", surface: 13, game: "Swamp/Big_Tracks_Mud", colour: [78, 74, 60]},
+    {name: "Tarmac", surface: 2, game: "Stadium/ST_asphalt", colour: [104, 106, 108]}];
   let map = null, serial = 0;
   let arrived = () => {};
 
-  const kindOf = surface => KINDS.find(k => k.surface === surface) || KINDS[5];
+  const kindOf = surface => KINDS.find(k => k.surface === surface) || KINDS[5];   // rock
 
   async function binary(url) {
     const r = await fetch(url);

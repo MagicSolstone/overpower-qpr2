@@ -64,9 +64,9 @@ static void check_mesh(const char *path)
     CHECK(wide[0] && wide[1] && wide[2]);
     for (size_t i = 0; i < count; i++) {
         const SceneryVertex *v = &mesh[i];
-        float sum = v->colour[0] + v->colour[1] + v->colour[2];
+        float sum = v->colour[0] + v->colour[1] + v->colour[2] + v->pad0 + v->pad1 + v->tinted - SCENERY_TEXTURED;
         float length = v->normal[0] * v->normal[0] + v->normal[1] * v->normal[1] + v->normal[2] * v->normal[2];
-        CHECK(v->tinted == SCENERY_TEXTURED && sum > -1e-4f && sum < 1.0001f);
+        CHECK(v->tinted >= SCENERY_TEXTURED && v->tinted <= SCENERY_TEXTURED + 1 && sum > -1e-4f && sum < 1.0001f);
         CHECK(fabsf(length - 1) < 1e-3f && v->normal[1] > 0);
     }
     for (size_t t = 0; t < count; t += 3)

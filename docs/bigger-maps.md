@@ -408,3 +408,7 @@ height, so one left under raised ground drops the quad through it (seen in a tes
 a slope, it fell without end). Sculpting in the Studio now moves start positions, the start line, checkpoints,
 respawns and driving line points by as much as the ground under them, and Save puts any that are more than half a
 metre under the ground back on it.
+
+**Snow, mud and tarmac (2026-12-16).** A large map had six paints. It now also has Snow (surface type 16), Mud (13)
+and Tarmac (2), each with a game texture, and they drive as those types do on the original tracks. Our renderer
+draws seven pictures: the ground mesh carries snow, mud and tarmac in the vertex fields that were padding.
