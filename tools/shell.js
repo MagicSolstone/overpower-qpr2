@@ -21,8 +21,9 @@
 
   const style = document.createElement("style");
   style.textContent = `
-    #brand{display:flex;align-items:baseline;gap:8px;width:172px;flex:none;white-space:nowrap;font:13px "Segoe UI",system-ui,sans-serif}
+    #brand{display:flex;align-items:baseline;gap:8px;min-width:172px;flex:none;white-space:nowrap;font:13px "Segoe UI",system-ui,sans-serif}
     #brand b{font-size:15px}#brand b span{color:#f08020}#brand h1{margin:0;font-size:13px;font-weight:600;color:#9aa3ad}
+    #brand i{font:700 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;color:#f08020;border:1px solid #f08020;border-radius:4px;padding:0 4px}
     #unsaved{display:none;flex:none;font:700 13px "Segoe UI",system-ui,sans-serif;color:#fff;background:#d22;border-radius:5px;padding:4px 10px}
     #sections{display:flex;flex-direction:column;gap:6px;padding:8px 6px;background:#15181d;border-right:1px solid #262b32;overflow:auto;
       font:12px "Segoe UI",system-ui,sans-serif}
@@ -34,7 +35,7 @@
 
   const brand = document.createElement("div");
   brand.id = "brand";
-  brand.innerHTML = `<b>QPR2 <span>Studio</span></b><h1>${here[2]}</h1>`;
+  brand.innerHTML = `<b>QPR2 <span>Studio</span></b><h1>${here[2]}</h1><i title="The Studio is still being worked on. Keep a copy of work you care about: Mods tab, Export all.">BETA</i>`;
   const head = document.getElementById("head");
   head.prepend(brand);
 

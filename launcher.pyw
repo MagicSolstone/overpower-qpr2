@@ -164,36 +164,11 @@ PAGES = (
                        ("Nintendo", "nintendo"))),
     )),
     ("Advanced", (
-        # Only for frame rates above 60, and for finding problems; most people never need these.
+        # Only for frame rates above 60; most people never need this.
         choice("objects", "Smooth moving things", "1", "Only matters above 60 fps, which is experimental. Riders and quads are "
                "blended between the game's frames. Off leaves them as drawn (60 a "
                "second) while the camera and track stay smooth; try it if they look "
                "glitchy.", *simple("QPR2_SMOOTH_OBJECTS", ("Off", "0"), ("On", "1"))),
-        choice("pacelog", "Frame-pacing log (testing)", "0", "For finding flicker above 60 fps. Writes "
-               "how the extra pictures follow the game's frames into the log (game.log, and "
-               "Save a report). Turn on, play one lap above 60 fps with other riders in "
-               "view, then Save a report and send it.",
-               ("Off", "0", {}), ("On", "5", {"QPR2_SMOOTH_LOG": "5"})),
-        choice("calltrace", "Game call log (testing)", "0", "For finding how the game orders its "
-               "camera and riders. Writes the calls of a few game functions into the log for 60 game "
-               "frames out of every 30 seconds of a race. Turn on, race for two minutes, then Save a report.",
-               ("Off", "0", {}), ("On", "1", {"QPR2_TRACE": "1"})),
-        choice("dumpframes", "Save pictures for a flicker test (testing)", "0", "For finding flicker "
-               "above 60 fps. Starts saving a few seconds of the game's own pictures (picture files in "
-               "the logs folder, dump) once the game has been running this long, then stops. Start a "
-               "race, drive with other riders in view, and wait for the time to pass.",
-               ("Off", "0", {}),
-               *[(text, value, {"QPR2_SMOOTH_DUMP": os.path.join(DATA, "logs", "dump"),
-                                "QPR2_SMOOTH_DUMP_FRAMES": "6", "QPR2_SMOOTH_DUMP_AFTER": value})
-                 for text, value in (("After 60 s", "60"), ("After 90 s", "90"), ("After 120 s", "120"))]),
-        choice("sync", "Picture delivery (testing)", "0", "For finding flicker above 60 fps. Off waits for "
-               "the screen, one picture at a time, which was steadiest in tests. Wait also "
-               "finishes each picture on the card before the next. Fast shows pictures at "
-               "once and Newest keeps only the latest; both flickered for some. Say which "
-               "one is best on your PC.",
-               ("Off", "0", {}), ("Wait", "wait", {"QPR2_VK_SYNC": "1"}),
-               ("Fast", "immediate", {"QPR2_VK_PRESENT": "immediate"}),
-               ("Newest", "mailbox", {"QPR2_VK_PRESENT": "mailbox"})),
     )),
     ("Sound", (
         {"kind": "slider", "key": "volume", "label": "Volume", "default": 100,
@@ -660,7 +635,7 @@ class Launcher:
                                    style="Q.Horizontal.TProgressbar")
         buttons = tk.Frame(window, bg=BACK)
         buttons.pack(fill="x", padx=px(20), pady=(px(2), px(16)))
-        self.editor_button = self.flat(buttons, "MAP EDITOR", self.open_editor, bg=FIELD,
+        self.editor_button = self.flat(buttons, "MAP EDITOR (BETA)", self.open_editor, bg=FIELD,
                                        fg=TEXT, hover="#2e3443",
                                        font=("Segoe UI Semibold", 10), padx=px(16))
         self.editor_button.pack(side="right", fill="y", padx=(px(8), 0))

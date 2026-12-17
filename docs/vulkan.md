@@ -336,6 +336,10 @@ The launcher has these as four switches on the Advanced page (testing), so they
 can be combined without typing: they set `QPR2_VK_SKIP_ADD`, `_BLEND`, `_NODEPTH`
 and `_NOWRITE` to 1. Rule for the future: a test setting that helps find a
 problem gets a switch or choice on the Advanced page, marked "(testing)".
+The last four (frame-pacing log, game call log, saving pictures for a flicker
+test, picture delivery) were removed on 2026-12-17 ahead of the final release;
+their environment variables still work: `QPR2_SMOOTH_LOG`, `QPR2_TRACE`,
+`QPR2_SMOOTH_DUMP`, `QPR2_VK_SYNC` and `QPR2_VK_PRESENT`.
 
 Narrowing the added light (2026-12-10): on Swamp1 the white cover goes away with
 "Leave out: added light". (The launcher switches below were removed on 2026-12-11; the environment variables `QPR2_VK_SKIP_*`, `QPR2_VK_ADDLOG` and `QPR2_VK_KEEP_ALPHA_LIGHT` still work.) The Advanced page split that group: depth tested or
