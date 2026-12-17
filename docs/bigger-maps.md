@@ -330,8 +330,10 @@ flat ground).
   draws no ground of ours at all, so a large map is run on Vulkan instead (above).
   The older renderer (`world_layer.c`) draws it in flat colours by surface, without
   textures or fog; it was not run.
-- Shadows of quads and riders: the game's skid marks show on our ground; its shadows
-  were not looked for or checked.
+- Shadows of quads and riders: the game's skid marks show on our ground, its
+  shadows do not (looked at headless on Linux, on a large and a small map, against
+  an original track where they do). Hills and objects cast their own
+  (track-format.md, "Cast shadows").
 - One buffer per tile, made off the drawing thread and culled to the view. Now the
   whole near ground is rebuilt and uploaded, waiting for the GPU, each time the camera
   enters another tile.

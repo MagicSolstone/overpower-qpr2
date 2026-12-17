@@ -6,6 +6,7 @@
  * of a fine edge that the coarse side does not have are laid on the line between
  * the two it does: the sides then meet exactly. */
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ground_mesh.h"
@@ -164,6 +165,77 @@ static int vertex(GroundGrid *g, unsigned c, unsigned r, unsigned step, int near
         return sample(g, c, r, step, v);    /* a hole beside: nothing to meet */
     between(&a, &b, (float)(along - from) / wide, v);
     return 1;
+}
+
+/* The sun our ground is lit by (vk_scenery.inc) stands 56 degrees up, toward -z
+ * and a little -x. Swept a row at a time away from it: the shade a row casts on
+ * the next is the higher of its ground and its own shade, less what the sun's
+ * slope takes off over one row. */
+#define SUN_ASIDE 0.3274f       /* metres of x for each metre of z, toward the sun */
+#define SUN_DROP 1.546f         /* how far the edge of a shadow falls for each metre of z */
+#define SOFT 0.5f               /* metres below the edge at which the shade is full */
+
+static uint8_t *hill_shade(GroundGrid *g)
+{
+    uint8_t *shade = calloc((size_t)g->columns * g->rows, 1);
+    float *before = malloc(g->columns * sizeof *before), *after = malloc(g->columns * sizeof *after);
+
+    if (shade && before && after)
+        for (unsigned r = 0; r < g->rows; r++) {
+            for (unsigned c = 0; c < g->columns; c++) {
+                float y, top = -1e9f;
+                if (r) {
+                    float at = c > SUN_ASIDE ? c - SUN_ASIDE : 0;
+                    unsigned a = (unsigned)at, b = a + 1 < g->columns ? a + 1 : a;
+                    top = before[a] + (before[b] - before[a]) * (at - a) - SUN_DROP * g->spacing;
+                }
+                if (Ground_Point(g, c, r, &y)) {
+                    float deep = (top - y) / SOFT;
+                    shade[(size_t)r * g->columns + c] = deep <= 0 ? 0 : deep >= 1 ? 255 : (uint8_t)(deep * 255);
+                    if (y > top)
+                        top = y;
+                }
+                after[c] = top;
+            }
+            memcpy(before, after, g->columns * sizeof *before);
+        }
+    free(before);
+    free(after);
+    return shade;
+}
+
+uint8_t *GroundShadow_Make(GroundGrid *g, const char *file, unsigned *side)
+{
+    char magic[4];
+    uint32_t n = 0;
+    uint8_t *out = NULL, *hills;
+    FILE *f;
+
+    if (!g->columns || !file[0] || !(f = fopen(file, "rb")))
+        return NULL;
+    if (fread(magic, 4, 1, f) == 1 && !memcmp(magic, "QSHD", 4) && fread(&n, 4, 1, f) == 1 &&
+        n >= 64 && n <= 4096 && !(n & (n - 1)))
+        out = malloc((size_t)n * n);
+    if (out && fread(out, 1, (size_t)n * n, f) != (size_t)n * n) {
+        free(out);
+        out = NULL;
+    }
+    fclose(f);
+    if (!out)
+        return NULL;
+    hills = hill_shade(g);
+    for (uint32_t j = 0; hills && j < n; j++) {
+        unsigned r = (unsigned)((j + 0.5f) * (g->rows - 1) / n + 0.5f);
+        for (uint32_t i = 0; i < n; i++) {
+            unsigned c = (unsigned)((i + 0.5f) * (g->columns - 1) / n + 0.5f);
+            uint8_t hill = hills[(size_t)r * g->columns + c];
+            if (hill > out[(size_t)j * n + i])
+                out[(size_t)j * n + i] = hill;
+        }
+    }
+    free(hills);
+    *side = n;
+    return out;
 }
 
 size_t GroundMesh_Most(const GroundGrid *g, int near_x, int near_z, int far)

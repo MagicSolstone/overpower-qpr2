@@ -933,13 +933,14 @@ static VkBuffer stage(const void *data, uint32_t bytes, VkDeviceSize *at)
     return extra.buffer;
 }
 
-static void fill_level0(VkImage image, uint32_t width, uint32_t height, const void *pixels)
+static void fill_level0(VkImage image, uint32_t width, uint32_t height, const void *pixels,
+                        uint32_t each)     /* bytes in a pixel */
 {
     VkBufferImageCopy copy;
     VkBuffer from;
 
     memset(&copy, 0, sizeof copy);
-    from = stage(pixels, width * height * 4, &copy.bufferOffset);
+    from = stage(pixels, width * height * each, &copy.bufferOffset);
     copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     copy.imageSubresource.layerCount = 1;
     copy.imageExtent.width = width;
@@ -969,7 +970,7 @@ static void set_texture(Texture *t, uint32_t width, uint32_t height, VkFormat fo
     }
     change_layout(t->image.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, t->levels,
                   VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    fill_level0(t->image.image, width, height, pixels);
+    fill_level0(t->image.image, width, height, pixels, format == VK_FORMAT_R8_UNORM ? 1 : 4);
     for (level = 1; level < t->levels; level++) {
         VkImageBlit blit;
         memset(&blit, 0, sizeof blit);
@@ -1998,7 +1999,7 @@ void VkRenderer_Create(unsigned size, const char *folder, void (*fail)(void))
                VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
     change_layout(blank.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED,
                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    fill_level0(blank.image, 1, 1, &white);
+    fill_level0(blank.image, 1, 1, &white, 4);
     change_layout(blank.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1,
                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     submit();

@@ -41,7 +41,7 @@ the settings of what is selected:
 | Change the brush without leaving the view | **Ctrl+wheel**: size (sculpt, paint, scatter). **Alt+wheel**: strength (sculpt). The ring goes from green (gentle) to red (strongest). Strength sets how fast Raise, Lower, Smooth and Flatten work, and how high Cliff lifts |
 | Fog | **Map settings**, **Look**: colour, where it starts, where it is solid, draw distance. While that page is open the 3D view draws it as the game does |
 | Light (your own tracks) | Same page: tint and brightness of everything in the track, in the game (Vulkan) and in the Studio's views |
-| Shadows | None are cast. The ground is shaded by its slope against a fixed sun; objects and hills throw nothing on it |
+| Shadows | On your own ground, hills and placed objects cast them (Look page, on unless unticked). See "Cast shadows" |
 | Track card picture | **Map settings**, **Pictures & flyover**: from the 3D view or a picture file |
 | Track Select icon (race maps) | Same page: drawn from the driving line, or a picture file (`track.json` `icon`, 64 by 64) |
 | How many objects | About **900** on a whole map. Past that the game leaves some out of the race, however far apart they are (tested on Windows with palm trees; the originals hold up to 663). The Scatter brush stops there, and Save and **Check** warn |
@@ -323,6 +323,28 @@ custom track, raced.
 of a model: `0x00CEFDAB`, a triangle count, 9 floats per triangle. `.hsc` is
 the shape of knockable things (copied, not decoded). Some `.bog` files hold
 plain 32-bit pixels instead of a DDS file (the baked shadows).
+
+### Cast shadows
+
+Worked out when you save, so they cost nothing while racing. The sun is the
+one our ground is lit by: 56 degrees up, toward -z and a little -x. It does not
+move and the sky choice does not turn it.
+
+- Large maps: the Studio writes what objects shade to `files\ground.shadow`
+  ("QSHD", u32 side, side x side bytes, 0 lit to 255 shaded; side is a power of
+  two up to 4096, so 2 m a pixel on an 8 km map and finer on smaller ones). The
+  game adds what the hills shade from the heights as it loads the map.
+- Maps up to 1024 m: hills and objects are painted into the ground's tile
+  pictures, so a shaded tile gets a picture of its own even without blending.
+  That picture is 512 pixels across a tile (an eighth of the map), coarser than
+  the repeating texture on its neighbours, most visibly on the larger sizes.
+- Blocky maps and maps on an original's ground get none. Originals keep the
+  lighting they shipped with.
+- An object whose triangles cannot be read (the game's big trees) casts a
+  rounded stand-in half as wide as its outline.
+- Quads and riders cast no shadow on your own ground; they do on the original
+  tracks.
+- The Studio's 3D view does not show them.
 
 ### Making a passable model solid
 

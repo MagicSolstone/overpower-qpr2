@@ -310,6 +310,11 @@
         <label>Tint <input type="color" id="ltint" value="#ffffff"></label>
         <label>Brightness <input type="range" id="lbright" min="0.3" max="2" step="0.05" value="1"></label>
         <p><button id="lfromambient">Take the ambient colour</button> <button id="lreset">Back to normal</button></p>
+        <div id="shadowbox">
+          <h2>Shadows</h2>
+          <label class="tick"><input type="checkbox" id="shadows"> Cast shadows from hills and objects</label>
+          <div>Made when you Save and seen in the game, not in this view.</div>
+        </div>
       </div>
     </div>
     <div class="page" data-name="ground">
@@ -1538,13 +1543,15 @@ const noiseAt=(x,y)=>{               // smooth random 0..1, from a hash of the g
   const i=Math.floor(x), j=Math.floor(y), fx=x-i, fy=y-j, sx=fx*fx*(3-2*fx), sy=fy*fy*(3-2*fy);
   return (h(i,j)*(1-sx)+h(i+1,j)*sx)*(1-sy)+(h(i,j+1)*(1-sx)+h(i+1,j+1)*sx)*sy;
 };
-async function bakeTiles(t){
+async function bakeTiles(t,shade){
   const N=128,T=16,S=512,step=t.size/N,tileM=T*step, tex=await Promise.all(t.textures.map(texturePixels)), out={};
   const kinds=t.textures.length;
   for(let ty=0;ty<N/T;ty++) for(let tx=0;tx<N/T;tx++){
     const seen=new Set();
     for(let k=Math.max(0,ty*T-1);k<=Math.min(N-1,ty*T+T);k++) for(let i=Math.max(0,tx*T-1);i<=Math.min(N-1,tx*T+T);i++) seen.add(t.paint[k*N+i]);
-    if(seen.size<2) continue;
+    const blends=t.blend&&seen.size>1;
+    // a picture of its own only where one is needed: textures that blend, or a shadow
+    if(!blends&&!(shade&&shade.within(t.x+tx*tileM,t.z+ty*tileM,tileM))) continue;
     const m=tileM/(S-2), span=tileM+2*m;       // one spare pixel round the tile, so edges do not wrap
     const x0=t.x+tx*tileM-m, z1=t.z+(ty+1)*tileM+m, rgb=new Uint8Array(S*S*3), w=new Float32Array(kinds);
     for(let py=0;py<S;py++){
@@ -1554,7 +1561,8 @@ async function bakeTiles(t){
         const gx=(x-t.x)/step-.5+(noiseAt(x*.9,z*.9)-.5)*1.1, gz=(z-t.z)/step-.5+(noiseAt(x*.9+50,z*.9+50)-.5)*1.1;
         const i0=Math.floor(gx), k0=Math.floor(gz), fx=gx-i0, fz=gz-k0;
         w.fill(0);
-        for(let dk=0;dk<2;dk++) for(let di=0;di<2;di++){
+        if(!blends) w[t.paint[Math.min(N-1,Math.max(0,Math.floor((z-t.z)/step)))*N+Math.min(N-1,Math.max(0,Math.floor((x-t.x)/step)))]]=1;
+        else for(let dk=0;dk<2;dk++) for(let di=0;di<2;di++){
           const ci=Math.min(N-1,Math.max(0,i0+di)), ck=Math.min(N-1,Math.max(0,k0+dk));
           w[t.paint[ck*N+ci]]+=(di?fx:1-fx)*(dk?fz:1-fz);
         }
@@ -1567,7 +1575,7 @@ async function bakeTiles(t){
           const al=f.d[a+3]/255;
           r+=(f.d[a]*al+(f.base?f.base[0]:0)*(1-al))*q; g+=(f.d[a+1]*al+(f.base?f.base[1]:0)*(1-al))*q; b+=(f.d[a+2]*al+(f.base?f.base[2]:0)*(1-al))*q;
         }
-        const o=(py*S+px)*3; rgb[o]=r; rgb[o+1]=g; rgb[o+2]=b;
+        const o=(py*S+px)*3, lit=shade?1-.45*shade.at(x,z)/255:1; rgb[o]=r*lit; rgb[o+1]=g*lit; rgb[o+2]=b*lit;
       }
     }
     const zipped=await new Response(new Blob([rgb]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
@@ -1637,6 +1645,80 @@ async function autoCard(){
   const shot=View3D.capture(), px=shot.getContext("2d").getImageData(0,0,256,256).data; let sum=0;
   for(let i=0;i<px.length;i+=16) sum+=px[i]+px[i+1]+px[i+2];
   if(sum>px.length/16*3*4) await setCard(shot);       // an all-black picture (view not drawn yet) is not kept
+}
+// ---- cast shadows ------------------------------------------------------------
+// The sun our ground is lit by stands 56 degrees up, toward -z and a little -x
+// (src/render/vulkan/vk_scenery.inc, ground_mesh.c).
+const SUN=[-.1751,.8267,-.5348];
+// What shades the square of the ground: {size, bytes (0 lit, 255 shaded, rows from
+// z0), at(x,z), within(x,z,side)}. Objects always; the hills only for a small
+// map's painted pictures, since the game works them out itself on a large one.
+async function castShadows(){
+  const t=track.terrain, large=!!t.tiled, map=large?Tiled.map:null;
+  const x0=large?map.spec.x:t.x, z0=large?map.spec.z:t.z, span=large?map.cells*map.spec.spacing:t.size;
+  const size=large?Math.min(4096,2**Math.ceil(Math.log2(span*2))):2048, per=size/span;
+  const height=(x,z)=>large?Tiled.height(x,z):View3D.terrainHeight(x,z);
+  const c=document.createElement("canvas"); c.width=c.height=size;
+  const g=c.getContext("2d",{willReadFrequently:true});
+  g.fillStyle="#000"; g.fillRect(0,0,size,size); g.fillStyle="#fff";
+  for(const b of track.boxes){
+    if(b.kind!=="object"||/^mod_tr_/i.test(b.name)) continue;
+    if(large) await Tiled.ready(b.position[0],b.position[2]);
+    const corners=await View3D.corners(b.name.slice(0,-4)), r=b.rotation, s=drawnSize(b), p=b.position, down=[];
+    for(let i=0;i<corners.length;i+=3){
+      const v=[0,1,2].map(k=>p[k]+r[k]*s[0]*corners[i]+r[3+k]*s[1]*corners[i+1]+r[6+k]*s[2]*corners[i+2]);
+      // along the sun's rays down to the ground, a few steps since the ground is not flat
+      let far=0, x=v[0], z=v[2];
+      for(let n=0;n<4;n++){
+        const under=height(x,z); if(under===null) break;
+        far=Math.max(0,far+(v[1]-far*SUN[1]-under)/SUN[1]); x=v[0]-far*SUN[0]; z=v[2]-far*SUN[2];
+      }
+      down.push((x-x0)*per,(z-z0)*per);
+    }
+    g.beginPath();
+    for(let i=0;i<down.length;i+=6){
+      const [ax,ay,bx,by,cx,cy]=down.slice(i,i+6), turn=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax);
+      g.moveTo(ax,ay);                      // all wound one way, so that overlaps do not cancel
+      if(turn>0){g.lineTo(bx,by); g.lineTo(cx,cy)} else{g.lineTo(cx,cy); g.lineTo(bx,by)}
+      g.closePath();
+    }
+    g.fill();
+  }
+  const rgba=g.getImageData(0,0,size,size).data, bytes=new Uint8Array(size*size);
+  for(let i=0;i<bytes.length;i++) bytes[i]=rgba[4*i];
+  if(!large) hillShade(bytes,size,span/size,(i,j)=>height(x0+(i+.5)/per,z0+(j+.5)/per));
+  const at=(x,z)=>{const i=Math.floor((x-x0)*per), j=Math.floor((z-z0)*per);
+    return i>=0&&j>=0&&i<size&&j<size?bytes[j*size+i]:0};
+  const within=(x,z,side)=>{
+    for(let j=Math.max(0,Math.floor((z-z0)*per));j<Math.min(size,(z+side-z0)*per);j++)
+      for(let i=Math.max(0,Math.floor((x-x0)*per));i<Math.min(size,(x+side-x0)*per);i++) if(bytes[j*size+i]>8) return true;
+    return false};
+  return {size,bytes,at,within};
+}
+// ground_mesh.c's sweep away from the sun, over the pixels of a small map
+function hillShade(bytes,size,pixel,height){
+  const aside=SUN[0]/SUN[2], drop=pixel*SUN[1]/-SUN[2];
+  let before=new Float32Array(size), after=new Float32Array(size);
+  for(let j=0;j<size;j++){
+    for(let i=0;i<size;i++){
+      let top=-1e9;
+      if(j){const at=Math.max(0,i-aside), a=Math.floor(at), b=Math.min(size-1,a+1); top=before[a]+(before[b]-before[a])*(at-a)-drop}
+      const y=height(i,j);
+      if(y!==null){
+        const dark=Math.round(Math.max(0,Math.min(1,(top-y)/.5))*255);
+        if(dark>bytes[j*size+i]) bytes[j*size+i]=dark;
+        top=Math.max(top,y);
+      }
+      after[i]=top;
+    }
+    [before,after]=[after,before];
+  }
+}
+async function gzipped(bytes){
+  const zipped=await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+  const out=new Uint8Array(zipped); let text="";
+  for(let i=0;i<out.length;i+=8192) text+=String.fromCharCode(...out.subarray(i,i+8192));
+  return btoa(text);
 }
 async function setCard(source){
   try{
@@ -1787,6 +1869,7 @@ function showLighting(){
   View3D.setTerrainLight(lightFactor(l));
   showFog();
 }
+$("#shadows").onchange=()=>{dirty=true};
 // ---- fog, on the Look page: the track's own settings, the two distances as parts of the draw distance
 const hex=c=>"#"+["R","G","B"].map(k=>Math.round(Math.max(0,Math.min(1,+c[k]))*255).toString(16).padStart(2,"0")).join("");
 function showFog(){
@@ -1842,6 +1925,8 @@ async function openTrack(name,keepView){
   track.solidWas=JSON.stringify(track.solid);
   track.original=JSON.stringify(track.boxes);
   const was=view; paintGround(); if(keepView) view=was;
+  $("#shadowbox").style.display=track.custom&&track.terrain&&!track.terrain.blocky?"block":"none";
+  $("#shadows").checked=track.custom?.shadows!==false;
   showBox(); showSettings(); showGround(); showCard(); showLighting(); showLooks(); fillNewLooks(); showWeather(); showIntro();
   $("#track").value=name;
   $("#revert").textContent=track.custom?"Delete this track":"Remove my changes";
@@ -2073,20 +2158,30 @@ async function save(){
   if(JSON.stringify(track.solid)!==track.solidWas) changes.solid=track.solid;
   if(track.introChanged) changes.intro=track.intro;
   if(JSON.stringify(trails())!==track.roadsWas) changes.roads=trails();
-  if(track.terrainChanged&&!track.terrain?.tiled){       // a large map's ground goes by its tiles
-    changes.terrain=track.terrain;
-    if(track.terrain&&track.terrain.blend&&!track.terrain.blocky) changes.terrain={...track.terrain,bakes:await bakeTiles(track.terrain)};
-  }
+  // shadows are made again when anything that casts or takes them has changed
+  const ours=!!(track.custom&&track.terrain), wanted=ours&&$("#shadows").checked;
+  const thing=b=>b.kind==="object";
+  const stale=ours&&(wanted!==track.custom.shadows||track.terrainChanged||
+    (wanted&&(boxes.some(thing)||added.some(thing)||track.removed.length||(track.terrain.tiled&&Tiled.changed))));
   if(lineState()!==track.lineWas) changes.line=lineForSaving();
   try{
     say("Saving...");
+    const small=ours&&!track.terrain.tiled;
+    const shade=stale&&wanted&&!track.terrain.blocky?await castShadows():null;
+    if(small?stale:track.terrainChanged&&!track.terrain?.tiled){     // a large map's ground goes by its tiles
+      changes.terrain=track.terrain;
+      if(track.terrain&&!track.terrain.blocky&&(track.terrain.blend||shade))
+        changes.terrain={...track.terrain,bakes:await bakeTiles(track.terrain,shade)};
+    }
     const tiles=await Tiled.save(api);       // a large map's ground, the changed tiles only
     const r=await api("/api/track/"+track.name,changes);
+    if(stale) await api("/api/shadows/"+track.name,
+      {on:wanted,...(shade&&track.terrain.tiled?{size:shade.size,data:await gzipped(shade.bytes)}:{})});
     await openTrack(track.name,true);      // the file's layout may have changed
     await autoCard();
     const raised=lifted?` ${lifted} start, gate or driving line point(s) were under the ground and are on it again.`:"";
     const crowded=tooMany()?" Warning: "+tooMany():"";    // the list is in a window that may be closed
-    say((r.saved.length||tiles?"Saved. Start the game to see it."+raised:"Nothing changed.")+crowded);
+    say((r.saved.length||tiles||stale?"Saved. Start the game to see it."+raised:"Nothing changed.")+crowded);
   }catch(err){say("Not saved: "+err.message)}
 }
 

@@ -2419,6 +2419,7 @@ MUSIC_FILE = MODS / "music.txt"
 MUSIC_SONGS = MODS / music_pack.FOLDER
 MUSIC_XML = MODS / "Setup" / "Music.xml"
 MUSIC_UPLOAD_LIMIT = 200 << 20       # bytes of request body for one song (a WAV is about 10 MB a minute)
+TRACK_UPLOAD_LIMIT = 128 << 20     # a small map's 64 ground pictures, shadows painted in
 PREVIEW_SECONDS = 30                 # how much of one of the game's own songs the Studio plays
 AUDIO_KINDS = {".wav": "audio/wav", ".ogg": "audio/ogg", ".mp3": "audio/mpeg", ".flac": "audio/flac"}
 
@@ -3295,7 +3296,7 @@ def new_track(name, mode, source):
 
     folder.mkdir(parents=True)
     info = {"name": name, "mode": mode, "base": origin.base}
-    for kept in ("lighting", "author", "about", "blank", "solid"):         # what describes the map goes with its copy
+    for kept in ("lighting", "author", "about", "blank", "solid", "shadows"):         # what describes the map goes with its copy
         if origin.custom and origin.custom.get(kept):
             info[kept] = origin.custom[kept]
     (folder / "track.json").write_text(json.dumps(info, indent=1) + "\n", "utf-8")
@@ -3317,8 +3318,9 @@ def new_track(name, mode, source):
                         target.folder / "Levels" / environment(origin.base), dirs_exist_ok=True)
     if origin.custom and ground_file(origin).exists():
         shutil.copy2(ground_file(origin), ground_file(target))
-        if (origin.folder / "ground.roads").exists():
-            shutil.copy2(origin.folder / "ground.roads", target.folder / "ground.roads")
+        for beside in ("ground.roads", "ground.shadow"):
+            if (origin.folder / beside).exists():
+                shutil.copy2(origin.folder / beside, target.folder / beside)
     if mode == "freestyle":
         clear_race(key)
     supply_track(target)
@@ -3407,6 +3409,28 @@ def picture_png(key, field="picture"):
     if not name:
         raise ValueError("no picture")
     return png(*decode_texture((target.folder / picture_path(name)).read_bytes()))
+
+
+def set_shadows(key, changes):
+    """Whether your own ground has cast shadows, and for a large map what its
+    objects shade: ground.shadow, "QSHD", a side and side x side bytes, which the
+    game adds the hills to. A small map's are painted into its ground pictures."""
+    target = Target(key)
+    if not target.custom:
+        raise ValueError("only your own tracks have shadows")
+    record = TRACKS / key[1:] / "track.json"
+    info = json.loads(record.read_text("utf-8"))
+    info["shadows"] = bool(changes.get("on"))
+    shadow = target.folder / "ground.shadow"
+    if info["shadows"] and changes.get("data"):
+        size = int(changes["size"])
+        data = gzip.decompress(base64.b64decode(changes["data"]))
+        if not 64 <= size <= 4096 or size & (size - 1) or len(data) != size * size:
+            raise ValueError("the shadows are the wrong size")
+        shadow.write_bytes(b"QSHD" + struct.pack("<I", size) + data)
+    else:
+        shadow.unlink(missing_ok=True)
+    record.write_text(json.dumps(info, indent=1) + "\n", "utf-8")
 
 
 def tidy():
@@ -3654,7 +3678,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "refused"}, status=403)
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if length > (MUSIC_UPLOAD_LIMIT if self.path in ("/api/music-song", "/api/library-add") else 32 << 20):
+            if length > (MUSIC_UPLOAD_LIMIT if self.path in ("/api/music-song", "/api/library-add") else TRACK_UPLOAD_LIMIT if self.path.startswith("/api/track/") else 32 << 20):
                 return self.reply({"error": "too large"}, status=400)
             changes = json.loads(self.rfile.read(length) or b"{}")
             if self.path == "/api/library-add":
@@ -3756,6 +3780,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.key("/api/picture/"):
                 set_picture(self.key("/api/picture/"), texture_bytes(changes))
                 return self.reply({"set": True})
+            if self.key("/api/shadows/"):
+                set_shadows(self.key("/api/shadows/"), changes)
+                return self.reply({"ok": True})
             if self.key("/api/icon/"):
                 set_picture(self.key("/api/icon/"), None if changes.get("remove") else texture_bytes(changes), "icon")
                 return self.reply({"ok": True})

@@ -65,6 +65,7 @@ SCENERY_STRUCTS
 "Texture2D gravel : register(t20);\n"
 "Texture2D concrete : register(t21);\n"
 "Texture2D rocky_snow : register(t22);\n"
+"Texture2D shade : register(t23);\n"       /* the ground's shadows; fog.zw and ambient.w place it */
 "SamplerState repeating : register(s20);\n"          /* clear of the textures' bindings */
 "struct Segment { float2 a; float2 b; float along; float half; float half_b; float run; uint kind; uint road; };\n"
 "[[vk::binding(30, 0)]] StructuredBuffer<Segment> pieces;\n"
@@ -194,6 +195,9 @@ SCENERY_STRUCTS
 "    float3 to_sun = float3(-0.1751, 0.8267, -0.5348);\n"
 "    float flat = dot(ambient.rgb + sun.rgb * to_sun.y, float3(0.299, 0.587, 0.114));\n"
 "    c = saturate(c * (ambient.rgb + sun.rgb * saturate(dot(n, to_sun))) / max(flat, 0.01));\n"
+"    float2 at = (i.world.xz - fog.zw) * ambient.w;\n"
+"    float dark = shade.Sample(repeating, at).r;\n"
+"    if (ambient.w > 0 && max(abs(at.x - 0.5), abs(at.y - 0.5)) <= 0.5) c *= 1 - 0.45 * dark;\n"
 "  }\n"
 "  return float4(lerp(fog_colour.rgb, c, saturate(i.depth * fog.x + fog.y)), 1);\n"
 "}\n";
@@ -222,6 +226,8 @@ static struct {
     VkDescriptorSet objects, ground[4];         /* a ground for each view */
     Buffer instances, shape, heights[4], identity, pieces, squares;
     Texture pictures[GROUND_PICTURES];  /* sand, grass, dirt, rock, snow, mud, tarmac; the trails' six; the eight of SceneryVertex's extra */
+    Texture shadow;                     /* one dark pixel short of the ground's shadows until it has them */
+    uint32_t shadow_version;
     VkSampler repeating;
     uint32_t count, shape_vertices, shared, used_in;
     uint32_t ground_vertices[4], ground_version[4], ground_used_in[4];
@@ -334,14 +340,37 @@ static void make_ground_pictures(const VkDescriptorSet *set, int sets)
     }
 }
 
+/* The shadows' texture, or with none a single lit pixel, in every set. Nothing
+ * may be using the sets. */
+static void set_shadow(const uint8_t *shadow, unsigned side)
+{
+    static const uint8_t lit[4];
+    VkDescriptorImageInfo image = { 0 };
+    VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+    int k;
+
+    set_texture(&extra.shadow, side ? side : 1, side ? side : 1, VK_FORMAT_R8_UNORM,
+                (const uint32_t *)(const void *)(side ? shadow : lit));
+    image.imageView = extra.shadow.image.view;
+    image.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    write.dstBinding = SLOT_TEXTURES + 2 + GROUND_PICTURES;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    write.pImageInfo = &image;
+    for (k = 0; k < 5; k++) {
+        write.dstSet = k ? extra.ground[k - 1] : extra.objects;
+        vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
+    }
+}
+
 static void make_scenery_pipeline(void)
 {
-    VkDescriptorSetLayoutBinding binding[GROUND_PICTURES + 5];
+    VkDescriptorSetLayoutBinding binding[GROUND_PICTURES + 6];
     VkDescriptorSetLayoutCreateInfo slots = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
     VkPushConstantRange frame = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128 };
     VkDescriptorPoolSize sizes[3] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 20 },
-                                      { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 5 * GROUND_PICTURES },
+                                      { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 5 * (GROUND_PICTURES + 1) },
                                       { VK_DESCRIPTOR_TYPE_SAMPLER, 5 } };
     VkDescriptorPoolCreateInfo pool = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     VkDescriptorSetAllocateInfo sets_of = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
@@ -379,9 +408,12 @@ static void make_scenery_pipeline(void)
         at->descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         at->stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
-    for (i = 0; i < GROUND_PICTURES + 5; i++)
+    binding[GROUND_PICTURES + 5].binding = SLOT_TEXTURES + 2 + GROUND_PICTURES;   /* the shadows */
+    binding[GROUND_PICTURES + 5].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    binding[GROUND_PICTURES + 5].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    for (i = 0; i < GROUND_PICTURES + 6; i++)
         binding[i].descriptorCount = 1;
-    slots.bindingCount = GROUND_PICTURES + 5;
+    slots.bindingCount = GROUND_PICTURES + 6;
     slots.pBindings = binding;
     CHECK(vkCreateDescriptorSetLayout(device, &slots, NULL, &extra.slots));
     layout.setLayoutCount = 1;
@@ -402,6 +434,7 @@ static void make_scenery_pipeline(void)
     extra.objects = made[0];
     memcpy(extra.ground, made + 1, sizeof extra.ground);
     make_ground_pictures(made, 5);
+    set_shadow(NULL, 0);
 
     memset(stages, 0, sizeof stages);
     for (i = 0; i < 2; i++) {
@@ -490,6 +523,10 @@ static void draw_scenery(void)
             return;
         CHECK(vkDeviceWaitIdle(device));
         extra.shared = data.shared;
+        if (data.shadow_version != extra.shadow_version) {
+            extra.shadow_version = data.shadow_version;
+            set_shadow(data.shadow, data.shadow_side);
+        }
         extra.count = data.count;
         extra.shape_vertices = data.shape_vertices;
         /* every set has the pixel shader, so every set needs the trails */
@@ -540,6 +577,9 @@ static void draw_scenery(void)
     memcpy(frame + 20, extra.camera.fog_colour, 12);
     memcpy(frame + 24, extra.camera.ambient, 12);
     memcpy(frame + 28, extra.camera.sun, 12);
+    frame[18] = data.shadow_x0;
+    frame[19] = data.shadow_z0;
+    frame[27] = data.shadow_per;
     vkCmdPushConstants(now->cb, extra.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof frame, frame);
     if (extra.count) {

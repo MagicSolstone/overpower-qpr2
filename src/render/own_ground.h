@@ -11,6 +11,7 @@ typedef struct {
     GroundGrid grid;            /* columns 0 when there is none */
     char key[1024];             /* the map and track it was looked for */
     unsigned version;           /* changes when another file is loaded */
+    char shadow[1024];          /* ground.shadow beside a tiled ground, "" if none */
 } OwnGround;
 
 /* The track the game has chosen, e.g. "Dunes1"; NULL if none. */

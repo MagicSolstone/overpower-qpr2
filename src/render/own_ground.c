@@ -69,6 +69,7 @@ void OwnGround_Follow(OwnGround *ground)
     file_of(path, sizeof path);
     Ground_Close(&ground->grid);
     ground->version++;
+    ground->shadow[0] = 0;
     if (path[0] && Ground_Open(&ground->grid, path)) {
         char *name = strstr(path, "ground.tiles");
         /* the trails lie beside a tiled ground, under the same name */
@@ -76,6 +77,8 @@ void OwnGround_Follow(OwnGround *ground)
             memcpy(name, "ground.roads", 12);
             if (Roads_Open(&ground->grid.roads, path))
                 fprintf(stderr, "[GROUND] %u pieces of trail\n", ground->grid.roads.segments);
+            /* and so do its shadows: "shadow" is a letter longer than "tiles" */
+            snprintf(ground->shadow, sizeof ground->shadow, "%.*sground.shadow", (int)(name - path), path);
             memcpy(name, "ground.tiles", 12);
         }
         fprintf(stderr, "[GROUND] %u x %u heights, %.2f m apart, from %s\n", ground->grid.columns,

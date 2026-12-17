@@ -40,6 +40,8 @@ static struct View {
     GroundMeshCache cache;
 } s_view[4];
 static unsigned s_stamp, s_shared, s_shared_own;    /* one count of changes */
+static uint8_t *s_shadow;
+static unsigned s_shadow_side, s_shadow_version;
 static OwnGround s_own;             /* the renderer's copy of the ground */
 static GroundCamera s_memory[4];    /* one for each part of the screen */
 static unsigned s_refused;
@@ -337,6 +339,12 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     OwnGround_Follow(&s_own);
     if (s_shared_own != s_own.version) {       /* the trails came with it */
         s_shared_own = s_own.version;
+        free(s_shadow);
+        s_shadow_side = 0;
+        s_shadow = GroundShadow_Make(&s_own.grid, s_own.shadow, &s_shadow_side);
+        s_shadow_version++;
+        if (s_shadow)
+            fprintf(stderr, "[GROUND] shadows, %u x %u\n", s_shadow_side, s_shadow_side);
         s_shared = ++s_stamp;
     }
     view = &s_view[camera->place & 3];
@@ -366,6 +374,12 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     out->ground = view->ground;
     out->ground_vertices = view->vertices;
     out->identity = &identity;
+    out->shadow = s_shadow;
+    out->shadow_side = s_shadow ? s_shadow_side : 0;
+    out->shadow_version = s_shadow_version;
+    out->shadow_x0 = s_own.grid.x0;
+    out->shadow_z0 = s_own.grid.z0;
+    out->shadow_per = s_shadow ? 1.0f / ((s_own.grid.columns - 1) * s_own.grid.spacing) : 0;
     {
         /* with no trails, one empty piece and a grid of no squares */
         static const RoadSegment no_segment;

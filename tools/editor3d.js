@@ -1208,6 +1208,22 @@ const View3D = (() => {
     },
     groundChanged() { groundStale = true; redraw() },
     terrainHeight,
+    // a model's triangles (x, y, z a corner), once they have arrived
+    async corners(name) {
+      const m = mesh(name);
+      for (let i = 0; i < 100 && !m.corners; i++) await new Promise(done => setTimeout(done, 50));
+      if (!m.corners) return [];
+      if (m.corners.length) return m.corners;
+      // no triangles to be had (the game's big trees): a rounded stand-in, half
+      // as wide as its outline, so that it does not shade like a house
+      const [lo, hi] = [m.low, m.high], mid = [0, 1, 2].map(k => (lo[k] + hi[k]) / 2);
+      const rx = (hi[0] - lo[0]) / 4, rz = (hi[2] - lo[2]) / 4, out = [];
+      for (let i = 0; i < 8; i++) {
+        const around = a => [mid[0] + rx * Math.cos(a * Math.PI / 4), lo[1] + (hi[1] - lo[1]) * 0.65, mid[2] + rz * Math.sin(a * Math.PI / 4)];
+        for (const end of [[mid[0], hi[1], mid[2]], [mid[0], lo[1], mid[2]]]) out.push(...end, ...around(i), ...around(i + 1));
+      }
+      return out;
+    },
     // the middle of what is in view, for putting new things
     centre() { return groundHit(cv.clientWidth / 2, cv.clientHeight / 2) || [cam.x, cam.y, cam.z] },
     focus(position, distance) {

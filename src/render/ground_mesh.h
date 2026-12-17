@@ -46,4 +46,11 @@ size_t GroundMesh_Most(const GroundGrid *g, int near_x, int near_z, int far);
  * are drawn. `cache` may be NULL. */
 size_t GroundMesh_Build(GroundGrid *g, int near_x, int near_z, int far, GroundMeshCache *cache, SceneryVertex *mesh);
 
+/* Where no sunlight reaches: side x side bytes, 0 lit to 255 shaded, over the
+ * square of the ground, rows along x from z0. What objects shade is read from
+ * `file` ("QSHD", u32 side, the bytes; the Studio writes it); what the hills
+ * shade is worked out here from the heights. NULL, and no shadows at all, when
+ * there is no such file. The caller frees it. */
+uint8_t *GroundShadow_Make(GroundGrid *g, const char *file, unsigned *side);
+
 #endif

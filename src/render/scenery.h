@@ -49,6 +49,12 @@ typedef struct {
      * `ground_version` changes when that one does, `shared` when the objects,
      * trails or shape do, and `version` when either does. */
     unsigned version, shared, ground_version, view;
+    /* The ground's shadows (ground_mesh.h): shadow_side^2 bytes over the square
+     * from shadow_x0, shadow_z0, one metre being shadow_per of its width; side 0
+     * when there are none. shadow_version changes with them. */
+    const uint8_t *shadow;
+    unsigned shadow_side, shadow_version;
+    float shadow_x0, shadow_z0, shadow_per;
 } SceneryData;
 
 typedef struct {
