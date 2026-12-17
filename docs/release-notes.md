@@ -1,18 +1,28 @@
-# Overpower Racing 1.0.3
+# Overpower Racing 1.0.4
 
 Play ATV: Quad Power Racing 2 natively on Windows and Linux, from your own disc image. This download holds no
 game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 
-## New since 1.0.2
+## New since 1.0.3
+
+- Studio: a new map screen. The bar along the top holds the settings of the tool you are using. The right panel
+  shows only what you have selected, with **Put on ground**, duplicate, delete and its values, whichever tool is
+  active. Placing things is under **+ Add object** (**A**), finding them under **Layers & list**, and weather,
+  look, ground, track card, flyover and checks under **Map settings**.
+- Studio: AI line points can be edited one at a time or the whole line at once from the right panel.
+- Studio: the **Map** view is drawn by the 3D renderer, so it stays sharp when you zoom in.
+- After a race, Rider Select and ATV Select show the rider and quad again instead of a picture left from the race.
+- Custom race maps start with no records. Freestyle medal targets are as before. A map you have already played
+  keeps its records; delete its file in `mods/records` to clear them.
+
+## Also since 1.0.2
 
 - Studio: ten more ground paints on large maps: loose mud, loose snow, ice, wood planks, sand bank, rock face,
   moss, forest gravel, concrete and rocky snow.
-- Studio: respawn boxes no longer end up across the road. Each one is a wall that puts you back when you drive
-  through it. New race maps place them outside the loop, the race route removes any across the road, and
-  **Check** warns about them. On a map you already have, run **Check** and delete or move the ones it names.
-- Studio: a map with more than about 900 objects leaves some of them out of the race, wherever they are. The
-  Scatter brush now stops at 900, and **Save** and **Check** warn above it. If objects are missing in a race,
-  delete some.
+- Studio: respawn boxes no longer end up across the road. New race maps place them outside the loop, the race
+  route removes any across the road, and **Check** warns about them.
+- Studio: a map with more than about 900 objects leaves some of them out of the race. The Scatter brush stops at
+  900, and **Save** and **Check** warn above it.
 
 ## Also since 1.0.0
 
