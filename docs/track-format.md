@@ -39,6 +39,9 @@ the settings of what is selected:
 | An empty map | **Map library**, **New track**, Start from **Blank map**: size and sky; flat ground (256 to 1024 m) or rolling country (2, 4, 8 km, drawn only by Vulkan), start, checkpoints and driving line, nothing else |
 | New ground (your own tracks only) | **Map settings**, **Ground**: hills, flat, volcano or canyon, 256 to 1024 m. Then Raise, Lower, Smooth, Flatten, Cliff, and Paint. Blocky style and distant mountains are options |
 | Change the brush without leaving the view | **Ctrl+wheel**: size (sculpt, paint, scatter). **Alt+wheel**: strength (sculpt). The ring goes from green (gentle) to red (strongest). Strength sets how fast Raise, Lower, Smooth and Flatten work, and how high Cliff lifts |
+| Fog | **Map settings**, **Look**: colour, where it starts, where it is solid, draw distance. While that page is open the 3D view draws it as the game does |
+| Light (your own tracks) | Same page: tint and brightness of everything in the track, in the game (Vulkan) and in the Studio's views |
+| Shadows | None are cast. The ground is shaded by its slope against a fixed sun; objects and hills throw nothing on it |
 | Track card picture | **Map settings**, **Pictures & flyover**: from the 3D view or a picture file |
 | Track Select icon (race maps) | Same page: drawn from the driving line, or a picture file (`track.json` `icon`, 64 by 64) |
 | How many objects | About **900** on a whole map. Past that the game leaves some out of the race, however far apart they are (tested on Windows with palm trees; the originals hold up to 663). The Scatter brush stops there, and Save and **Check** warn |

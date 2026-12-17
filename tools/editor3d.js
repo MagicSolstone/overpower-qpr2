@@ -22,7 +22,7 @@ const View3D = (() => {
   void main(){ vec4 p=model*vec4(pos,1.); w=p.xyz; t=uv; gl_Position=view*p; }`;
   const FS = `#version 300 es
   precision highp float; in vec2 t; in vec3 w; out vec4 colour;
-  uniform sampler2D image; uniform vec4 tint; uniform float flatness, ceiling; uniform vec3 eye, haze, fog;
+  uniform sampler2D image; uniform vec4 tint; uniform float flatness, ceiling; uniform vec3 eye, haze, fog, light;
   void main(){
     if(w.y>ceiling) discard;
     vec4 c = flatness>0.5 ? tint : texture(image,t)*tint;
@@ -32,7 +32,7 @@ const View3D = (() => {
       c.rgb*=0.62+0.5*abs(dot(n,normalize(vec3(0.35,0.85,0.4))));
     }
     float far=fog.z*clamp((length(w-eye)-fog.x)/max(fog.y-fog.x,1.),0.,1.);
-    colour=vec4(mix(c.rgb,haze,far),flatness>0.5?c.a:1.);
+    colour=vec4(mix(c.rgb,haze,far)*light,flatness>0.5?c.a:1.);
   }`;
 
   function shader(kind, source) {
@@ -427,7 +427,7 @@ const View3D = (() => {
     let sky = [0.55, 0.68, 0.82];
     if (env) sky = env.haze;
     gl.viewport(0, 0, cv.width, cv.height);
-    gl.clearColor(sky[0], sky[1], sky[2], 1);
+    gl.clearColor(...sky.map((v, i) => v * terrainLight[i]), 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.useProgram(program);
@@ -435,13 +435,13 @@ const View3D = (() => {
     gl.uniform1f(loc.ceiling, 1e9);
     gl.uniform3fv(loc.eye, a.eye); gl.uniform3fv(loc.haze, sky);
     gl.uniform3fv(loc.fog, fogNow(env));
+    gl.uniform3fv(loc.light, terrainLight);            // the track's lighting, on everything as in the game
     const identity = modelMatrix([0, 0, 0], UPRIGHT, ONE), white = [1, 1, 1, 1];
     if (env) drawSky(a, env);
     // new ground replaces the original scenery, also before it is saved
-    const lit = [...terrainLight, 1];                  // the track's lighting on its ground
-    if (!track.terrain) for (const part of world) paint(part, identity, lit);
-    for (const part of ground) paint(part, identity, lit);
-    if (large()) { drawTiles(identity, lit); drawTrails(identity, lit) }
+    if (!track.terrain) for (const part of world) paint(part, identity, white);
+    for (const part of ground) paint(part, identity, white);
+    if (large()) { drawTiles(identity, white); drawTrails(identity, white) }
     const chosen = new Set(selection());
     for (const b of track.boxes) {
       if (b.kind !== "object" || !shown.has("object")) continue;
@@ -451,6 +451,7 @@ const View3D = (() => {
     }
     if (env) drawWater(env);
     if (plain) return;
+    gl.uniform3fv(loc.light, [1, 1, 1]);                // the editor's own marks keep their colours
     if (tool === "place" && placing && held === null) {
       const at = groundHit(...mouse);
       if (at) for (const part of mesh(placing).parts) paint(part, modelMatrix(at, UPRIGHT, ONE), [0.7, 1.3, 0.8, 1]);
@@ -501,18 +502,19 @@ const View3D = (() => {
     gl.uniformMatrix4fv(loc.view, false, straightDown);
     gl.uniform3fv(loc.eye, [look.x, 0, look.z]); gl.uniform3fv(loc.haze, [0, 0, 0]);
     gl.uniform3fv(loc.fog, [1e9, 2e9, 0]);
-    const identity = modelMatrix([0, 0, 0], UPRIGHT, ONE), lit = [...terrainLight, 1];
+    gl.uniform3fv(loc.light, terrainLight);
+    const identity = modelMatrix([0, 0, 0], UPRIGHT, ONE), white = [1, 1, 1, 1];
     // a stadium has a roof: cut its scenery off a little above the highest place raced or started on
     const roofed = !track.terrain && /^stadium/i.test(track.env);
     gl.uniform1f(loc.ceiling, roofed ? 12 + Math.max(...track.boxes.filter(b => b.kind === "grid" || b.kind === "AI line").map(b => b.position[1])) : 1e9);
-    if (!track.terrain) for (const part of world) paint(part, identity, lit);
+    if (!track.terrain) for (const part of world) paint(part, identity, white);
     gl.uniform1f(loc.ceiling, 1e9);
-    for (const part of ground) paint(part, identity, lit);
+    for (const part of ground) paint(part, identity, white);
     if (large()) {
       const map = Tiled.map;
       const across = map ? Math.ceil(Math.max(width, height) / 2 / look.scale / (Tiled.N * map.spec.spacing)) : 0;
-      drawTiles(identity, lit, {x: look.x, z: look.z, near: across <= 5 ? across : -1, reach: across <= 12 ? across : -1});
-      drawTrails(identity, lit);
+      drawTiles(identity, white, {x: look.x, z: look.z, near: across <= 5 ? across : -1, reach: across <= 12 ? across : -1});
+      drawTrails(identity, white);
     }
     const chosen = new Set(selection());
     for (const b of track.boxes) {
@@ -527,8 +529,12 @@ const View3D = (() => {
     return corner[3] ? cv : null;
   }
 
-  // a large map is looked at from far off: the track's fog would hide it
-  const fogNow = env => large() ? [1500, 14000, 0.7] : env ? env.fog : [250, 1650, 0.75];
+  // a large map is looked at from far off: the track's fog would hide it. While the
+  // Look page is open the fog is what is being set, so it is drawn as the game has it
+  const settingFog = () => document.querySelector("#mapset").style.display === "flex" &&
+    document.querySelector('.page[data-name="looks"]').classList.contains("on");
+  const fogNow = env => env && settingFog() ? [env.fog[0], env.fog[1], 1]
+    : large() ? [1500, 14000, 0.7] : env ? env.fog : [250, 1650, 0.75];
   // ---- sky, fog and water, as the track's settings describe them ----------------
   let terrainLight = [1, 1, 1];
   let sheet = null, atmoOn = true, skyFile = null, skyParts = [];
@@ -1218,7 +1224,7 @@ const View3D = (() => {
       gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FS));
       gl.linkProgram(program);
       loc = {};
-      for (const n of ["view", "model", "tint", "flatness", "ceiling", "eye", "haze", "fog"]) loc[n] = gl.getUniformLocation(program, n);
+      for (const n of ["view", "model", "tint", "flatness", "ceiling", "eye", "haze", "fog", "light"]) loc[n] = gl.getUniformLocation(program, n);
       const corner = i => [i & 1 ? 0.5 : -0.5, i & 2 ? 0.5 : -0.5, i & 4 ? 0.5 : -0.5];
       const edges = [];
       for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) edges.push(...corner(i), 0, 0, ...corner(i | bit), 0, 0);

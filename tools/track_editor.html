@@ -296,9 +296,17 @@
         <label>Amount <input type="range" id="wamount" min="0.05" max="1" step="0.05" value="0.5"></label>
         <label>Mist (snow) <input type="range" id="wmist" min="0" max="1" step="0.05" value="0.1"></label>
       </div>
+      <div id="fogbox">
+        <h2>Fog</h2>
+        <div>While this page is open the 3D view shows the fog as the game has it, measured from where you are looking, so fly down near the ground to judge it.</div>
+        <label>Colour <input type="color" id="fcolour"></label>
+        <label><span>Starts at <b id="fstartm"></b></span> <input type="range" id="fstart" min="0" max="1" step="0.01"></label>
+        <label><span>Solid at <b id="fendm"></b></span> <input type="range" id="fend" min="0.05" max="1.5" step="0.01"></label>
+        <label><span>Draw distance <b id="fdrawm"></b></span> <input type="range" id="fdraw" min="100" max="3000" step="50"></label>
+      </div>
       <div id="lightbox">
-        <h2>Light on the ground</h2>
-        <div>Tints and brightens or darkens all the ground of this track (everything the game draws gets this colour, including the sky, riders and objects). The editor view shows the ground only. Applied when you Save.</div>
+        <h2>Light</h2>
+        <div>Tints and brightens or darkens everything in the track: ground, objects, sky, riders. Applied when you Save.</div>
         <label>Tint <input type="color" id="ltint" value="#ffffff"></label>
         <label>Brightness <input type="range" id="lbright" min="0.3" max="2" step="0.05" value="1"></label>
         <p><button id="lfromambient">Take the ambient colour</button> <button id="lreset">Back to normal</button></p>
@@ -1370,6 +1378,7 @@ function openSettings(page){
     for(const s of document.querySelectorAll(".page")) s.classList.toggle("on",s.dataset.name===page);
   }
   $("#mapset").style.display="flex";
+  if(track) View3D.redraw();
 }
 function setView(flat){
   cv.style.display=flat?"block":"none"; $("#view").style.display=$("#over").style.display=flat?"none":"block";
@@ -1776,7 +1785,31 @@ function showLighting(){
   const l=track.lighting||{tint:"#ffffff",brightness:1};
   $("#ltint").value=l.tint; $("#lbright").value=l.brightness;
   View3D.setTerrainLight(lightFactor(l));
+  showFog();
 }
+// ---- fog, on the Look page: the track's own settings, the two distances as parts of the draw distance
+const hex=c=>"#"+["R","G","B"].map(k=>Math.round(Math.max(0,Math.min(1,+c[k]))*255).toString(16).padStart(2,"0")).join("");
+function showFog(){
+  const s=track.settings, c=track.colours&&track.colours.mFogColour;
+  const has=!!c&&["mFogStartDistance","mFogEndDistance","mDrawDistance"].every(k=>k in s);
+  $("#fogbox").style.display=has?"block":"none";
+  if(!has) return;
+  $("#fcolour").value=hex(c);
+  $("#fstart").value=s.mFogStartDistance; $("#fend").value=s.mFogEndDistance; $("#fdraw").value=s.mDrawDistance;
+  const metres=part=>Math.round(part*s.mDrawDistance)+" m";
+  $("#fstartm").textContent=metres(s.mFogStartDistance); $("#fendm").textContent=metres(s.mFogEndDistance);
+  $("#fdrawm").textContent=Math.round(s.mDrawDistance)+" m";
+}
+function fogEdited(e){
+  const id=e.target.id, value=e.target.value;
+  if(!fogDragging){remember(); fogDragging=true}                 // one undo step for a whole drag
+  if(id==="fcolour"){const c=track.colours.mFogColour;
+    ["R","G","B"].forEach((k,i)=>c[k]=String(+(parseInt(value.slice(1+2*i,3+2*i),16)/255).toFixed(3)))}
+  else track.settings[{fstart:"mFogStartDistance",fend:"mFogEndDistance",fdraw:"mDrawDistance"}[id]]=value;
+  dirty=true; showFog(); showSettings(); View3D.redraw();
+}
+let fogDragging=false;
+for(const id of ["#fcolour","#fstart","#fend","#fdraw"]){$(id).oninput=fogEdited; $(id).onchange=()=>{fogDragging=false}}
 function lightingEdited(){
   remember(); track.lighting={tint:$("#ltint").value,brightness:+$("#lbright").value};
   track.lightingChanged=true; dirty=true; View3D.setTerrainLight(lightFactor(track.lighting)); redraw();
@@ -2154,7 +2187,7 @@ onkeydown=e=>{
   if(key==="7") return setTool("scatter");
   if(e.key==="Enter"&&tool==="sculpt"&&brush.mode==="slope") return $("#slmake").click();
   if($("#newmap").style.display==="flex"){if(key==="escape") closeNew(); return}   // no shortcuts behind it
-  if(key==="escape"){if($("#keys").style.display==="flex") $("#keys").style.display="none"; else{setTool("select"); openAdd(false); $("#mapset").style.display="none"; $("#layers").style.display="none"} return}
+  if(key==="escape"){if($("#keys").style.display==="flex") $("#keys").style.display="none"; else{setTool("select"); openAdd(false); closeSettings(); $("#layers").style.display="none"} return}
   if(/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if(key==="f1"||(e.key==="?"&&!e.ctrlKey)){e.preventDefault(); return showKeys()}
   if(key==="tab"){e.preventDefault(); return setView(View3D.visible())}
@@ -2194,8 +2227,9 @@ onbeforeunload=e=>{if(window.studioUnsaved())e.preventDefault()};
 
 for(const b of document.querySelectorAll("[data-tool]")) b.onclick=()=>setTool(b.dataset.tool);
 for(const b of document.querySelectorAll("[data-page]")) b.onclick=()=>openSettings(b.dataset.page);
-$("#mapsetbtn").onclick=()=>{$("#mapset").style.display==="flex"?$("#mapset").style.display="none":openSettings()};
-$("#mapsetclose").onclick=()=>{$("#mapset").style.display="none"};
+$("#mapsetbtn").onclick=()=>{$("#mapset").style.display==="flex"?closeSettings():openSettings()};
+const closeSettings=()=>{$("#mapset").style.display="none"; View3D.redraw()};
+$("#mapsetclose").onclick=closeSettings;
 $("#toground").onclick=()=>openSettings("ground");
 $("#addbtn").onclick=()=>openAdd($("#add").style.display==="none");
 $("#addclose").onclick=()=>openAdd(false);
