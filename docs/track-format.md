@@ -22,7 +22,7 @@ updating the project.
 | Add an object | **Objects** tab: pick from the pictured list, click the ground. Any object from any level. It comes in at the size the game's own tracks use (the models are built at very different scales) |
 | See what a map still needs | The top of the **Objects** tab. A race needs a start line, 8 start positions, checkpoints and an AI line; **Move the start to the middle of the view** takes the start line and positions together. Freestyle needs start positions only |
 | Draw the race route | **Route**: each click adds the next checkpoint. The dashed yellow line shows the order |
-| Change where computer riders drive | **AI line**: click the ground to add a point after the selected one; drag or delete points. **Make it from the checkpoints** gives a rough start, **Draw a new one** starts empty |
+| Change where computer riders drive | **AI line**: click the ground to add a point after the selected one; drag or delete the orange points. Teal lines show the room on each side (drag a selected point's white handles; Shift sets both); past the dashed red line riders are put back. **Make it from the checkpoints** gives a rough start, **Draw a new one** starts empty |
 | Make your own ramp or shape | **My shapes**: ready-made shapes or an `.obj` file, textured with a colour, picture or game texture; solid or not |
 | An empty map | **Track** tab, Make a new track, Start from **Blank map**: size and sky; flat ground (256 to 1024 m) or rolling country (2, 4, 8 km, drawn only by Vulkan), start, checkpoints and driving line, nothing else |
 | New ground (your own tracks only) | **Ground**: hills, flat, volcano or canyon, 256 to 1024 m. Then Raise, Lower, Smooth, Flatten, Cliff, and Paint. Blocky style and distant mountains are options |
@@ -61,6 +61,13 @@ Limits and things to know:
 - A custom map has its own records (see **Records** below). Challenge maps do
   not yet: their medals are the original challenges'.
 - Freestyle has no card screen, so your map's name shows only in the list.
+- **Being put back:** the game measures a rider against the **AI line**, not
+  the ground you painted. More than 15 m outside the line's width for 5 seconds
+  puts them back (a countdown shows first). On a race map keep the AI line
+  along your track. Your own free-roam maps have no such limit: the game skips
+  that timer on them, and the Studio does not show the line, which the game
+  still uses to place a rider after a crash (read off `sub_000AC190`; the line
+  widths are its `+0x34` and `+0x38`).
 - Computer riders drive the driving line, not the checkpoints: after moving the
   route or making new ground, change the **AI line** to match, or they keep to
   the old one. A line made from the checkpoints goes straight across bends.

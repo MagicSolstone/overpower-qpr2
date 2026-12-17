@@ -3139,7 +3139,9 @@ def load(key):
         intro, intro_original = [], []
     return {"boxes": boxes, "settings": settings, "colours": colours, "intro": intro,
             "introOriginal": intro_original, "custom": target.custom, "base": target.base, "modded": target.edited(),
-            "env": environment(target.base), "terrain": ground, "line": ai_line(target),
+            "env": environment(target.base), "terrain": ground,
+            # your free-roam maps have no route: the line left in the files only places riders after a crash
+            "line": [] if (target.custom or {}).get("mode") == "freestyle" else ai_line(target),
             "passable": sorted(models.passable(DISC)), "solid": (target.custom or {}).get("solid", []),
             "triangles": [[round(v, 1) for p in corners for v in p] for corners, _, _ in mesh],
             "shades": ["#" + track_view.shade(normal, kind).hex() for _, normal, kind in mesh]}

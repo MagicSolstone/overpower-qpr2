@@ -1063,6 +1063,17 @@ void CustomTracks_ObjectStretch(void)
     memcpy((void *)XBOX_PTR(g_esi + 0x0Cu), &size, 4);
 }
 
+/* The game puts a rider back after 5 s further than 15 m outside the driving
+ * line's width (sub_000AC190, a timer in seconds at +0x2F8 of its monitor, ecx).
+ * A free-roam map is for going anywhere, and its driving line is only the one it
+ * was made from, so the timer is emptied before each step of it. Widening the
+ * line instead would not do: split screen spreads respawns across that width. */
+void CustomTracks_OffRoute(void)
+{
+    if (applied != NONE && tracks[applied].mode == FREESTYLE)
+        MEM32(g_ecx + 0x2F8u) = 0;
+}
+
 /* The number of the original track a name stands for, or -1. */
 static int track_number(const char *name)
 {

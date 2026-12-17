@@ -28,6 +28,7 @@ out += ["",
         "/* the menus: a page being made, and a game mode starting */",
         '#include "custom_tracks.h"',
         "void sub_00037010_enter(void) { CustomTracks_Page(); }",
+        "void sub_000AC190_enter(void) { CustomTracks_OffRoute(); }",
         "void sub_0011E860_enter(void) { CustomTracks_Mode(); }",
         # the matrix copy, watched for the Studio's stretched shapes (custom_tracks.c)
         "void sub_00019100_enter(void) { CustomTracks_ObjectStretch(); }",

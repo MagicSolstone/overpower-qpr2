@@ -23,5 +23,7 @@ void CustomTracks_Page(void);
 void CustomTracks_Mode(void);
 /* Your own shapes (mod_*) stretched along each side, not by the width alone. */
 void CustomTracks_ObjectStretch(void);
+/* A custom free-roam map has no route to stray from. */
+void CustomTracks_OffRoute(void);
 
 #endif
