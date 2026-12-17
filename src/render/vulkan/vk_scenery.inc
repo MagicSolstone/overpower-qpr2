@@ -344,16 +344,17 @@ static void scenery_buffer(Buffer *b, const void *data, size_t bytes, VkDescript
     vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
 }
 
-/* Draws ours into the current view, if it can by now. `last`: the view has
- * nothing further that could bring the camera. */
-static void draw_scenery(int last)
+/* Draws ours into the current view, if it can by now. If no draw has brought
+ * the camera it is made out from the sky and the game's own camera: ours cannot
+ * wait for a later draw, which may be the display. */
+static void draw_scenery(void)
 {
     SceneryData data;
     VkViewport vp;
     VkRect2D inside;
     float x, y, frame[32];
 
-    if (extra.failed || !extra.target || !scenery->data(&extra.camera, &data, last))
+    if (extra.failed || !extra.target || !scenery->data(&extra.camera, &data, 1))
         return;
     if (!extra.pipeline)
         make_scenery_pipeline();
@@ -425,7 +426,7 @@ static void scenery_view_end(void)
     if (!scenery)
         return;
     if (!extra.drawn)
-        draw_scenery(1);
+        draw_scenery();
     memset(&extra.camera, 0, sizeof extra.camera);
     extra.drawn = 0;
     extra.target = NULL;
@@ -450,7 +451,10 @@ static void scenery_before(const CaptureDraw *d, Target *target, const float (*c
             Draw_Area(&d->target, d->viewport, extra.area);
         }
     }
-    /* the HUD (no depth test) comes last: ground put in after it would cover it */
+    /* Before the first see-through draw: an effect, or else the display, which
+     * the game draws depth-tested as well. Ground put in after the display
+     * covers it (the speedometer went in the air, where no draw of the game's
+     * brought the camera and ours waited for one to the end of the view). */
     if (!d->depth_test || (!d->depth_write && d->blend))
-        draw_scenery(!d->depth_test);
+        draw_scenery();
 }

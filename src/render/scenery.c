@@ -224,7 +224,7 @@ static void note_view(const SceneryCamera *camera, int source)
     total = s_from_draw + s_followed + s_held;
     if (total % 600 == 0)
         fprintf(stderr, "[WORLD] views so far: %u from a draw, %u from the game's camera, %u held still, "
-                "%u not drawn; now at %.1f %.1f %.1f, %.0f m from the game's camera\n", s_from_draw, s_followed,
+                "%u tries without a camera; now at %.1f %.1f %.1f, %.0f m from the game's camera\n", s_from_draw, s_followed,
                 s_held, s_none, eye[0], eye[1], eye[2], game_camera_distance(eye));
 }
 
@@ -292,7 +292,7 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
         source = GroundCamera_Guess(&s_memory[camera->place], camera, cameras, Cameras_Read(cameras));
         if (!source) {
             if (s_none++ % 300 == 0)
-                fprintf(stderr, "[WORLD] a view without ground: no camera for it (%u so far)\n", s_none);
+                fprintf(stderr, "[WORLD] ground not placed: no camera for it (%u tries so far)\n", s_none);
             return 0;
         }
     }

@@ -386,6 +386,14 @@ ramp jump, Windows.
 map, and the ground vanishing. Their log shows 14% or so of views without a camera in the draws, but nothing about
 what was on screen. A minute of flat-out driving on the same map with the standard quad (Linux) did not show it. The
 log now records it: `[WORLD] the ground's camera jumped ...` (where from, and how far from the game's camera),
-`[WORLD] a view without ground ...`, and every 600 views how many came from a draw, the game's camera, or were held.
+`[WORLD] ground not placed ...`, and every 600 views how many came from a draw, the game's camera, or were held.
 One known weak point, not shown to be the cause: a draw is not compared with the game's camera before it is believed
 (only the sky's direction, and in some cases the last place).
+
+**The speedometer vanishing: found and fixed (2026-12-16, beta14).** The game draws its display depth-tested,
+see-through, so ours took it for an effect and, in a view where no draw had brought the camera (in the air), waited
+and painted the ground at the end of the view, over the display and the effects. The ground now goes in at the first
+see-through draw in every view. Reproduced on Linux by hiding the camera from the ground. The user's log of that
+session: camera within about 1 m of the game's throughout, four jumps, all cuts; and in a test the stand-in camera
+projected exactly as the draws' own. Whether the "second terrain" the user saw in big jumps is the same fault is
+not known: it was not reproduced.

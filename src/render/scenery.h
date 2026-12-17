@@ -48,8 +48,8 @@ typedef struct {
     void (*look)(SceneryCamera *camera, const float (*constants)[4], int world, int lit,
                  int writes_depth, int blended, const uint32_t *fog);
     /* What to draw in this view; 0 while the camera is unknown or there is
-     * nothing for this track. `last`: no later draw of this view can bring the
-     * camera, so make it out from the sky if need be (ground_camera.h). */
+     * nothing for this track. `last`: do not wait for a later draw to bring
+     * the camera; make it out from the sky if need be (ground_camera.h). */
     int (*data)(SceneryCamera *camera, SceneryData *out, int last);    /* also fills its light */
 } Scenery;
 
