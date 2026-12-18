@@ -343,7 +343,7 @@ UNDER_STRUCTS
 "  float dark = picture.SampleLevel(linear_clamp, at_mask, 0).a * 0.7;\n"
 "  if (dark <= 0.01) discard;\n"
 "  if (dot(from, sun) > 0.4) discard;\n"                              /* on the sun's side of the quad: not in its shadow */
-"  if (abs(q.x) < 0.8 && abs(q.z) < 1.4 && q.y > -0.3) discard;\n"       /* the quad and its rider: not on themselves */
+"  if (abs(q.x) < 0.8 && abs(q.z) < 1.4 && q.y > -0.08) discard;\n"       /* the quad and its rider: not on themselves */
 "  return float4(1 - dark, 1 - dark, 1 - dark, 1);\n"
 "}\n\n";
 
