@@ -131,26 +131,66 @@ void Quads_NewFrame(void)
     s_quad_frame++;
 }
 
-int Quads_Read(QuadPlace *out)
+/* The quad each camera follows (the camera's target at +8 holds it at +3C). The game
+ * is never asked for these quads' shadows by the call above, but it draws their
+ * pictures all the same. */
+static int camera_quads(uint32_t *bodies)
 {
     int count = 0, i, k;
 
-    for (i = 0; i < GAME_QUADS; i++) {
-        uint32_t body = s_quads[i].body, place;
+    for (i = 0; i < GAME_CAMERAS; i++) {
+        uint32_t target, body;
+
+        if (s_cameras[i] < 0x10000u || s_cameras[i] > 0x03F00000u)
+            continue;
+        target = G32(s_cameras[i] + 8);
+        if (target < 0x10000u || target > 0x03F00000u)
+            continue;
+        body = G32(target + 0x3C);
+        if (body < 0x10000u || body > 0x03F00000u || G32(body) != QUAD_VTABLE)
+            continue;
+        for (k = 0; k < count && bodies[k] != body; k++)
+            ;
+        if (k == count && count < GAME_CAMERAS)
+            bodies[count++] = body;
+    }
+    return count;
+}
+
+static int quad_at(QuadPlace *out, uint32_t body, int player)
+{
+    uint32_t place = G32(body + 0x18);
+    int k;
+
+    if (place < 0x10000u || place > 0x03F00000u)
+        return 0;
+    for (k = 0; k < 3; k++) {
+        out->at[k] = GFLOAT(place + 8 + 4 * k);
+        out->up[k] = GFLOAT(body + 0x94 + 4 * k);
+        out->ahead[k] = GFLOAT(body + 0xA0 + 4 * k);
+    }
+    out->player = player;
+    return 1;
+}
+
+int Quads_Read(QuadPlace *out)
+{
+    uint32_t players[GAME_CAMERAS];
+    int count = 0, i, k, followed = camera_quads(players);
+
+    for (i = 0; i < followed && count < GAME_QUADS; i++)
+        count += quad_at(&out[count], players[i], 1);
+    for (i = 0; i < GAME_QUADS && count < GAME_QUADS; i++) {
+        uint32_t body = s_quads[i].body;
 
         /* no longer asked about, or the memory is something else by now */
         if (!body || body < 0x10000u || body > 0x03F00000u || s_quad_frame - s_quads[i].frame > 2
             || G32(body) != QUAD_VTABLE)
             continue;
-        place = G32(body + 0x18);
-        if (place < 0x10000u || place > 0x03F00000u)
-            continue;
-        for (k = 0; k < 3; k++) {
-            out[count].at[k] = GFLOAT(place + 8 + 4 * k);
-            out[count].up[k] = GFLOAT(body + 0x94 + 4 * k);
-            out[count].ahead[k] = GFLOAT(body + 0xA0 + 4 * k);
-        }
-        count++;
+        for (k = 0; k < followed && players[k] != body; k++)
+            ;
+        if (k == followed)
+            count += quad_at(&out[count], body, 0);
     }
     return count;
 }

@@ -344,11 +344,16 @@ move and the sky choice does not turn it.
   rounded stand-in half as wide as its outline.
 - Quads and riders get a shadow on your own ground from our renderer, live
   (Vulkan only, ticked box or not). The game makes its own by drawing the
-  track's surfaces under a quad again, and your ground has none. Ours is a soft
-  oval along the quad, not its outline: a box round each quad darkens whatever
-  the depth buffer shows below it along the sun (`vk_quad_shadows.inc`), so it
-  also falls right from a quad in the air. Which quads, and where, is noted as
-  the game asks for each one's shadow (`000AB0F0`, `Quads_Read`).
+  track's surfaces under a quad again, and your ground has none. Ours uses the
+  game's own silhouette: it still draws each quad and rider from above into a
+  256 square picture (about 2.75 metres across, laid flat against the sun), and
+  a box round each quad darkens whatever the depth buffer shows below it along
+  the sun by what that picture holds there (`vk_quad_shadows.inc`). It falls
+  right on any ground and from a quad in the air. Which quads, and where, is
+  noted as the game asks for each one's shadow (`000AB0F0`, `Quads_Read`); the
+  quad each camera follows is added from the camera's target, since the game
+  never asks for that one. The pictures are matched to quads by order: the
+  one drawn every frame is the player's, the rest by where they live.
 - The Studio's 3D view does not show them.
 
 ### Making a passable model solid

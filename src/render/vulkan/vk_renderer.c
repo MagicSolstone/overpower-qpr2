@@ -109,8 +109,7 @@ typedef struct {
     uint64_t key;
     Image color, depth;
     VkFramebuffer framebuffer;
-    VkFramebuffer colour_only;              /* and its depth to read, for */
-    VkDescriptorSet depth_set;              /* vk_quad_shadows.inc */
+    VkFramebuffer colour_only;              /* its colour alone, for vk_quad_shadows.inc */
     uint32_t width, height, data;           /* scaled size */
     uint32_t base_width, base_height;       /* the game's */
     uint32_t frame, order;
@@ -397,6 +396,8 @@ static void begin_pass(Target *t)
     bound.have_area = 0;
 }
 
+static unsigned commands_serial;           /* which commands are being recorded */
+
 static void begin_commands(void)
 {
     VkCommandBufferBeginInfo info = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
@@ -404,6 +405,7 @@ static void begin_commands(void)
     CHECK(vkResetCommandPool(device, now->pool, 0));
     CHECK(vkBeginCommandBuffer(now->cb, &info));
     memset(&bound, 0, sizeof bound);
+    commands_serial++;
     /* Every picture is its own submission, and nothing else orders it after the one
      * before: they share the screen, the shadow targets and the textures. Without
      * this the card may start a picture while the last is still being drawn, which
@@ -1540,6 +1542,8 @@ static void draw(const CaptureDraw *d)
     for (k = 0; k < shader_count; k++)
         if (shaders[k].handle == d->vertex_shader)
             vs_index = k;
+    if (target)
+        note_picture(d, target);
     if (!target || vs_index < 0 || d->primitive < 5 || !constants->data || !state->data
         || constants->bytes < CAPTURE_CONSTANTS || (indices && !indices->placed))
         goto skip;

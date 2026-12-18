@@ -18,6 +18,7 @@ int Cameras_Read(GameCamera *out);
 
 typedef struct {
     float at[3], ahead[3], up[3];       /* the quad's middle, and its forward and up */
+    int player;                         /* a camera follows it; they come first */
 } QuadPlace;
 
 /* Fills up to GAME_QUADS, the quads the game is shadowing; returns how many. */
