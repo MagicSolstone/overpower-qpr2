@@ -7,6 +7,8 @@ A pack is a zip with a small manifest next to the track folder's own files:
     track.json    the track's name, mode and base track (as the editor writes it)
     files/        the game files the track changes (see docs/track-format.md)
     terrain.json  the new ground, when the track has any
+    models/       your own shapes placed on it (mods/models/<name>), so the
+                  Studio on the other PC knows them too
 
 Installing unpacks it into the tracks folder the game reads (mods/tracks/<name>),
 after checking that nothing in it can land outside that folder. Nothing here
@@ -124,6 +126,37 @@ def read_manifest(pack):
     return manifest
 
 
+def _move(old, new):
+    """os.rename, waiting out Windows: a virus scanner holds what was just written."""
+    for wait in range(20):
+        try:
+            return os.rename(old, new)
+        except PermissionError:
+            if wait == 19:
+                raise
+            time.sleep(0.1)
+
+
+def _own_models(folder):
+    """(path on disk, name in the pack) of your own shapes that are on the track:
+    those whose model the track's files carry. A track folder is mods/tracks/<name>
+    and the shapes are in mods/models/<shape>."""
+    placed = {f.lower() for base, _, files in os.walk(os.path.join(folder, "files"))
+              if os.path.basename(base).lower() == "models" for f in files}
+    shapes = os.path.join(os.path.dirname(os.path.dirname(folder)), "models")
+    for label in sorted(os.listdir(shapes)) if os.path.isdir(shapes) else []:
+        where = os.path.join(shapes, label)
+        try:
+            with open(os.path.join(where, "model.json"), encoding="utf-8") as f:
+                stem = json.load(f)["file"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if (stem + ".rom").lower() in placed:
+            for file in sorted(os.listdir(where)):
+                if os.path.isfile(os.path.join(where, file)):
+                    yield os.path.join(where, file), "models/%s/%s" % (label, file)
+
+
 def install(pack, tracks, replace=False):
     """Unpacks a pack into `tracks`; returns the folder name it went to."""
     manifest = read_manifest(pack)
@@ -156,7 +189,16 @@ def install(pack, tracks, replace=False):
         track["about"] = manifest.get("description", "")
         with open(path, "w", encoding="utf-8") as f:
             json.dump(track, f, indent=1)
-        os.rename(staging, target)
+        # the shapes go beside your others; one you already have by that name stays
+        carried = os.path.join(staging, "models")
+        if os.path.isdir(carried):
+            shapes = os.path.join(os.path.dirname(os.path.abspath(tracks)), "models")
+            os.makedirs(shapes, exist_ok=True)
+            for label in os.listdir(carried):
+                if not os.path.exists(os.path.join(shapes, label)):
+                    _move(os.path.join(carried, label), os.path.join(shapes, label))
+            shutil.rmtree(carried)
+        _move(staging, target)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -186,6 +228,8 @@ def pack(folder, out, author="", about=""):
             for file in sorted(files):
                 full = os.path.join(base, file)
                 z.write(full, os.path.relpath(full, folder).replace(os.sep, "/"))
+        for full, inside in _own_models(folder):
+            z.write(full, inside)
     read_manifest(out)                  # what was written must install
     return out
 
@@ -320,7 +364,7 @@ def import_setup(pack, mods, saves=None):
                     moved.append((os.path.join(target, top), old))
     except OSError as e:                # a file held open: put everything back
         for now, was in reversed(moved):
-            os.rename(now, was)
+            _move(now, was)
         raise PackError("Nothing was changed: a file is in use. Close the game and the editor. (%s)" % e)
     finally:
         shutil.rmtree(staging, ignore_errors=True)

@@ -14,7 +14,9 @@ pass to someone else and to play in the real game.
 - **Mod packs (new, `tools/modpack.py`, Mods tab of the launcher):** a track is one
   `.qpr2mod` file. Install, Share, Remove, Open folder. Packs are checked before
   unpacking (no paths outside the folder, no links, size limits); tests in
-  `tools/test_modpack.py`.
+  `tools/test_modpack.py`. A pack also carries your own shapes placed on the
+  track; they go into `mods/models`, and one already there by that name stays.
+  The library files you made them from are not carried (Export all has those).
 - **Everything at once (2026-12-16):** Export all / Import all on the same tab writes and reads one `.qpr2setup`
   holding what the Studio made (maps, vehicles, riders, music, sounds, library), for moving between your own
   computers. Import replaces what is there after moving it to `mods-backups/<date>`, and changes nothing if a file

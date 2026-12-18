@@ -1,9 +1,21 @@
-# Overpower Racing 1.0.4
+# Overpower Racing 1.0.5
 
 Play ATV: Quad Power Racing 2 natively on Windows and Linux, from your own disc image. This download holds no
 game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 
-## New since 1.0.3
+## New since 1.0.4
+
+- Fixed: the Studio sat on **Loading...** for ever on a map brought over with a track pack, when its name had a
+  space in it. If a map cannot be opened now, the Studio says why.
+- A track pack now carries your own shapes that are placed on the map. Export the map again with this version to
+  get them across; a pack made with an older one does not have them.
+- Studio: maps with their own ground can have **cast shadows** from hills and objects. Tick it under **Map
+  settings**, Look, and save.
+- Quads and riders cast a soft shadow on your own ground (Vulkan renderer).
+- Studio: fog controls on the Look page, and a map's light now tints the objects as well as the ground.
+- Studio: **New track** has its own window, and a custom map can have its own icon on the Track Select strip.
+
+## Also since 1.0.3
 
 - Studio: a new map screen. The bar along the top holds the settings of the tool you are using. The right panel
   shows only what you have selected, with **Put on ground**, duplicate, delete and its values, whichever tool is
@@ -53,4 +65,6 @@ folder somewhere safe.
 - Setting a new lap time on a custom race map has not been tried.
 - Tested on one Windows PC and on Linux under WSL. Not tried: other graphics cards, several real controllers,
   Steam Deck.
+- Quad and rider shadows on your own ground are a soft oval, not an outline, and have not been looked at in
+  split screen or on Windows.
 - No Android version.

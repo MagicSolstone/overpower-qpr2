@@ -1914,9 +1914,10 @@ function showSettings(){
 }
 async function openTrack(name,keepView){
   say("Loading..."); picked=null; dirty=false; past=[]; future=[]; listed="";
-  track=await api("/api/track/"+name);
+  const failed=e=>{say(`Could not open ${name}: ${e.message}`); throw e};     // or it reads "Loading..." for ever
+  track=await api("/api/track/"+name).catch(failed);
   Tiled.close();
-  if(track.terrain&&track.terrain.tiled) await Tiled.open(name,track.terrain);
+  if(track.terrain&&track.terrain.tiled) await Tiled.open(name,track.terrain).catch(failed);
   trailPick=null; track.roadsWas=JSON.stringify(trails());
   track.name=name; track.removed=[]; track.terrainChanged=false; track.lighting=track.custom&&track.custom.lighting; track.lightingChanged=false;
   track.boxes.push(...(track.line||[]).map((p,i)=>linePoint(i+1,p.slice(0,3),p[3].map(n=>n+1),p[4])));

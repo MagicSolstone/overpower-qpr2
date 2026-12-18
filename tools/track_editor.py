@@ -3535,7 +3535,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def key(self, prefix):
         """The track named in the address, if it is one that exists."""
-        name = self.path[len(prefix):].split("?")[0]      # a picture's address has a tag
+        # a picture's address has a tag; the browser writes a space as %20
+        name = unquote(self.path[len(prefix):].split("?")[0])
         known = track_names() + [t["key"] for t in custom_tracks()]
         return name if self.path.startswith(prefix) and name in known else None
 
@@ -3572,7 +3573,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.path.startswith("/api/tiles/"):
                 path, _, query = self.path[len("/api/tiles/"):].partition("?")
-                name, _, what = path.partition("/")
+                name, _, what = unquote(path).partition("/")
                 if what == "overview":
                     return self.reply(tiled.overview(large_ground(name)), "application/octet-stream")
                 return self.reply(read_tiles(name, query), "application/octet-stream")

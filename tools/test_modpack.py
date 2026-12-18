@@ -54,6 +54,25 @@ class Pack(unittest.TestCase):
         modpack.remove(self.tracks, "My Track")
         self.assertEqual(modpack.listing(self.tracks), [])
 
+    def test_own_shapes_travel(self):
+        folder = make_track(os.path.join(self.dir, "mods"))    # mods/src/<name>
+        models = os.path.join(folder, "files", "Levels", "Dunes", "Models")
+        os.makedirs(models)
+        with open(os.path.join(models, "mod_Ramp.rom"), "w") as f:
+            f.write("r")
+        for label in ("Ramp", "Unused"):
+            shape = os.path.join(self.dir, "mods", "models", label)
+            os.makedirs(shape)
+            with open(os.path.join(shape, "model.json"), "w") as f:
+                json.dump({"file": "mod_" + label}, f)
+        out = modpack.pack(folder, os.path.join(self.dir, "x"))
+        other = os.path.join(self.dir, "other", "tracks")
+        name = modpack.install(out, other)
+        shapes = os.path.join(self.dir, "other", "models")
+        self.assertEqual(os.listdir(shapes), ["Ramp"])
+        self.assertFalse(os.path.exists(os.path.join(other, name, "models")))
+        modpack.install(out, other, replace=True)          # what is there stays
+
     def test_escape_is_refused(self):
         for evil in ("../evil.txt", "files/../../evil.txt", "/abs.txt", "C:/abs.txt", "..\\evil.txt"):
             p = os.path.join(self.dir, "e.qpr2mod")
