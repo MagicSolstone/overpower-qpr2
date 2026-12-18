@@ -25,6 +25,7 @@
 #include "ground_mesh.h"
 #include "own_ground.h"
 #include "scenery.h"
+#include "custom_tracks.h"
 
 static const char *s_folder;
 static char s_track[32];            /* whose objects are loaded */
@@ -398,9 +399,33 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     return 1;
 }
 
+/* A custom map with ground of its own keeps terrain.json beside its files. The
+ * game shadows a quad by drawing the track's surfaces under it again, and such a
+ * map has none: ours are drawn instead. */
+static int quads(QuadPlace *out)
+{
+    static char asked[1024];
+    static int ours;
+    const char *folder = CustomTracks_Files();
+
+    if (!folder)
+        return 0;
+    if (strcmp(folder, asked)) {
+        char path[1100];
+        FILE *f;
+        snprintf(asked, sizeof asked, "%s", folder);
+        snprintf(path, sizeof path, "%s/../terrain.json", folder);
+        f = fopen(path, "rb");
+        ours = f != NULL;
+        if (f)
+            fclose(f);
+    }
+    return ours ? Quads_Read(out) : 0;
+}
+
 const Scenery *Scenery_Open(void)
 {
-    static const Scenery scenery = { look, data };
+    static const Scenery scenery = { look, data, quads };
 
     if (!s_folder) {
         const char *folder = getenv("QPR2_SCENERY");

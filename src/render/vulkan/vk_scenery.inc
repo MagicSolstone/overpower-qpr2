@@ -498,29 +498,49 @@ static void scenery_buffer(Buffer *b, const void *data, size_t bytes, VkDescript
     share_buffer(b, set, binding);
 }
 
+#include "vk_quad_shadows.inc"
+
 /* Draws ours into the current view, if it can by now. If no draw has brought
  * the camera it is made out from the sky and the game's own camera: ours cannot
  * wait for a later draw, which may be the display. */
-static void draw_scenery(void)
+/* Where the view is in its target. */
+static void view_in_target(VkViewport *vp, VkRect2D *inside)
+{
+    float x = (float)extra.target->width / 640, y = (float)extra.target->height / 480;
+
+    vp->x = extra.area[0] * x;
+    vp->y = (extra.area[1] + extra.area[3]) * y;
+    vp->width = extra.area[2] * x;
+    vp->height = -(float)extra.area[3] * y;
+    vp->minDepth = 0;
+    vp->maxDepth = 1;
+    inside->offset.x = (int32_t)(extra.area[0] * x);
+    inside->offset.y = (int32_t)(extra.area[1] * y);
+    inside->extent.width = (uint32_t)(extra.area[2] * x);
+    inside->extent.height = (uint32_t)(extra.area[3] * y);
+}
+
+/* Our ground and objects; 1 if drawn. */
+static int draw_ground(void)
 {
     SceneryData data;
     VkViewport vp;
     VkRect2D inside;
-    float x, y, frame[32];
+    float frame[32];
     unsigned n, i;
 
-    if (extra.failed || !extra.target || !scenery->data(&extra.camera, &data, 1))
-        return;
+    if (extra.failed || !scenery->data(&extra.camera, &data, 1))
+        return 0;
     if (!extra.pipeline)
         make_scenery_pipeline();
     if (extra.failed)
-        return;
+        return 0;
     /* What all views share, then this view's own ground. A buffer this frame
      * has drawn from cannot be replaced until the next. */
     n = data.view;
     if (data.shared != extra.shared) {
         if (extra.used_in == s_frame)
-            return;
+            return 0;
         CHECK(vkDeviceWaitIdle(device));
         extra.shared = data.shared;
         if (data.shadow_version != extra.shadow_version) {
@@ -547,7 +567,7 @@ static void draw_scenery(void)
     }
     if (data.ground_version != extra.ground_version[n]) {
         if (extra.ground_used_in[n] == s_frame)
-            return;
+            return 0;
         CHECK(vkDeviceWaitIdle(device));
         extra.ground_version[n] = data.ground_version;
         extra.ground_vertices[n] = data.ground_vertices;
@@ -556,18 +576,7 @@ static void draw_scenery(void)
                            extra.ground[n], SLOT_VERTEX_DATA + 1);
     }
     begin_pass(extra.target);
-    x = (float)extra.target->width / 640;
-    y = (float)extra.target->height / 480;
-    vp.x = extra.area[0] * x;
-    vp.y = (extra.area[1] + extra.area[3]) * y;
-    vp.width = extra.area[2] * x;
-    vp.height = -(float)extra.area[3] * y;
-    vp.minDepth = 0;
-    vp.maxDepth = 1;
-    inside.offset.x = (int32_t)(extra.area[0] * x);
-    inside.offset.y = (int32_t)(extra.area[1] * y);
-    inside.extent.width = (uint32_t)(extra.area[2] * x);
-    inside.extent.height = (uint32_t)(extra.area[3] * y);
+    view_in_target(&vp, &inside);
     vkCmdSetViewport(now->cb, 0, 1, &vp);
     vkCmdSetScissor(now->cb, 0, 1, &inside);
     vkCmdBindPipeline(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, extra.pipeline);
@@ -594,9 +603,36 @@ static void draw_scenery(void)
         extra.ground_used_in[n] = s_frame;
     }
     extra.used_in = s_frame;
-    extra.drawn = 1;
-    bound.pipeline = VK_NULL_HANDLE;    /* the game's draws bind theirs again */
-    bound.have_area = 0;
+    return 1;
+}
+
+/* Draws ours into the current view, if it can by now: the ground, then the
+ * shadows of the quads over it. A map whose ground the game draws has only the
+ * shadows. */
+static void draw_scenery(void)
+{
+    QuadPlace quad[GAME_QUADS];
+    const float *w;
+    int drew, count;
+
+    if (!extra.target)
+        return;
+    drew = draw_ground();
+    /* The matrix is there whether a draw brought it or, with no ground of ours
+     * to draw, the question above had it worked out (ground_camera.h). */
+    w = extra.camera.rows + 12;
+    count = w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 0.5f ? scenery->quads(quad) : 0;
+    if (count) {
+        VkViewport vp;
+        VkRect2D inside;
+        view_in_target(&vp, &inside);
+        draw_under_quads(extra.target, extra.camera.rows, &vp, &inside, quad, count);
+    }
+    if (drew || count) {
+        extra.drawn = 1;
+        bound.pipeline = VK_NULL_HANDLE;    /* the game's draws bind theirs again */
+        bound.have_area = 0;
+    }
 }
 
 /* A view is over: at a clear of the screen, and at the end of a frame. */

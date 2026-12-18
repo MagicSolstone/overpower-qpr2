@@ -1,4 +1,4 @@
-/* The game's own camera objects and where they are (src\\decomp\\trace.c). */
+/* The game's own camera objects and quads, and where they are (src\\decomp\\trace.c). */
 #ifndef QPR2_CAMERAS_H
 #define QPR2_CAMERAS_H
 
@@ -13,5 +13,16 @@ typedef struct {
 
 /* Fills up to GAME_CAMERAS, the ones the game has stepped; returns how many. */
 int Cameras_Read(GameCamera *out);
+
+#define GAME_QUADS 16
+
+typedef struct {
+    float at[3], ahead[3], up[3];       /* the quad's middle, and its forward and up */
+} QuadPlace;
+
+/* Fills up to GAME_QUADS, the quads the game is shadowing; returns how many. */
+int Quads_Read(QuadPlace *out);
+/* A game frame is over. */
+void Quads_NewFrame(void);
 
 #endif

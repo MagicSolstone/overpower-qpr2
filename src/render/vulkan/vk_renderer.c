@@ -109,6 +109,8 @@ typedef struct {
     uint64_t key;
     Image color, depth;
     VkFramebuffer framebuffer;
+    VkFramebuffer colour_only;              /* and its depth to read, for */
+    VkDescriptorSet depth_set;              /* vk_quad_shadows.inc */
     uint32_t width, height, data;           /* scaled size */
     uint32_t base_width, base_height;       /* the game's */
     uint32_t frame, order;
@@ -475,6 +477,8 @@ static Target *target_of(const CaptureTarget *t)
             return r;
         finish_now();                       /* the card may still use it */
         vkDestroyFramebuffer(device, r->framebuffer, NULL);
+        vkDestroyFramebuffer(device, r->colour_only, NULL);
+        r->colour_only = VK_NULL_HANDLE;
         free_image(&r->color);
         free_image(&r->depth);
     } else {

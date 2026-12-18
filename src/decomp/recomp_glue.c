@@ -18,6 +18,7 @@
 #include "timing.h"
 #include "custom_tracks.h"
 #include "own_ground.h"
+#include "../render/cameras.h"
 #include "physics.h"
 
 void qpr2_trace_position(const char *what, uint32_t object, const float *at);
@@ -706,6 +707,7 @@ void decomp_000188B0(void)
 {
     float seconds;
     FIRST_CALL("Game_WaitFrame");
+    Quads_NewFrame();
     button_icons();
     step_log();
     CustomTracks_Frame();

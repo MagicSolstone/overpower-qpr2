@@ -342,8 +342,13 @@ move and the sky choice does not turn it.
   lighting they shipped with.
 - An object whose triangles cannot be read (the game's big trees) casts a
   rounded stand-in half as wide as its outline.
-- Quads and riders cast no shadow on your own ground; they do on the original
-  tracks.
+- Quads and riders get a shadow on your own ground from our renderer, live
+  (Vulkan only, ticked box or not). The game makes its own by drawing the
+  track's surfaces under a quad again, and your ground has none. Ours is a soft
+  oval along the quad, not its outline: a box round each quad darkens whatever
+  the depth buffer shows below it along the sun (`vk_quad_shadows.inc`), so it
+  also falls right from a quad in the air. Which quads, and where, is noted as
+  the game asks for each one's shadow (`000AB0F0`, `Quads_Read`).
 - The Studio's 3D view does not show them.
 
 ### Making a passable model solid

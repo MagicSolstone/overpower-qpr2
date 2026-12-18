@@ -96,10 +96,71 @@ int Cameras_Read(GameCamera *out)
     return count;
 }
 
+/* The quads, noted as the game asks for each one's shadow (AB0F0, once for each
+ * rider and view): the object it is asked of has the quad's body at +4. A body
+ * holds where it is at +[18]+8, its up at +94 and its forward at +A0. */
+static struct { uint32_t body; unsigned frame; } s_quads[GAME_QUADS];
+static unsigned s_quad_frame;
+
+#define QUAD_VTABLE 0x001AF3A8u
+
+static void note_quad(uint32_t effects)
+{
+    uint32_t body;
+    int i, spare = -1;
+
+    if (effects < 0x10000u || effects > 0x03F00000u)
+        return;
+    body = G32(effects + 4);
+    for (i = 0; i < GAME_QUADS; i++) {
+        if (s_quads[i].body == body)
+            break;
+        if (spare < 0 && (!s_quads[i].body || s_quad_frame - s_quads[i].frame > 2))
+            spare = i;
+    }
+    if (i == GAME_QUADS)
+        i = spare;
+    if (i < 0)
+        return;
+    s_quads[i].body = body;
+    s_quads[i].frame = s_quad_frame;
+}
+
+void Quads_NewFrame(void)
+{
+    s_quad_frame++;
+}
+
+int Quads_Read(QuadPlace *out)
+{
+    int count = 0, i, k;
+
+    for (i = 0; i < GAME_QUADS; i++) {
+        uint32_t body = s_quads[i].body, place;
+
+        /* no longer asked about, or the memory is something else by now */
+        if (!body || body < 0x10000u || body > 0x03F00000u || s_quad_frame - s_quads[i].frame > 2
+            || G32(body) != QUAD_VTABLE)
+            continue;
+        place = G32(body + 0x18);
+        if (place < 0x10000u || place > 0x03F00000u)
+            continue;
+        for (k = 0; k < 3; k++) {
+            out[count].at[k] = GFLOAT(place + 8 + 4 * k);
+            out[count].up[k] = GFLOAT(body + 0x94 + 4 * k);
+            out[count].ahead[k] = GFLOAT(body + 0xA0 + 4 * k);
+        }
+        count++;
+    }
+    return count;
+}
+
 void qpr2_trace_enter(uint32_t va)
 {
     if (va == 0x0007EC80u)
         note_camera(g_ecx);
+    if (va == 0x000AB0F0u)
+        note_quad(g_ecx);
     Riders_BorrowSlot(va);
     if (!tracing())
         return;

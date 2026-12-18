@@ -16,3 +16,5 @@ TRACE(000BFD00, Race_Part_BFD00)
 /* not for the log: wrapped so an added rider can use the trick book (Riders_BorrowSlot) */
 TRACE(00039300, Riders_TrickBookFigure)
 TRACE(00062180, Riders_TrickBookPage)
+/* wrapped to note which quads there are, for their shadows on our own ground (Quads_Read) */
+TRACE(000AB0F0, Quads_Shadow)

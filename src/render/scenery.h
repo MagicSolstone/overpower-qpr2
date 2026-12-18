@@ -9,6 +9,7 @@
 #define QPR2_SCENERY_H
 
 #include <stddef.h>
+#include "cameras.h"
 #include <stdint.h>
 
 /* As the shaders declare them. */
@@ -67,6 +68,9 @@ typedef struct {
      * nothing for this track. `last`: do not wait for a later draw to bring
      * the camera; make it out from the sky if need be (ground_camera.h). */
     int (*data)(SceneryCamera *camera, SceneryData *out, int last);    /* also fills its light */
+    /* The quads to shadow (cameras.h); none unless the chosen map's ground is
+     * our own, where the game shadows none itself. */
+    int (*quads)(QuadPlace *out);
 } Scenery;
 
 /* Always there: a custom track may bring ground of its own. */
