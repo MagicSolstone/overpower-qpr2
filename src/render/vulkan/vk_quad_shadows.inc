@@ -6,21 +6,17 @@
  * has no surfaces of the game's to redraw, so the second step is missing and
  * nothing is shadowed.
  *
- * The picture's camera turns with the quad in ways that are not worth following
- * (its twist changes with the quad's pitch and roll), so the picture itself is
- * not used. Each draw into a picture is made a second time into a mask of ours,
- * with the same vertices and shaders but a camera of ours: straight along the
- * sun, its sides fixed to the world, so it cannot be turned the wrong way. The
- * mask keeps the quad's outline in its colour and, in its depth, how far up the
- * sun's way each part of the quad is. Then, in the picture of the screen, a box
- * round each quad darkens every pixel whose depth puts it on a surface with the
- * quad's outline between it and the sun: the test a shadow map makes, so it
- * lands right on slopes and under a quad in the air, and the quad does not
- * shade itself.
- *
- * The game gives these draws the quad's own place (the vertices are in a frame
- * of the quad's: right, up, forward as QuadPlace gives them) and its camera in
- * constants 96 to 99; those four rows are what is replaced. */
+ * Each draw the game makes into a picture is made a second time into a mask of
+ * ours, unchanged, but with the depth test on, so the mask keeps in its depth the
+ * part of the quad nearest the camera. Every part (a tyre, a fender) has its own
+ * place in the camera's rows, so those rows are left alone. The picture's camera
+ * itself is the rows most draws share (the body's, which has no place of its own).
+ * The camera's twist changes with the quad's pitch and roll, so the picture is not
+ * laid down by heading: the point on the ground is put into the quad's own frame
+ * (QuadPlace's right, up, forward) and through that camera, which is exact. The
+ * depth then says whether a part of the quad is between that point and the sun:
+ * the test a shadow map makes, so it lands right on slopes and under a quad in
+ * the air. Points inside the quad itself are left alone. */
 
 #define UNDER_PAIRS 64
 
@@ -78,8 +74,6 @@ static void note_picture(const CaptureDraw *d, Target *t)
 /* ---- the mask ---- */
 
 #define MASK_BIT 0x40000000u            /* a mask's addresses: out of the game's memory */
-#define MASK_HALF 2.0f                  /* metres from the middle of a mask to its edge */
-#define MASK_REACH 0.1f                 /* depth for each metre up the sun's way */
 static const float sun_way[3] = { -0.17509f, 0.82666f, -0.53477f };   /* towards the sun */
 
 static int is_picture_draw(const CaptureDraw *d)
@@ -123,6 +117,32 @@ static void unit(float v[3])
             v[i] /= length;
 }
 
+/* What each picture's draws used: the rows of the camera (constants 96 to 98) and
+ * how many draws used each, and the quad's frame when they were drawn. */
+#define MASK_SEEN 8
+static struct {
+    uint32_t color;
+    float frame[9];
+    int n;
+    struct { float rows[12]; unsigned count; } seen[MASK_SEEN];
+} mask_rows[GAME_QUADS * 2];
+static int mask_rows_count;
+
+static void *mask_rows_of(uint32_t color, int make)
+{
+    int i;
+
+    for (i = 0; i < mask_rows_count; i++)
+        if (mask_rows[i].color == color)
+            return &mask_rows[i];
+    if (!make || i == (int)(sizeof mask_rows / sizeof mask_rows[0]))
+        return NULL;
+    memset(&mask_rows[i], 0, sizeof mask_rows[i]);
+    mask_rows[i].color = color;
+    mask_rows_count++;
+    return &mask_rows[i];
+}
+
 /* The mask a picture's draws were made into again, or NULL. */
 static Target *mask_of(const Target *picture)
 {
@@ -135,17 +155,17 @@ static Target *mask_of(const Target *picture)
     return NULL;
 }
 
-/* After a draw into a picture: the same draw into its mask, the quad's frame turned
- * into ours. Called for every draw; only the quads' own pass is of interest. */
+/* After a draw into a picture: the same draw into its mask. Called for every draw. */
 static void quad_mask_draw(const CaptureDraw *d)
 {
-    static float over[CAPTURE_CONSTANTS / 16][4];
+    static float same[CAPTURE_CONSTANTS / 16][4];
     const Blob *constants;
     const Shader *vs = NULL;
     CaptureDraw copy;
     QuadPlace quad;
-    float x[3], y[3], z[3], a[3], b[3], sun_local[3];
+    float x[3], y[3], z[3];
     int i, k;
+    struct { uint32_t color; float frame[9]; int n; struct { float rows[12]; unsigned count; } seen[MASK_SEEN]; } *mine;
 
     if (!scenery || !is_picture_draw(d))
         return;
@@ -157,7 +177,10 @@ static void quad_mask_draw(const CaptureDraw *d)
     constants = blob_of(d->constants_blob);
     if (!constants->data || constants->bytes < CAPTURE_CONSTANTS)
         return;
-    memcpy(over, constants->data, CAPTURE_CONSTANTS);
+    memcpy(same, constants->data, CAPTURE_CONSTANTS);
+    mine = mask_rows_of(d->target.color, 1);
+    if (!mine)
+        return;
 
     /* the quad's frame: forward, across it (up cross forward) and up */
     for (k = 0; k < 3; k++)
@@ -170,33 +193,27 @@ static void quad_mask_draw(const CaptureDraw *d)
     y[0] = z[1] * x[2] - z[2] * x[1];
     y[1] = z[2] * x[0] - z[0] * x[2];
     y[2] = z[0] * x[1] - z[1] * x[0];
-    /* the mask's sides: across and along what the sun lights, fixed to the world (see the shader) */
-    a[0] = sun_way[2]; a[1] = 0; a[2] = -sun_way[0];
-    unit(a);
-    b[0] = sun_way[1] * a[2] - sun_way[2] * a[1];
-    b[1] = sun_way[2] * a[0] - sun_way[0] * a[2];
-    b[2] = sun_way[0] * a[1] - sun_way[1] * a[0];
-    for (k = 0; k < 3; k++)
-        sun_local[k] = sun_way[0] * (k == 0 ? x[0] : k == 1 ? y[0] : z[0])
-                     + sun_way[1] * (k == 0 ? x[1] : k == 1 ? y[1] : z[1])
-                     + sun_way[2] * (k == 0 ? x[2] : k == 1 ? y[2] : z[2]);
-    for (k = 0; k < 3; k++) {
-        const float *axis = k == 0 ? x : k == 1 ? y : z;
-        over[96][k] = (a[0] * axis[0] + a[1] * axis[1] + a[2] * axis[2]) / MASK_HALF;
-        over[97][k] = (b[0] * axis[0] + b[1] * axis[1] + b[2] * axis[2]) / MASK_HALF;
-        over[98][k] = -MASK_REACH * sun_local[k];
-        over[99][k] = 0;
+    memcpy(mine->frame, x, 12);
+    memcpy(mine->frame + 3, y, 12);
+    memcpy(mine->frame + 6, z, 12);
+    for (i = 0; i < mine->n; i++)
+        if (!memcmp(mine->seen[i].rows, same[96], sizeof mine->seen[i].rows))
+            break;
+    if (i == mine->n && i < MASK_SEEN) {
+        memcpy(mine->seen[i].rows, same[96], sizeof mine->seen[i].rows);
+        mine->seen[i].count = 0;
+        mine->n++;
     }
-    over[96][3] = over[97][3] = 0;
-    over[98][3] = 0.5f;                             /* depth is the clip's z as it is (the library's c58 and c59 leave it) */
-    over[99][3] = 1;
+    if (i < mine->n)
+        mine->seen[i].count++;
+
     copy = *d;
     copy.target.color |= MASK_BIT;
     copy.target.depth |= MASK_BIT;
-    copy.depth_test = copy.depth_write = 1;         /* the game paints these in order; the mask keeps the highest */
+    copy.depth_test = copy.depth_write = 1;         /* the game paints these in order; the mask keeps the nearest */
     copy.depth_func = 0x201;
-    copy.cull = 0;                                  /* a camera of ours may turn the faces round */
-    draw_one(&copy, (const float (*)[4])over);
+    copy.cull = 0;
+    draw_one(&copy, (const float (*)[4])same);
     bound.have_constants = 0;
 }
 
@@ -213,6 +230,7 @@ static void quad_mask_clear(const CaptureClear *c, int has_viewport)
             break;
     if (i == under_picture_count)
         return;
+    { struct { uint32_t color; float frame[9]; int n; } *m = mask_rows_of(c->target.color, 0); if (m) m->n = 0; }
     copy = *c;
     copy.target.color |= MASK_BIT;
     copy.target.depth |= MASK_BIT;
@@ -256,8 +274,9 @@ static void pictures_of_quads(Target **found, const QuadPlace *quad, int count)
 
 /* Push constants: the camera's matrix, the view in pixels, then the quad. */
 #define UNDER_STRUCTS \
-    "[[vk::push_constant]] cbuffer Quad { float4 row0; float4 row1; float4 row2; float4 row3;\n" \
-    "    float4 view; float4 at; };\n" \
+    "cbuffer Quad : register(b0) { float4 row0; float4 row1; float4 row2; float4 row3;\n" \
+    "    float4 view; float4 at; float4 xl; float4 yl; float4 zl;\n" \
+    "    float4 cam0; float4 cam1; float4 cam2; };\n" \
     "static const float2 sun_slant = float2(0.212, 0.647);\n"    /* metres a shadow moves for each metre of fall */
 
 static const char under_vertex[] =
@@ -293,18 +312,20 @@ UNDER_STRUCTS
 "             / dot(a.xyz, cross(b.xyz, c.xyz));\n"
 "  static const float3 sun = float3(-0.17509, 0.82666, -0.53477);\n"   /* towards the sun */
 "  float3 from = p - at.xyz;\n"
-"  float high = dot(from, sun);\n"                            /* how far up the sun's way this point is */
-"  if (high < -10) discard;\n"
-"  float3 across = normalize(float3(sun.z, 0, -sun.x));\n"    /* the mask's sides (quad_mask_draw) */
-"  float3 along = cross(sun, across);\n"
-"  float2 at_mask = float2(0.5 + 0.2480 * dot(from, across), 0.5 - 0.2480 * dot(from, along));\n"
+"  if (dot(from, sun) < -10) discard;\n"
+"  float3 q = float3(dot(from, xl.xyz), dot(from, yl.xyz), dot(from, zl.xyz));\n"     /* in the quad's frame */
+"  float3 cm = float3(dot(cam0.xyz, q) + cam0.w, dot(cam1.xyz, q) + cam1.w, dot(cam2.xyz, q) + cam2.w);\n"
+"  float w = cm.z + 20;\n"
+"  if (w < 1) discard;\n"
+"  float2 ndc = cm.xy / w;\n"
+"  float2 at_mask = float2(1 + (0.5 + 0.5 * ndc.x) * 254, 1 + (0.5 - 0.5 * ndc.y) * 254) / 256;\n"
 "  if (any(at_mask < 0.01) || any(at_mask > 0.99)) discard;\n"
 "  float dark = picture.SampleLevel(linear_clamp, at_mask, 0).a * 0.7;\n"
 "  if (dark <= 0.01) discard;\n"
-"  uint w, h;\n"
-"  cast.GetDimensions(w, h);\n"
-"  float up_there = (0.5 - cast.Load(int3(int2(at_mask * float2(w, h)), 0))) / 0.1;\n"
-"  if (up_there < high + 0.06) discard;\n"                    /* nothing of the quad between here and the sun */
+"  float near = cast.Load(int3(int2(at_mask * 256), 0));\n"        /* the nearest part of the quad there */
+"  if (near >= 0.9999) discard;\n"
+"  if (20 * near / (1 - near) > cm.z - 0.06) discard;\n"             /* nothing of it between here and the sun */
+"  if (abs(q.x) < 0.8 && abs(q.z) < 1.4 && q.y > -0.3) discard;\n"       /* the quad and its rider: not on themselves */
 "  return float4(1 - dark, 1 - dark, 1 - dark, 1);\n"
 "}\n\n";
 
@@ -314,12 +335,11 @@ static void make_under_pipeline(void)
     VkAttachmentReference used = { 0, VK_IMAGE_LAYOUT_GENERAL };
     VkSubpassDescription subpass = { 0 };
     VkRenderPassCreateInfo pass = { VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO };
-    VkDescriptorSetLayoutBinding binding[4];
+    VkDescriptorSetLayoutBinding binding[5];
     VkDescriptorSetLayoutCreateInfo slots = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     VkSamplerCreateInfo sampling = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
     VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-    VkPushConstantRange quad = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128 };
-    VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3 * UNDER_PAIRS };
+    VkDescriptorPoolSize size[2] = { { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3 * UNDER_PAIRS }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, UNDER_PAIRS } };
     VkDescriptorPoolCreateInfo pool = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     VkPipelineShaderStageCreateInfo stages[2];
     VkPipelineVertexInputStateCreateInfo input = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
@@ -364,17 +384,19 @@ static void make_under_pipeline(void)
     binding[3].descriptorCount = 1;
     binding[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     binding[3].pImmutableSamplers = &under.sampler;
-    slots.bindingCount = 4;
+    binding[4].binding = SLOT_VERTEX_CONSTANTS;       /* where each quad's place is put */
+    binding[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    binding[4].descriptorCount = 1;
+    binding[4].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    slots.bindingCount = 5;
     slots.pBindings = binding;
     CHECK(vkCreateDescriptorSetLayout(device, &slots, NULL, &under.slots));
     layout.setLayoutCount = 1;
     layout.pSetLayouts = &under.slots;
-    layout.pushConstantRangeCount = 1;
-    layout.pPushConstantRanges = &quad;
     CHECK(vkCreatePipelineLayout(device, &layout, NULL, &under.layout));
     pool.maxSets = UNDER_PAIRS;
-    pool.poolSizeCount = 1;
-    pool.pPoolSizes = &size;
+    pool.poolSizeCount = 2;
+    pool.pPoolSizes = size;
     CHECK(vkCreateDescriptorPool(device, &pool, NULL, &under.pool));
 
     memset(stages, 0, sizeof stages);
@@ -440,8 +462,9 @@ static void under_target(Target *t)
 static VkDescriptorSet under_set(VkImageView depth, VkImageView picture, VkImageView cast)
 {
     VkDescriptorImageInfo image[3] = { { 0 } };
-    VkWriteDescriptorSet write[3] = { { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET },
-                                      { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
+    VkDescriptorBufferInfo room = { 0 };
+    VkWriteDescriptorSet write[4] = { { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET },
+                                      { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
     int i;
 
     for (i = 0; i < under.pair_count; i++)
@@ -476,7 +499,14 @@ static VkDescriptorSet under_set(VkImageView depth, VkImageView picture, VkImage
             write[k].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
             write[k].pImageInfo = &image[k];
         }
-        vkUpdateDescriptorSets(device, 3, write, 0, NULL);
+        room.buffer = now->uniforms.buffer;
+        room.range = 192;
+        write[3].dstSet = under.pairs[i].set;
+        write[3].dstBinding = SLOT_VERTEX_CONSTANTS;
+        write[3].descriptorCount = 1;
+        write[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+        write[3].pBufferInfo = &room;
+        vkUpdateDescriptorSets(device, 4, write, 0, NULL);
     }
     return under.pairs[i].set;
 }
@@ -487,9 +517,11 @@ static void draw_under_quads(Target *t, const float rows[16], const VkViewport *
 {
     VkRenderPassBeginInfo begin = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
     VkMemoryBarrier written = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
-    float frame[24];
+    float frame[48];
+    struct { uint32_t color; float frame[9]; int n; struct { float rows[12]; unsigned count; } seen[MASK_SEEN]; } *seen[GAME_QUADS];
     Target *picture[GAME_QUADS], *mask[GAME_QUADS], *shown[GAME_QUADS];
     VkDescriptorSet sets[GAME_QUADS];
+    uint32_t offset;
     int i, k, shown_count = 0, any = 0;
 
     if (!under.pipeline && !under.failed)
@@ -499,7 +531,10 @@ static void draw_under_quads(Target *t, const float rows[16], const VkViewport *
     pictures_of_quads(picture, quad, count);
     for (i = 0; i < count; i++) {
         mask[i] = picture[i] ? mask_of(picture[i]) : NULL;
-        sets[i] = mask[i] ? under_set(t->depth.view, mask[i]->color.view, mask[i]->depth.view) : VK_NULL_HANDLE;
+        seen[i] = mask[i] ? mask_rows_of(mask[i]->data & ~MASK_BIT, 0) : NULL;
+        if (seen[i] && !seen[i]->n)
+            seen[i] = NULL;
+        sets[i] = seen[i] ? under_set(t->depth.view, mask[i]->color.view, mask[i]->depth.view) : VK_NULL_HANDLE;
         any |= sets[i] != VK_NULL_HANDLE;
     }
     if (!any)
@@ -543,11 +578,21 @@ static void draw_under_quads(Target *t, const float rows[16], const VkViewport *
     for (i = 0; i < count; i++) {
         if (!sets[i])
             continue;
-        vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, under.layout, 0, 1, &sets[i], 0, NULL);
-        for (k = 0; k < 3; k++)
-            frame[20 + k] = quad[i].at[k];
-        vkCmdPushConstants(now->cb, under.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                           0, sizeof frame, frame);
+        {   int best = 0;
+            for (k = 1; k < seen[i]->n; k++)
+                if (seen[i]->seen[k].count > seen[i]->seen[best].count)
+                    best = k;
+            for (k = 0; k < 3; k++) {
+                frame[20 + k] = quad[i].at[k];
+                frame[24 + k] = seen[i]->frame[k];
+                frame[28 + k] = seen[i]->frame[3 + k];
+                frame[32 + k] = seen[i]->frame[6 + k];
+            }
+            memcpy(frame + 36, seen[i]->seen[best].rows, 48);
+        }
+        offset = uniform_room(192);
+        memcpy(now->uniforms.at + offset, frame, 192);
+        vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, under.layout, 0, 1, &sets[i], 1, &offset);
         vkCmdDraw(now->cb, 36, 1, 0, 0);
     }
     vkCmdEndRenderPass(now->cb);
