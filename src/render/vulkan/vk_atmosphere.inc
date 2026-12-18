@@ -205,7 +205,7 @@ static const char atmo_pixels[] =
 "  float3 drawn = shown.Load(int3(px, 0)).rgb;\n"
 "  float3 over = drawn - colour.Load(int3(px, 0)).rgb;\n"
 /* where the display was drawn, keep it as the game drew it: the tint and the grade are for the scene, not the menus */
-"  float hud = saturate(max(abs(over.r), max(abs(over.g), abs(over.b))) * 10);\n"
+"  float hud = smoothstep(0.3, 0.7, max(abs(over.r), max(abs(over.g), abs(over.b))));\n"      /* lettering and dials keep their colour; soft panels blend with the lit scene */
 "  return float4(lerp(saturate(saturate(c) + over), drawn, hud), 1);\n"
 "}\n";
 
