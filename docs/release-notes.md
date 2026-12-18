@@ -1,13 +1,21 @@
-# Overpower Racing 1.0.7
+# Overpower Racing 1.0.8
 
 Play ATV: Quad Power Racing 2 natively on Windows and Linux, from your own disc image. This download holds no
 game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 
-## New since 1.0.6
+## New since 1.0.7
+
+- Fixed: the shadows of quads and riders on your own ground no longer flip or clip through the terrain on hills
+  and curves. They are now drawn from the sun's side with a camera of our own, so they lie right on slopes,
+  follow a quad in the air, and a quad does not shade itself (Vulkan renderer).
+- Lamps on your own maps now cast **shadows** from what you can see in the way, such as walls, objects and quads.
+  The shadows are soft and only come from what is on screen.
+
+## Also since 1.0.6
 
 - Studio: **lamps** for your own maps. Under Look, Lamps, add street lights anywhere: each has a colour, a reach
-  and a strength, and lights the ground, quads and riders around it in the game (Vulkan renderer). No shadows
-  from lamps yet. Good for night maps.
+  and a strength, and lights the ground, quads and riders around it in the game (Vulkan renderer). Good for
+  night maps.
 - Fixed: the shadows under quads on your own ground flipped upside down and flickered at the start line.
 
 ## Also since 1.0.5
