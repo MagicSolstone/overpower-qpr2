@@ -1522,12 +1522,15 @@ static void clear(const CaptureClear *c, int has_viewport)
         what[n].clearValue.depthStencil.depth = 1.0f;
         vkCmdClearAttachments(now->cb, 1, &what[n], 1, &where);
     }
+    quad_mask_clear(c, has_viewport);
 }
 
-static void draw(const CaptureDraw *d)
+/* One draw. `over`, if given, stands for the draw's constants (the quad's shadow mask: vk_quad_shadows.inc). */
+static void draw_one(const CaptureDraw *d, const float (*over)[4])
 {
     Target *target = (dbg.draws++, use_target(&d->target));
     const Blob *constants = blob_of(d->constants_blob), *state = blob_of(d->stage_state_blob);
+    Blob patched;
     const Blob *indices = d->index_blob ? blob_of(d->index_blob) : NULL;
     static char code[256 * 1024];
     int vs_index = -1, ps_index = -1, k;
@@ -1539,10 +1542,16 @@ static void draw(const CaptureDraw *d)
     Shader *vs;
     Pixel *ps;
 
+    if (over) {
+        patched = *constants;
+        patched.data = (const uint8_t *)over;
+        constants = &patched;
+        bound.have_constants = 0;                   /* not the ones the other draws share */
+    }
     for (k = 0; k < shader_count; k++)
         if (shaders[k].handle == d->vertex_shader)
             vs_index = k;
-    if (target)
+    if (target && !over)
         note_picture(d, target);
     if (!target || vs_index < 0 || d->primitive < 5 || !constants->data || !state->data
         || constants->bytes < CAPTURE_CONSTANTS || (indices && !indices->placed))
@@ -1604,8 +1613,10 @@ static void draw(const CaptureDraw *d)
         if (depth_on && vs->world)
             depth_log(d, (const float (*)[4])constants->data);
     }
-    scenery_before(d, target, (const float (*)[4])constants->data, vs->world, vs->lit);
-    atmo_note(d, target, (const float (*)[4])constants->data, vs->world);
+    if (!over) {
+        scenery_before(d, target, (const float (*)[4])constants->data, vs->world, vs->lit);
+        atmo_note(d, target, (const float (*)[4])constants->data, vs->world);
+    }
 
     begin_pass(target);
     if (pipeline != bound.pipeline) {
@@ -1666,6 +1677,12 @@ static void draw(const CaptureDraw *d)
     return;
 skip:
     s_stats.skipped++;
+}
+
+static void draw(const CaptureDraw *d)
+{
+    draw_one(d, NULL);
+    quad_mask_draw(d);
 }
 
 /* ---- visibility tests -------------------------------------------------- */
