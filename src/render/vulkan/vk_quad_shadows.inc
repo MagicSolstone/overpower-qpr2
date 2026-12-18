@@ -120,7 +120,7 @@ static void unit(float v[3])
 
 /* What each picture's draws used: the rows of the camera (constants 96 to 98) and
  * how many draws used each, and the quad's frame when they were drawn. */
-#define MASK_SEEN 8
+#define MASK_SEEN 48
 static struct {
     uint32_t color;
     float frame[9];
@@ -200,10 +200,16 @@ static void quad_mask_draw(const CaptureDraw *d)
     for (i = 0; i < mine->n; i++)
         if (!memcmp(mine->seen[i].rows, same[96], sizeof mine->seen[i].rows))
             break;
-    if (i == mine->n && i < MASK_SEEN) {
+    if (i == mine->n) {
+        if (i == MASK_SEEN) {                       /* full: the one used least goes */
+            for (k = 0, i = 0; k < MASK_SEEN; k++)
+                if (mine->seen[k].count < mine->seen[i].count)
+                    i = k;
+        } else {
+            mine->n++;
+        }
         memcpy(mine->seen[i].rows, same[96], sizeof mine->seen[i].rows);
         mine->seen[i].count = 0;
-        mine->n++;
     }
     if (i < mine->n)
         mine->seen[i].count++;
@@ -214,6 +220,17 @@ static void quad_mask_draw(const CaptureDraw *d)
     copy.depth_test = copy.depth_write = 1;         /* the game paints these in order; the mask keeps the nearest */
     copy.depth_func = 0x201;
     copy.cull = 0;
+    {   uint64_t key = (uint64_t)copy.target.color << 32 | copy.target.depth;
+        int made = 0;
+        for (i = 0; i < target_count; i++)
+            made |= targets[i].key == key;
+        if (!made) {                                /* a new mask starts empty, not as the memory happens to be */
+            CaptureClear first = { 0 };
+            first.target = copy.target;
+            first.flags = 0xF1;
+            clear(&first, 0);
+        }
+    }
     draw_one(&copy, (const float (*)[4])same);
     bound.have_constants = 0;
 }
@@ -235,7 +252,8 @@ static void quad_mask_clear(const CaptureClear *c, int has_viewport)
     copy = *c;
     copy.target.color |= MASK_BIT;
     copy.target.depth |= MASK_BIT;
-    clear(&copy, has_viewport);
+    copy.flags |= 1;                                /* the game's picture has no depth to clear; the mask does */
+    clear(&copy, 0);
 }
 
 /* The picture of each quad, or NULL. */
@@ -315,7 +333,8 @@ UNDER_STRUCTS
 "  float3 from = p - at.xyz;\n"
 "  if (dot(from, sun) < -10) discard;\n"
 "  float3 q = float3(dot(from, xl.xyz), dot(from, yl.xyz), dot(from, zl.xyz));\n"     /* in the quad's frame */
-"  float3 cm = float3(dot(cam0.xyz, q) + cam0.w, dot(cam1.xyz, q) + cam1.w, dot(cam2.xyz, q) + cam2.w);\n"
+"  float3 qv = q + float3(0, -0.65, 0.235);\n"                          /* the game's own origin: its wheels sit at -0.83 up, 0.87 and -0.40 along */
+"  float3 cm = float3(dot(cam0.xyz, qv) + cam0.w, dot(cam1.xyz, qv) + cam1.w, dot(cam2.xyz, qv) + cam2.w);\n"
 "  float w = cm.z + 20;\n"
 "  if (w < 1) discard;\n"
 "  float2 ndc = cm.xy / w;\n"
@@ -549,6 +568,21 @@ static void draw_under_quads(Target *t, const float rows[16], const VkViewport *
                 masked += mask[i] != NULL;
             }
             fprintf(stderr, "[QUADSHADOW] %d quads, %d with a picture, %d with a mask, %d ready to draw\n", count, with, masked, any);
+            for (i = 0; i < count && i < 2; i++)
+                if (seen[i]) {
+                    int best = 0;
+                    for (k = 1; k < seen[i]->n; k++)
+                        if (seen[i]->seen[k].count > seen[i]->seen[best].count)
+                            best = k;
+                    fprintf(stderr, "[QUADSHADOW] quad %d: %d camera sets, the most used %u times: %.2f %.2f %.2f %.2f / %.2f %.2f %.2f %.2f / %.2f %.2f %.2f %.2f; frame %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f; at %.1f %.1f %.1f\n",
+                            i, seen[i]->n, seen[i]->seen[best].count, seen[i]->seen[best].rows[0], seen[i]->seen[best].rows[1],
+                            seen[i]->seen[best].rows[2], seen[i]->seen[best].rows[3], seen[i]->seen[best].rows[4],
+                            seen[i]->seen[best].rows[5], seen[i]->seen[best].rows[6], seen[i]->seen[best].rows[7],
+                            seen[i]->seen[best].rows[8], seen[i]->seen[best].rows[9], seen[i]->seen[best].rows[10],
+                            seen[i]->seen[best].rows[11], seen[i]->frame[0], seen[i]->frame[1], seen[i]->frame[2],
+                            seen[i]->frame[3], seen[i]->frame[4], seen[i]->frame[5], seen[i]->frame[6], seen[i]->frame[7],
+                            seen[i]->frame[8], quad[i].at[0], quad[i].at[1], quad[i].at[2]);
+                }
         }
     }
     if (!any)

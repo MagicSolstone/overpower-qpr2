@@ -202,8 +202,11 @@ static const char atmo_pixels[] =
 "  }\n"
 "  /* what the game drew over the scene (the display) is added back as it was */\n"
 "  c *= tint.rgb;                                  /* the track's own lighting */\n"
-"  float3 over = shown.Load(int3(px, 0)).rgb - colour.Load(int3(px, 0)).rgb;\n"
-"  return float4(saturate(saturate(c) + over), 1);\n"
+"  float3 drawn = shown.Load(int3(px, 0)).rgb;\n"
+"  float3 over = drawn - colour.Load(int3(px, 0)).rgb;\n"
+/* where the display was drawn, keep it as the game drew it: the tint and the grade are for the scene, not the menus */
+"  float hud = saturate(max(abs(over.r), max(abs(over.g), abs(over.b))) * 10);\n"
+"  return float4(lerp(saturate(saturate(c) + over), drawn, hud), 1);\n"
 "}\n";
 
 static int atmo_on(void)
