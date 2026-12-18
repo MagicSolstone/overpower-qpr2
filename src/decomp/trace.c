@@ -99,7 +99,7 @@ int Cameras_Read(GameCamera *out)
 /* The quads, noted as the game asks for each one's shadow (AB0F0, once for each
  * rider and view): the object it is asked of has the quad's body at +4. A body
  * holds where it is at +[18]+8, its up at +94 and its forward at +A0. */
-static struct { uint32_t body; unsigned frame; } s_quads[GAME_QUADS];
+static struct { uint32_t body, effects; unsigned frame; } s_quads[GAME_QUADS];
 static unsigned s_quad_frame;
 
 #define QUAD_VTABLE 0x001AF3A8u
@@ -123,6 +123,7 @@ static void note_quad(uint32_t effects)
     if (i < 0)
         return;
     s_quads[i].body = body;
+    s_quads[i].effects = effects;
     s_quads[i].frame = s_quad_frame;
 }
 
@@ -157,7 +158,24 @@ static int camera_quads(uint32_t *bodies)
     return count;
 }
 
-static int quad_at(QuadPlace *out, uint32_t body, int player)
+/* Where the quad's shadow picture is: its effects object holds a record at +188,
+ * whose first word points to a record holding the picture's address at +4. */
+static uint32_t picture_of(uint32_t effects)
+{
+    uint32_t record, texture;
+
+    if (effects < 0x10000u || effects > 0x03F00000u)
+        return 0;
+    record = G32(effects + 0x188);
+    if (record < 0x10000u || record > 0x03F00000u)
+        return 0;
+    texture = G32(record);
+    if (texture < 0x10000u || texture > 0x03F00000u)
+        return 0;
+    return G32(texture + 4);
+}
+
+static int quad_at(QuadPlace *out, uint32_t body, uint32_t effects, int player)
 {
     uint32_t place = G32(body + 0x18);
     int k;
@@ -170,6 +188,7 @@ static int quad_at(QuadPlace *out, uint32_t body, int player)
         out->ahead[k] = GFLOAT(body + 0xA0 + 4 * k);
     }
     out->player = player;
+    out->picture = player ? 0 : picture_of(effects);
     return 1;
 }
 
@@ -179,7 +198,7 @@ int Quads_Read(QuadPlace *out)
     int count = 0, i, k, followed = camera_quads(players);
 
     for (i = 0; i < followed && count < GAME_QUADS; i++)
-        count += quad_at(&out[count], players[i], 1);
+        count += quad_at(&out[count], players[i], 0, 1);
     for (i = 0; i < GAME_QUADS && count < GAME_QUADS; i++) {
         uint32_t body = s_quads[i].body;
 
@@ -190,7 +209,7 @@ int Quads_Read(QuadPlace *out)
         for (k = 0; k < followed && players[k] != body; k++)
             ;
         if (k == followed)
-            count += quad_at(&out[count], body, 0);
+            count += quad_at(&out[count], body, s_quads[i].effects, 0);
     }
     return count;
 }

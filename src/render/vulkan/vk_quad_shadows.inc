@@ -33,12 +33,11 @@ static struct {
     int failed;
 } under;
 
-/* The pictures the game keeps its quads' shadows in. It draws one quad's picture
- * a frame, taking turns, so a picture stays as it was between its turns. As many
- * of the most recently drawn as there are quads belong to them. The picture of
- * a quad a camera follows is the one drawn every frame; the others keep one
- * order, by where they live. */
-#define PICTURE_LIFE 40                 /* frames: older ones are of quads that left */
+/* The pictures the game keeps its quads' shadows in, by where they live. The game
+ * says which is a quad's (QuadPlace.picture); a quad a camera follows is not asked
+ * about, and its picture is the one drawn every frame. A picture stays as it was
+ * between its turns (the game draws one a frame, taking turns). */
+#define PICTURE_LIFE 40                 /* frames: how recent a picture is to be a player's */
 static struct { Target *target; unsigned frame; float often; } under_pictures[GAME_QUADS * 2];
 static int under_picture_count;
 
@@ -71,48 +70,39 @@ static void note_picture(const CaptureDraw *d, Target *t)
     under_pictures[i].often = 1;
 }
 
-/* The pictures of `count` quads, in the order of the quads: the first `players` of
- * them are followed by a camera. */
-static int pictures_of_quads(Target **found, int count, int players)
+/* The picture of each quad, or NULL. */
+static void pictures_of_quads(Target **found, const QuadPlace *quad, int count)
 {
     int taken[sizeof under_pictures / sizeof under_pictures[0]] = { 0 };
-    float often[GAME_QUADS];
-    int n = 0, i, j;
+    int i, j;
 
-    if (count > GAME_QUADS)
-        count = GAME_QUADS;
-    while (n < count) {                                 /* the freshest not taken */
+    for (i = 0; i < count; i++) {
+        found[i] = NULL;
+        if (!quad[i].picture)
+            continue;
+        for (j = 0; j < under_picture_count; j++)
+            if (under_pictures[j].target->data == quad[i].picture) {
+                found[i] = under_pictures[j].target;
+                taken[j] = 1;
+            }
+    }
+    for (i = 0; i < count; i++) {                       /* a player's: the busiest of what is left */
         int best = -1;
-        for (i = 0; i < under_picture_count; i++)
-            if (!taken[i] && s_frame - under_pictures[i].frame <= PICTURE_LIFE
-                && (best < 0 || under_pictures[i].frame > under_pictures[best].frame))
-                best = i;
-        if (best < 0)
-            break;
-        taken[best] = 1;
-        often[n] = under_pictures[best].often * powf(0.9f, (float)(s_frame - under_pictures[best].frame));
-        found[n++] = under_pictures[best].target;
-    }
-    if (players > n)
-        players = n;
-    for (i = 0; i < players; i++) {                     /* the busiest, first */
-        int busiest = i;
-        Target *tt;
-        float ff;
 
-        for (j = i + 1; j < n; j++)
-            if (often[j] > often[busiest])
-                busiest = j;
-        tt = found[i]; found[i] = found[busiest]; found[busiest] = tt;
-        ff = often[i]; often[i] = often[busiest]; often[busiest] = ff;
-    }
-    for (i = players + 1; i < n; i++)                   /* the rest in order of where they live */
-        for (j = i; j > players && found[j]->data < found[j - 1]->data; j--) {
-            Target *tt = found[j];
-            found[j] = found[j - 1];
-            found[j - 1] = tt;
+        if (!quad[i].player)
+            continue;
+        for (j = 0; j < under_picture_count; j++) {
+            float often = under_pictures[j].often * powf(0.9f, (float)(s_frame - under_pictures[j].frame));
+
+            if (!taken[j] && s_frame - under_pictures[j].frame <= PICTURE_LIFE
+                && (best < 0 || often > under_pictures[best].often * powf(0.9f, (float)(s_frame - under_pictures[best].frame))))
+                best = j;
         }
-    return n;
+        if (best >= 0) {
+            taken[best] = 1;
+            found[i] = under_pictures[best].target;
+        }
+    }
 }
 
 /* Push constants: the camera's matrix, the view in pixels, then the quad. */
@@ -341,7 +331,7 @@ static void draw_under_quads(Target *t, const float rows[16], const VkViewport *
     VkMemoryBarrier written = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
     float frame[32];
     Target *picture[GAME_QUADS];
-    int i, k, pictures, begun = 0;
+    int i, k, begun = 0;
 
     if (!under.pipeline && !under.failed)
         make_under_pipeline();
@@ -356,12 +346,13 @@ static void draw_under_quads(Target *t, const float rows[16], const VkViewport *
     frame[17] = vp->y;
     frame[18] = vp->width;
     frame[19] = vp->height;
-    for (i = 0, k = 0; i < count; i++)
-        k += quad[i].player;
-    pictures = pictures_of_quads(picture, count, k);
-    for (i = 0; i < pictures; i++) {
-        VkDescriptorSet set = under_set(t->depth.view, picture[i]->color.view);
+    pictures_of_quads(picture, quad, count);
+    for (i = 0; i < count; i++) {
+        VkDescriptorSet set;
 
+        if (!picture[i])
+            continue;
+        set = under_set(t->depth.view, picture[i]->color.view);
         if (!set)
             continue;
         if (!begun) {

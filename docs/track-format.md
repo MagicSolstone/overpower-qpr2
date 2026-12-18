@@ -352,8 +352,9 @@ move and the sky choice does not turn it.
   right on any ground and from a quad in the air. Which quads, and where, is
   noted as the game asks for each one's shadow (`000AB0F0`, `Quads_Read`); the
   quad each camera follows is added from the camera's target, since the game
-  never asks for that one. The pictures are matched to quads by order: the
-  one drawn every frame is the player's, the rest by where they live.
+  never asks for that one. A quad's picture is the address its effects
+  object holds (`+188`, first word, `+4`), so each is matched exactly; the
+  followed quad's is the one drawn every frame.
 - The Studio's 3D view does not show them.
 
 ### Making a passable model solid
