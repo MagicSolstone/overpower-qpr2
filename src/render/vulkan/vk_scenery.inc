@@ -499,6 +499,7 @@ static void scenery_buffer(Buffer *b, const void *data, size_t bytes, VkDescript
 }
 
 #include "vk_quad_shadows.inc"
+#include "vk_lamps.inc"
 
 /* Draws ours into the current view, if it can by now. If no draw has brought
  * the camera it is made out from the sky and the game's own camera: ours cannot
@@ -613,7 +614,7 @@ static void draw_scenery(void)
 {
     QuadPlace quad[GAME_QUADS];
     const float *w;
-    int drew, count;
+    int drew, count, lit = 0;
 
     if (!extra.target)
         return;
@@ -622,13 +623,15 @@ static void draw_scenery(void)
      * to draw, the question above had it worked out (ground_camera.h). */
     w = extra.camera.rows + 12;
     count = w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 0.5f ? scenery->quads(quad) : 0;
-    if (count) {
+    if (w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 0.5f && (count || lamp_count)) {
         VkViewport vp;
         VkRect2D inside;
         view_in_target(&vp, &inside);
-        draw_under_quads(extra.target, extra.camera.rows, &vp, &inside, quad, count);
+        if (count)
+            draw_under_quads(extra.target, extra.camera.rows, &vp, &inside, quad, count);
+        lit = draw_lamps(extra.target, extra.camera.rows, &vp, &inside);
     }
-    if (drew || count) {
+    if (drew || count || lit) {
         extra.drawn = 1;
         bound.pipeline = VK_NULL_HANDLE;    /* the game's draws bind theirs again */
         bound.have_area = 0;

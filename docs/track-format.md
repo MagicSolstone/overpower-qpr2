@@ -52,7 +52,7 @@ the settings of what is selected:
 | Reshape the original ground and scenery (replace it with new ground instead) |
 | Overhangs, tunnels or buildings as part of the ground (use shapes for these) |
 | Maps over 1024 m |
-| Water, weather or lighting zones on new ground |
+| Water or weather zones on new ground |
 | Add or remove grid slots, the start line or the arch; edit cameras |
 
 ## Custom tracks
@@ -356,6 +356,24 @@ move and the sky choice does not turn it.
   object holds (`+188`, first word, `+4`), so each is matched exactly; the
   followed quad's is the one drawn every frame.
 - The Studio's 3D view does not show them.
+
+### Lamps (street lights)
+
+`track.json` can hold `"lights"`: up to 64 of
+`{"x", "y", "z", "color": "#rrggbb", "radius": 1-200 (metres), "intensity": 0-8}`. The Studio's Look page has a
+**Lamps** list (Add a lamp at the middle of the view, then type its place, colour, reach and strength); lamps are
+kept when a map is copied. They need our Vulkan renderer. For each lamp, after the ground and quad shadows and
+before the map's own tint and fog, a pass reads the depth buffer, works out where in the world each pixel is, and
+for those within the lamp's reach adds light that falls off with the square of the distance from the lamp
+(`vk_lamps.inc`): the existing colour is made brighter by the lamp's colour (so textures stay), and a little of
+the colour is added on top. Lamps that are behind the camera or off the view are skipped, and the pass covers only
+the part of the screen a lamp's reach can reach.
+
+- No shadows from lamps: a wall does not stop its light, and a lamp lights the other side of a hill.
+- Only the race view's depth is read; split screen has not been looked at.
+- The Studio's 3D view does not show them or the marker of one; the list's **Look at** takes the view there.
+- Tested in the game on Linux (headless), on one map, with an orange and a blue lamp by the quads: the ground,
+  the quads and the riders in reach light up in the lamp's colour. Not tested: 64 lamps, Windows, a night map.
 
 ### Making a passable model solid
 

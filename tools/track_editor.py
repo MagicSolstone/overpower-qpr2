@@ -2922,6 +2922,30 @@ def set_lighting(target, light):
     path.write_text(json.dumps(info, indent=1), "utf-8")
 
 
+LAMPS_MOST = 64     # the game's own limit (src/render/vulkan/vk_renderer.h TRACK_LAMPS)
+
+
+def set_lights(target, lamps):
+    """Keep a track's lamps (street lights) in its track.json; the game reads them from there."""
+    if not isinstance(lamps, list) or len(lamps) > LAMPS_MOST:
+        raise ValueError(f"a track can have up to {LAMPS_MOST} lamps")
+    clean = []
+    for lamp in lamps:
+        colour = str(lamp.get("color", "#ffb060"))
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
+            raise ValueError("a lamp's colour must look like #ff8040")
+        clean.append({"x": round(float(lamp["x"]), 2), "y": round(float(lamp["y"]), 2), "z": round(float(lamp["z"]), 2),
+                      "color": colour, "radius": max(1.0, min(200.0, float(lamp.get("radius", 20)))),
+                      "intensity": max(0.0, min(8.0, float(lamp.get("intensity", 1))))})
+    path = target.folder.parent / "track.json"
+    info = json.loads(path.read_text("utf-8"))
+    if clean:
+        info["lights"] = clean
+    else:
+        info.pop("lights", None)
+    path.write_text(json.dumps(info, indent=1), "utf-8")
+
+
 def apply_terrain(target, wanted):
     """wanted: a terrain description, or None to go back to the original ground."""
     if not target.custom:
@@ -3178,6 +3202,12 @@ def save(key, changes):
             raise ValueError("make your own track first: only your own tracks can be relit")
         set_lighting(target, light)
         done.append("lighting")
+    lamps = changes.get("lights")
+    if lamps is not None:
+        if not target.custom:
+            raise ValueError("make your own track first: only your own tracks can have lamps")
+        set_lights(target, lamps)
+        done.append("lamps")
     if "roads" in changes:
         if not target.custom:
             raise ValueError("trails are for your own large maps")
@@ -3296,7 +3326,7 @@ def new_track(name, mode, source):
 
     folder.mkdir(parents=True)
     info = {"name": name, "mode": mode, "base": origin.base}
-    for kept in ("lighting", "author", "about", "blank", "solid", "shadows"):         # what describes the map goes with its copy
+    for kept in ("lighting", "lights", "author", "about", "blank", "solid", "shadows"):         # what describes the map goes with its copy
         if origin.custom and origin.custom.get(kept):
             info[kept] = origin.custom[kept]
     (folder / "track.json").write_text(json.dumps(info, indent=1) + "\n", "utf-8")

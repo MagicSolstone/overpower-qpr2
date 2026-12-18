@@ -30,6 +30,8 @@ typedef char HostPath;
 #endif
 void xbox_set_file_overlay(const HostPath *folder);
 void VkRenderer_SetTrackLight(float red, float green, float blue);
+void VkRenderer_SetTrackLamps(const float (*lamps)[8], int count);
+#define TRACK_LAMPS 64
 void usb_gamepad_set_filter(void (*filter)(int pad, uint8_t *report));
 
 /* The game's track settings: 19 records of 700 bytes after a 4-byte header. */
@@ -68,6 +70,8 @@ static struct {
     uint32_t *thumb;           /* its picture as a small square, once read */
     int thumb_tried;
     float light[3];             /* its lighting: red, green, blue multipliers of the picture */
+    float lamps[TRACK_LAMPS][8];/* its lamps (track.json "lights") */
+    int lamp_count;
 } tracks[MOST];
 static int track_count;
 
@@ -921,11 +925,13 @@ static void apply_choice(void)
         xbox_set_file_overlay(NULL);
         put_records(live, original);
         VkRenderer_SetTrackLight(1.0f, 1.0f, 1.0f);
+        VkRenderer_SetTrackLamps(NULL, 0);
         show_card(NONE);
         fprintf(stderr, "[CUSTOM] original tracks\n");
     } else {
         xbox_set_file_overlay(tracks[wanted].files);
         VkRenderer_SetTrackLight(tracks[wanted].light[0], tracks[wanted].light[1], tracks[wanted].light[2]);
+        VkRenderer_SetTrackLamps((const float (*)[8])tracks[wanted].lamps, tracks[wanted].lamp_count);
         if (!tracks[wanted].settings)
             tracks[wanted].settings = read_settings();
         if (tracks[wanted].settings)
@@ -1212,7 +1218,7 @@ static int json_value(const char *json, const char *key, char *out, size_t size)
 /* One folder under QPR2_TRACKS: a track if it has a track.json we understand. */
 static void add_track(const char *folder, const char *name)
 {
-    char path[1024], json[4096], kind[16];
+    char path[1024], json[16384], kind[16];
     FILE *file;
     size_t length;
     int m;
@@ -1260,6 +1266,39 @@ static void add_track(const char *folder, const char *name)
             tracks[track_count].light[1] = (float)((rgb >> 8) & 255) / 255.0f * bright;
             tracks[track_count].light[2] = (float)(rgb & 255) / 255.0f * bright;
         }
+    }
+    tracks[track_count].lamp_count = 0;
+    {   /* "lights": [{"x": n, "y": n, "z": n, "color": "#rrggbb", "radius": m, "intensity": n}, ...] */
+        const char *at = strstr(json, "\"lights\"");
+
+        if (at && (at = strchr(at, '[')))
+            while (tracks[track_count].lamp_count < TRACK_LAMPS && (at = strchr(at, '{'))) {
+                const char *end = strchr(at, '}');
+                char one[256], tint[16];
+                unsigned rgb = 0xFFFFFF;
+                float radius, bright, *lamp = tracks[track_count].lamps[tracks[track_count].lamp_count];
+
+                if (!end || (size_t)(end - at) >= sizeof one)
+                    break;
+                memcpy(one, at, (size_t)(end - at));
+                one[end - at] = 0;
+                at = end;
+                radius = json_number(one, "radius", 20.0f);
+                bright = json_number(one, "intensity", 1.0f);
+                if (radius < 1.0f || radius > 200.0f || bright < 0.0f || bright > 8.0f)
+                    continue;
+                if (json_value(one, "color", tint, sizeof tint) && tint[0] == '#')
+                    sscanf(tint + 1, "%6x", &rgb);
+                lamp[0] = json_number(one, "x", 0.0f);
+                lamp[1] = json_number(one, "y", 0.0f);
+                lamp[2] = json_number(one, "z", 0.0f);
+                lamp[3] = radius;
+                lamp[4] = (float)((rgb >> 16) & 255) / 255.0f * bright;
+                lamp[5] = (float)((rgb >> 8) & 255) / 255.0f * bright;
+                lamp[6] = (float)(rgb & 255) / 255.0f * bright;
+                lamp[7] = 0.0f;
+                tracks[track_count].lamp_count++;
+            }
     }
     snprintf(tracks[track_count].files_name, sizeof tracks[0].files_name, "%s/%s/files", folder, name);
 #ifdef _WIN32
