@@ -342,9 +342,7 @@ UNDER_STRUCTS
 "  if (any(at_mask < 0.01) || any(at_mask > 0.99)) discard;\n"
 "  float dark = picture.SampleLevel(linear_clamp, at_mask, 0).a * 0.7;\n"
 "  if (dark <= 0.01) discard;\n"
-"  float near = cast.Load(int3(int2(at_mask * 256), 0));\n"        /* the nearest part of the quad there */
-"  if (near >= 0.9999) discard;\n"
-"  if (20 * near / (1 - near) > cm.z - 0.06) discard;\n"             /* nothing of it between here and the sun */
+"  if (dot(from, sun) > 0.4) discard;\n"                              /* on the sun's side of the quad: not in its shadow */
 "  if (abs(q.x) < 0.8 && abs(q.z) < 1.4 && q.y > -0.3) discard;\n"       /* the quad and its rider: not on themselves */
 "  return float4(1 - dark, 1 - dark, 1 - dark, 1);\n"
 "}\n\n";
