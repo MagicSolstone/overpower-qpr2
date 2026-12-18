@@ -121,12 +121,14 @@ static void unit(float v[3])
 /* What each picture's draws used: the rows of the camera (constants 96 to 98) and
  * how many draws used each, and the quad's frame when they were drawn. */
 #define MASK_SEEN 48
-static struct {
+typedef struct {
     uint32_t color;
     float frame[9];
     int n;
+    unsigned last;                                  /* the frame whose draws these are */
     struct { float rows[12]; unsigned count; } seen[MASK_SEEN];
-} mask_rows[GAME_QUADS * 2];
+} MaskRows;
+static MaskRows mask_rows[GAME_QUADS * 2];
 static int mask_rows_count;
 
 static void *mask_rows_of(uint32_t color, int make)
@@ -166,7 +168,7 @@ static void quad_mask_draw(const CaptureDraw *d)
     QuadPlace quad;
     float x[3], y[3], z[3];
     int i, k;
-    struct { uint32_t color; float frame[9]; int n; struct { float rows[12]; unsigned count; } seen[MASK_SEEN]; } *mine;
+    MaskRows *mine;
 
     if (!scenery || !is_picture_draw(d))
         return;
@@ -182,6 +184,10 @@ static void quad_mask_draw(const CaptureDraw *d)
     mine = mask_rows_of(d->target.color, 1);
     if (!mine)
         return;
+    if (mine->last != s_frame) {                    /* a new frame's draws: the camera of the last one is not this one's */
+        mine->last = s_frame;
+        mine->n = 0;
+    }
 
     /* the quad's frame: forward, across it (up cross forward) and up */
     for (k = 0; k < 3; k++)
@@ -248,7 +254,7 @@ static void quad_mask_clear(const CaptureClear *c, int has_viewport)
             break;
     if (i == under_picture_count)
         return;
-    { struct { uint32_t color; float frame[9]; int n; } *m = mask_rows_of(c->target.color, 0); if (m) m->n = 0; }
+    { MaskRows *m = mask_rows_of(c->target.color, 0); if (m) m->n = 0; }
     copy = *c;
     copy.target.color |= MASK_BIT;
     copy.target.depth |= MASK_BIT;
@@ -272,12 +278,16 @@ static void pictures_of_quads(Target **found, const QuadPlace *quad, int count)
                 taken[j] = 1;
             }
     }
-    for (i = 0; i < count; i++) {                       /* a player's: the busiest of what is left */
-        int best = -1;
+    for (i = 0; i < count; i++) {                       /* a player's: the one kept, else the busiest of what is left */
+        static Target *kept_pick[2];
+        int best = -1, slot = i < 2 ? i : 1;
 
         if (!quad[i].player)
             continue;
-        for (j = 0; j < under_picture_count; j++) {
+        for (j = 0; j < under_picture_count; j++)
+            if (under_pictures[j].target == kept_pick[slot] && !taken[j] && s_frame - under_pictures[j].frame <= 2)
+                best = j;
+        for (j = 0; best < 0 && j < under_picture_count; j++) {
             float often = under_pictures[j].often * powf(0.9f, (float)(s_frame - under_pictures[j].frame));
 
             if (!taken[j] && s_frame - under_pictures[j].frame <= PICTURE_LIFE
@@ -287,6 +297,7 @@ static void pictures_of_quads(Target **found, const QuadPlace *quad, int count)
         if (best >= 0) {
             taken[best] = 1;
             found[i] = under_pictures[best].target;
+            kept_pick[slot] = found[i];
         }
     }
 }
@@ -539,7 +550,7 @@ static void draw_under_quads(Target *t, const float rows[16], const VkViewport *
     VkRenderPassBeginInfo begin = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
     VkMemoryBarrier written = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
     float frame[48];
-    struct { uint32_t color; float frame[9]; int n; struct { float rows[12]; unsigned count; } seen[MASK_SEEN]; } *seen[GAME_QUADS];
+    MaskRows *seen[GAME_QUADS];
     Target *picture[GAME_QUADS], *mask[GAME_QUADS], *shown[GAME_QUADS];
     VkDescriptorSet sets[GAME_QUADS];
     uint32_t offset;
