@@ -28,6 +28,7 @@ static struct {
     VkDescriptorPool pool;
     VkSampler sampler;
     struct { VkImageView depth, picture, cast; VkDescriptorSet set; unsigned serial; } pairs[UNDER_PAIRS];
+    Buffer room;                                    /* each quad's place: a part for each frame in flight */
     int pair_count;
     int failed;
 } under;
@@ -394,6 +395,7 @@ static void make_under_pipeline(void)
     layout.setLayoutCount = 1;
     layout.pSetLayouts = &under.slots;
     CHECK(vkCreatePipelineLayout(device, &layout, NULL, &under.layout));
+    make_buffer(&under.room, (VkDeviceSize)IN_FLIGHT * GAME_QUADS * 256, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, 0);
     pool.maxSets = UNDER_PAIRS;
     pool.poolSizeCount = 2;
     pool.pPoolSizes = size;
@@ -406,6 +408,7 @@ static void make_under_pipeline(void)
         stages[i].module = make_module(i ? under_pixels : under_vertex, i);
         stages[i].pName = "main";
         if (!stages[i].module) {
+            fprintf(stderr, "[QUADSHADOW] the %s shader would not build\n", i ? "pixel" : "vertex");
             under.failed = 1;
             return;
         }
@@ -483,6 +486,14 @@ static VkDescriptorSet under_set(VkImageView depth, VkImageView picture, VkImage
         under.pairs[i].cast = cast;
         under.pairs[i].serial = 0;
         under.pair_count++;
+        room.buffer = under.room.buffer;
+        room.range = 192;
+        write[3].dstSet = under.pairs[i].set;
+        write[3].dstBinding = SLOT_VERTEX_CONSTANTS;
+        write[3].descriptorCount = 1;
+        write[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+        write[3].pBufferInfo = &room;
+        vkUpdateDescriptorSets(device, 1, &write[3], 0, NULL);
     }
     if (under.pairs[i].serial != commands_serial) {
         under.pairs[i].serial = commands_serial;
@@ -499,14 +510,7 @@ static VkDescriptorSet under_set(VkImageView depth, VkImageView picture, VkImage
             write[k].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
             write[k].pImageInfo = &image[k];
         }
-        room.buffer = now->uniforms.buffer;
-        room.range = 192;
-        write[3].dstSet = under.pairs[i].set;
-        write[3].dstBinding = SLOT_VERTEX_CONSTANTS;
-        write[3].descriptorCount = 1;
-        write[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-        write[3].pBufferInfo = &room;
-        vkUpdateDescriptorSets(device, 4, write, 0, NULL);
+        vkUpdateDescriptorSets(device, 3, write, 0, NULL);
     }
     return under.pairs[i].set;
 }
@@ -536,6 +540,16 @@ static void draw_under_quads(Target *t, const float rows[16], const VkViewport *
             seen[i] = NULL;
         sets[i] = seen[i] ? under_set(t->depth.view, mask[i]->color.view, mask[i]->depth.view) : VK_NULL_HANDLE;
         any |= sets[i] != VK_NULL_HANDLE;
+    }
+    {   static unsigned calls;
+        if (calls++ % 1200 == 0) {
+            int with = 0, masked = 0;
+            for (i = 0; i < count; i++) {
+                with += picture[i] != NULL;
+                masked += mask[i] != NULL;
+            }
+            fprintf(stderr, "[QUADSHADOW] %d quads, %d with a picture, %d with a mask, %d ready to draw\n", count, with, masked, any);
+        }
     }
     if (!any)
         return;
@@ -590,8 +604,8 @@ static void draw_under_quads(Target *t, const float rows[16], const VkViewport *
             }
             memcpy(frame + 36, seen[i]->seen[best].rows, 48);
         }
-        offset = uniform_room(192);
-        memcpy(now->uniforms.at + offset, frame, 192);
+        offset = (uint32_t)(((now - frames) * GAME_QUADS + i) * 256);
+        memcpy(under.room.at + offset, frame, 192);
         vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, under.layout, 0, 1, &sets[i], 1, &offset);
         vkCmdDraw(now->cb, 36, 1, 0, 0);
     }
