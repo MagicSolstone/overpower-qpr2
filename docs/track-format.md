@@ -369,10 +369,14 @@ for those within the lamp's reach adds light that falls off with the square of t
 the colour is added on top. Lamps that are behind the camera or off the view are skipped, and the pass covers only
 the part of the screen a lamp's reach can reach.
 
-- No shadows from lamps: a wall does not stop its light, and a lamp lights the other side of a hill.
+- Shadows from lamps are screen-space: for each lit pixel the shader walks 20 steps towards the lamp and, where
+  the view itself shows a surface in front of the step (by 0.12 m up to 4 m, so far foreground does not shade),
+  dims the light, a fifth of the way per step. Walls, quads and riders in view shade the ground behind them, as
+  do hills in front of the camera. What is out of view, or behind the thing that would shade, casts nothing, and
+  thin edges can show a little grain. Seen in the game on Linux with one lamp beside the quads.
 - Only the race view's depth is read; split screen has not been looked at.
 - The Studio's 3D view does not show them or the marker of one; the list's **Look at** takes the view there.
-- Tested in the game on Linux (headless), on one map, with an orange and a blue lamp by the quads: the ground,
+- Lighting tested in the game on Linux (headless), on one map, with an orange and a blue lamp by the quads: the ground,
   the quads and the riders in reach light up in the lamp's colour. Not tested: 64 lamps, Windows, a night map.
 
 ### Making a passable model solid

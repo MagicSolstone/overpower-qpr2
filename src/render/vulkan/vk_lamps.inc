@@ -7,7 +7,9 @@
  * more the surface faces the lamp (its tilt comes from the depth's slope). Two
  * draws a lamp, both over the picture so far: the surface's own colour made
  * brighter, which lights what has colour of its own, and a little of the lamp's
- * colour added, which gives dark places the lamp's tint. No shadows from lamps.
+ * colour added, which gives dark places the lamp's tint. A lamp's light is stopped by what the view
+ * itself shows in the way (a screen-space shadow: a wall, a quad, a hill in front of the camera), not by
+ * what is out of view or behind it.
  * The map's lighting and the fog go over them afterwards, in the atmosphere pass. */
 
 #define LAMPS_MOST TRACK_LAMPS
@@ -51,14 +53,38 @@ LAMP_STRUCTS
 static const char lamp_pixels[] =
 LAMP_STRUCTS
 "Texture2D<float> depth : register(t0);\n"
+/* the point a pixel shows: where the three planes of its place and depth meet */
+"float3 world(float2 pix, float d) {\n"
+"  float2 n = (pix - view.xy) / view.zw * 2 - 1;\n"
+"  float4 a = row0 - n.x * row3, b = row1 - n.y * row3, c = row2 - d * row3;\n"
+"  return -(a.w * cross(b.xyz, c.xyz) + b.w * cross(c.xyz, a.xyz) + c.w * cross(a.xyz, b.xyz))\n"
+"         / dot(a.xyz, cross(b.xyz, c.xyz));\n"
+"}\n"
+/* How much of the lamp reaches `p`: walk the line to the lamp and, at each step, look at what the view
+ * shows there. If it is a surface nearer the camera than the step (but not by more than a few metres,
+ * or a tree in front of the camera would shade the ground behind it), something is in the way. */
+"float open(float3 p, float3 lamp, float2 pix) {\n"
+"  float shut = 0;\n"
+"  float jitter = frac(sin(dot(pix, float2(12.9898, 78.233))) * 43758.5453);\n"
+"  for (int i = 0; i < 20; i++) {\n"
+"    float3 s = lerp(p, lamp, (i + jitter) / 20.0 * 0.92 + 0.03);\n"
+"    float4 q = float4(s, 1);\n"
+"    float w = dot(row3, q);\n"
+"    if (w < 0.1) continue;\n"
+"    float2 ndc = float2(dot(row0, q), dot(row1, q)) / w;\n"
+"    if (abs(ndc.x) >= 1 || abs(ndc.y) >= 1) continue;\n"
+"    float2 at_pix = view.xy + (ndc * 0.5 + 0.5) * view.zw;\n"
+"    float seen = depth.Load(int3(at_pix, 0));\n"
+"    if (seen >= 1) continue;\n"
+"    float gap = w - dot(row3, float4(world(at_pix, seen), 1));\n"
+"    if (gap > 0.12 + 0.02 * w && gap < 4) shut += 1;\n"
+"  }\n"
+"  return 1 - saturate(shut * 0.22);\n"
+"}\n"
 "float4 main(float4 pixel : SV_Position) : SV_Target {\n"
 "  float d = depth.Load(int3(pixel.xy, 0));\n"
 "  if (d >= 1) discard;\n"                                       /* sky */
-/* the point this pixel shows: where the three planes of its place and depth meet */
-"  float2 n = (pixel.xy - view.xy) / view.zw * 2 - 1;\n"
-"  float4 a = row0 - n.x * row3, b = row1 - n.y * row3, c = row2 - d * row3;\n"
-"  float3 p = -(a.w * cross(b.xyz, c.xyz) + b.w * cross(c.xyz, a.xyz) + c.w * cross(a.xyz, b.xyz))\n"
-"             / dot(a.xyz, cross(b.xyz, c.xyz));\n"
+"  float3 p = world(pixel.xy, d);\n"
 "  float3 to = at.xyz - p;\n"
 "  float dist = length(to);\n"
 "  if (dist >= at.w) discard;\n"
@@ -68,6 +94,7 @@ LAMP_STRUCTS
 "  float3 t = cross(ddy(p), ddx(p));\n"                          /* which way the surface faces, from the depth's slope */
 "  float facing = dot(t, t) > 1e-12 ? abs(dot(normalize(t), l)) : 0.7;\n"
 "  float lit = fall * (0.35 + 0.65 * facing) * spare.x;\n"
+"  if (lit > 0.002) lit *= open(p, at.xyz, pixel.xy);\n"
 "  return float4(colour.rgb * lit, 1);\n"
 "}\n";
 
