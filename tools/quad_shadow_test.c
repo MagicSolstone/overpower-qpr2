@@ -21,6 +21,12 @@ int Replacements_Find(const uint8_t *data, size_t bytes, unsigned *width, unsign
     return 0;
 }
 int Cameras_Read(GameCamera *out) { out->object = 0x1000; memcpy(out->at, eye_now, sizeof eye_now); return 1; }
+int Track_Light(float *ambient, float *sun)
+{
+    static const float a[3] = { 0.4f, 0.4f, 0.5f }, s[3] = { 0.8f, 0.8f, 0.7f };
+    memcpy(ambient, a, sizeof a); memcpy(sun, s, sizeof s);
+    return 1;
+}
 int Quads_Read(QuadPlace *out) { (void)out; return 0; }
 const char *CustomTracks_Files(void) { return NULL; }
 const char *OwnGround_Track(void) { return *map_file ? "Test" : NULL; }
@@ -606,6 +612,64 @@ static void ride(void)
     bad += holes != 0;
 }
 
+/* The game asks how much of the sun is seen with a card far away that shows nothing and is not blended. Nothing see-through
+ * has been drawn by then, and our ground must hide the card all the same. */
+static void sun_behind_the_ground(const Quad *q, const char *map)
+{
+    View v = look_at(503, 3.4, -306, 500, 0.2, -300, 640.0 / 480);
+    const Place below = { { 1, 0, 0, 500, 0, 1, 0, -6, 0, 0, 1, -300 } };
+    long seen[2];
+    int turn, i;
+
+    memcpy(eye_now, v.eye, sizeof eye_now);
+    for (turn = 0; turn < 2; turn++) {
+        map_file = turn ? map : "";
+        for (i = 0; i < 8; i++) {
+            CaptureVisibility begins = { 1, 0 }, ends = { 0, 7 };
+            CaptureDraw d;
+            begin_records(0);
+            put_view(&v, whole, q, 0, (How){ 0 });
+            put(CAPTURE_VISIBILITY, &begins, sizeof begins, NULL, 0);
+            d = put_draw(&v, whole, PLACED, PLANE, 6, &below, green);
+            d.depth_write = d.color_write = 0;
+            put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+            put(CAPTURE_VISIBILITY, &ends, sizeof ends, NULL, 0);
+            play(q, 0);
+        }
+        seen[turn] = VkRenderer_Visibility(7);
+    }
+    printf("the sun's card with no ground: %ld pixels, behind our ground: %ld\n", seen[0], seen[1]);
+    bad += seen[0] < 1000 || seen[1] != 0;
+}
+
+/* Parts of quads that are not lit have white for the track's light in their constants. The ground stays as it is. */
+static void light_of_the_ground(const Quad *q)
+{
+    View v = look_at(503, 3.4, -306, 500, 0.2, -300, 640.0 / 480);
+    long off = 0;
+    int turn, i, k;
+
+    memcpy(eye_now, v.eye, sizeof eye_now);
+    for (turn = 0; turn < 2; turn++) {
+        begin_records(0);
+        for (i = 0; i < 100 * turn; i++) {
+            CaptureDraw d = put_draw(&v, whole, LIT, BOX, 36, &no_place, red);
+            float (*c)[4] = (float (*)[4])(records + used - 128 * 4 - sizeof(CaptureBlob) - sizeof(CaptureRecord) - CAPTURE_CONSTANTS);
+            d.count = 0;
+            for (k = 0; k < 3; k++)
+                c[101][k] = c[102][k] = 1;
+            put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+        }
+        put_view(&v, whole, q, 0, (How){ 0 });
+        play(q, 0);
+        read_back(turn ? picture_back : plain_back);
+    }
+    for (i = 54; i < 54 + WIDE * HIGH * 4; i++)
+        off += plain_back[i] != picture_back[i];
+    printf("the ground with a hundred white parts in view: %ld values differ\n", off);
+    bad += off != 0;
+}
+
 int main(int argc, char **argv)
 {
     Quad q[3] = { { { 500, 0.62, -300 }, 0.9, 0 } }, far_off = { { 3700, 1.4, -3600 }, 2.4, -0.4 };
@@ -628,6 +692,8 @@ int main(int argc, char **argv)
     /* a large one, whose ground is ours */
     map_file = argv[2];
     one("large map", look_at(503, 3.4, -306, 500, 0.2, -300, 640.0 / 480), q, 1, 0, usual, 1);
+    sun_behind_the_ground(q, argv[2]);
+    light_of_the_ground(q);
     one("a sign over its head", look_at(503, 3.4, -306, 500, 0.2, -300, 640.0 / 480), q, 1, 0, sign, 1);
     one("quads drawn last", look_at(495, 2.4, -303, 500, 0.2, -300, 640.0 / 480), q, 1, 0, last, 1);
     one("a rider of bones", look_at(499, 5, -294, 500, 0.2, -299.5, 640.0 / 480), q, 1, 0, bones, 1);

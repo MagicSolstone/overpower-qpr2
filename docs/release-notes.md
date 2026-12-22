@@ -12,7 +12,10 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
   turn between the game's frames. At speed, tyres and whole quads could be mixed up with each other and jump; far out on large maps the smoothing
   stopped in turns. Wheels now turn smoothly too. The game still runs at 60, so it plays the same.
 - Above 60 fps the mud on tyres covers the whole tyre, the light on wheels and riders is steady, and so are the
-  shadows under quads and the sun on the game's own tracks.
+  shadows under quads and the sun on the game's own tracks. Riders no longer shudder, and their shadows no longer
+  flicker, when other riders are close.
+- Fixed: on large maps the ground grew brighter and darker with what was in view, and the sun could shine through
+  hills in some frames and not in others. Also at 60 fps.
 - New frame rate **Match my screen**: as many pictures as your screen can show, also when that varies; and 240.
 - Studio: **Test in game** goes straight into your map, without the title and the menus, and **Test from here** (Shift + T)
   starts you at the spot you are looking at, facing that way. The first time for each mode you choose Race, Freestyle or

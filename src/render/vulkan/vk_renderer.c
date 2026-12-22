@@ -1742,6 +1742,10 @@ static void visibility(const CaptureVisibility *v)
 
     if (v->begins) {
         if (!test_open) {
+            /* It asks how much of the sun can be seen, before the sun is drawn. Our ground must be there by then, or the
+             * sun shines through the hills, and only until something see-through comes earlier (scenery_before). */
+            if (scenery && !extra.drawn)
+                draw_scenery();
             test_open = 1;
             test_first = now->queries_used;
             query_group++;

@@ -96,6 +96,22 @@ int Cameras_Read(GameCamera *out)
     return count;
 }
 
+/* 30400 sets them from the track's entry in Setup\\Tracks.xml as a race starts, 103130 from a scene's own lamps.
+ * E5430 hands them to each lit draw times the colour of what is drawn, or, for what is not lit, that colour alone:
+ * so a draw's constants 101 and 102 do not tell them. Kept blue, green, red. */
+int Track_Light(float *ambient, float *sun)
+{
+    int k;
+
+    for (k = 0; k < 3; k++) {
+        ambient[k] = GFLOAT(0x001DE7B0u - 4 * k);
+        sun[k] = GFLOAT(0x001DE6A8u - 4 * k);
+        if (!(ambient[k] >= 0 && ambient[k] <= 4 && sun[k] >= 0 && sun[k] <= 4))
+            return 0;
+    }
+    return 1;
+}
+
 /* The quads, noted as the game readies each rider for a view (1C5A0, once for each
  * rider and view, whether it can be seen or not): the rider's effects object at +EF4 has the
  * quad's body at +4. A body holds where it is at +[18]+8, its up at +94 and its forward at +A0.

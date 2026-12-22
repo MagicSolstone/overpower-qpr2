@@ -288,8 +288,11 @@ ground is mostly drawn with its light already in the vertex colours.
   places in it (nothing in it repeats at any map size), and two sizes of noise make
   far ground uneven in tone. Steep ground is textured from the sides too, so it does
   not stretch.
-- Light: the ambient and sun colours of the track, read off the game's lit draws
-  (before the first one is seen: those of Dunes1), on smooth normals. Under those of
+- Light: the ambient and sun colours of the track, read from where the game keeps them
+  (`Track_Light`: ambient at `0x001DE7A8`, sun at `0x001DE6A0`; blue, green, red), on smooth
+  normals. They do not change in a race. Until 1.0.14 test 5 they were followed from the constants
+  of the lit draws (101, 102), but the game multiplies those by the colour of what it draws, and
+  puts plain white in 101 for what is not lit: the ground grew brighter and darker with what was in view. Under those of
   Dunes1 flat ground comes out as bright as its texture, which is close to the
   original Dunes sand; a darker or brighter track light darkens or brightens it as it
   does the quads. A shadow, baked or a quad's, takes away the sun's part of it.

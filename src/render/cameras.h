@@ -14,6 +14,10 @@ typedef struct {
 /* Fills up to GAME_CAMERAS, the ones the game has stepped; returns how many. */
 int Cameras_Read(GameCamera *out);
 
+/* The race's ambient and sun colour (red, green, blue), as the game keeps them; 0 if they make no sense. Set
+ * once as a race is made ready, so any thread may ask. */
+int Track_Light(float *ambient, float *sun);
+
 #define GAME_QUADS 16
 
 typedef struct {

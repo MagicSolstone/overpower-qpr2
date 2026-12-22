@@ -40,6 +40,7 @@ typedef struct {
     int stepped;
     Turn turn;                  /* and how far it turned, if `turned` */
     int turned;
+    float off;                  /* how well it fits its partner, less is better (keep_together) */
 } Seen;
 
 typedef struct {
@@ -61,6 +62,8 @@ typedef struct {
     int view_count;
     uint32_t quads_at;                  /* where the quads' places are */
     int quad_count;
+    uint32_t riders_at;                 /* the same on any track, also where the game draws the shadows */
+    int rider_count;
 } Held;
 
 enum { WHOLE, SPINNING };       /* how a constants blob without a camera is blended */
@@ -84,6 +87,7 @@ typedef struct { uint32_t at, vertices, stride; float delta[3]; } Shifts;
 #define SHADOW_ROWS 122
 #define SHADOWS     64
 typedef struct { uint32_t picture; const float *rows; } Laid;
+#define SHADOW_STRENGTHS 130    /* how dark each of the four is, and the ground they lie on */
 typedef struct { uint32_t at; const float *was; } Relaid;       /* eight numbers of the picture being made, and what they were */
 
 static Held s_held[2];
@@ -99,6 +103,17 @@ static Shifts s_shifts[256];
 static int s_constants_count, s_positions_count, s_shift_count;
 static int s_old_view[MOST_VIEWS];       /* the same view a frame before, -1: none, or it jumped */
 static double s_camera[MOST_VIEWS][16]; /* of the picture being made */
+/* A quad the game has told us about, from the frame before to this one: what is on it goes the same way. That is known
+ * even when its parts cannot be told apart, or are drawn quite differently from one frame to the next: a lamp or another rider's
+ * flame near by, or another level of detail, changes the shaders or the shapes of a whole quad and its rider at once. */
+#define ON_A_QUAD 1.8f          /* metres from its middle */
+typedef struct { float at[3], step[3]; double move[12]; } Ride;
+static Ride s_rides[GAME_QUADS];
+static int s_ride_count;
+static int s_loose[MOST_DRAWS];         /* a draw of the frame before of the same shape, drawn another way; -1: none */
+static int s_ride_of[MOST_DRAWS];       /* the quad a draw without any partner is on; -1: none */
+static float s_laid_was[MOST_DRAWS][8];
+
 static int s_blending;                  /* the last two frames go together */
 
 static int room_for(CaptureFrame *f, size_t bytes)
@@ -196,7 +211,7 @@ static void read_frame(Held *held)
 
     held->count = 0;
     held->reset = 0;
-    held->quad_count = 0;
+    held->quad_count = held->rider_count = 0;
     memset(held->size, 0, sizeof held->size);
     for (i = 0; i < BUCKETS; i++)
         held->first[i] = held->last[i] = -1;
@@ -212,9 +227,13 @@ static void read_frame(Held *held)
             const CaptureTexture *t = (const CaptureTexture *)body;
             if (t->id < TEXTURE_IDS)
                 s_texture_data[t->id] = t->data;
-        } else if (r->type == CAPTURE_QUADS && r->bytes / sizeof(QuadPlace) <= GAME_QUADS) {
-            held->quads_at = (uint32_t)(body - f->data);
-            held->quad_count = (int)(r->bytes / sizeof(QuadPlace));
+        } else if ((r->type == CAPTURE_QUADS || r->type == CAPTURE_RIDERS) && r->bytes / sizeof(QuadPlace) <= GAME_QUADS) {
+            held->riders_at = (uint32_t)(body - f->data);
+            held->rider_count = (int)(r->bytes / sizeof(QuadPlace));
+            if (r->type == CAPTURE_QUADS) {
+                held->quads_at = held->riders_at;
+                held->quad_count = held->rider_count;
+            }
         } else if (r->type == CAPTURE_BLOB) {
             const CaptureBlob *b = (const CaptureBlob *)body;
             uint32_t n = b->id & ~BLOB_PASSING;
@@ -665,6 +684,194 @@ static int by_off(const void *a, const void *b)
     return d < 0 ? -1 : d > 0;
 }
 
+/* The ways a quad's own axes point, as columns. */
+static int quad_axes(const QuadPlace *q, double *o)
+{
+    double up[3], side[3], ahead[3], n = 0, along = 0;
+    int k;
+
+    for (k = 0; k < 3; k++)
+        n += (double)q->up[k] * q->up[k];
+    if (!(n > 1e-6))
+        return 0;
+    for (k = 0; k < 3; k++) {
+        up[k] = q->up[k] / sqrt(n);
+        along += up[k] * q->ahead[k];
+    }
+    for (n = 0, k = 0; k < 3; k++) {
+        ahead[k] = q->ahead[k] - along * up[k];
+        n += ahead[k] * ahead[k];
+    }
+    if (!(n > 1e-6))
+        return 0;
+    for (k = 0; k < 3; k++)
+        ahead[k] /= sqrt(n);
+    side[0] = up[1] * ahead[2] - up[2] * ahead[1];
+    side[1] = up[2] * ahead[0] - up[0] * ahead[2];
+    side[2] = up[0] * ahead[1] - up[1] * ahead[0];
+    for (k = 0; k < 3; k++) {
+        o[k * 3] = side[k];
+        o[k * 3 + 1] = up[k];
+        o[k * 3 + 2] = ahead[k];
+    }
+    return 1;
+}
+
+static void find_rides(const Held *held, const Held *before)
+{
+    const QuadPlace *now = (const QuadPlace *)(held->copy.data + held->riders_at);
+    const QuadPlace *old = (const QuadPlace *)(before->copy.data + before->riders_at);
+    int i, j, k, n;
+
+    s_ride_count = 0;
+    for (i = 0; i < held->rider_count; i++)
+        for (j = 0; j < before->rider_count; j++) {
+            Ride *r = &s_rides[s_ride_count];
+            double a[9], b[9], far = 0;
+
+            if (old[j].body != now[i].body)
+                continue;
+            for (k = 0; k < 3; k++) {
+                r->at[k] = now[i].at[k];
+                r->step[k] = now[i].at[k] - old[j].at[k];
+                far += (double)r->step[k] * r->step[k];
+            }
+            if (!(far < STEP * STEP) || !quad_axes(&now[i], a) || !quad_axes(&old[j], b))
+                break;                  /* put back on the track */
+            for (k = 0; k < 3; k++) {
+                for (n = 0; n < 3; n++)
+                    r->move[k * 4 + n] = a[k * 3] * b[n * 3] + a[k * 3 + 1] * b[n * 3 + 1] + a[k * 3 + 2] * b[n * 3 + 2];
+                r->move[k * 4 + 3] = now[i].at[k] - r->move[k * 4] * old[j].at[0] - r->move[k * 4 + 1] * old[j].at[1]
+                                     - r->move[k * 4 + 2] * old[j].at[2];
+            }
+            s_ride_count++;
+            break;
+        }
+}
+
+/* Where something on the quad was a frame ago (`back`), or is now if it was at `p`. */
+static void ride_along(const Ride *r, const float *p, int back, float *out)
+{
+    const double *m = r->move;
+    int k;
+
+    for (k = 0; k < 3; k++)
+        out[k] = (float)(back ? m[k] * (p[0] - m[3]) + m[4 + k] * (p[1] - m[7]) + m[8 + k] * (p[2] - m[11])
+                              : m[k * 4] * p[0] + m[k * 4 + 1] * p[1] + m[k * 4 + 2] * p[2] + m[k * 4 + 3]);
+}
+
+/* How far `n` is from where `w` would be now had it kept its speed, or kept its place on a quad near by: squared. The
+ * first is taken when both fit: a post in a row beside the track may be where the quad would have carried the last one. */
+static float strayed(const Seen *n, const Seen *w, const float *step)
+{
+    static const float still[3];
+    float off = gap(n->at, w->at, step);
+    int i;
+
+    for (i = 0; i < s_ride_count; i++)
+        if (gap(n->at, s_rides[i].at, still) < ON_A_QUAD * ON_A_QUAD) {
+            float there[3], ride;
+
+            ride_along(&s_rides[i], w->at, 0, there);
+            ride = gap(n->at, there, still) + 0.03f * 0.03f;
+            if (ride < off)
+                off = ride;
+        }
+    return off;
+}
+
+static int on_a_quad(const Seen *s)
+{
+    static const float still[3];
+    int i;
+
+    for (i = 0; i < s_ride_count; i++)
+        if (gap(s->at, s_rides[i].at, still) < ON_A_QUAD * ON_A_QUAD)
+            return 1;
+    return 0;
+}
+
+/* The limbs of a rider, whose shape is made anew for each frame. What else is on a quad keeps its place there but for
+ * its springs, so it may not stray as far: side by side, one quad's tyre is a hand's breadth from the next one's. */
+static int of_its_own_shape(const Seen *s)
+{
+    return (s->d->stream_blob[0] & BLOB_PASSING) != 0;
+}
+
+static int same_shape(const CaptureDraw *a, const CaptureDraw *b)
+{
+    return a->target.width == b->target.width && a->target.height == b->target.height && a->primitive == b->primitive
+           && a->count == b->count && a->vertices == b->vertices && !memcmp(a->viewport, b->viewport, sizeof a->viewport)
+           && stable(a->index_blob) == stable(b->index_blob) && stable(a->stream_blob[0]) == stable(b->stream_blob[0])
+           && a->stream_stride[0] == b->stream_stride[0];
+}
+
+/* What has no partner drawn just the same: the same shape drawn another way, or else the quad it is on. */
+static void follow_loosely(Held *held, const Held *before, const int *found, uint8_t *taken)
+{
+    static const float still[3];
+    int i, j, k;
+
+    for (i = 0; i < held->count; i++) {
+        Seen *n = &held->draws[i];
+        float best = of_its_own_shape(n) ? 0.3f * 0.3f : 0.15f * 0.15f, nearest = ON_A_QUAD * ON_A_QUAD, there[3];
+
+        s_loose[i] = s_ride_of[i] = -1;
+        if (!n->tracked || found[i] >= 0 || n->view < 0 || s_old_view[n->view] < 0 || is_quad_picture(n->d))
+            continue;
+        for (j = 0; j < before->count; j++) {
+            const Seen *w = &before->draws[j];
+            float off;
+
+            if (!w->tracked || taken[j] || w->view != s_old_view[n->view] || !same_shape(n->d, w->d))
+                continue;
+            off = strayed(n, w, w->stepped ? w->step : still);
+            if (off < best) {
+                best = off;
+                s_loose[i] = j;
+            }
+        }
+        if (s_loose[i] >= 0) {
+            taken[s_loose[i]] = 1;
+            memcpy(there, before->draws[s_loose[i]].at, sizeof there);
+            n->off = best;
+        } else {
+            if (!n->d->depth_write)     /* dust and the like stays behind */
+                continue;
+            for (j = 0; j < s_ride_count; j++) {
+                float far = gap(n->at, s_rides[j].at, still);
+                int others = 0;
+
+                /* a quad is drawn part after part; a post that comes into view beside it is alone */
+                for (k = i < 6 ? 0 : i - 6; k < held->count && k <= i + 6; k++)
+                    others += k != i && held->draws[k].tracked && held->draws[k].view == n->view
+                              && gap(held->draws[k].at, s_rides[j].at, still) < ON_A_QUAD * ON_A_QUAD;
+                if (others < 3 || far >= ON_A_QUAD * ON_A_QUAD)
+                    continue;
+                /* side by side, a tyre may be nearer the next quad's middle: something was in its place on its own */
+                ride_along(&s_rides[j], n->at, 1, there);
+                for (k = 0; k < before->count; k++)
+                    if (before->draws[k].tracked && before->draws[k].view == s_old_view[n->view]
+                        && gap(before->draws[k].at, there, still) < 0.05f * 0.05f)
+                        break;
+                if (k < before->count)
+                    far -= 100;
+                if (far < nearest) {
+                    nearest = far;
+                    s_ride_of[i] = j;
+                }
+            }
+            if (s_ride_of[i] < 0)
+                continue;
+            ride_along(&s_rides[s_ride_of[i]], n->at, 1, there);
+            n->off = 1;
+        }
+        for (k = 0; k < 3; k++)
+            n->step[k] = n->at[k] - there[k];
+        n->stepped = 1;
+    }
+}
+
 /* Pairs everything that may move: found[i] is its draw of the frame before, -1 if none fits, -2 if none is even alike. */
 static void follow(Held *held, const Held *before, int *found)
 {
@@ -694,15 +901,15 @@ static void follow(Held *held, const Held *before, int *found)
             }
         for (j = 0; j < nows; j++) {
             const Seen *n = &held->draws[now[j]];
-            float guess[3] = { 0, 0, 0 };
+            float guess[3] = { 0, 0, 0 }, most = !on_a_quad(n) ? STRAYS : of_its_own_shape(n) ? 0.4f : 0.15f;
 
             if (new_ones && n->view >= 0)
                 first_step(held, before, now[j], guess);
             for (k = 0; k < wases; k++) {
                 const Seen *w = &before->draws[was[k]];
-                float off = gap(n->at, w->at, w->stepped ? w->step : guess);
+                float off = strayed(n, w, w->stepped ? w->step : guess);
 
-                if (off < STRAYS * STRAYS && s_old_view[n->view] == w->view) {
+                if (off < most * most && s_old_view[n->view] == w->view) {
                     match[matches].off = off;
                     match[matches].now = now[j];
                     match[matches++].was = was[k];
@@ -719,12 +926,14 @@ static void follow(Held *held, const Held *before, int *found)
             if (found[match[m].now] >= 0 || taken[match[m].was])
                 continue;
             found[match[m].now] = match[m].was;
+            n->off = match[m].off;
             taken[match[m].was] = 1;
             for (k = 0; k < 3; k++)
                 n->step[k] = n->at[k] - w->at[k];
             n->stepped = 1;
         }
     }
+    follow_loosely(held, before, found, taken);
 }
 
 /* Whether every vertex is close to where it was: otherwise it is not the same
@@ -1211,59 +1420,92 @@ static void smooth_the_sun(const Held *held, const Held *before, const int *nth)
     }
 }
 
+/* How far a draw's motion is to be trusted, less is better. */
+static float doubt(const Held *held, const Constants *c)
+{
+    if (c->place != MOVES || c->draw < 0)
+        return 1e9f;
+    /* what was not seen turning may be taken to turn the short way round */
+    return held->draws[c->draw].off + (c->from == NOT_PAIRED ? 0.01f : 0);
+}
+
 /* Draws that lie on each other (a tyre and the mud on it) are placed by the very same numbers, and must go on being so.
  * Paired each for itself, one could be turned the other way round, or left where it was: the mud then covers half the
- * tyre, or flickers. So all that share a place now take the motion of the first of them. */
+ * tyre, or flickers. So all that share a place now take the motion of the one that fits best: were it
+ * simply the first, one part taken for another quad's would drag its whole quad and rider along. */
 static void keep_together(Held *held)
 {
-    static int slot[BUCKETS];
+    static int slot[BUCKETS], group[MOST_DRAWS];
     int i, k;
 
     for (i = 0; i < BUCKETS; i++)
         slot[i] = -1;
     for (i = 0; i < s_constants_count; i++) {
-        Constants *c = &s_constants[i];
+        const Constants *c = &s_constants[i];
         const float *rows = (const float *)(held->copy.data + c->at) + MOVE_REGISTER * 4;
         uint32_t hash = 2166136261u, tries;
 
+        group[i] = -1;
         if ((c->place != MOVES && c->place != STAYS) || c->own_shape)
             continue;
         for (k = 0; k < 16; k++)
             hash = (hash ^ ((const uint32_t *)rows)[k]) * 16777619u;
         hash ^= (uint32_t)c->view;
         for (tries = 0; tries < 8; tries++) {
-            int *at = &slot[(hash + tries) & (BUCKETS - 1)];
-            Constants *first = *at < 0 ? NULL : &s_constants[*at];
+            int at = (int)((hash + tries) & (BUCKETS - 1));
+            const Constants *best = slot[at] < 0 ? NULL : &s_constants[slot[at]];
 
-            if (first && (first->view != c->view ||
-                          memcmp((const float *)(held->copy.data + first->at) + MOVE_REGISTER * 4, rows, 64)))
+            if (best && (best->view != c->view ||
+                         memcmp((const float *)(held->copy.data + best->at) + MOVE_REGISTER * 4, rows, 64)))
                 continue;
-            if (!first || (first->place == STAYS && c->place == MOVES)) {
-                *at = i;
-                if (first) {            /* those seen so far were left where they were */
-                    int j;
-                    for (j = 0; j < i; j++)
-                        if (s_constants[j].place == STAYS && !s_constants[j].own_shape && s_constants[j].view == c->view &&
-                            !memcmp((const float *)(held->copy.data + s_constants[j].at) + MOVE_REGISTER * 4, rows, 64)) {
-                            s_constants[j].place = MOVES;
-                            s_constants[j].was = c->was;
-                            s_constants[j].now = c->now;
-                            s_constants[j].turn = c->turn;
-                        }
-                }
-            } else if (first->place == MOVES) {
-                c->place = MOVES;
-                c->was = first->was;
-                c->now = first->now;
-                c->turn = first->turn;
-                if (c->draw >= 0) {
-                    held->draws[c->draw].turn = c->turn;
-                    held->draws[c->draw].turned = c->turn.known;
-                }
-            }
+            if (!best || doubt(held, c) < doubt(held, best) - 1e-4f)
+                slot[at] = i;
+            group[i] = at;
             break;
         }
     }
+    for (i = 0; i < s_constants_count; i++) {
+        Constants *c = &s_constants[i];
+        const Constants *best = group[i] < 0 ? c : &s_constants[slot[group[i]]];
+
+        if (best == c || best->place != MOVES)
+            continue;
+        c->place = MOVES;
+        c->was = best->was;
+        c->now = best->now;
+        c->turn = best->turn;
+        if (c->draw >= 0) {
+            held->draws[c->draw].turn = c->turn;
+            held->draws[c->draw].turned = c->turn.known;
+        }
+    }
+}
+
+/* A point near the middle of a shadow, as high as the camera. */
+static void shadow_middle(const float *rows, const double *eye, float *p)
+{
+    int j, n;
+
+    for (n = 0; n < 3; n++)
+        p[n] = (float)eye[n];
+    for (j = 0; j < 2; j++) {
+        const float *r = rows + j * 4;
+        float size = r[0] * r[0] + r[1] * r[1] + r[2] * r[2], by = 0.5f - (r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
+
+        for (n = 0; size > 1e-9f && n < 3; n++)
+            p[n] += r[n] * by / size;
+    }
+}
+
+/* How far apart two ways to lay a picture put the point `p`, in widths of the picture. */
+static float shadow_off(const float *a, const float *b, const float *p)
+{
+    float off = 0;
+    int j;
+
+    for (j = 0; j < 2; j++, a += 4, b += 4)
+        off += fabsf((a[0] - b[0]) * p[0] + (a[1] - b[1]) * p[1] + (a[2] - b[2]) * p[2] + a[3] - b[3]);
+    return off;
 }
 
 /* The shadows of quads on the track: each one's rows a frame before, by its picture. */
@@ -1294,40 +1536,155 @@ static void lay_shadows(const Held *held, const Held *before)
         const Seen *s = &held->draws[i];
         const CaptureDraw *d = s->d;
         const float *rows = d->depth_write ? NULL : rows_of(held, d);
+        int laid = 0;
 
         if (!rows || s->view < 0 || memcmp(rows, held->views[s->view].rows, 64))
             continue;
         for (k = 0; k < 4 && s_relaid_count < MOST_DRAWS; k++) {
             uint32_t picture = laid_picture(d, k);
             const float *now = rows + (SHADOW_ROWS - MOVE_REGISTER + 2 * k) * 4, *was = now;
+            float p[3], near = 3.5f * 3.5f;     /* a slanting sun lays it beside the quad */
+            int ride = -1;
 
             if (!picture)
                 continue;
+            laid++;
             for (j = 0; j < count; j++)
                 if (old[j].picture == picture)
                     was = old[j].rows;
-            /* Has it jumped (the quad was put back on the track)? Seen at a point near the middle of the shadow, as high as the camera. */
-            {
-                float p[3], off = 0;
+            shadow_middle(now, held->views[s->view].lens.eye, p);
+            /* Whose is it? The game hands the pictures out anew as riders near and part, and then the one before was of
+             * another quad. Where this quad was tells. */
+            for (j = 0; j < s_ride_count; j++) {
+                float x = p[0] - s_rides[j].at[0], z = p[2] - s_rides[j].at[2];
 
-                for (n = 0; n < 3; n++)
-                    p[n] = (float)held->views[s->view].lens.eye[n];
-                for (j = 0; j < 2; j++) {
-                    const float *r = now + j * 4;
-                    float size = r[0] * r[0] + r[1] * r[1] + r[2] * r[2], by = 0.5f - (r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
-
-                    for (n = 0; size > 1e-9f && n < 3; n++)
-                        p[n] += r[n] * by / size;
+                if (x * x + z * z < near) {
+                    near = x * x + z * z;
+                    ride = j;
                 }
-                for (j = 0; j < 2; j++)
-                    off += fabsf((now[j * 4] - was[j * 4]) * p[0] + (now[j * 4 + 1] - was[j * 4 + 1]) * p[1]
-                                 + (now[j * 4 + 2] - was[j * 4 + 2]) * p[2] + now[j * 4 + 3] - was[j * 4 + 3]);
-                if (!(off < 1.0f))
-                    was = now;
             }
+            if (ride >= 0) {
+                float *made = s_laid_was[s_relaid_count];
+
+                memcpy(made, now, 32);
+                for (j = 0; j < 2; j++)
+                    for (n = 0; n < 3; n++)
+                        made[j * 4 + 3] += now[j * 4 + n] * s_rides[ride].step[n];
+                if (was == now || !(shadow_off(was, made, p) < 0.1f))
+                    was = made;
+            }
+            if (!(shadow_off(now, was, p) < 1.0f))      /* the quad was put back on the track */
+                was = now;
             s_relaid[s_relaid_count].at = (uint32_t)((const uint8_t *)now - held->copy.data);
             s_relaid[s_relaid_count++].was = was;
         }
+        /* the strengths are of the quads that are there now, not of those that had these places */
+        if (laid && s_relaid_count < MOST_DRAWS) {
+            s_relaid[s_relaid_count].was = rows + (SHADOW_STRENGTHS - MOVE_REGISTER) * 4;
+            s_relaid[s_relaid_count].at = (uint32_t)((const uint8_t *)s_relaid[s_relaid_count].was - held->copy.data);
+            s_relaid_count++;
+        }
+    }
+}
+
+/* A wheel also turns by itself. What was in its place on the quad a frame ago, drawn with fewer or more points, was turned as
+ * it was: of several such, the one turned most like the quad would have it. */
+static const Turn *another_shape(const Held *before, const Seen *s, const Ride *ride, Pose *was)
+{
+    static const float still[3];
+    const View *old = &before->views[s_old_view[s->view]];
+    const Turn *turn = NULL;
+    double least = 1e9;
+    Pose best = *was;
+    float there[3];
+    int i;
+
+    if (s->d->stream_blob[0] & BLOB_PASSING)
+        return NULL;
+    ride_along(ride, s->at, 1, there);
+    for (i = 0; i < before->count; i++) {
+        const Seen *w = &before->draws[i];
+        Pose pose;
+        Turn t;
+
+        if (!w->tracked || w->view != s_old_view[s->view] || w->d->stream_blob[0] & BLOB_PASSING || !w->d->depth_write
+            || gap(w->at, there, still) > 0.05f * 0.05f)
+            continue;
+        Pose_Of(old->rows, old->solve, rows_of(before, w->d), &pose);
+        Turn_Of(was, &pose, NULL, &t);
+        if (t.known && t.angle < least) {
+            least = t.angle;
+            best = pose;
+            turn = w->turned ? &w->turn : NULL;
+        }
+    }
+    *was = best;
+    return turn;
+}
+
+/* A draw that moves, but has only a loose partner or the quad it is on: where it was is known, but not what the
+ * rest of its constants were. */
+static void go_along(Held *held, const Held *before, int which, uint32_t at)
+{
+    Constants *c = &s_constants[s_constants_count++];
+    Seen *s = &held->draws[which];
+    const View *mine = &held->views[s->view], *old = &before->views[s_old_view[s->view]];
+    const Turn *before_that = NULL;
+    int i, j;
+
+    c->at = at;
+    c->from = NOT_PAIRED;
+    c->how = WHOLE;
+    c->place = MOVES;
+    c->view = s->view;
+    c->draw = which;
+    c->own_shape = 0;
+    Pose_Of(mine->rows, mine->solve, rows_of(held, s->d), &c->now);
+    if (s_loose[which] >= 0) {
+        const Seen *b = &before->draws[s_loose[which]];
+
+        Pose_Of(old->rows, old->solve, rows_of(before, b->d), &c->was);
+        if (b->turned)
+            before_that = &b->turn;
+    } else {
+        const double *m = s_rides[s_ride_of[which]].move;
+
+        c->was = c->now;
+        for (i = 0; i < 3; i++)
+            for (j = 0; j < 4; j++) {
+                double x = c->now.m[j] - (j == 3 ? m[3] : 0), y = c->now.m[4 + j] - (j == 3 ? m[7] : 0),
+                       z = c->now.m[8 + j] - (j == 3 ? m[11] : 0);
+
+                c->was.m[i * 4 + j] = m[i] * x + m[4 + i] * y + m[8 + i] * z;
+            }
+        before_that = another_shape(before, s, &s_rides[s_ride_of[which]], &c->was);
+    }
+    Turn_Of(&c->was, &c->now, before_that, &c->turn);
+    s->turn = c->turn;
+    s->turned = c->turn.known;
+}
+
+/* The same for the vertices the game made for it, if it did. */
+static void shape_along(const Held *held, const Held *before, int which, int still, Constants *c)
+{
+    const CaptureDraw *d = held->draws[which].d, *was = s_loose[which] >= 0 ? before->draws[s_loose[which]].d : NULL;
+    uint32_t stride = d->stream_stride[0], bytes = d->vertices * stride, at, from;
+
+    if (stride < 12 || stride & 3 || !(at = data_of(held, d->stream_blob[0], bytes)))
+        return;
+    from = was ? data_of(before, was->stream_blob[0], bytes) : 0;
+    if (from && s_positions_count < MOST_DRAWS && near_by(held->copy.data + at, before->copy.data + from, d->vertices, stride))
+        add_positions(at, from, d);
+    else if (still && s_shift_count < 256) {
+        Shifts *s = &s_shifts[s_shift_count++];
+
+        s->at = at;
+        s->vertices = d->vertices;
+        s->stride = stride;
+        memcpy(s->delta, held->draws[which].step, sizeof s->delta);
+    } else if (from && c) {
+        stays(c, held, held->draws[which].view);
+        c->own_shape = 1;
     }
 }
 
@@ -1355,6 +1712,7 @@ static void pair_up(Held *held, const Held *before)
 
         s_old_view[i] = old && v->has_lens && old->has_lens && Lens_Near(&old->lens, &v->lens) ? (int)(old - before->views) : -1;
     }
+    find_rides(held, before);
     follow(held, before, followed);
     for (i = 0; i < held->count; i++) {
         const CaptureDraw *d = held->draws[i].d, *was;
@@ -1426,6 +1784,19 @@ static void pair_up(Held *held, const Held *before)
                         depth_tally(held, at, 3);
                 }
             } else {
+                if (seen_from >= 0 && steady_objects() && (s_loose[i] >= 0 || s_ride_of[i] >= 0)) {
+                    int one = !done[blob];
+
+                    tally(d, PAIRED);
+                    if (still && one) {
+                        s_alone[alone].at = at;
+                        s_alone[alone++].view = seen_from;
+                    } else if (one)
+                        go_along(held, before, i, at);
+                    done[blob] = 1;
+                    shape_along(held, before, i, still, !still && one ? &s_constants[s_constants_count - 1] : NULL);
+                    continue;
+                }
                 tally(d, ALONE);
                 lone_note(d, s_reason);
                 if (s_reason == 1 && d->blend && !d->depth_write && d->vertices >= 8 && d->vertices <= 64 &&

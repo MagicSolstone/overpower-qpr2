@@ -125,6 +125,14 @@ last two frames. The tables above about higher step rates apply only without it
   shown as drawn.
 - The sun hangs 0.3 m before the camera in the game. Its cards go with the camera of the moment,
   and its spots on the lens move as it does (`smooth_the_sun`).
+- A lamp, a flame or another rider near by can make the game draw a whole quad and its rider with other shaders, or in
+  another level of detail, from one frame to the next. No part then has a partner drawn just the same; each used to stay at
+  the game's 60 a second for that frame, a shudder of the whole rider. The game's own record of where each quad was
+  (`CAPTURE_RIDERS`, `Quads_Read`) goes with every frame now. A part finds the same shape drawn another way
+  (`follow_loosely`), or else goes the way its quad went; nothing on a quad is paired further from there than its springs allow.
+- `keep_together` takes the motion that fits best, not the first: one part mispaired would take its rider along.
+- The game hands the shadow pictures out anew as riders near and part. A shadow whose picture was another quad's a frame
+  ago is laid by its own quad's step (`lay_shadows`), and how dark each is is the game's of now, not blended.
 - The display over the race is not blended: it moves 60
   times a second.
 
@@ -156,6 +164,8 @@ from where it truly was, in pictures between frames:
 | 60 mph, bends | 1.7 m / 0 / 3 mm | 3 mm at most |
 | 150 mph, six quads close together | 2.6 m / 2.3 m / 7 mm | 6 mm at most |
 | 100 mph, 4 km out on a large map | 2.3 m / 0.1 m / 1.0 m | 4 mm at most |
+
+| 100 mph, side by side, drawn differently from frame to frame | 1.9 m / 0.8 m / 1 mm | 4 mm at most |
 
 It costs about 0.3 ms more a game frame with 1000 draws. **Not yet seen in the game**: the test's quads are its own idea
 of how the game draws them.

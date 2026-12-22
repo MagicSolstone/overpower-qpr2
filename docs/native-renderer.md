@@ -225,7 +225,9 @@ screens run unpaced, as they did before, only faster.
 **Visibility tests** (the game counts how many pixels of a shape reach the
 screen, for glare): our renderer now does the counting, because the old one
 counts nothing while it is not drawing. With both drawing, the two agreed to
-within about a pixel on average. No flare has yet been seen in a picture with
+within about a pixel on average. On large maps our ground is drawn before the first
+test of a frame (`visibility`): the test is itself no reason to draw it, and the sun
+used to be counted as seen through hills in some frames and not in others. No flare has yet been seen in a picture with
 ours alone.
 
 **Start-up:** our first frame could be ready before the game window, and we then

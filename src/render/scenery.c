@@ -291,18 +291,10 @@ static void make_ground(struct View *view)
 
 /* ---- for the renderers ----------------------------------------------------- */
 
-/* The track's sun and ambient colour, from the game's lit draws. The values here
- * are the ones most of the disc's tracks have. */
+/* The track's sun and ambient colour. The values here are the ones most of the disc's tracks have. Until 1.0.14
+ * test 5 they followed the constants of the game's lit draws; those hold the colour of what is drawn as well, and
+ * white where it is not lit, so the ground grew brighter and darker with what was in view. */
 static float s_ambient[3] = { 0.4f, 0.4f, 0.5f }, s_sun[3] = { 0.8f, 0.8f, 0.7f };
-
-/* A little towards each draw's: were one lit in its own way, all the ground would
- * blink with it. The hundreds of a picture settle a new track's in a few of them. */
-static void follow_light(float *kept, const float *seen)
-{
-    for (int k = 0; k < 3; k++)
-        if (seen[k] >= 0 && seen[k] <= 4)
-            kept[k] += (seen[k] - kept[k]) * 0.02f;
-}
 
 /* What a player's log needs when the ground doubles, jumps or vanishes: where each view's camera came from, and
  * every sudden move of it. Cameras cut at a race's start and end, so a few of these lines are normal. */
@@ -358,10 +350,6 @@ static void look(SceneryCamera *camera, const float (*constants)[4], int world, 
     const float *w = constants[99];
     float length = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
 
-    if (world && lit && constants[101][0] > 0) {
-        follow_light(s_ambient, constants[101]);
-        follow_light(s_sun, constants[102]);
-    }
     if (world && !writes_depth && !blended && length > 100.0f) {
         if (!camera->sky)
             memcpy(camera->sky_rows, constants[96], sizeof camera->sky_rows);
@@ -407,6 +395,13 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     struct View *view;
     int source = 0;
 
+    {
+        float ambient[3], sun[3];
+        if (Track_Light(ambient, sun)) {
+            memcpy(s_ambient, ambient, sizeof s_ambient);
+            memcpy(s_sun, sun, sizeof s_sun);
+        }
+    }
     memcpy(camera->ambient, s_ambient, sizeof s_ambient);
     memcpy(camera->sun, s_sun, sizeof s_sun);
     if (!camera->known && !(last && camera->sky))

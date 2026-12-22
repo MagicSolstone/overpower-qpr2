@@ -22,6 +22,7 @@ typedef struct { double m[16]; } Mat;       /* rows */
 
 static double s_speed, s_origin, s_turning, s_side;
 static int s_views = 1, s_hiding, s_cut;
+static int s_restyled;     /* riders are drawn with other shaders and shapes from time to time, and knock into each other */
 
 static Mat mul(Mat a, Mat b)
 {
@@ -56,6 +57,11 @@ static void quad_place(int q, double t, double *at, double *heading, double *lea
 {
     double along = gone(t) - (q / 2) * 2.1, r = 60.0 / (s_turning > 0 ? s_turning : 1e-6), a = along / r;
     double side = (q & 1 ? s_side : 0) + 0.1 * sin(t * 2 + q);
+    if (s_restyled) {           /* knocked about, straight within a frame */
+        double f = floor(t * 60 + 1e-7), part = t * 60 - f, a0 = sin(f * 12.9 + q * 78.2) * 43758.5, a1 = sin((f + 1) * 12.9 + q * 78.2) * 43758.5;
+        a0 -= floor(a0); a1 -= floor(a1);
+        side += .3 * (a0 + (a1 - a0) * part);
+    }
     at[0] = s_origin + (s_turning > 0 ? (r + side) * cos(a) : side);
     at[2] = s_origin + (s_turning > 0 ? (r + side) * sin(a) : along);
     at[1] = 1.0 + 0.4 * sin(t * 3 + q);
@@ -130,6 +136,7 @@ static uint32_t blob(const void *data, uint32_t bytes)
 
 typedef struct { int view, quad, part; Mat place; } What;     /* what each draw is */
 static What s_what[4096];
+static double s_time;
 static int s_draws;
 
 static void add(int view, int quad, int part, Mat cam, Mat place, uint32_t kept, const float *skin)
@@ -149,6 +156,12 @@ static void add(int view, int quad, int part, Mat cam, Mat place, uint32_t kept,
     d.stream_stride[0] = 16;
     d.stream_blob[0] = skin ? blob(skin, SKIN * 16) : kept;
     put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+    if (s_restyled && quad >= 0 && quad < 100) {
+        int frame = (int)(s_time * 60 + .5);
+        CaptureDraw *c = (CaptureDraw *)(s_frame.data + s_frame.used - sizeof *c);
+        c->vertex_shader = 1 + (frame + quad * 3) / 4 % 3;              /* a lamp comes and goes */
+        if (!skin && (frame + quad * 5) % 20 < 10) c->stream_blob[0] += 20;     /* another level of detail */
+    }
     s_what[s_draws].view = view; s_what[s_draws].quad = quad; s_what[s_draws].part = part;
     s_what[s_draws++].place = place;
 }
@@ -184,6 +197,23 @@ static Mat post(int view, int i, double t)      /* a row of the same post, stand
     return model(0, 0, 0, at, 1);
 }
 
+static void put_riders(double t)
+{
+    QuadPlace places[QUADS];
+    int q, k;
+    memset(places, 0, sizeof places);
+    for (q = 0; q < QUADS; q++) {
+        Mat m = part_place(q, 0, t);
+        places[q].body = 0x1000 + q;
+        for (k = 0; k < 3; k++) {
+            places[q].at[k] = (float)m.m[k * 4 + 3];
+            places[q].up[k] = (float)m.m[k * 4 + 1];
+            places[q].ahead[k] = (float)m.m[k * 4 + 2];
+        }
+    }
+    put(CAPTURE_RIDERS, places, sizeof places, NULL, 0);
+}
+
 static void make_frame(int number)
 {
     double t = number / 60.0;
@@ -191,6 +221,8 @@ static void make_frame(int number)
     Mat unit = { { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 } };
 
     s_frame.used = 0; s_ids = 1; s_draws = 0;
+    s_time = t;
+    if (s_restyled) put_riders(t);
     for (v = 0; v < s_views; v++) {
         Mat cam = camera(v, t);
         for (i = 0; i < SCENERY; i++)
@@ -377,7 +409,7 @@ static int extras(double speed)
                                          "spots on the lens", "the display moved", "" };
     static const double MOST[8] = { .01, .03, 0, .02, .003, .004, 0, 0 };
 
-    s_speed = speed; s_turning = 1; s_side = 1.3; s_origin = 0; s_hiding = s_cut = s_world_skin = 0;
+    s_speed = speed; s_turning = 1; s_side = 1.3; s_origin = 0; s_hiding = s_cut = s_world_skin = s_restyled = 0;
     Smooth_Forget();
     for (n = 0; n < 160; n++) {
         make_extras(n);
@@ -565,7 +597,7 @@ static void hold(const char *name, Worst w, double own, double body, double tyre
 
 int main(int argc, char **argv)
 {
-    static const struct { const char *name; double speed, turning, side, origin; int world, views, hiding, cut; } RIDE[] = {
+    static const struct { const char *name; double speed, turning, side, origin; int world, views, hiding, cut, restyled; } RIDE[] = {
         { "slow, bends", 10, 1, 1.3, 0, 0, 1, 0, 0 },
         { "60 mph, bends", 27, 1, 1.3, 0, 0, 1, 0, 0 },
         { "100 mph, wide bends", 45, .3, 1.3, 0, 0, 1, 0, 0 },
@@ -576,6 +608,9 @@ int main(int argc, char **argv)
         { "120 mph, riders and posts come and go", 54, 0, 1.3, 0, 0, 1, 1, 0 },
         { "100 mph, the same, on bends, two players", 45, .4, 1.3, 0, 1, 2, 1, 0 },
         { "60 mph, the view cuts to another rider", 27, 1, 9, 0, 0, 1, 0, 1 },
+        { "100 mph, side by side, drawn differently", 45, .3, 1.3, 0, 0, 1, 0, 0, 1 },
+        { "100 mph, the same, skin on the track itself", 45, .3, 1.3, 0, 1, 1, 0, 0, 1 },
+        { "120 mph, the same, and posts come and go", 54, 0, 1.3, 0, 0, 1, 1, 0, 1 },
     };
     int i, only = argc > 1 ? atoi(argv[1]) : -1;
 
@@ -583,7 +618,7 @@ int main(int argc, char **argv)
         Worst w;
         if (only >= 0 && only != i) continue;
         s_speed = RIDE[i].speed; s_turning = RIDE[i].turning; s_side = RIDE[i].side; s_origin = RIDE[i].origin;
-        s_world_skin = RIDE[i].world; s_views = RIDE[i].views; s_hiding = RIDE[i].hiding; s_cut = RIDE[i].cut;
+        s_world_skin = RIDE[i].world; s_views = RIDE[i].views; s_hiding = RIDE[i].hiding; s_cut = RIDE[i].cut; s_restyled = RIDE[i].restyled;
         s_frame.used = 0; put(CAPTURE_RESET, "", 0, NULL, 0); Smooth_Take(&s_frame);
         w = run(RIDE[i].name, RIDE[i].speed > 50 ? 260 : 220);
         hold(RIDE[i].name, w, .002, .002, .01, .002);

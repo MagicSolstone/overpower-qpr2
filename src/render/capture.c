@@ -947,10 +947,14 @@ static void report(void)
 static void record_quads(void)
 {
     QuadPlace quads[GAME_QUADS];
-    int count = Scenery_Quads(quads);
+    int count = Scenery_Quads(quads), type = CAPTURE_QUADS;
 
+    if (count <= 0) {                   /* the game's own track: only for the pictures in between */
+        type = CAPTURE_RIDERS;
+        count = Quads_Read(quads);
+    }
     if (count > 0)
-        record(CAPTURE_QUADS, quads, (size_t)count * sizeof *quads, NULL, 0);
+        record(type, quads, (size_t)count * sizeof *quads, NULL, 0);
 }
 
 /* The game has finished a frame. */
