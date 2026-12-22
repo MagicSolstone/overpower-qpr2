@@ -25,6 +25,12 @@ Without Tk, `./qpr2 setup` and `./qpr2` still work from a terminal.
 python3 tools/setup_from_iso.py /path/to/your-game.iso   # then: sh play-linux.sh
 ```
 
+Or in one go, which also fetches Capstone and makes the same folder as the download, with the launcher and Studio:
+
+```sh
+sh build-linux.sh /path/to/your-game.iso
+```
+
 (needs build-essential, cmake, ninja, SDL2 dev files and Capstone 5; see the
 script's message.)
 
