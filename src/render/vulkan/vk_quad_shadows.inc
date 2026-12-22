@@ -139,6 +139,8 @@ typedef struct {
     short still;                        /* frames */
     char measured;                      /* 1 yes, 2 far larger than any quad, 3 its points cannot be read */
     char part;                          /* the game has drawn it in a quad's shadow picture */
+    short rides, stands;                /* how often it was seen going along with a quad, or staying as one went by */
+    struct { float at[3], quad[3]; uint32_t body; unsigned frame; } beside[6];      /* where it was beside which quad */
 } Piece;
 static Piece pieces[BLOB_IDS];
 
@@ -226,16 +228,26 @@ static int is_picture_draw(const CaptureDraw *d)
            && d->viewport[2] == 254 && d->viewport[3] == 254;
 }
 
-/* The draws of a frame that may be parts of quads: solid, on the screen, placed by a matrix. */
+/* The sign with a rider's number over the others' heads: a card the game makes anew each frame, up to 3 m
+ * wide, turned to the camera. It is drawn as solid as the quads are, so it had a shadow like theirs: a long
+ * one, that came and went with the sign. Sparks and dust are such cards too. */
+static int is_card(const CaptureDraw *d)
+{
+    return d->blend && d->stream_blob[0] & BLOB_PASSING && d->vertices <= 6;
+}
+
+/* The draws of a frame that may be parts of quads: solid, on the screen, placed by a matrix. A quad just put
+ * back on the track may be see-through for a while: what is known to be a part of one is taken all the same. */
 static void shadow_look(const CaptureDraw *d)
 {
     uint32_t blob = d->stream_blob[0];
+    int known = blob && !(blob & BLOB_PASSING) && blob < BLOB_IDS && pieces[blob].rides > pieces[blob].stands + 3;
 
     if (is_picture_draw(d)) {
         if (blob && !(blob & BLOB_PASSING) && blob < BLOB_IDS)
             pieces[blob].part = 1;
-    } else if (d->target.width == 640 && d->target.height == 480 && d->depth_test && d->depth_write
-               && blob && d->vertices && solid_draw_count < FRAME_DRAWS) {
+    } else if (d->target.width == 640 && d->target.height == 480 && d->depth_test && (d->depth_write || known)
+               && !is_card(d) && blob && d->vertices && solid_draw_count < FRAME_DRAWS) {
         solid_draws[solid_draw_count++] = d;
     }
 }
@@ -303,6 +315,59 @@ static int bones_on_a_quad(const float (*constants)[4], const double eye[3], Cas
     return -1;
 }
 
+/* Whether a piece within reach of a quad is one of its parts, or something of the track's that the quad goes by.
+ * Each time the quad has gone a metre from where the two were seen together, the piece has either come along or
+ * stayed. Many things of the track look alike (a row of posts), and so do a quad's tyres: one may be just where
+ * another was. What could be either then says nothing. */
+static int comes_along(Piece *p, const float at[3], const QuadPlace *quad)
+{
+    int i, k, along = -1, stayed = -1, known = 0, spare = 0;
+
+    if (abs(p->rides - p->stands) >= 20)
+        return p->rides > p->stands;
+    for (i = 0; i < 6; i++) {
+        float gone = 0, moved = 0, off = 0;
+
+        if (p->beside[i].body != quad->body || s_frame - p->beside[i].frame > 240) {
+            p->beside[i].body = 0;
+            spare = i;
+            continue;
+        }
+        for (k = 0; k < 3; k++) {
+            float q = quad->at[k] - p->beside[i].quad[k], m = at[k] - p->beside[i].at[k];
+            gone += q * q;
+            moved += m * m;
+            off += (m - q) * (m - q);
+        }
+        if (gone < 1) {
+            known |= off < 0.1f * 0.1f || moved < 0.1f * 0.1f;
+        } else if (gone < 4 * 4) {
+            if (off < 0.45f * 0.45f)
+                along = i;
+            if (moved < 0.1f * 0.1f)
+                stayed = i;
+        } else {
+            p->beside[i].body = 0;
+            spare = i;
+        }
+    }
+    if (along >= 0 && stayed < 0)
+        p->rides++;
+    if (stayed >= 0 && along < 0)
+        p->stands++;
+    if (along >= 0 || stayed >= 0)
+        spare = along >= 0 ? along : stayed;
+    else if (known)
+        spare = -1;
+    if (spare >= 0) {
+        memcpy(p->beside[spare].at, at, sizeof p->beside[spare].at);
+        memcpy(p->beside[spare].quad, quad->at, sizeof quad->at);
+        p->beside[spare].body = quad->body;
+        p->beside[spare].frame = s_frame;
+    }
+    return p->rides >= p->stands;
+}
+
 /* The quad this draw belongs to, or -1. */
 static int belongs(const CaptureDraw *d, const Shader *vs, const float (*constants)[4], const double camera[16],
                    const double eye[3], Caster *out)
@@ -358,8 +423,15 @@ static int belongs(const CaptureDraw *d, const Shader *vs, const float (*constan
             p->seen_there = s_frame;
             p->still = 0;
         }
-        if (!p->part && p->still >= 20 && s_frame - p->seen_there <= 2)
+        if (!p->part && p->rides <= p->stands && p->still >= 20 && s_frame - p->seen_there <= 2)
             return -1;                  /* it stands on the track */
+        if (!p->part && nearest < 16) {
+            float world[3];
+            for (k = 0; k < 3; k++)
+                world[k] = (float)(out->at[k] + eye[k]);
+            if (!comes_along(p, world, &frame_quads[best]))
+                return -1;
+        }
     }
     return nearest < 16 ? best : -1;
 }
@@ -648,12 +720,54 @@ static void find_casters(const float rows[16], const double eye[3], const uint32
     }
 }
 
+/* A quad keeps its square in the cast. Put back on the track, it blinks: the game leaves it out of some frames,
+ * or half of it. Its shadow would blink too, and not in step; so the square is left as it was for a while when
+ * the quad is there but was not drawn, or not whole, and goes where the quad goes. */
+#define HELD_MS 600.0
+static struct {
+    uint32_t body, area[4];
+    double when;                        /* its parts were last drawn, by clock_ms */
+    int parts;
+    float half, deep;
+} squares_of[16];
+
+static int room_squares;                /* in the view last drawn: for the tests */
+
+static int square_for(uint32_t body, const uint32_t area[4], double when)
+{
+    int i, best = 0;
+
+    for (i = 0; i < 16; i++) {
+        if (squares_of[i].body == body && !memcmp(squares_of[i].area, area, sizeof squares_of[i].area))
+            return i;
+        if (squares_of[i].when < squares_of[best].when)
+            best = i;
+    }
+    memset(&squares_of[best], 0, sizeof squares_of[best]);
+    squares_of[best].body = body;
+    memcpy(squares_of[best].area, area, sizeof squares_of[best].area);
+    squares_of[best].when = when - 2 * HELD_MS;
+    return best;
+}
+
+static void clear_square(Target *t, int square)
+{
+    int side = CAST_SQUARE * (int)t->width / CAST_SIDE;
+    VkClearAttachment what = { VK_IMAGE_ASPECT_DEPTH_BIT };
+    VkClearRect where = { { { square % 4 * side, square / 4 * side }, { (uint32_t)side, (uint32_t)side } }, 0, 1 };
+
+    what.clearValue.depthStencil.depth = 1;
+    begin_pass(t);
+    vkCmdClearAttachments(now->cb, 1, &what, 1, &where);
+}
+
 /* Draws the quads of this view into the cast and `own`, and fills in where each is. */
 static void make_cast(const float rows[16], const double eye[3], const uint32_t area[4], ShadeRoom *room, int *shown)
 {
     static float turned[CAPTURE_CONSTANTS / 16][4];
     float reach[GAME_QUADS] = { 0 }, deep[GAME_QUADS] = { 0 };
-    int square_of[GAME_QUADS], squares = 0, i, j, k, tests = test_open;
+    int square_of[GAME_QUADS], fresh[GAME_QUADS] = { 0 }, parts[GAME_QUADS] = { 0 }, squares = 0, i, j, k, tests = test_open;
+    double when = clock_ms();
     float *x = room->across, *y = room->along;
     Target *t, *own;
 
@@ -667,10 +781,8 @@ static void make_cast(const float rows[16], const double eye[3], const uint32_t 
     y[0] = sun_way[1] * x[2] - sun_way[2] * x[1];
     y[1] = sun_way[2] * x[0] - sun_way[0] * x[2];
     y[2] = sun_way[0] * x[1] - sun_way[1] * x[0];
-    *shown = 0;
+    *shown = room_squares = 0;
     find_casters(rows, eye, area);
-    if (!caster_count)
-        return;
 
     /* each quad's square is as wide as its parts need: a rider thrown off is still on it */
     for (i = 0; i < caster_count; i++) {
@@ -684,24 +796,36 @@ static void make_cast(const float rows[16], const double eye[3], const uint32_t 
         }
         reach[c->quad] = fmaxf(reach[c->quad], fmaxf(fabsf(u), fabsf(v)) + c->radius);
         deep[c->quad] = fmaxf(deep[c->quad], fabsf(w) + c->radius);
+        parts[c->quad]++;
     }
     for (i = 0; i < frame_quad_count; i++) {
         float half = reach[i] + 0.15f;
-        square_of[i] = -1;
-        if (!reach[i])
+        int s = square_of[i] = square_for(frame_quads[i].body, area, when);
+        int held = when - squares_of[s].when < HELD_MS && when >= squares_of[s].when;
+
+        if (!parts[i] && !held)
             continue;
-        half = half < 1.5f ? 1.5f : ceilf(half * 2) / 2;    /* in steps, so that its grain does not crawl */
-        j = square_of[i] = squares++;
+        fresh[i] = parts[i] && !(held && parts[i] * 5 < squares_of[s].parts * 3);
+        if (fresh[i]) {
+            squares_of[s].half = half < 1.5f ? 1.5f : ceilf(half * 2) / 2;      /* in steps, so that its grain does not crawl */
+            squares_of[s].deep = 2 * (ceilf(deep[i]) + 0.5f);
+            squares_of[s].parts = parts[i];
+            squares_of[s].when = when;
+        }
+        j = squares++;
         for (k = 0; k < 3; k++)
             room->at[j][k] = (float)(frame_quads[i].at[k] - eye[k]);
-        room->at[j][3] = half;
-        room->square[j][0] = (float)(j % 4) / 4;
-        room->square[j][1] = (float)(j / 4) / 4;
+        room->at[j][3] = squares_of[s].half;
+        room->square[j][0] = (float)(s % 4) / 4;
+        room->square[j][1] = (float)(s / 4) / 4;
         room->square[j][2] = 0.25f;
-        room->square[j][3] = 2 * (ceilf(deep[i]) + 0.5f);
+        room->square[j][3] = squares_of[s].deep;
     }
+    if (!squares)
+        return;
     room->sun[3] = (float)squares;
     *shown = squares;
+    room_squares = squares;
 
     test_open = 0;                      /* these are not the draws the game is counting */
     end_pass();
@@ -709,11 +833,19 @@ static void make_cast(const float rows[16], const double eye[3], const uint32_t 
         depth_readable(under.cast, 0);
     under.cast_readable = 0;
     t = use_target(&cast_target);
-    clear_depth(t);
+    for (i = 0; i < frame_quad_count; i++)
+        if (fresh[i])
+            clear_square(t, square_of[i]);
     for (i = 0; i < caster_count; i++) {
         const Caster *c = &casters[i];
         CaptureDraw copy = *c->d;
-        const float *at = room->at[square_of[c->quad]], deep_to = room->square[square_of[c->quad]][3];
+        float at[4], deep_to = squares_of[square_of[c->quad]].deep;
+
+        if (!fresh[c->quad])
+            continue;
+        for (k = 0; k < 3; k++)
+            at[k] = (float)(frame_quads[c->quad].at[k] - eye[k]);
+        at[3] = squares_of[square_of[c->quad]].half;
 
         memcpy(turned, c->constants, CAPTURE_CONSTANTS);
         for (j = 0; j < 3; j++) {       /* across, up, and down the sun's rays, from the quad's middle */
@@ -733,6 +865,7 @@ static void make_cast(const float rows[16], const double eye[3], const uint32_t 
         copy.viewport[1] = (uint32_t)(square_of[c->quad] / 4) * CAST_SQUARE;
         copy.viewport[2] = copy.viewport[3] = CAST_SQUARE;
         copy.depth_func = 0x203;
+        copy.depth_write = 1;           /* one that is see-through for now has one too */
         copy.cull = 0;                  /* what is thin has a shadow whichever way it faces */
         copy.blend = 0;
         copy.color_write = 0;

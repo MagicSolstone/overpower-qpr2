@@ -220,6 +220,234 @@ static void make_frame(int number)
     }
 }
 
+static const CaptureDraw *nth_draw(const CaptureFrame *f, int n);
+static const uint8_t *data_of(const CaptureFrame *f, uint32_t id);
+static void project(const Mat *m, const double *p, double *out);
+
+/* ---- what lies on things, and hangs in the sky ---- */
+
+/* The light on a wheel is given in the wheel's own axes. The mud on it is drawn over it, by the same numbers. The shadows
+ * of quads are pictures laid on the ground, up to four at once. The sun is a card before the camera, and the spots it
+ * leaves on the lens are cards on the screen. All of it, at a moment between two frames, as it truly was. */
+static const double SUN[3] = { -.17509, .82666, -.53477 };
+
+static void put_texture(uint32_t id, uint32_t data)
+{
+    CaptureTexture t = { id, 1, data, 0, 0, 0, 0 };
+    put(CAPTURE_TEXTURE, &t, sizeof t, NULL, 0);
+}
+
+static CaptureDraw *last_draw(void) { return (CaptureDraw *)(s_frame.data + s_frame.used - sizeof(CaptureDraw)); }
+static float *constants_of(const CaptureDraw *d) { return (float *)((uint8_t *)d - sizeof(CaptureRecord) - 192 * 16); }
+
+static void light_on(Mat place, float *k, const double *eye)
+{
+    int i, j;
+    for (i = 0; i < 3; i++)
+        for (k[103 * 4 + i] = k[105 * 4 + i] = 0, j = 0; j < 3; j++) {
+            k[103 * 4 + i] += (float)(place.m[j * 4 + i] / .9 * SUN[j]);
+            k[105 * 4 + i] += (float)(place.m[j * 4 + i] / .9 * (eye[j] - place.m[j * 4 + 3]));
+        }
+}
+
+/* across and down the picture: the quad's own right and ahead, 5 m of it */
+static void laid(int q, double t, float *rows)
+{
+    double at[3], h, l;
+    quad_place(q, t, at, &h, &l);
+    rows[0] = (float)(cos(h) / 5); rows[1] = 0; rows[2] = (float)(-sin(h) / 5); rows[3] = (float)(.5 - rows[0] * at[0] - rows[2] * at[2]);
+    rows[4] = (float)(sin(h) / 5); rows[5] = 0; rows[6] = (float)(cos(h) / 5); rows[7] = (float)(.5 - rows[4] * at[0] - rows[6] * at[2]);
+}
+
+static void sun_card(double t, float *out)         /* 0.3 m before the eye, where the sun is seen */
+{
+    static const double way[3] = { .1, -.1, .99 };
+    Mat cam = camera(0, t);
+    double eye[3];
+    int v, k;
+    eye_of(0, t, eye);
+    for (v = 0; v < 4; v++)
+        for (k = 0; k < 3; k++)
+            out[v * 4 + k] = (float)(eye[k] + .3 * way[k] + .02 * ((v & 1 ? 1 : -1) * cam.m[k] / 1.2 + (v & 2 ? 1 : -1) * cam.m[4 + k] / 1.6));
+}
+
+static int sun_on_screen(double t, double *out)
+{
+    static const double way[4] = { .1, -.1, .99, 0 };
+    Mat cam = camera(0, t);
+    double w = 0;
+    int i, k;
+    for (k = 0; k < 3; k++) w += cam.m[12 + k] * way[k];
+    for (i = 0; i < 2; i++)
+        for (out[i] = 0, k = 0; k < 3; k++) out[i] += cam.m[i * 4 + k] * way[k] / w;
+    return w > .3 && fabs(out[0]) < 1.1 && fabs(out[1]) < 1.1;
+}
+
+enum { WHEEL, MUD, GROUND_SHADOWS, SUN_CARD, SPOTS, DISPLAY_CARD, EXTRAS };
+static int s_at[EXTRAS];
+static Mat s_wheel;
+
+/* which quads' shadows one piece of ground has: they change places */
+static int shadow_in(int number, int k) { return (number / 3 + k) % QUADS; }
+
+static void make_extras(int number)
+{
+    static const Mat unit = { { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 } };
+    double t = number / 60.0, eye[3], sun[2];
+    float card[SKIN * 4];
+    CaptureDraw *d;
+    Mat cam;
+    int i, k;
+
+    s_views = 1;
+    cam = camera(0, t);
+    eye_of(0, t, eye);
+    s_frame.used = 0; s_ids = 1; s_draws = 0;
+    if (!number) put(CAPTURE_RESET, "", 0, NULL, 0);
+    for (i = 0; !number && i < QUADS; i++) put_texture(50 + i, 0x10000 * (i + 1));
+    for (i = 0; i < QUADS; i++) {               /* the quads' pictures */
+        add(0, 0, 0, unit, unit, 5, NULL);
+        d = last_draw();
+        d->target.width = d->target.height = 256; d->target.color = 0x10000 * (i + 1);
+        d->viewport[0] = d->viewport[1] = 1; d->viewport[2] = d->viewport[3] = 254;
+    }
+    for (i = 0; i < SCENERY; i++) add(0, -1, -1, cam, unit, 1000 + i, NULL);
+    s_wheel = part_place(0, 1, t);
+    s_at[WHEEL] = s_draws;
+    add(0, 0, 1, cam, s_wheel, 7, NULL);
+    light_on(s_wheel, constants_of(last_draw()), eye);
+    s_at[MUD] = s_draws;                        /* its picture is another every other frame */
+    if (number > 30) {
+        add(0, 0, 1, cam, s_wheel, 7, NULL);
+        d = last_draw();
+        d->blend = 1; d->texture[1] = 30 + number / 2 % 2;
+        light_on(s_wheel, constants_of(d), eye);
+    }
+    s_at[GROUND_SHADOWS] = s_draws;
+    add(0, -1, -1, cam, unit, 1000, NULL);
+    d = last_draw();
+    d->blend = 1; d->depth_write = 0;
+    for (k = 0; k < 4; k++) {
+        d->texture[k] = 50 + shadow_in(number, k);
+        laid(shadow_in(number, k), t, constants_of(d) + (122 + 2 * k) * 4);
+    }
+    add(0, -1, -1, cam, unit, 1001, NULL);      /* the next piece of ground has the others' */
+    d = last_draw();
+    d->blend = 1; d->depth_write = 0;
+    for (k = 0; k < 2; k++) {
+        d->texture[k] = 50 + shadow_in(number, k + 4);
+        laid(shadow_in(number, k + 4), t, constants_of(d) + (122 + 2 * k) * 4);
+    }
+    s_at[SUN_CARD] = s_draws;
+    memset(card, 0, sizeof card);
+    sun_card(t, card);
+    add(0, -1, -1, cam, unit, 0, card);
+    d = last_draw();
+    d->vertices = 4; d->blend = 1; d->depth_write = 0; d->depth_func = 519; d->color_write = 1;
+    d->texture[0] = 40 + number / 5 % 2;
+    s_at[SPOTS] = s_draws;
+    sun_on_screen(t, sun);
+    memset(card, 0, sizeof card);
+    for (i = 0; i < 8; i++) {                   /* two of them */
+        double by = i < 4 ? .5 : -.7;
+        card[i * 4] = (float)(sun[0] * by + (i & 1 ? .05 : -.05));
+        card[i * 4 + 1] = (float)(sun[1] * by + (i & 2 ? .05 : -.05));
+    }
+    for (k = 0; k < 2; k++) {                   /* and a needle of the display, that turns by itself */
+        if (k) {
+            s_at[DISPLAY_CARD] = s_draws;
+            for (i = 0; i < 8; i++) {
+                card[i * 4] = (float)(.7 + .1 * cos(t * 6 + i));
+                card[i * 4 + 1] = (float)(-.7 + .1 * sin(t * 6 + i));
+            }
+        }
+        add(0, -1, -1, unit, unit, 0, card);
+        d = last_draw();
+        d->vertices = 8; d->blend = 1; d->depth_write = 0; d->depth_func = 519; d->color_write = 1; d->texture[0] = 44 + k;
+    }
+}
+
+static const float *shown(const CaptureFrame *f, int what, int row);
+
+static int extras(double speed)
+{
+    double wrong[8] = { 0 };
+    int n, k, i, j, x, bad = 0, looked = 0;
+    static const char *const NAME[8] = { "sun on a wheel", "way to the eye", "mud off its tyre", "shadows on the ground (m)", "the sun (rad)",
+                                         "spots on the lens", "the display moved", "" };
+    static const double MOST[8] = { .01, .03, 0, .02, .003, .004, 0, 0 };
+
+    s_speed = speed; s_turning = 1; s_side = 1.3; s_origin = 0; s_hiding = s_cut = s_world_skin = 0;
+    Smooth_Forget();
+    for (n = 0; n < 160; n++) {
+        make_extras(n);
+        Smooth_Take(&s_frame);
+        for (k = 1; k < 8; k++) {
+            double part = k / 8.0, t = (n - 1 + part) / 60.0, eye[3], sun[2], e;
+            const CaptureFrame *f = Smooth_Picture((float)part);
+            const float *r, *v;
+            Mat wheel = part_place(0, 1, t);
+
+            if (n < 12) continue;
+            eye_of(0, t, eye);
+            for (x = 0; x < (n > 30 ? 2 : 1); x++) {
+                r = shown(f, s_at[WHEEL + x], 103);
+                for (e = 0, i = 0; i < 3; i++) {
+                    double got = 0;
+                    for (j = 0; j < 3; j++) got += wheel.m[i * 4 + j] / .9 * r[j];
+                    e += (got - SUN[i]) * (got - SUN[i]);
+                }
+                /* new mud has no frame before it: its light is that of the later frame */
+                if (sqrt(e) > wrong[0]) wrong[0] = sqrt(e);
+                if (x) continue;
+                r = shown(f, s_at[WHEEL], 105);
+                for (e = 0, i = 0; i < 3; i++) {
+                    double got = 0;
+                    for (j = 0; j < 3; j++) got += wheel.m[i * 4 + j] / .9 * r[j];
+                    e += pow(got - (eye[i] - wheel.m[i * 4 + 3]), 2);
+                }
+                if (sqrt(e) > wrong[1]) wrong[1] = sqrt(e);
+            }
+            if (n > 30 && memcmp(shown(f, s_at[WHEEL], 96), shown(f, s_at[MUD], 96), 64)) wrong[2]++;
+            for (i = 0; i < 4; i++) {
+                double at[3], h, l;
+                quad_place(shadow_in(n, i), t, at, &h, &l);
+                r = shown(f, s_at[GROUND_SHADOWS], 122 + 2 * i);
+                e = 5 * hypot(r[0] * at[0] + r[1] * at[1] + r[2] * at[2] + r[3] - .5, r[4] * at[0] + r[5] * at[1] + r[6] * at[2] + r[7] - .5);
+                if (e > wrong[3]) wrong[3] = e;
+            }
+            if (memcmp(data_of(f, nth_draw(f, s_at[DISPLAY_CARD])->stream_blob[0]),
+                       data_of(&s_frame, nth_draw(&s_frame, s_at[DISPLAY_CARD])->stream_blob[0]), 8 * 16)) wrong[6]++;
+            if (!sun_on_screen((n - 1) / 60.0, sun) || !sun_on_screen(n / 60.0, sun) || !sun_on_screen(t, sun)) continue;
+            looked++;
+            r = shown(f, s_at[SUN_CARD], 96);
+            v = (const float *)data_of(f, nth_draw(f, s_at[SUN_CARD])->stream_blob[0]);
+            {
+                double m[3] = { 0 }, o[4];
+                Mat got;
+                for (i = 0; i < 16; i++) got.m[i] = r[i];
+                for (i = 0; i < 12; i++) m[i % 3] += v[i / 3 * 4 + i % 3] / 4.0;
+                project(&got, m, o);
+                e = hypot(o[0] / o[3] - sun[0], o[1] / o[3] - sun[1]);
+                if (e > wrong[4]) wrong[4] = e;
+            }
+            v = (const float *)data_of(f, nth_draw(f, s_at[SPOTS])->stream_blob[0]);
+            for (i = 0; i < 8; i++) {
+                double by = i < 4 ? .5 : -.7;
+                e = hypot(v[i * 4] - sun[0] * by - (i & 1 ? .05 : -.05), v[i * 4 + 1] - sun[1] * by - (i & 2 ? .05 : -.05));
+                if (e > wrong[5]) wrong[5] = e;
+            }
+        }
+    }
+    printf("at %.0f m/s:", speed);
+    for (i = 0; i < 7; i++) {
+        printf(" %s %.4f%s;", NAME[i], wrong[i], wrong[i] > MOST[i] ? " TOO FAR" : "");
+        bad |= wrong[i] > MOST[i];
+    }
+    printf(" the sun was in view in %d pictures\n", looked);
+    return bad || looked < 100;
+}
+
 /* ---- the measure ---- */
 
 typedef struct { double body, tyre, rider, ground, ripple, post, sky; } Worst;
@@ -251,6 +479,11 @@ static void project(const Mat *m, const double *p, double *out)
     int i;
     for (i = 0; i < 4; i++)
         out[i] = m->m[i * 4] * p[0] + m->m[i * 4 + 1] * p[1] + m->m[i * 4 + 2] * p[2] + m->m[i * 4 + 3];
+}
+
+static const float *shown(const CaptureFrame *f, int what, int row)
+{
+    return (const float *)data_of(f, nth_draw(f, what)->constants_blob) + row * 4;
 }
 
 static Worst run(const char *name, int frames)
@@ -354,6 +587,11 @@ int main(int argc, char **argv)
         s_frame.used = 0; put(CAPTURE_RESET, "", 0, NULL, 0); Smooth_Take(&s_frame);
         w = run(RIDE[i].name, RIDE[i].speed > 50 ? 260 : 220);
         hold(RIDE[i].name, w, .002, .002, .01, .002);
+    }
+    if (only < 0 || only == 100) {
+        s_failed |= extras(10);
+        s_failed |= extras(27);
+        s_failed |= extras(45);
     }
     printf(s_failed ? "FAILED\n" : "ok\n");
     return s_failed;

@@ -11,6 +11,8 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 - **Smoother above 60 fps** (experimental, Vulkan). Every quad, rider, wheel and the camera is now moved by its real place and
   turn between the game's frames. At speed, tyres and whole quads could be mixed up with each other and jump; far out on large maps the smoothing
   stopped in turns. Wheels now turn smoothly too. The game still runs at 60, so it plays the same.
+- Above 60 fps the mud on tyres covers the whole tyre, the light on wheels and riders is steady, and so are the
+  shadows under quads and the sun on the game's own tracks.
 - New frame rate **Match my screen**: as many pictures as your screen can show, also when that varies; and 240.
 - Studio: **Test in game** goes straight into your map, without the title and the menus, and **Test from here** (Shift + T)
   starts you at the spot you are looking at, facing that way. The first time for each mode you choose Race, Freestyle or
@@ -25,6 +27,7 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
   lets you change the numbers and press again without stacking.
 - New shadows for quads and riders on your own maps (Vulkan renderer), made anew for every picture from the very parts
   being drawn: limbs, wheels and lean included, right in the air, on slopes and in split screen, at any frame rate.
+  The shadow stays steady while a rider blinks after a crash.
 - Light on your own maps matches: a shadow now takes away the sun and leaves the sky's light, the same for quads,
   objects and hills. The ground of large maps gets darker and brighter with the map's light, as the quads do, so maps
   with dusk or night colours look darker than before.

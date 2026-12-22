@@ -96,9 +96,11 @@ int Cameras_Read(GameCamera *out)
     return count;
 }
 
-/* The quads, noted as the game asks for each one's shadow (AB0F0, once for each
- * rider and view): the object it is asked of has the quad's body at +4. A body
- * holds where it is at +[18]+8, its up at +94 and its forward at +A0. */
+/* The quads, noted as the game readies each rider for a view (1C5A0, once for each
+ * rider and view, whether it can be seen or not): the rider's effects object at +EF4 has the
+ * quad's body at +4. A body holds where it is at +[18]+8, its up at +94 and its forward at +A0.
+ * (Until 1.0.14 test 4 they were noted from AB0F0, which draws the sign over a rider's
+ * head and is not called for one without a sign: that rider's shadow came and went.) */
 static struct { uint32_t body, effects; unsigned frame; } s_quads[GAME_QUADS];
 static unsigned s_quad_frame;
 
@@ -132,9 +134,7 @@ void Quads_NewFrame(void)
     s_quad_frame++;
 }
 
-/* The quad each camera follows (the camera's target at +8 holds it at +3C). The game
- * is never asked for these quads' shadows by the call above, but it draws their
- * pictures all the same. */
+/* The quad each camera follows (the camera's target at +8 holds it at +3C). */
 static int camera_quads(uint32_t *bodies)
 {
     int count = 0, i, k;
@@ -226,8 +226,8 @@ void qpr2_trace_enter(uint32_t va)
 {
     if (va == 0x0007EC80u)
         note_camera(g_ecx);
-    if (va == 0x000AB0F0u)
-        note_quad(g_ecx);
+    if (va == 0x0001C5A0u && g_ecx >= 0x10000u && g_ecx < 0x03F00000u)
+        note_quad(G32(g_ecx + 0xEF4));
     Riders_BorrowSlot(va);
     if (!tracing())
         return;

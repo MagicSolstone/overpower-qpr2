@@ -364,8 +364,15 @@ move and the sky choice does not turn it.
     alone. Here a quad's shadow inside a painted one is darker than either.
   - A quad off the screen is not drawn by the game, so it casts nothing.
   - Where the quads are comes with the frame, noted on the game's thread
-    (`CAPTURE_QUADS`; `000AB0F0`, `Quads_Read`; the quad each camera follows is added
-    from the camera's target).
+    (`CAPTURE_QUADS`; `0001C5A0`, called for each rider and view, `Quads_Read`; the quad each
+    camera follows is added from the camera's target).
+  - The sign with a rider's number (`000AB0F0`, P1 to P8) floats over everyone but the
+    camera's own rider: a card up to 3 m wide that writes depth like a solid thing. It is
+    left out; until test 5 it cast a long shadow that came and went.
+  - A thing of the track's within reach of a quad is told from a part by whether it comes
+    along when the quad has gone a metre (`comes_along`).
+  - A quad put back on the track blinks: the game leaves it out of some frames. Its
+    square of the shadow map is kept for 0.6 s and goes where the quad goes, so the shadow is steady.
   - The log's `[QUADSHADOW]` line, about twice a minute, says how many quads and
     parts were found. "0 of them in view with 0 parts" in a race is a fault.
   - `tools/test_quad_shadows.py` draws made-up frames and holds every pixel

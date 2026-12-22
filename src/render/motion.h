@@ -37,5 +37,13 @@ void Pose_Of(const float *camera, const float *solve, const float *rows, Pose *o
 void Turn_Of(const Pose *was, const Pose *now, const Turn *before, Turn *out);
 /* The model `part` of the way, seen by `camera`. `turn` may be NULL when nothing moves. */
 void Pose_Seen(const double *camera, const Pose *was, const Pose *now, const Turn *turn, double part, float *out);
+/* Which way it is turned `part` of the way, and in both frames: unit columns, the model's own axes on
+ * the track. 0: slanted, and no such thing. */
+int Pose_Turned(const Pose *was, const Pose *now, const Turn *turn, double part, double *first, double *last, double *between);
+/* A direction the game gives in the model's own axes (the sun's, the way to the eye), `part` of the way: it is blended on
+ * the track and turned back. Turned with the model it would go round with a wheel; blended as three numbers, it shrinks
+ * to nothing and turns over. When the numbers themselves change less than what they stand for, they are blended. */
+void Direction_Between(const double *first, const double *last, const double *between, const float *was, const float *now,
+                       double part, float *out);
 
 #endif

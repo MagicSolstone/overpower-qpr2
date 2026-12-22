@@ -114,7 +114,18 @@ last two frames. The tables above about higher step rates apply only without it
 
 - The picture is up to one game frame (17 ms) behind what the game has computed.
 - Draws are paired between frames by model, textures and shaders, and by how they were moving (below).
-- The display over the race and the name markers are not blended: they move 60
+- What the game gives in a model's own axes (the sun's way, the way to the eye, the shine's
+  picture; constants 100, 103 to 110, lamps from 122) is blended on the track and turned back
+  into the model. Blended as plain numbers it shrank and turned over on a fast wheel,
+  which can leave half a tyre dark.
+- Draws placed by the very same numbers (a tyre and the mud over it) keep to the same
+  motion (`keep_together`), also when one of them has no partner in the frame before.
+- The game's own quad shadows (256 x 256 pictures laid on the track, up to four a draw,
+  constants 122 on) are matched by picture (`lay_shadows`); the pictures themselves are
+  shown as drawn.
+- The sun hangs 0.3 m before the camera in the game. Its cards go with the camera of the moment,
+  and its spots on the lens move as it does (`smooth_the_sun`).
+- The display over the race is not blended: it moves 60
   times a second.
 
 Measured in a scripted split-screen race at 144 on an RTX 5070: about 720

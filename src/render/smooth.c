@@ -28,6 +28,7 @@
 #define CAMERA_SHARED 30        /* draws that must share it to be the camera */
 #define STEP          2.5f      /* metres anything goes in a frame, at most (a quad boosting goes over 1 m) */
 #define ALWAYS        0x207     /* the depth test that lets everything through */
+#define AT_THE_EYE    3.0f      /* metres: the game hangs the sun's cards this close before the camera */
 
 typedef struct {
     const CaptureDraw *d;
@@ -71,13 +72,25 @@ enum { WHOLE, SPINNING };       /* how a constants blob without a camera is blen
  * put it, but is seen from the camera of the moment; left alone, it would move
  * against the smoothly moving ground sixty times a second. */
 enum { AS_NUMBERS, THE_CAMERA, MOVES, STAYS };
-typedef struct { uint32_t at, from, how; int place, view; Pose was, now; Turn turn; } Constants;
+typedef struct { uint32_t at, from, how; int place, view, draw, own_shape; Pose was, now; Turn turn; } Constants;
 typedef struct { uint32_t at, from, vertices, stride; } Positions;
 /* A see-through decal (a shadow on the ground) whose number of vertices changed since the last frame, so there is
  * nothing to blend it with: it is moved by how far its middle went. */
 typedef struct { uint32_t at, vertices, stride; float delta[3]; } Shifts;
 
+/* A quad's shadow is a picture of it, 256 x 256, laid on the track by two rows of numbers (across and down the picture)
+ * as the ground under it is drawn again, for up to four quads at once. Which of the four a quad is changes as they near
+ * and part, so each shadow's rows are found by its picture. */
+#define SHADOW_ROWS 122
+#define SHADOWS     64
+typedef struct { uint32_t picture; const float *rows; } Laid;
+typedef struct { uint32_t at; const float *was; } Relaid;       /* eight numbers of the picture being made, and what they were */
+
 static Held s_held[2];
+static uint32_t s_texture_data[TEXTURE_IDS];   /* where the game keeps each texture's pixels */
+static uint32_t s_shadow_pictures[SHADOWS];      /* where it keeps the pictures of quads */
+static int s_shadow_picture_count, s_relaid_count;
+static Relaid s_relaid[MOST_DRAWS];
 static int s_now = -1, s_first;
 static CaptureFrame s_picture;
 static Constants s_constants[MOST_DRAWS];
@@ -146,6 +159,35 @@ static uint32_t data_of(const Held *held, uint32_t id, uint32_t bytes)
 static void find_cameras(Held *held);
 static void locate(Held *held);
 
+static int is_quad_picture(const CaptureDraw *d)
+{
+    return d->target.width == 256 && d->target.height == 256 && d->viewport[0] == 1 && d->viewport[1] == 1
+           && d->viewport[2] == 254 && d->viewport[3] == 254;
+}
+
+static void note_quad_picture(uint32_t data)
+{
+    int i;
+
+    for (i = 0; i < s_shadow_picture_count; i++)
+        if (s_shadow_pictures[i] == data)
+            return;
+    if (s_shadow_picture_count < SHADOWS)
+        s_shadow_pictures[s_shadow_picture_count++] = data;
+}
+
+/* The quad's picture a draw lays down in place `k`, 0 if it does not. */
+static uint32_t laid_picture(const CaptureDraw *d, int k)
+{
+    uint32_t data = d->texture[k] && d->texture[k] < TEXTURE_IDS ? s_texture_data[d->texture[k]] : 0;
+    int i;
+
+    for (i = 0; data && i < s_shadow_picture_count; i++)
+        if (s_shadow_pictures[i] == data)
+            return data;
+    return 0;
+}
+
 static void read_frame(Held *held)
 {
     const CaptureFrame *f = &held->copy;
@@ -164,6 +206,12 @@ static void read_frame(Held *held)
 
         if (r->type == CAPTURE_RESET) {
             held->reset = 1;
+            memset(s_texture_data, 0, sizeof s_texture_data);
+            s_shadow_picture_count = 0;
+        } else if (r->type == CAPTURE_TEXTURE) {
+            const CaptureTexture *t = (const CaptureTexture *)body;
+            if (t->id < TEXTURE_IDS)
+                s_texture_data[t->id] = t->data;
         } else if (r->type == CAPTURE_QUADS && r->bytes / sizeof(QuadPlace) <= GAME_QUADS) {
             held->quads_at = (uint32_t)(body - f->data);
             held->quad_count = (int)(r->bytes / sizeof(QuadPlace));
@@ -179,6 +227,8 @@ static void read_frame(Held *held)
             uint32_t words[IDENTITY], hash = 2166136261u, bucket;
 
             s->d = (const CaptureDraw *)body;
+            if (is_quad_picture(s->d))
+                note_quad_picture(s->d->target.color);
             identity(s->d, words);
             for (i = 0; i < IDENTITY; i++)
                 hash = (hash ^ words[i]) * 16777619u;
@@ -905,6 +955,8 @@ static void stays(Constants *c, const Held *held, int view)
 
     c->place = STAYS;
     c->view = view;
+    c->own_shape = 0;
+    c->draw = -1;
     Pose_Of(v->rows, v->solve, (const float *)(held->copy.data + c->at) + MOVE_REGISTER * 4, &c->now);
 }
 
@@ -1006,6 +1058,279 @@ static void try_shift(const Held *held, const Held *before, const CaptureDraw *d
     }
 }
 
+/* Whether the vertices the game made for this draw are just before the camera: it hangs the sun and its glow there, a
+ * hand's breadth away, wherever the camera is. */
+static int at_the_eye(const Held *held, const Seen *s, uint32_t stride)
+{
+    float middle[3], far = 0;
+    int k;
+
+    if (s->view < 0 || s->d->vertices > 8 || stride < 12 || stride & 3 || !middle_of(held, s->d, stride, middle))
+        return 0;
+    for (k = 0; k < 3; k++) {
+        float gap = middle[k] - (float)held->views[s->view].lens.eye[k];
+        far += gap * gap;
+    }
+    return far < AT_THE_EYE * AT_THE_EYE;
+}
+
+/* Such a card with nothing to blend it with (its texture changes as the sun goes behind things) goes with the camera. */
+static void go_with_the_eye(const Held *held, const Held *before, const Seen *s, uint32_t stride)
+{
+    Shifts *out = &s_shifts[s_shift_count++];
+    int k;
+
+    out->at = data_of(held, s->d->stream_blob[0], s->d->vertices * stride);
+    out->vertices = s->d->vertices;
+    out->stride = stride;
+    for (k = 0; k < 3; k++)
+        out->delta[k] = (float)(held->views[s->view].lens.eye[k] - before->views[s_old_view[s->view]].lens.eye[k]);
+}
+
+/* Where on the screen (-1 to 1) the middle of a draw's vertices is. */
+static int on_screen(const Held *held, const CaptureDraw *d, uint32_t stride, float out[2])
+{
+    const float *r = rows_of(held, d);
+    float m[3], w;
+    int k;
+
+    if (!r || !middle_of(held, d, stride, m))
+        return 0;
+    w = r[12] * m[0] + r[13] * m[1] + r[14] * m[2] + r[15];
+    if (!(fabsf(w) > 1e-6f))
+        return 0;
+    for (k = 0; k < 2; k++)
+        out[k] = (r[k * 4] * m[0] + r[k * 4 + 1] * m[1] + r[k * 4 + 2] * m[2] + r[k * 4 + 3]) / w;
+    return isfinite(out[0]) && isfinite(out[1]);
+}
+
+/* A vertex on the screen: placed by the draw's rows, or, as some of the game's shaders have it, there already. */
+static int screen_point(const float *r, const float *p, int placed, float out[2])
+{
+    float w = placed ? r[12] * p[0] + r[13] * p[1] + r[14] * p[2] + r[15] : 1;
+    int k;
+
+    for (k = 0; k < 2; k++)
+        out[k] = placed ? (r[k * 4] * p[0] + r[k * 4 + 1] * p[1] + r[k * 4 + 2] * p[2] + r[k * 4 + 3]) / w : p[k];
+    return fabsf(w) > 1e-6f && fabsf(out[0]) < 4 && fabsf(out[1]) < 4;
+}
+
+/* The spots of light a low sun leaves on the lens are drawn on the screen like the race's display, but lie on a line
+ * through the sun and the middle and move as it does. The display does not. So: the same cards in both frames, each point
+ * moved the way the sun moved (`sun`), and no more than twice as far. */
+static int moves_as_the_sun(const Held *held, const Held *before, const CaptureDraw *d, const CaptureDraw *was, const float sun[2])
+{
+    uint32_t stride = d->stream_stride[0], v, bytes = d->vertices * stride, now_at, was_at;
+    float length = sqrtf(sun[0] * sun[0] + sun[1] * sun[1]);
+    int placed;
+
+    if (d->vertices > 256 || stride < 12 || stride & 3 || was->stream_stride[0] != stride || !(length > 1e-5f)
+        || !(now_at = data_of(held, d->stream_blob[0], bytes)) || !(was_at = data_of(before, was->stream_blob[0], bytes)))
+        return 0;
+    for (placed = 0; placed < 2; placed++) {
+        float most = 0;
+
+        for (v = 0; v < d->vertices; v++) {
+            float n[2], w[2], x, y, along;
+
+            if (!screen_point(rows_of(held, d), (const float *)(held->copy.data + now_at + v * stride), placed, n)
+                || !screen_point(rows_of(before, was), (const float *)(before->copy.data + was_at + v * stride), placed, w))
+                break;
+            x = n[0] - w[0];
+            y = n[1] - w[1];
+            along = (x * sun[0] + y * sun[1]) / (length * length);
+            if (!(fabsf(along) < 2) || fabsf(x * sun[1] - y * sun[0]) / length > 0.0007f + 0.05f * sqrtf(x * x + y * y))
+                break;
+            most = fabsf(along) > most ? fabsf(along) : most;
+        }
+        if (v == d->vertices && most > 0.02f)
+            return 1;
+    }
+    return 0;
+}
+
+static void add_positions(uint32_t at, uint32_t from, const CaptureDraw *d)
+{
+    Positions *p = &s_positions[s_positions_count++];
+
+    p->at = at;
+    p->from = from;
+    p->vertices = d->vertices;
+    p->stride = d->stream_stride[0];
+}
+
+/* The sun's own cards and its spots on the lens, once everything else is paired. */
+static void smooth_the_sun(const Held *held, const Held *before, const int *nth)
+{
+    float sun[2] = { 0, 0 };
+    int i, j, k, found = 0;
+
+    for (i = 0; i < held->count && !found; i++) {
+        const Seen *s = &held->draws[i];
+        const CaptureDraw *d = s->d;
+        const View *old;
+        float now_at[2], was_at[2], m[3], w;
+
+        if (!d->blend || !d->color_write || s->view < 0 || s_old_view[s->view] < 0 || !rows_of(held, d) ||
+            memcmp(rows_of(held, d), held->views[s->view].rows, 64) || !at_the_eye(held, s, d->stream_stride[0]))
+            continue;
+        if (!on_screen(held, d, d->stream_stride[0], now_at) || !middle_of(held, d, d->stream_stride[0], m))
+            continue;
+        old = &before->views[s_old_view[s->view]];      /* it hangs as far off, the same way, from wherever the camera is */
+        for (k = 0; k < 3; k++)
+            m[k] += (float)(old->lens.eye[k] - held->views[s->view].lens.eye[k]);
+        w = old->rows[12] * m[0] + old->rows[13] * m[1] + old->rows[14] * m[2] + old->rows[15];
+        if (!(w > 1e-6f))
+            continue;
+        for (k = 0; k < 2; k++)
+            was_at[k] = (old->rows[k * 4] * m[0] + old->rows[k * 4 + 1] * m[1] + old->rows[k * 4 + 2] * m[2] + old->rows[k * 4 + 3]) / w;
+        sun[0] = now_at[0] - was_at[0];
+        sun[1] = now_at[1] - was_at[1];
+        found = fabsf(sun[0]) < 0.5f && fabsf(sun[1]) < 0.5f;
+    }
+    if (!found)
+        return;
+    for (i = 0; i < held->count && s_positions_count < MOST_DRAWS; i++) {
+        const Seen *s = &held->draws[i];
+        const CaptureDraw *d = s->d;
+        uint32_t at, from;
+        int line = 0;
+
+        if (d->depth_func != ALWAYS || !d->blend || d->depth_write || !rows_of(held, d) ||
+            at_the_eye(held, s, d->stream_stride[0]))
+            continue;
+        for (j = before->first[s->hash & (BUCKETS - 1)]; j >= 0; j = before->draws[j].next)
+            if (before->draws[j].hash == s->hash && line++ == nth[i])
+                break;
+        if (j < 0 || !alike(s, &before->draws[j]) || !moves_as_the_sun(held, before, d, before->draws[j].d, sun))
+            continue;
+        at = data_of(held, d->stream_blob[0], d->vertices * d->stream_stride[0]);
+        from = data_of(before, before->draws[j].d->stream_blob[0], d->vertices * d->stream_stride[0]);
+        if (at && from)
+            add_positions(at, from, d);
+    }
+}
+
+/* Draws that lie on each other (a tyre and the mud on it) are placed by the very same numbers, and must go on being so.
+ * Paired each for itself, one could be turned the other way round, or left where it was: the mud then covers half the
+ * tyre, or flickers. So all that share a place now take the motion of the first of them. */
+static void keep_together(Held *held)
+{
+    static int slot[BUCKETS];
+    int i, k;
+
+    for (i = 0; i < BUCKETS; i++)
+        slot[i] = -1;
+    for (i = 0; i < s_constants_count; i++) {
+        Constants *c = &s_constants[i];
+        const float *rows = (const float *)(held->copy.data + c->at) + MOVE_REGISTER * 4;
+        uint32_t hash = 2166136261u, tries;
+
+        if ((c->place != MOVES && c->place != STAYS) || c->own_shape)
+            continue;
+        for (k = 0; k < 16; k++)
+            hash = (hash ^ ((const uint32_t *)rows)[k]) * 16777619u;
+        hash ^= (uint32_t)c->view;
+        for (tries = 0; tries < 8; tries++) {
+            int *at = &slot[(hash + tries) & (BUCKETS - 1)];
+            Constants *first = *at < 0 ? NULL : &s_constants[*at];
+
+            if (first && (first->view != c->view ||
+                          memcmp((const float *)(held->copy.data + first->at) + MOVE_REGISTER * 4, rows, 64)))
+                continue;
+            if (!first || (first->place == STAYS && c->place == MOVES)) {
+                *at = i;
+                if (first) {            /* those seen so far were left where they were */
+                    int j;
+                    for (j = 0; j < i; j++)
+                        if (s_constants[j].place == STAYS && !s_constants[j].own_shape && s_constants[j].view == c->view &&
+                            !memcmp((const float *)(held->copy.data + s_constants[j].at) + MOVE_REGISTER * 4, rows, 64)) {
+                            s_constants[j].place = MOVES;
+                            s_constants[j].was = c->was;
+                            s_constants[j].now = c->now;
+                            s_constants[j].turn = c->turn;
+                        }
+                }
+            } else if (first->place == MOVES) {
+                c->place = MOVES;
+                c->was = first->was;
+                c->now = first->now;
+                c->turn = first->turn;
+                if (c->draw >= 0) {
+                    held->draws[c->draw].turn = c->turn;
+                    held->draws[c->draw].turned = c->turn.known;
+                }
+            }
+            break;
+        }
+    }
+}
+
+/* The shadows of quads on the track: each one's rows a frame before, by its picture. */
+static void lay_shadows(const Held *held, const Held *before)
+{
+    Laid old[SHADOWS];
+    int count = 0, i, j, k, n;
+
+    s_relaid_count = 0;
+    if (!s_shadow_picture_count)
+        return;
+    for (i = 0; i < before->count; i++) {
+        const CaptureDraw *d = before->draws[i].d;
+        const float *rows = d->depth_write ? NULL : rows_of(before, d);
+
+        for (k = 0; rows && k < 4; k++) {
+            uint32_t picture = laid_picture(d, k);
+
+            for (j = 0; picture && j < count && old[j].picture != picture; j++)
+                ;
+            if (picture && j == count && count < SHADOWS) {
+                old[count].picture = picture;
+                old[count++].rows = rows + (SHADOW_ROWS - MOVE_REGISTER + 2 * k) * 4;
+            }
+        }
+    }
+    for (i = 0; i < held->count; i++) {
+        const Seen *s = &held->draws[i];
+        const CaptureDraw *d = s->d;
+        const float *rows = d->depth_write ? NULL : rows_of(held, d);
+
+        if (!rows || s->view < 0 || memcmp(rows, held->views[s->view].rows, 64))
+            continue;
+        for (k = 0; k < 4 && s_relaid_count < MOST_DRAWS; k++) {
+            uint32_t picture = laid_picture(d, k);
+            const float *now = rows + (SHADOW_ROWS - MOVE_REGISTER + 2 * k) * 4, *was = now;
+
+            if (!picture)
+                continue;
+            for (j = 0; j < count; j++)
+                if (old[j].picture == picture)
+                    was = old[j].rows;
+            /* Has it jumped (the quad was put back on the track)? Seen at a point near the middle of the shadow, as high as the camera. */
+            {
+                float p[3], off = 0;
+
+                for (n = 0; n < 3; n++)
+                    p[n] = (float)held->views[s->view].lens.eye[n];
+                for (j = 0; j < 2; j++) {
+                    const float *r = now + j * 4;
+                    float size = r[0] * r[0] + r[1] * r[1] + r[2] * r[2], by = 0.5f - (r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
+
+                    for (n = 0; size > 1e-9f && n < 3; n++)
+                        p[n] += r[n] * by / size;
+                }
+                for (j = 0; j < 2; j++)
+                    off += fabsf((now[j * 4] - was[j * 4]) * p[0] + (now[j * 4 + 1] - was[j * 4 + 1]) * p[1]
+                                 + (now[j * 4 + 2] - was[j * 4 + 2]) * p[2] + now[j * 4 + 3] - was[j * 4 + 3]);
+                if (!(off < 1.0f))
+                    was = now;
+            }
+            s_relaid[s_relaid_count].at = (uint32_t)((const uint8_t *)now - held->copy.data);
+            s_relaid[s_relaid_count++].was = was;
+        }
+    }
+}
+
 static void pair_up(Held *held, const Held *before)
 {
     static uint8_t done[BLOB_IDS / 8];
@@ -1013,7 +1338,7 @@ static void pair_up(Held *held, const Held *before)
     static int nth[MOST_DRAWS], followed[MOST_DRAWS];
     int i, j, jumped = 0, alone = 0;
 
-    s_constants_count = s_positions_count = s_shift_count = s_blending = 0;
+    s_constants_count = s_positions_count = s_shift_count = s_blending = s_relaid_count = 0;
     if (before->reset || held->reset)
         return;                         /* model data ids mean other things now */
     memset(done, 0, sizeof done);
@@ -1040,13 +1365,15 @@ static void pair_up(Held *held, const Held *before)
 
         /* The pictures our quads' shadows are made from stay as drawn: they take turns, so
          * the one before is another quad's, and all quads have the same parts. The shadow is
-         * laid down where its quad is at the moment (blend_quads). */
-        if (held->quad_count && d->target.width == 256 && d->target.height == 256
-            && d->viewport[0] == 1 && d->viewport[1] == 1 && d->viewport[2] == 254 && d->viewport[3] == 254)
+         * laid down where its quad is at the moment (blend_quads, lay_shadows). */
+        if (is_quad_picture(d))
             continue;
-        /* The display over the race (and name markers) is left as the game
-         * drew it: its pieces look alike, and a wrong pair stretches them. */
-        if (d->depth_func == ALWAYS && d->blend && !d->depth_write) {
+        /* The display over the race is left as the game drew it: its pieces look alike, and a wrong
+         * pair stretches them. What hangs in the world (the sun, seen by the camera of the race) is not of it. */
+        if (d->depth_func == ALWAYS && d->blend && !d->depth_write &&
+            !(held->draws[i].tracked && s_old_view[held->draws[i].view] >= 0 &&
+              !memcmp(rows_of(held, d), view_of(held, &held->draws[i])->rows, 64) &&
+              at_the_eye(held, &held->draws[i], stride))) {
             tally(d, DISPLAY);
             continue;
         }
@@ -1104,6 +1431,8 @@ static void pair_up(Held *held, const Held *before)
                 if (s_reason == 1 && d->blend && !d->depth_write && d->vertices >= 8 && d->vertices <= 64 &&
                     stride >= 12 && !(stride & 3) && s_shift_count < 256)
                     try_shift(held, before, d, stride);
+                if (still && s_shift_count < 256 && at_the_eye(held, &held->draws[i], stride))
+                    go_with_the_eye(held, before, &held->draws[i], stride);
                 if (!still)
                     depth_tally(held, at, 1);
                 if (still && !done[blob]) {    /* once the notes are all taken */
@@ -1131,6 +1460,8 @@ static void pair_up(Held *held, const Held *before)
                 c->how = how;
                 c->place = AS_NUMBERS;
                 c->view = seen_from;
+                c->draw = i;
+                c->own_shape = 0;
                 if (still)
                     c->place = THE_CAMERA;
                 else if (seen_from >= 0) {
@@ -1171,11 +1502,16 @@ static void pair_up(Held *held, const Held *before)
                     far_report(held->copy.data + at, before->copy.data + from, d->vertices, stride);
                 /* The shape stays as the game drew it, so its placing must not
                  * move on without it. */
-                if (at && from && made[blob] && s_constants[made[blob] - 1].place == MOVES)
+                if (at && from && made[blob] && s_constants[made[blob] - 1].place == MOVES) {
                     stays(&s_constants[made[blob] - 1], held, seen_from);
+                    s_constants[made[blob] - 1].own_shape = 1;
+                }
             }
         }
     }
+    keep_together(held);
+    lay_shadows(held, before);
+    smooth_the_sun(held, before, nth);
     for (i = 0; i < alone; i++) {
         Constants *c = &s_constants[s_constants_count++];
         c->at = s_alone[i].at;
@@ -1185,7 +1521,7 @@ static void pair_up(Held *held, const Held *before)
         c->view = s_alone[i].view;
     }
     if (jumped * 3 > held->count)       /* the view changed: blend nothing */
-        s_constants_count = s_positions_count = s_shift_count = 0;
+        s_constants_count = s_positions_count = s_shift_count = s_relaid_count = 0;
     else
         s_blending = 1;
     tally_report();
@@ -1357,7 +1693,33 @@ static void blend_quads(const Held *held, const Held *before, float part)
 void Smooth_Forget(void)
 {
     s_now = -1;
-    s_constants_count = s_positions_count = s_shift_count = s_blending = 0;
+    s_constants_count = s_positions_count = s_shift_count = s_blending = s_relaid_count = 0;
+}
+
+/* What the game works out in the model's own axes for each draw (001001C0): the way the camera looks (100), the sun's way
+ * (103), the way between the two (104), the way to the eye (105), the shine's picture (106, 107), the model's turn (108
+ * to 110), and up to four lamps' ways, three rows each (122 on). */
+static int is_direction(int row)
+{
+    return row == 100 || (row >= 103 && row <= 110) || (row >= 122 && row < 134 && (row - 122) % 3 < 2);
+}
+
+static void blend_directions(const Constants *c, const float *was, const float *now, float part, float *out)
+{
+    double first[9], last[9], between[9];
+    int row;
+
+    if (!Pose_Turned(&c->was, &c->now, &c->turn, part, first, last, between))
+        return;
+    for (row = 100; row < 134; row++) {
+        if (!is_direction(row))
+            continue;
+        if (c->from == NOT_PAIRED) {    /* what it was is not known: on the track it stays the same */
+            if (row <= 110)
+                Direction_Between(last, last, between, now + row * 4, now + row * 4, 1, out + row * 4);
+        } else if (memcmp(was + row * 4, now + row * 4, 12))
+            Direction_Between(first, last, between, was + row * 4, now + row * 4, part, out + row * 4);
+    }
 }
 
 const CaptureFrame *Smooth_Picture(float part)
@@ -1412,8 +1774,17 @@ const CaptureFrame *Smooth_Picture(float part)
                 out[MOVE_REGISTER * 4 + k] = (float)s_camera[c->view][k];
         else if (c->place == STAYS)
             Pose_Seen(s_camera[c->view], &c->now, &c->now, NULL, 1.0f, out + MOVE_REGISTER * 4);
-        else if (c->place == MOVES)
+        else if (c->place == MOVES) {
             Pose_Seen(s_camera[c->view], &c->was, &c->now, &c->turn, part, out + MOVE_REGISTER * 4);
+            blend_directions(c, was, now, part, out);
+        }
+    }
+    for (i = 0; i < s_relaid_count; i++) {
+        const float *now = (const float *)(held->copy.data + s_relaid[i].at);
+        float *out = (float *)(s_picture.data + s_relaid[i].at);
+
+        for (k = 0; k < 8; k++)
+            out[k] = s_relaid[i].was[k] + (now[k] - s_relaid[i].was[k]) * part;
     }
     for (i = 0; i < s_shift_count; i++) {
         const Shifts *p = &s_shifts[i];

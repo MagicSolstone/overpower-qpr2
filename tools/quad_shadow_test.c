@@ -211,13 +211,15 @@ static void put_quad(const View *v, const uint32_t area[4], const Quad *q, int b
     put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
 }
 
-typedef struct { int quads_last, ground_of_the_games, prop, bones; } How;
+typedef struct { int quads_last, ground_of_the_games, prop, bones, sign, unseen, posts; } How;
 static void put_view(const View *v, const uint32_t area[4], const Quad *q, int quads, How how)
 {
     Place sky = { { 20, 0, 0, v->eye[0], 0, 20, 0, v->eye[1], 0, 0, 20, v->eye[2] } };
     CaptureDraw d;
     int i;
 
+    if (how.unseen)
+        quads = 0;
     if (!how.quads_last)
         for (i = 0; i < quads; i++)
             put_quad(v, area, &q[i], how.bones);
@@ -237,9 +239,27 @@ static void put_view(const View *v, const uint32_t area[4], const Quad *q, int q
         d = put_draw(v, area, LIT, PROP, 36, &p, green);
         put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
     }
+    for (i = 0; i < how.posts; i++) {   /* a row of posts, all of one model */
+        Place p = place_at(500 + 3 * i, 0.5, -298.4, 0, 0, 1);
+        d = put_draw(v, area, LIT, PROP, 36, &p, green);
+        put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+    }
     if (how.quads_last)
         for (i = 0; i < quads; i++)
             put_quad(v, area, &q[i], how.bones);
+    if (how.sign)                       /* over a rider's head, turned to the camera; solid, and all but clear here */
+        for (i = 0; i < quads; i++) {
+            float card[12];
+            int c;
+            for (c = 0; c < 12; c++) {
+                double x = c / 3 == 1 || c / 3 == 2 ? 1.5 : -1.5, y = c / 3 > 1 ? 1.5 : -1.5;
+                card[c] = (float)(q[i].at[c % 3] + (c % 3 == 1 ? 2.9 : 0) + x * v->right[c % 3] + y * v->up[c % 3]);
+            }
+            d = put_draw(v, area, PLACED, put_blob(0, BLOB_VERTICES, card, sizeof card), 4, &no_place, green);
+            d.primitive = 6;
+            d.blend = 1; d.blend_source = 0; d.blend_dest = 1;
+            put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+        }
 }
 
 static void begin_records(int first)
@@ -589,7 +609,7 @@ static void ride(void)
 int main(int argc, char **argv)
 {
     Quad q[3] = { { { 500, 0.62, -300 }, 0.9, 0 } }, far_off = { { 3700, 1.4, -3600 }, 2.4, -0.4 };
-    const How usual = { 0 }, last = { 1, 0, 0, 0 }, games = { 0, 1, 0, 0 }, prop = { 0, 1, 1, 0 }, bones = { 0, 0, 0, 1 };
+    const How usual = { 0 }, last = { 1, 0, 0, 0 }, games = { 0, 1, 0, 0 }, prop = { 0, 1, 1, 0 }, bones = { 0, 0, 0, 1 }, sign = { 0, 0, 0, 0, 1 };
     int i;
 
     (void)argc;
@@ -608,6 +628,7 @@ int main(int argc, char **argv)
     /* a large one, whose ground is ours */
     map_file = argv[2];
     one("large map", look_at(503, 3.4, -306, 500, 0.2, -300, 640.0 / 480), q, 1, 0, usual, 1);
+    one("a sign over its head", look_at(503, 3.4, -306, 500, 0.2, -300, 640.0 / 480), q, 1, 0, sign, 1);
     one("quads drawn last", look_at(495, 2.4, -303, 500, 0.2, -300, 640.0 / 480), q, 1, 0, last, 1);
     one("a rider of bones", look_at(499, 5, -294, 500, 0.2, -299.5, 640.0 / 480), q, 1, 0, bones, 1);
     q[0].at[1] = 7;
@@ -668,6 +689,61 @@ int main(int argc, char **argv)
         printf("beside an object: %d parts found (2)%s\n", i, i == 2 ? "" : "  WRONG");
         bad += i != 2;
     }
+    {   /* a row of posts beside the way, all alike: the quad rides by and none becomes a part of it */
+        How posts = { 0, 1, 0, 0, 0, 0, 14 };
+        int most = 0, least = 99;
+        for (i = 0; i < 60; i++) {
+            Quad by = { { 500 + i * 0.4, 0.62, -300 }, 1.57, 0 };
+            View v = look_at(by.at[0] - 6, 3.4, -303, by.at[0], 0.2, -300, 640.0 / 480);
+            memcpy(eye_now, v.eye, sizeof eye_now);
+            begin_records(0);
+            put_view(&v, whole, &by, 1, posts);
+            play(&by, 1);
+            if (i >= 30) {
+                most = caster_count > most ? caster_count : most;
+                least = caster_count < least ? caster_count : least;
+            }
+        }
+        printf("riding by a row of posts: %d to %d parts found (2)%s\n", least, most, most == 2 && least == 2 ? "" : "  WRONG");
+        bad += most != 2 || least != 2;
+    }
+    {   /* put back on the track, the quad blinks: in the frames without it its shadow is where it would be */
+        View v = look_at(503, 3.4, -306, 500, 0.2, -300, 640.0 / 480);
+        How unseen = usual;
+        Quad on = q[0];
+        long shaded = 0, wrong = 0;
+        int px, py;
+        double away;
+        map_file = argv[2];
+        unseen.unseen = 1;
+        memcpy(eye_now, v.eye, sizeof eye_now);
+        begin_records(0); put_view(&v, whole, &on, 1, usual); play(&on, 0); read_back(plain_back);
+        begin_records(0); put_view(&v, whole, &on, 1, usual); play(&on, 1);
+        for (i = 0; i < 3; i++) {
+            on.at[0] += 0.1;            /* it rolls on */
+            begin_records(0); put_view(&v, whole, &on, 1, unseen); play(&on, 1);
+        }
+        read_back(picture_back);
+        keep("blinking");
+        for (py = 0; py < HIGH; py++)
+            for (px = 0; px < WIDE; px++)
+                if (truth(&v, whole, px, py, &on, 1, 0, &away) == 2) {
+                    const uint8_t *c = picture_back + 54 + 4 * (py * WIDE + px), *b = plain_back + 54 + 4 * (py * WIDE + px);
+                    shaded++;
+                    wrong += c[2] > b[2] * 0.7;
+                }
+        printf("a quad that blinks: %ld pixels in its shadow while it is not drawn, %ld of them lit%s\n", shaded, wrong,
+               shaded < 150 || wrong > shaded / 50 ? "  WRONG" : "");
+        bad += shaded < 150 || wrong > shaded / 50;
+        for (i = 0; i < 2; i++) {       /* gone for good, its shadow goes too */
+            struct timespec wait = { 0, 700000000 };
+            nanosleep(&wait, NULL);
+            begin_records(0); put_view(&v, whole, &on, 1, unseen); play(&on, 1);
+        }
+        bad += room_squares != 0;
+        printf("and when it is gone: %d shadows (0)\n", room_squares);
+    }
+    map_file = "";
     track_light_test(q);
     map_file = argv[2];
     ride();

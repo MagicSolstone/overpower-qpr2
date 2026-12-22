@@ -252,3 +252,39 @@ void Pose_Seen(const double *camera, const Pose *was, const Pose *now, const Tur
             out[i] = (float)v;
     }
 }
+
+int Pose_Turned(const Pose *was, const Pose *now, const Turn *turn, double part, double *first, double *last, double *between)
+{
+    double size[3];
+
+    if (!turn || !turn->known || !unit_columns(was->m, first, size) || !unit_columns(now->m, last, size))
+        return 0;
+    turned(turn->axis, turn->angle * part, first, between);
+    return 1;
+}
+
+void Direction_Between(const double *first, const double *last, const double *between, const float *was, const float *now,
+                       double part, float *out)
+{
+    double w[3], n[3], plain = 0, on_track = 0;
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        w[i] = first[i * 3] * was[0] + first[i * 3 + 1] * was[1] + first[i * 3 + 2] * was[2];
+        n[i] = last[i * 3] * now[0] + last[i * 3 + 1] * now[1] + last[i * 3 + 2] * now[2];
+        plain += (now[i] - (double)was[i]) * (now[i] - (double)was[i]);
+        on_track += (n[i] - w[i]) * (n[i] - w[i]);
+    }
+    for (i = 0; i < 3; i++) {
+        double v = 0;
+        int k;
+
+        if (plain <= on_track && was != now)
+            v = was[i] + (now[i] - (double)was[i]) * part;
+        else
+            for (k = 0; k < 3; k++)
+                v += between[k * 3 + i] * (w[k] + (n[k] - w[k]) * part);
+        if (isfinite(v))
+            out[i] = (float)v;
+    }
+}
