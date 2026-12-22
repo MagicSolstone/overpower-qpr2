@@ -26,7 +26,7 @@ the settings of what is selected:
 | To do this | Use |
 |---|---|
 | Look around | Right drag turns, wheel zooms, dragging the ground moves. **Map** gives the flat view |
-| Move, turn, scale | **G**, **R**, **S**, then **X**, **Y** or **Z** and a number if wanted; click or Enter keeps, Esc cancels. Or drag the coloured handles, or the thing itself. **Snap** (or Ctrl) steps by 0.5 m, 15 degrees, 0.1. Your own shapes stretch wide, tall and deep separately; the game's models only have one size (see Placed objects) |
+| Move, turn, scale | **Q**, **W**, **E** choose the handles to drag. Or **G**, **R**, **S** do it at once, following the pointer: then **X**, **Y** or **Z** and a number if wanted; click or Enter keeps, Esc cancels. Or drag the coloured handles, or the thing itself. **Snap** (or Ctrl) steps by 0.5 m, 15 degrees, 0.1. Your own shapes stretch wide, tall and deep separately; the game's models only have one size (see Placed objects) |
 | Lower or raise | Page Down / Page Up, End puts it on the ground |
 | Select several | Shift+click, or Shift+drag a box. **Layers & list** finds things by name |
 | Look at the selection | **F**. Arrow keys move the view; WASD, Q and E fly while the right button is held |
@@ -35,6 +35,7 @@ the settings of what is selected:
 | See what a map still needs | The right panel with nothing selected. A race needs a start line, 8 start positions, checkpoints and an AI line; **Move the start to the middle of the view** takes the start line and positions together. Freestyle needs start positions only |
 | Draw the race route | **Route**: each click adds the next checkpoint. The dashed yellow line shows the order |
 | Change where computer riders drive | **AI line**: click the ground to add a point after the selected one; drag or delete the orange points. Teal lines show the room on each side (drag a selected point's white handles; Shift sets both); past the dashed red line riders are put back. To fork it, select a point, **Start a fork here**, click out the other way and click a point further along to join it; **Remove this side of the fork** takes one away. **Make it from the checkpoints** gives a rough start, **Draw a new one** starts empty |
+| Change a trail (large maps) | Click one of its points, with Edit or Road; Shift+click another takes everything between. The right panel then holds all its settings, for this point, the stretch or the whole trail: width, Shape the ground, surface, race route. Dragging and Delete work on all that is chosen. **Layers & list** has every trail and its points, and hides them |
 | Make your own ramp or shape | **+ Add object**, **Make a shape or bring a model**: ready-made shapes or an `.obj` file, textured with a colour, picture or game texture; solid or not |
 | An empty map | **Map library**, **New track**, Start from **Blank map**: size and sky; flat ground (256 to 1024 m) or rolling country (2, 4, 8 km, drawn only by Vulkan), start, checkpoints and driving line, nothing else |
 | New ground (your own tracks only) | **Map settings**, **Ground**: hills, flat, volcano or canyon, 256 to 1024 m. Then Raise, Lower, Smooth, Flatten, Cliff, and Paint. Blocky style and distant mountains are options |

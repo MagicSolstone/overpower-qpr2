@@ -342,6 +342,7 @@ const View3D = (() => {
   }
   const trailSpot = p => project([p[0], (Tiled.height(p[0], p[1]) || 0) + 0.3, p[1]]);
   function drawTrailPoints(ctx) {
+    const nodes = new Set(trailNodes());
     trails().forEach((trail, n) => {
       const chosen = trailPick && trailPick.road === n;
       ctx.strokeStyle = chosen ? "#ffe040" : "rgba(255,255,255,0.55)"; ctx.lineWidth = chosen ? 2 : 1;
@@ -353,9 +354,9 @@ const View3D = (() => {
         pen = !!s;
       }
       ctx.stroke();
-      if (chosen && trail.points.length > 1 && (trailPick.to !== undefined || document.querySelector("#trailshape").open)) {     // what Shape the ground would change
+      if (chosen && trail.points.length > 1 && trailHand()) {     // what Shape the ground would change
         const line = Roads.curve(trail), count = line.length - 1;
-        const [from, to] = trailSpan(trail, trailPick, document.querySelector("#tsscope").value) || [0, count];
+        const [from, to] = trailSpan(trail, trailPick, trailScope) || [0, count];
         ctx.strokeStyle = "#ff8c1a"; ctx.lineWidth = 5; ctx.beginPath(); pen = false;
         for (let i = from; i <= to; i++) {
           const s = trailSpot(line[i > count ? i - count : i]);
@@ -367,33 +368,37 @@ const View3D = (() => {
       trail.points.forEach((p, i) => {
         const s = trailSpot(p);
         if (!s) return;
-        ctx.beginPath(); ctx.arc(s[0], s[1], chosen && (trailPick.point === i || trailPick.to === i) ? 7 : 5, 0, 7);
-        ctx.fillStyle = chosen && trailPick.point === i ? "#ffe040" : chosen && trailPick.to === i ? "#ff8c1a" : "#fff"; ctx.fill();
+        ctx.beginPath(); ctx.arc(s[0], s[1], chosen && nodes.has(i) ? 7 : 5, 0, 7);
+        ctx.fillStyle = chosen && trailPick.point === i ? "#ffe040" : chosen && nodes.has(i) ? "#ff8c1a" : "#fff"; ctx.fill();
         ctx.lineWidth = 2; ctx.strokeStyle = "#000"; ctx.stroke();
       });
     });
     Profile.mark(ctx, project);
   }
   // a press with the road tool: a point, the middle of a trail, the next point, or a new trail
-  function pressTrail(stretch) {
-    const list = trails();
+  function trailNodeAt() {
+    const list = large() ? trails() : [];
     for (let n = list.length - 1; n >= 0; n--)
       for (let i = 0; i < list[n].points.length; i++) {
         const s = trailSpot(list[n].points[i]);
-        if (s && Math.hypot(s[0] - mouse[0], s[1] - mouse[1]) < 11) {
-          if (stretch && trailPick && trailPick.road === n) {      // from the point in hand to here
-            trailPick.to = i === trailPick.point ? undefined : i;
-            document.querySelector("#tsscope").value = trailPick.to === undefined ? "point" : "stretch";
-            showTrails(); return;
-          }
-          trailPick = {road: n, point: i}; held = {trail: true, moved: false}; showTrails(); return;
-        }
+        if (s && Math.hypot(s[0] - mouse[0], s[1] - mouse[1]) < 11) return {road: n, point: i};
       }
+    return null;
+  }
+  // a press on a point takes it in hand; on one of several chosen, it may be the start of a drag of them all
+  function pressNode(on, stretch) {
+    const one = trailPick && trailPick.road === on.road && trailNodes().length > 1 && trailNodes().includes(on.point);
+    if (!one || stretch) pickTrail(on.road, on.point, stretch);
+    if (!stretch) held = {trail: true, moved: false, on, one};
+  }
+  function pressTrail(stretch) {
+    const list = trails(), on = trailNodeAt();
+    if (on) return pressNode(on, stretch);
     if (stretch) return say("Shift+click a point of the same trail to choose the stretch between.");
     const at = groundHit(...mouse);
     if (!at) return;
     const here = [at[0], at[2]];
-    remember(); dirty = true;
+    remember(); dirty = true; trailScope = "point";
     held = {trail: true, moved: true};
     for (let n = list.length - 1; n >= 0; n--) {
       const points = list[n].points;
@@ -419,13 +424,14 @@ const View3D = (() => {
   function dragTrail() {
     const at = groundHit(...mouse), t = trailPick && trails()[trailPick.road];
     if (!at || !t) return;
+    const grabbed = held.on ? held.on.point : trailPick.point;
     if (!held.moved) {
-      const s = trailSpot(t.points[trailPick.point]);
+      const s = trailSpot(t.points[grabbed]);
       if (s && Math.hypot(s[0] - mouse[0], s[1] - mouse[1]) < 4) return;
       remember(); held.moved = true; dirty = true;
     }
-    const own = t.points[trailPick.point][2];
-    t.points[trailPick.point] = own === undefined ? [at[0], at[2]] : [at[0], at[2], own];
+    const dx = at[0] - t.points[grabbed][0], dz = at[2] - t.points[grabbed][1];
+    for (const i of trailNodes()) { const p = t.points[i]; t.points[i] = [p[0] + dx, p[1] + dz, ...p.slice(2)] }
   }
 
   // ---- models ------------------------------------------------------------
@@ -676,7 +682,7 @@ const View3D = (() => {
     if (tool === "sculpt" && brush.mode !== "slope" && brush.mode !== "jump" || tool === "paint" || tool === "scatter") drawBrush(identity);
     labels();
     drawLamps(over.getContext("2d"));
-    if (tool === "road") drawTrailPoints(over.getContext("2d"));
+    if (large() && (tool === "road" || shown.has("trail"))) drawTrailPoints(over.getContext("2d"));
     if (tool === "sculpt" && brush.mode === "slope") drawSlope(over.getContext("2d"));
     if (tool === "sculpt" && brush.mode === "jump" && track.terrain) drawJump(over.getContext("2d"));
   }
@@ -1310,6 +1316,8 @@ const View3D = (() => {
     if (axis !== null && begin(gizmo, axis, mouse, false)) { held = {op: true}; return }
     const lamp = tool === "select" && !e.shiftKey && lampAtPointer();
     if (lamp) { held = {lamp, from: [...mouse], moved: false}; redraw(); return }
+    const node = tool === "select" && shown.has("trail") && trailNodeAt();
+    if (node) { pressNode(node, e.shiftKey); redraw(); return }
     const b = pickAt(...mouse);
     // with Shift, a click and a dragged box are told apart on release
     if (e.shiftKey) held = {band: [[...mouse], [...mouse]], on: b};
@@ -1329,7 +1337,7 @@ const View3D = (() => {
     }
     if (!held) {
       if (tool === "select") {
-        const lamp = lampAtPointer(), h = lamp ? null : pickAt(...mouse);
+        const lamp = lampAtPointer() || shown.has("trail") && trailNodeAt(), h = lamp ? null : pickAt(...mouse);
         over.style.cursor = h || lamp ? "pointer" : "default";
         if (h !== hover) { hover = h; redraw() }
       } else redraw();
@@ -1366,6 +1374,7 @@ const View3D = (() => {
   function pointerUp() {
     if (op && !op.modal) end(true);
     if (held && held.trail && held.moved) courseChanged();
+    if (held && held.one && !held.moved) pickTrail(held.on.road, held.on.point);       // only a click: this one alone
     if (held && held.jump) stampJump(held.jump, jumpWay(held.jump)).catch(err => say("The jump was not made: " + err.message));
     if (held && held.band && Math.hypot(held.band[1][0] - held.band[0][0], held.band[1][1] - held.band[0][1]) < 4) {
       const b = held.on, chosen = selection();         // add it, or take it away
@@ -1380,7 +1389,7 @@ const View3D = (() => {
       choose([...new Set([...selection(), ...found])]); showBox();
     }
     if (held && held.lamp && held.moved) { showLamps(); say("Lamp moved. Save to keep it.") }
-    if (held && held.deselect) { choose([]); showBox() }
+    if (held && held.deselect) { choose([]); if (tool === "select") trailPick = null; showBox() }
     held = null; redraw();
   }
 
@@ -1440,6 +1449,7 @@ const View3D = (() => {
     },
     groundChanged() { groundStale = true; redraw() },
     terrainHeight,
+    spot: project,                      // where a place is in the view, in pixels
     // a model's triangles (x, y, z a corner), once they have arrived
     async corners(name) {
       const m = mesh(name);

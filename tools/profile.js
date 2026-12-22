@@ -136,7 +136,7 @@ const Profile = (() => {
   let part = null, hover = null, drag = null, busy = false, scale = null;
   const LEFT = 46, BOTTOM = 18, TOP = 14;
 
-  const chosen = () => { const t = tool === "road" && trailPick && trails()[trailPick.road]; return t && t.points.length > 1 ? t : null };
+  const chosen = () => { const t = trailHand(); return t && t.points.length > 1 ? t : null };
   const wide = () => cv.clientWidth - LEFT - 8, tall = () => cv.clientHeight - TOP - BOTTOM;
   const xOf = d => LEFT + (d - view[0]) / (view[1] - view[0]) * wide(), dOf = x => view[0] + (x - LEFT) / wide() * (view[1] - view[0]);
   const yOf = h => TOP + (scale[1] - h) / (scale[1] - scale[0]) * tall(), hOf = y => scale[1] - (y - TOP) / tall() * (scale[1] - scale[0]);
