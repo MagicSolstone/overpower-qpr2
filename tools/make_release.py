@@ -95,7 +95,8 @@ def main():
         for file in files:
             if file.lower().endswith(FORBIDDEN):
                 problems.append("should not be in a release: " + file)
-            if ADDRESS.search(made.read(file)):
+            # (other people's libraries name their authors)
+            if "/src/decomp/vendor/" not in file and ADDRESS.search(made.read(file)):
                 problems.append("an e-mail address in " + file)
         problems += ["missing: " + n for n in SHIPPED
                      if not any(f == name + "/" + n or f.startswith(name + "/" + n + "/")
