@@ -54,15 +54,29 @@ static void file_of(char *path, size_t size)
     path[0] = 0;
 }
 
+/* The map and track chosen now, as OwnGround.key has them. */
+static void wanted_now(char *wanted, size_t size)
+{
+    const char *track = OwnGround_Track(), *custom = CustomTracks_Files();
+
+    snprintf(wanted, size, "%s|%s", custom ? custom : "", track ? track : "");
+}
+
+int OwnGround_Behind(const OwnGround *ground)
+{
+    char wanted[1024];
+
+    wanted_now(wanted, sizeof wanted);
+    return strcmp(wanted, ground->key) != 0;
+}
+
 void OwnGround_Follow(OwnGround *ground)
 {
     /* looking for the files on every question would cost too much: only when
      * the chosen track or custom map changes */
-    const char *track = OwnGround_Track(), *custom = CustomTracks_Files();
-    static const char none[] = "";
     char wanted[1024], path[1024];
 
-    snprintf(wanted, sizeof wanted, "%s|%s", custom ? custom : none, track ? track : none);
+    wanted_now(wanted, sizeof wanted);
     if (!strcmp(wanted, ground->key))
         return;
     snprintf(ground->key, sizeof ground->key, "%s", wanted);

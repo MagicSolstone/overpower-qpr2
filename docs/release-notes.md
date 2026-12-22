@@ -9,7 +9,11 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
   stretch; the part is shown in orange and the rest of the track keeps its ground.
 - Studio: "Keep jumps and bumps" raises, banks and adds berms without levelling what is there; "Replace my last try"
   lets you change the numbers and press again without stacking.
-- Fixed: shadows of quads and riders on your own ground jumped about and stretched, most of all at 120 and 144 fps.
-  Their places now belong to the picture being drawn (Vulkan renderer).
-- Fixed: in split screen the first player's view could have no quad shadows, and one rider's shadow could be another's.
-- Shadows stay under a quad in high jumps, keep their size and fade out with height.
+- New shadows for quads and riders on your own maps (Vulkan renderer), made anew for every picture from the very parts
+  being drawn: limbs, wheels and lean included, right in the air, on slopes and in split screen, at any frame rate.
+- Light on your own maps matches: a shadow now takes away the sun and leaves the sky's light, the same for quads,
+  objects and hills. The ground of large maps gets darker and brighter with the map's light, as the quads do, so maps
+  with dusk or night colours look darker than before.
+- Fixed: objects and small maps made in the Studio were lit twice, the second time from the wrong side.
+  **Save your map again** (and make your own models again) to get this.
+- Large maps no longer stop for a moment as you ride from one part into the next.

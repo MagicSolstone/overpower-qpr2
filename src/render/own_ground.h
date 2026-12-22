@@ -21,6 +21,9 @@ const char *OwnGround_Track(void);
  * own threads, so each keeps its own. */
 void OwnGround_Follow(OwnGround *ground);
 
+/* Whether that would load another, or let go of the one it has. */
+int OwnGround_Behind(const OwnGround *ground);
+
 /* The physics' one, up to date. */
 OwnGround *OwnGround_Get(void);
 

@@ -3,10 +3,14 @@
  * its matrix does, so ours only need that matrix, the viewport of the view and
  * its depth buffer. Each view of a split screen gets them.
  *
- * The ground is shaded as the game shades its own, as far as that was read off
- * its draws: a texture times the track's sun and ambient light, then linear fog
- * over the distance along the view. Its textures are the disc's, one for each
+ * The ground is shaded as the game shades what it lights, as far as that was read
+ * off its draws: a texture times the track's ambient light and, where nothing is in
+ * the sun's way (the baked shadows, the quads: vk_quad_shadows.inc), its sun; then
+ * linear fog over the distance along the view. Its textures are the disc's, one for each
  * kind of surface, laid down in shifted patches so that no repeat shows. */
+
+#include "../ground_camera.h"
+#include "vk_quad_shadows.inc"
 
 #define SCENERY_STRUCTS \
     "[[vk::push_constant]] cbuffer Frame { float4 row0; float4 row1; float4 row2; float4 row3;\n" \
@@ -37,13 +41,14 @@ SCENERY_STRUCTS
 "  o.ground = m.tinted > 1.5 ? 1 : 0;\n"
 "  o.more = float3(m.snow, m.mud, m.tinted - 2);\n"      /* ground: SCENERY_TEXTURED + tarmac */
 "  o.e0 = m.e0; o.e1 = m.e1;\n"
-"  float light = 0.55 + 0.45 * saturate(dot(n, normalize(float3(0.4, 0.8, 0.3))));\n"
-"  o.colour = m.tinted > 1.5 ? m.colour : (m.tinted > 0 ? float3(at.red, at.green, at.blue) : m.colour) * light;\n"
+"  o.colour = m.tinted > 1.5 ? m.colour : m.tinted > 0 ? float3(at.red, at.green, at.blue) : m.colour;\n"
 "  return o;\n"
 "}\n";
 
 static const char scenery_pixels[] =
 SCENERY_STRUCTS
+SHADE_STRUCTS
+SHADE_CODE
 "Texture2D sand : register(t2);\n"
 "Texture2D grass : register(t3);\n"
 "Texture2D dirt : register(t4);\n"
@@ -173,13 +178,14 @@ SCENERY_STRUCTS
 "float4 main(Out i) : SV_Target {\n"
 "  float3 c = i.colour;\n"
 "  float3 dx = ddx(i.world), dy = ddy(i.world);\n"
+"  float dark = 0;\n"                         /* how much of the sun is taken away */
+"  float3 n = normalize(i.normal);\n"
 "  if (i.ground > 0.5) {\n"
 "    float3 more = saturate(i.more);\n"
 "    float4 e0 = saturate(i.e0), e1 = saturate(i.e1);\n"
 "    float4 share = saturate(float4(i.colour, 1 - dot(i.colour, 1) - dot(more, 1) - dot(e0, 1) - dot(e1, 1)));\n"    /* the rest is rock */
 "    float all = max(dot(share, 1) + dot(more, 1) + dot(e0, 1) + dot(e1, 1), 0.001);\n"
 "    share /= all; more /= all; e0 /= all; e1 /= all;\n"
-"    float3 n = normalize(i.normal);\n"
 "    float3 w = n * n; w *= w;\n"               /* from above, and from the sides where steep */
 "    w /= w.x + w.y + w.z;\n"
 "    c = 0;\n"
@@ -190,15 +196,16 @@ SCENERY_STRUCTS
 "    c = trails(c, i.world.xz, dx.xz, dy.xz);\n"
 /* lighter and darker stretches, so that far ground is not one tone */
 "    c *= 1 + 0.16 * (noise(i.world.xz / 23) - 0.5) + 0.22 * (noise(i.world.xz / 157) - 0.5);\n"
-/* the game's sun direction, the same on the tracks looked at; flat ground
- * comes out as bright as the texture */
-"    float3 to_sun = float3(-0.1751, 0.8267, -0.5348);\n"
-"    float flat = dot(ambient.rgb + sun.rgb * to_sun.y, float3(0.299, 0.587, 0.114));\n"
-"    c = saturate(c * (ambient.rgb + sun.rgb * saturate(dot(n, to_sun))) / max(flat, 0.01));\n"
 "    float2 at = (i.world.xz - fog.zw) * ambient.w;\n"
-"    float dark = shade.Sample(repeating, at).r;\n"
-"    if (ambient.w > 0 && max(abs(at.x - 0.5), abs(at.y - 0.5)) <= 0.5) c *= 1 - 0.45 * dark;\n"
+"    if (ambient.w > 0 && max(abs(at.x - 0.5), abs(at.y - 0.5)) <= 0.5) dark = shade.Sample(repeating, at).r;\n"
 "  }\n"
+/* A baked shadow and a quad's are both the sun being gone: where they meet it is gone once.
+ * 1.0633 is flat ground's light on most of the disc's tracks (ambient .4 .4 .5, sun .8 .8 .7):
+ * there it comes out as bright as its texture, and under another sun as much brighter or
+ * darker as the quads on it do. */
+"  float facing = saturate(dot(n, to_sun.xyz));\n"
+"  if (facing > 0) dark = max(dark, taken(i.world - eye.xyz));\n"
+"  c = saturate(c * (ambient.rgb + sun.rgb * (facing * (1 - dark))) / 1.0633);\n"
 "  return float4(lerp(fog_colour.rgb, c, saturate(i.depth * fog.x + fog.y)), 1);\n"
 "}\n";
 
@@ -223,14 +230,22 @@ static struct {
     VkPipelineLayout layout;
     VkPipeline pipeline;
     VkDescriptorPool pool;
-    VkDescriptorSet objects, ground[4];         /* a ground for each view */
-    Buffer instances, shape, heights[4], identity, pieces, squares;
+    /* For each frame in flight: one being drawn cannot have its sets changed. The
+     * objects', then a ground for each view. */
+    VkDescriptorSet sets[IN_FLIGHT][5];
+    char stale[IN_FLIGHT][5];
+    Buffer instances, shape, identity, pieces, squares;
+    /* Each view's ground, and the one that is to take its place: a large one is some
+     * 25 MB, put there a part each picture so that none of them waits for it. */
+    struct { Buffer buffer; size_t room; uint32_t vertices, version, retired, map; int near_x, near_z; } heights[4][2];
+    int shown[4];                       /* which of the two is drawn */
+    size_t copied[4];                   /* and how far the other has got */
     Texture pictures[GROUND_PICTURES];  /* sand, grass, dirt, rock, snow, mud, tarmac; the trails' six; the eight of SceneryVertex's extra */
     Texture shadow;                     /* one dark pixel short of the ground's shadows until it has them */
     uint32_t shadow_version;
     VkSampler repeating;
     uint32_t count, shape_vertices, shared, used_in;
-    uint32_t ground_vertices[4], ground_version[4], ground_used_in[4];
+    uint32_t ground_used_in[4];
     int failed;
 } extra;
 
@@ -280,7 +295,7 @@ static void ground_picture(Texture *t, const char *name, uint32_t plain)
     free(data);
 }
 
-static void make_ground_pictures(const VkDescriptorSet *set, int sets)
+static void make_ground_pictures(const VkDescriptorSet *set, int count)
 {
     static const struct { const char *name; uint32_t plain; } of[GROUND_PICTURES] = {  /* plain: ABGR */
         { "Dunes\\Textures\\DU_sand_smooth", 0xFF9CC1DAu },
@@ -327,7 +342,7 @@ static void make_ground_pictures(const VkDescriptorSet *set, int sets)
         image[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
     image[GROUND_PICTURES].sampler = extra.repeating;
-    for (k = 0; k < sets; k++) {
+    for (k = 0; k < count; k++) {
         for (i = 0; i <= GROUND_PICTURES; i++) {
             write[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             write[i].dstSet = set[k];
@@ -340,38 +355,32 @@ static void make_ground_pictures(const VkDescriptorSet *set, int sets)
     }
 }
 
-/* The shadows' texture, or with none a single lit pixel, in every set. Nothing
- * may be using the sets. */
+static void all_stale(void)
+{
+    memset(extra.stale, 1, sizeof extra.stale);
+}
+
+/* The baked shadows' texture, or with none a single lit pixel. */
 static void set_shadow(const uint8_t *shadow, unsigned side)
 {
     static const uint8_t lit[4];
-    VkDescriptorImageInfo image = { 0 };
-    VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
-    int k;
 
     set_texture(&extra.shadow, side ? side : 1, side ? side : 1, VK_FORMAT_R8_UNORM,
                 (const uint32_t *)(const void *)(side ? shadow : lit));
-    image.imageView = extra.shadow.image.view;
-    image.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    write.dstBinding = SLOT_TEXTURES + 2 + GROUND_PICTURES;
-    write.descriptorCount = 1;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    write.pImageInfo = &image;
-    for (k = 0; k < 5; k++) {
-        write.dstSet = k ? extra.ground[k - 1] : extra.objects;
-        vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
-    }
+    all_stale();
 }
 
 static void make_scenery_pipeline(void)
 {
-    VkDescriptorSetLayoutBinding binding[GROUND_PICTURES + 6];
+    VkDescriptorSetLayoutBinding binding[GROUND_PICTURES + 9];
     VkDescriptorSetLayoutCreateInfo slots = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
     VkPushConstantRange frame = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128 };
-    VkDescriptorPoolSize sizes[3] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 20 },
-                                      { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 5 * (GROUND_PICTURES + 1) },
-                                      { VK_DESCRIPTOR_TYPE_SAMPLER, 5 } };
+    enum { SETS = 5 * IN_FLIGHT };      /* the objects' and four views' ground */
+    VkDescriptorPoolSize sizes[4] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * SETS },
+                                      { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, SETS * (GROUND_PICTURES + 2) },
+                                      { VK_DESCRIPTOR_TYPE_SAMPLER, 2 * SETS },
+                                      { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, SETS } };
     VkDescriptorPoolCreateInfo pool = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     VkDescriptorSetAllocateInfo sets_of = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
     VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
@@ -386,8 +395,8 @@ static void make_scenery_pipeline(void)
     VkPipelineColorBlendStateCreateInfo blend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
     VkDynamicState moving[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
     VkPipelineDynamicStateCreateInfo dynamic = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
-    VkDescriptorSetLayout all[5];       /* the objects' and four views' ground */
-    VkDescriptorSet made[5];
+    VkDescriptorSetLayout all[SETS];
+    VkDescriptorSet made[SETS];
     int i;
 
     memset(binding, 0, sizeof binding);
@@ -413,7 +422,9 @@ static void make_scenery_pipeline(void)
     binding[GROUND_PICTURES + 5].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     for (i = 0; i < GROUND_PICTURES + 6; i++)
         binding[i].descriptorCount = 1;
-    slots.bindingCount = GROUND_PICTURES + 6;
+    make_under();
+    shade_bindings(&binding[GROUND_PICTURES + 6]);
+    slots.bindingCount = GROUND_PICTURES + 9;
     slots.pBindings = binding;
     CHECK(vkCreateDescriptorSetLayout(device, &slots, NULL, &extra.slots));
     layout.setLayoutCount = 1;
@@ -421,19 +432,20 @@ static void make_scenery_pipeline(void)
     layout.pushConstantRangeCount = 1;
     layout.pPushConstantRanges = &frame;
     CHECK(vkCreatePipelineLayout(device, &layout, NULL, &extra.layout));
-    pool.maxSets = 5;
-    pool.poolSizeCount = 3;
+    pool.maxSets = SETS;
+    pool.poolSizeCount = 4;
     pool.pPoolSizes = sizes;
     CHECK(vkCreateDescriptorPool(device, &pool, NULL, &extra.pool));
-    for (i = 0; i < 5; i++)
+    for (i = 0; i < SETS; i++)
         all[i] = extra.slots;
     sets_of.descriptorPool = extra.pool;
-    sets_of.descriptorSetCount = 5;
+    sets_of.descriptorSetCount = SETS;
     sets_of.pSetLayouts = all;
     CHECK(vkAllocateDescriptorSets(device, &sets_of, made));
-    extra.objects = made[0];
-    memcpy(extra.ground, made + 1, sizeof extra.ground);
-    make_ground_pictures(made, 5);
+    memcpy(extra.sets, made, sizeof extra.sets);
+    make_ground_pictures(made, SETS);
+    for (i = 0; i < SETS; i++)
+        write_shade(made[i], i / 5);
     set_shadow(NULL, 0);
 
     memset(stages, 0, sizeof stages);
@@ -443,6 +455,7 @@ static void make_scenery_pipeline(void)
         stages[i].module = make_module(i ? scenery_pixels : scenery_code, i);
         stages[i].pName = "main";
         if (!stages[i].module) {
+            fprintf(stderr, "[WORLD] a shader would not build: no ground of our own is drawn\n");
             extra.failed = 1;
             return;
         }
@@ -489,16 +502,78 @@ static void share_buffer(const Buffer *b, VkDescriptorSet set, int binding)
     vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
 }
 
-static void scenery_buffer(Buffer *b, const void *data, size_t bytes, VkDescriptorSet set, int binding)
+/* The card may still be reading the old one: it goes when this frame's turn is round again. */
+static void scenery_buffer(Buffer *b, const void *data, size_t bytes)
 {
     if (b->buffer)
-        free_buffer(b);
+        discard_buffer(b);
     make_buffer(b, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     memcpy(b->at, data, bytes);
-    share_buffer(b, set, binding);
+    all_stale();
 }
 
-#include "vk_quad_shadows.inc"
+/* What this frame's set draws from, if that has changed since it last did: the objects (0), or view n - 1's ground. */
+static void refresh_set(int n)
+{
+    int slot = (int)(now - frames);
+    VkDescriptorSet set = extra.sets[slot][n];
+    const Buffer *mesh = n ? &extra.heights[n - 1][extra.shown[n - 1]].buffer : &extra.shape;
+
+    if (!extra.stale[slot][n])
+        return;
+    extra.stale[slot][n] = 0;
+    share_buffer(&extra.pieces, set, ROAD_BINDING);
+    share_buffer(&extra.squares, set, ROAD_BINDING + 1);
+    share_buffer(n ? &extra.identity : &extra.instances, set, SLOT_VERTEX_DATA);
+    share_buffer(mesh, set, SLOT_VERTEX_DATA + 1);
+    show_depth(set, SLOT_TEXTURES + 2 + GROUND_PICTURES, extra.shadow.image.view);     /* any image: not a depth */
+}
+
+#define GROUND_A_PICTURE (6u << 20)     /* bytes of ground put on the card for one picture */
+
+/* View n's ground as it is now wanted. The one on the card is drawn until the new one is
+ * all there, unless it is of somewhere else: full detail reaches a tile past the camera's. */
+static void bring_ground(const SceneryData *data, unsigned n)
+{
+    int away, old = extra.shown[n], next = !old;
+    size_t bytes = (size_t)data->ground_vertices * sizeof *data->ground, part;
+
+    if (data->ground_version == extra.heights[n][old].version || extra.ground_used_in[n] == s_frame)
+        return;
+    away = abs(data->near_x - extra.heights[n][old].near_x) > 1 || abs(data->near_z - extra.heights[n][old].near_z) > 1
+           || !extra.heights[n][old].vertices || !bytes || data->map != extra.heights[n][old].map;
+    if (extra.heights[n][next].version != data->ground_version) {      /* another one: from its start */
+        extra.heights[n][next].version = data->ground_version;
+        extra.heights[n][next].vertices = data->ground_vertices;
+        extra.heights[n][next].near_x = data->near_x;
+        extra.heights[n][next].near_z = data->near_z;
+        extra.heights[n][next].map = data->map;
+        extra.copied[n] = 0;
+    }
+    if (bytes > extra.heights[n][next].room || (away && s_frame - extra.heights[n][next].retired < IN_FLIGHT)) {
+        if (extra.heights[n][next].buffer.buffer)
+            discard_buffer(&extra.heights[n][next].buffer);
+        extra.heights[n][next].room = bytes + bytes / 4 + sizeof *data->ground;
+        make_buffer(&extra.heights[n][next].buffer, extra.heights[n][next].room, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        extra.copied[n] = 0;
+    } else if (s_frame - extra.heights[n][next].retired < IN_FLIGHT) {
+        return;                         /* a picture on its way is still being drawn from it */
+    }
+    part = bytes - extra.copied[n];
+    if (!away && part > GROUND_A_PICTURE)
+        part = GROUND_A_PICTURE;
+    if (part)
+        memcpy(extra.heights[n][next].buffer.at + extra.copied[n], (const uint8_t *)data->ground + extra.copied[n], part);
+    extra.copied[n] += part;
+    if (extra.copied[n] < bytes)
+        return;
+    extra.heights[n][old].retired = s_frame;
+    extra.shown[n] = next;
+    for (int slot = 0; slot < IN_FLIGHT; slot++)
+        extra.stale[slot][n + 1] = 1;
+}
+
 #include "vk_lamps.inc"
 
 /* Draws ours into the current view, if it can by now. If no draw has brought
@@ -521,28 +596,36 @@ static void view_in_target(VkViewport *vp, VkRect2D *inside)
     inside->extent.height = (uint32_t)(extra.area[3] * y);
 }
 
-/* Our ground and objects; 1 if drawn. */
-static int draw_ground(void)
+/* Draws ours into the current view, if it can by now: the shadows of the quads over
+ * what the game has drawn, then our objects and ground, which shade themselves. A map
+ * whose ground the game draws has only the shadows. */
+static void draw_scenery(void)
 {
+    const float *w = extra.camera.rows + 12;
     SceneryData data;
     VkViewport vp;
     VkRect2D inside;
     float frame[32];
-    unsigned n, i;
+    uint32_t shade;
+    unsigned n;
+    int have, slot = (int)(now - frames);
 
-    if (extra.failed || !scenery->data(&extra.camera, &data, 1))
-        return 0;
-    if (!extra.pipeline)
+    if (!extra.target || extra.failed)
+        return;
+    have = scenery->data(&extra.camera, &data, 1);
+    /* The matrix is there whether a draw brought it or, with no ground of ours to
+     * draw, the question above had it worked out (ground_camera.h). */
+    if (!(w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 0.5f) || (!have && !frame_quad_count && !lamp_count))
+        return;
+    if (have && !extra.pipeline)
         make_scenery_pipeline();
     if (extra.failed)
-        return 0;
-    /* What all views share, then this view's own ground. A buffer this frame
-     * has drawn from cannot be replaced until the next. */
-    n = data.view;
-    if (data.shared != extra.shared) {
+        have = 0;
+    n = have ? data.view : 0;
+    /* What all views share, then this view's own ground. */
+    if (have && data.shared != extra.shared) {
         if (extra.used_in == s_frame)
-            return 0;
-        CHECK(vkDeviceWaitIdle(device));
+            return;                     /* drawn from already; the next picture has it */
         extra.shared = data.shared;
         if (data.shadow_version != extra.shadow_version) {
             extra.shadow_version = data.shadow_version;
@@ -550,91 +633,52 @@ static int draw_ground(void)
         }
         extra.count = data.count;
         extra.shape_vertices = data.shape_vertices;
-        /* every set has the pixel shader, so every set needs the trails */
-        scenery_buffer(&extra.pieces, data.road_segments, data.road_segment_bytes, extra.objects, ROAD_BINDING);
-        scenery_buffer(&extra.squares, data.road_cells, data.road_cell_bytes, extra.objects, ROAD_BINDING + 1);
-        scenery_buffer(&extra.identity, data.identity, sizeof *data.identity, extra.ground[0], SLOT_VERTEX_DATA);
-        for (i = 0; i < 4; i++) {
-            share_buffer(&extra.pieces, extra.ground[i], ROAD_BINDING);
-            share_buffer(&extra.squares, extra.ground[i], ROAD_BINDING + 1);
-            share_buffer(&extra.identity, extra.ground[i], SLOT_VERTEX_DATA);
-        }
+        scenery_buffer(&extra.pieces, data.road_segments, data.road_segment_bytes);
+        scenery_buffer(&extra.squares, data.road_cells, data.road_cell_bytes);
+        scenery_buffer(&extra.identity, data.identity, sizeof *data.identity);
         if (data.count) {
-            scenery_buffer(&extra.instances, data.instances,
-                           (size_t)data.count * sizeof *data.instances, extra.objects, SLOT_VERTEX_DATA);
-            scenery_buffer(&extra.shape, data.shape,
-                           (size_t)data.shape_vertices * sizeof *data.shape, extra.objects, SLOT_VERTEX_DATA + 1);
+            scenery_buffer(&extra.instances, data.instances, (size_t)data.count * sizeof *data.instances);
+            scenery_buffer(&extra.shape, data.shape, (size_t)data.shape_vertices * sizeof *data.shape);
         }
     }
-    if (data.ground_version != extra.ground_version[n]) {
-        if (extra.ground_used_in[n] == s_frame)
-            return 0;
-        CHECK(vkDeviceWaitIdle(device));
-        extra.ground_version[n] = data.ground_version;
-        extra.ground_vertices[n] = data.ground_vertices;
-        if (data.ground_vertices)
-            scenery_buffer(&extra.heights[n], data.ground, (size_t)data.ground_vertices * sizeof *data.ground,
-                           extra.ground[n], SLOT_VERTEX_DATA + 1);
-    }
-    begin_pass(extra.target);
+    if (have)
+        bring_ground(&data, n);
     view_in_target(&vp, &inside);
-    vkCmdSetViewport(now->cb, 0, 1, &vp);
-    vkCmdSetScissor(now->cb, 0, 1, &inside);
-    vkCmdBindPipeline(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, extra.pipeline);
-    memset(frame, 0, sizeof frame);
-    memcpy(frame, extra.camera.rows, 64);
-    memcpy(frame + 16, extra.camera.fog, 8);
-    memcpy(frame + 20, extra.camera.fog_colour, 12);
-    memcpy(frame + 24, extra.camera.ambient, 12);
-    memcpy(frame + 28, extra.camera.sun, 12);
-    frame[18] = data.shadow_x0;
-    frame[19] = data.shadow_z0;
-    frame[27] = data.shadow_per;
-    vkCmdPushConstants(now->cb, extra.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                       0, sizeof frame, frame);
-    if (extra.count) {
-        vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, extra.layout, 0, 1,
-                                &extra.objects, 0, NULL);
-        vkCmdDraw(now->cb, extra.shape_vertices, extra.count, 0, 0);
+    shade = light_view(extra.target, &extra.camera, extra.area, &vp, &inside);
+    if (have) {
+        begin_pass(extra.target);
+        vkCmdSetViewport(now->cb, 0, 1, &vp);
+        vkCmdSetScissor(now->cb, 0, 1, &inside);
+        vkCmdBindPipeline(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, extra.pipeline);
+        memset(frame, 0, sizeof frame);
+        memcpy(frame, extra.camera.rows, 64);
+        memcpy(frame + 16, extra.camera.fog, 8);
+        memcpy(frame + 20, extra.camera.fog_colour, 12);
+        memcpy(frame + 24, extra.camera.ambient, 12);
+        memcpy(frame + 28, extra.camera.sun, 12);
+        frame[18] = data.shadow_x0;
+        frame[19] = data.shadow_z0;
+        frame[27] = data.shadow_per;
+        vkCmdPushConstants(now->cb, extra.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0, sizeof frame, frame);
+        if (extra.count) {
+            refresh_set(0);
+            vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, extra.layout, 0, 1,
+                                    &extra.sets[slot][0], 1, &shade);
+            vkCmdDraw(now->cb, extra.shape_vertices, extra.count, 0, 0);
+        }
+        if (extra.heights[n][extra.shown[n]].vertices) {
+            refresh_set((int)n + 1);
+            vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, extra.layout, 0, 1,
+                                    &extra.sets[slot][n + 1], 1, &shade);
+            vkCmdDraw(now->cb, extra.heights[n][extra.shown[n]].vertices, 1, 0, 0);
+            extra.ground_used_in[n] = s_frame;
+        }
+        extra.used_in = s_frame;
     }
-    if (extra.ground_vertices[n]) {
-        vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, extra.layout, 0, 1,
-                                &extra.ground[n], 0, NULL);
-        vkCmdDraw(now->cb, extra.ground_vertices[n], 1, 0, 0);
-        extra.ground_used_in[n] = s_frame;
-    }
-    extra.used_in = s_frame;
-    return 1;
-}
-
-/* Draws ours into the current view, if it can by now: the ground, then the
- * shadows of the quads over it. A map whose ground the game draws has only the
- * shadows. */
-static void draw_scenery(void)
-{
-    const float *w;
-    int drew, count, lit = 0;
-
-    if (!extra.target)
-        return;
-    drew = draw_ground();
-    /* The matrix is there whether a draw brought it or, with no ground of ours
-     * to draw, the question above had it worked out (ground_camera.h). */
-    w = extra.camera.rows + 12;
-    count = w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 0.5f ? frame_quad_count : 0;
-    if (w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 0.5f && (count || lamp_count)) {
-        VkViewport vp;
-        VkRect2D inside;
-        view_in_target(&vp, &inside);
-        if (count)
-            draw_under_quads(extra.target, extra.camera.rows, &vp, &inside, frame_quads, count);
-        lit = draw_lamps(extra.target, extra.camera.rows, &vp, &inside);
-    }
-    if (drew || count || lit) {
-        extra.drawn = 1;
-        bound.pipeline = VK_NULL_HANDLE;    /* the game's draws bind theirs again */
-        bound.have_area = 0;
-    }
+    draw_lamps(extra.target, extra.camera.rows, &vp, &inside);
+    extra.drawn = 1;
+    memset(&bound, 0, sizeof bound);    /* the game's draws bind theirs again */
 }
 
 /* A view is over: at a clear of the screen, and at the end of a frame. */

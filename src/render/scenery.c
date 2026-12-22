@@ -20,7 +20,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#include "host.h"
+#undef near                     /* windows.h makes nothing of these words */
+#undef far
 #include "ground_camera.h"
 #include "ground_mesh.h"
 #include "own_ground.h"
@@ -161,27 +163,102 @@ static int tiles_in_sight(const SceneryCamera *camera, const struct View *view)
     return tiles < GROUND_FAR_TILES ? GROUND_FAR_TILES : tiles > GROUND_MOST_TILES ? GROUND_MOST_TILES : tiles;
 }
 
-static void make_tiles(struct View *view)
+/* A view's ground is made on a thread of its own: with far hills in sight it takes
+ * longer than a picture may, and the camera enters another tile every few seconds.
+ * The one there is reaches a tile farther than the camera's in full detail, so it
+ * does until then. While it works the grid is the maker's: it reads tiles in from
+ * the file as it meets them. */
+static struct {
+    HANDLE start, done;
+    int busy;                           /* from being asked until its work is taken */
+    struct View *view;
+    int near_x, near_z, far;
+    unsigned vertices;
+    SceneryVertex *ground;
+} s_maker;
+
+static void make_now(void)
 {
     GroundGrid *g = &s_own.grid;
-    size_t most = GroundMesh_Most(g, view->near_x, view->near_z, view->far);
-    clock_t began = clock();
+    size_t most = GroundMesh_Most(g, s_maker.near_x, s_maker.near_z, s_maker.far);
+
+    s_maker.vertices = 0;
+    s_maker.ground = most ? malloc(most * sizeof *s_maker.ground) : NULL;
+    if (s_maker.ground)
+        s_maker.vertices = (unsigned)GroundMesh_Build(g, s_maker.near_x, s_maker.near_z, s_maker.far,
+                                                      &s_maker.view->cache, s_maker.ground);
+}
+
+static DWORD WINAPI maker(LPVOID unused)
+{
+    (void)unused;
+    for (;;) {
+        WaitForSingleObject(s_maker.start, INFINITE);
+        make_now();
+        SetEvent(s_maker.done);
+    }
+}
+
+static void take_made(void)
+{
+    struct View *view = s_maker.view;
     static unsigned told;
 
-    if (view->own != s_own.version)
-        GroundMesh_Forget(&view->cache);
-    view->own = s_own.version;
-    view->vertices = 0;
     free(view->ground);
+    view->ground = s_maker.ground;
+    view->vertices = s_maker.vertices;
+    view->near_x = s_maker.near_x;
+    view->near_z = s_maker.near_z;
+    view->far = s_maker.far;
+    view->own = s_own.version;
     view->stamp = ++s_stamp;
-    if (!most || !(view->ground = malloc(most * sizeof *view->ground))) {
-        view->ground = NULL;
-        return;
-    }
-    view->vertices = (unsigned)GroundMesh_Build(g, view->near_x, view->near_z, view->far, &view->cache, view->ground);
+    s_maker.busy = 0;
     if (told++ < 40)
-        fprintf(stderr, "[WORLD] view %d ground built %d tiles out: %u triangles, %.0f ms\n", (int)(view - s_view),
-                view->far, view->vertices / 3, 1000.0 * (clock() - began) / CLOCKS_PER_SEC);
+        fprintf(stderr, "[WORLD] view %d ground built %d tiles out: %u triangles\n", (int)(view - s_view), view->far,
+                view->vertices / 3);
+}
+
+/* Takes what the maker has finished; `wait`: whatever it is doing, to the end. */
+static void look_at_maker(int wait)
+{
+    if (s_maker.busy && WaitForSingleObject(s_maker.done, wait ? INFINITE : 0) == WAIT_OBJECT_0)
+        take_made();
+}
+
+static void make_tiles(struct View *view, int near_x, int near_z, int far)
+{
+    int new_map = view->own != s_own.version;
+    int at_once = new_map || !view->ground || abs(near_x - view->near_x) > 1 || abs(near_z - view->near_z) > 1;
+    static int alone = -1;              /* no thread to be had */
+
+    if (s_maker.busy && !at_once)
+        return;                         /* asked again next picture */
+    look_at_maker(1);
+    if (!new_map && view->ground && near_x == view->near_x && near_z == view->near_z && far == view->far)
+        return;                         /* that was it */
+    if (alone < 0) {
+        HANDLE thread = NULL;
+        s_maker.start = CreateEventA(NULL, FALSE, FALSE, NULL);
+        s_maker.done = CreateEventA(NULL, FALSE, FALSE, NULL);
+        if (s_maker.start && s_maker.done)
+            thread = CreateThread(NULL, 0, maker, NULL, 0, NULL);
+        alone = !thread;
+        if (thread)
+            CloseHandle(thread);
+    }
+    if (new_map)
+        GroundMesh_Forget(&view->cache);
+    s_maker.view = view;
+    s_maker.near_x = near_x;
+    s_maker.near_z = near_z;
+    s_maker.far = far;
+    if (at_once || alone) {
+        make_now();
+        take_made();
+    } else {
+        s_maker.busy = 1;
+        SetEvent(s_maker.start);
+    }
 }
 
 /* A single grid's triangles, rebuilt when another file has been loaded. */
@@ -214,9 +291,18 @@ static void make_ground(struct View *view)
 
 /* ---- for the renderers ----------------------------------------------------- */
 
-/* The track's sun and ambient colour, kept from the last lit draw seen. The
- * values here are the ones most of the disc's tracks have. */
+/* The track's sun and ambient colour, from the game's lit draws. The values here
+ * are the ones most of the disc's tracks have. */
 static float s_ambient[3] = { 0.4f, 0.4f, 0.5f }, s_sun[3] = { 0.8f, 0.8f, 0.7f };
+
+/* A little towards each draw's: were one lit in its own way, all the ground would
+ * blink with it. The hundreds of a picture settle a new track's in a few of them. */
+static void follow_light(float *kept, const float *seen)
+{
+    for (int k = 0; k < 3; k++)
+        if (seen[k] >= 0 && seen[k] <= 4)
+            kept[k] += (seen[k] - kept[k]) * 0.02f;
+}
 
 /* What a player's log needs when the ground doubles, jumps or vanishes: where each view's camera came from, and
  * every sudden move of it. Cameras cut at a race's start and end, so a few of these lines are normal. */
@@ -273,8 +359,8 @@ static void look(SceneryCamera *camera, const float (*constants)[4], int world, 
     float length = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
 
     if (world && lit && constants[101][0] > 0) {
-        memcpy(s_ambient, constants[101], sizeof s_ambient);
-        memcpy(s_sun, constants[102], sizeof s_sun);
+        follow_light(s_ambient, constants[101]);
+        follow_light(s_sun, constants[102]);
     }
     if (world && !writes_depth && !blended && length > 100.0f) {
         if (!camera->sky)
@@ -321,6 +407,8 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     struct View *view;
     int source = 0;
 
+    memcpy(camera->ambient, s_ambient, sizeof s_ambient);
+    memcpy(camera->sun, s_sun, sizeof s_sun);
     if (!camera->known && !(last && camera->sky))
         return 0;
     track = OwnGround_Track();
@@ -337,6 +425,7 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     }
     if (s_folder && strncmp(track, s_track, sizeof s_track - 1))
         load(track);
+    look_at_maker(OwnGround_Behind(&s_own));    /* it must be done with the grid that goes */
     OwnGround_Follow(&s_own);
     if (s_shared_own != s_own.version) {       /* the trails came with it */
         s_shared_own = s_own.version;
@@ -356,18 +445,12 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
         tx = (int)floor((eye[0] - s_own.grid.x0) / (s_own.grid.n * s_own.grid.spacing));
         tz = (int)floor((eye[2] - s_own.grid.z0) / (s_own.grid.n * s_own.grid.spacing));
         far = tiles_in_sight(camera, view);
-        if (s_own.version != view->own || tx != view->near_x || tz != view->near_z || far != view->far) {
-            view->far = far;
-            view->near_x = tx;
-            view->near_z = tz;
-            make_tiles(view);
-        }
+        if (s_own.version != view->own || tx != view->near_x || tz != view->near_z || far != view->far)
+            make_tiles(view, tx, tz, far);
     } else if (s_own.version != view->own)
         make_ground(view);
     if (!s_count && !view->vertices)
         return 0;
-    memcpy(camera->ambient, s_ambient, sizeof s_ambient);
-    memcpy(camera->sun, s_sun, sizeof s_sun);
     out->instances = s_instances;
     out->count = s_count;
     out->shape = s_shape;
@@ -393,6 +476,9 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     }
     out->shared = s_shared;
     out->ground_version = view->stamp;
+    out->near_x = view->near_x;
+    out->near_z = view->near_z;
+    out->map = view->own;
     out->version = s_shared > view->stamp ? s_shared : view->stamp;
     out->view = camera->place & 3;
     note_view(camera, source);

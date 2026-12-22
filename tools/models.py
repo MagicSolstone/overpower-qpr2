@@ -278,11 +278,12 @@ def normal(a, b, c):
 
 
 def shade(n):
-    """Baked light, as the disc's models and ground carry it: BGRA, with flat
-    ground at about 84 of 255, which the game draws at normal brightness."""
-    sun = (0.35, 0.85, 0.4)
-    level = int(40 + 52 * max(0.0, sum(n[i] * sun[i] for i in range(3))))
-    return bytes((level, level, level, 255))
+    """The colour of a point, BGRA: 84 of 255, which the game draws at normal
+    brightness, whichever way it faces. The game lights what we make itself, by
+    the track's sun. The disc's models carry their light baked in here instead;
+    ours used to as well, from a sun on the other side of the sky, so slopes
+    were lit twice and brightest where the game's sun does not reach."""
+    return bytes((84, 84, 84, 255))
 
 
 def material_template(disc):

@@ -31,7 +31,7 @@ typedef struct {
     /* The game's fog: it shows saturate(w * fog[0] + fog[1]) of a point's own
      * colour and the rest of fog_colour, w being the distance along the view. */
     float fog[2], fog_colour[3];
-    /* The track's light, as the game's lit draws carry it (any one scale). */
+    /* The track's light, as the game's lit draws carry it. */
     float ambient[3], sun[3];
 } SceneryCamera;
 
@@ -50,6 +50,10 @@ typedef struct {
      * `ground_version` changes when that one does, `shared` when the objects,
      * trails or shape do, and `version` when either does. */
     unsigned version, shared, ground_version, view;
+    /* The tile the ground was made round, and which map it is of: one of another
+     * map, or of far away, must not be drawn while this is brought to the card. */
+    int near_x, near_z;
+    unsigned map;
     /* The ground's shadows (ground_mesh.h): shadow_side^2 bytes over the square
      * from shadow_x0, shadow_z0, one metre being shadow_per of its width; side 0
      * when there are none. shadow_version changes with them. */
@@ -67,7 +71,7 @@ typedef struct {
     /* What to draw in this view; 0 while the camera is unknown or there is
      * nothing for this track. `last`: do not wait for a later draw to bring
      * the camera; make it out from the sky if need be (ground_camera.h). */
-    int (*data)(SceneryCamera *camera, SceneryData *out, int last);    /* also fills its light */
+    int (*data)(SceneryCamera *camera, SceneryData *out, int last);    /* always fills its light */
 } Scenery;
 
 /* The quads to shadow (cameras.h); none unless the chosen map's ground is our own, where

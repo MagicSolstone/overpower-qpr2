@@ -25,7 +25,8 @@ if ($Vulkan) {
     }
     if (-not $sdk) { throw 'The Vulkan SDK is not installed.' }
     $name = 'replay_vk'
-    $sources = @("$PSScriptRoot\replay_vk.c", "$render\vulkan\vk_renderer.c", "$render\vulkan\vk_shaders.c") + $common
+    $sources = @("$PSScriptRoot\replay_vk.c", "$render\vulkan\vk_renderer.c", "$render\vulkan\vk_shaders.c",
+                 "$render\vulkan\vk_entry_point.cpp", "$render\ground_camera.c") + $common
     $extra = "/MD /I `"$sdk\Include`""
     $libraries = @('vulkan-1', 'glslang', 'glslang-default-resource-limits', 'SPIRV', 'SPIRV-Tools', 'SPIRV-Tools-opt',
                    'MachineIndependent', 'GenericCodeGen', 'OSDependent') | ForEach-Object { "`"$sdk\Lib\$_.lib`"" }

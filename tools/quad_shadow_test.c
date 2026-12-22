@@ -1,8 +1,16 @@
-/* Shadows under quads, drawn by the real renderer on made-up pictures and read back:
- * each must lie where the light puts it, whatever else is in the frame. Also that a quad's
- * place is blended with its frame (smooth.c). No game data. Run by test_quad_shadows.py. */
+/* The light and shadows of a map of our own, drawn by the real renderer and scenery code from
+ * made-up frames in the game's order, and held against what the sun's rays say pixel by pixel:
+ * the shadow of each quad's parts must be where they are, as dark as the sky's light alone
+ * leaves it, and never on the quad itself. No game data. Run by test_quad_shadows.py. */
 #include "vulkan/vk_renderer.c"
 #include "smooth.h"
+#include "own_ground.h"
+#include "custom_tracks.h"
+
+/* ---- the game, as far as the renderer asks it ---- */
+
+static const char *map_file = "";       /* ground.tiles, or none */
+static double eye_now[3];
 
 void qpr2_trace_frame(void) { }
 int xbox_translate_path(const char *wanted, HostPath *path, uint32_t size) { (void)wanted; (void)path; (void)size; return 0; }
@@ -12,141 +20,442 @@ int Replacements_Find(const uint8_t *data, size_t bytes, unsigned *width, unsign
     (void)data; (void)bytes; (void)width; (void)height; (void)pixels;
     return 0;
 }
+int Cameras_Read(GameCamera *out) { out->object = 0x1000; memcpy(out->at, eye_now, sizeof eye_now); return 1; }
+int Quads_Read(QuadPlace *out) { (void)out; return 0; }
+const char *CustomTracks_Files(void) { return NULL; }
+const char *OwnGround_Track(void) { return *map_file ? "Test" : NULL; }
+int OwnGround_Behind(const OwnGround *g) { return strcmp(g->key, map_file) != 0; }
+void OwnGround_Follow(OwnGround *g)
+{
+    if (!OwnGround_Behind(g))
+        return;
+    snprintf(g->key, sizeof g->key, "%s", map_file);
+    Ground_Close(&g->grid);
+    g->version++;
+    if (*map_file && !Ground_Open(&g->grid, map_file)) { printf("no ground\n"); exit(3); }
+}
 
 static void failed(void) { printf("Vulkan failed\n"); exit(3); }
 
-static const float light[3] = { -0.17509f, 0.82666f, -0.53477f };
-static const float middle[3] = { 0, -0.65f, 0.235f };       /* the picture's origin, from the quad's */
-static const CaptureTarget screen = { 0x100, 0x200, 640, 480 };
-#define ACROSS 40.0f                                        /* metres across the screen */
+/* ---- a frame ---- */
 
-/* The camera of a picture: 20 m up the light, 2.75 m across. */
-static void picture_rows(const float frame[9], float rows[12])
+#define WIDE 640
+#define HIGH 480
+enum { PLACED = 0x51, LIT, BENT };     /* the vertex shaders */
+enum { BOX = 1, PLANE, PROP, FIRST_PASSING };
+
+static uint8_t *records;
+static size_t used;
+static uint32_t passing_id;
+
+static void put(uint32_t type, const void *head, size_t head_bytes, const void *data, size_t bytes)
 {
-    float l[3], r[3], u[3];
+    CaptureRecord r = { type, (uint32_t)((head_bytes + bytes + 3) & ~3u) };
+
+    memcpy(records + used, &r, sizeof r);
+    memcpy(records + used + sizeof r, head, head_bytes);
+    if (bytes)
+        memcpy(records + used + sizeof r + head_bytes, data, bytes);
+    used += sizeof r + r.bytes;
+}
+
+static uint32_t put_blob(uint32_t id, uint32_t kind, const void *data, size_t bytes)
+{
+    CaptureBlob b = { id ? id : ++passing_id | BLOB_PASSING, kind };
+
+    put(CAPTURE_BLOB, &b, sizeof b, data, bytes);
+    return b.id;
+}
+
+typedef struct { float rows[16]; double eye[3], ahead[3], right[3], up[3], wide, high; } View;
+typedef struct { double m[12]; } Place;
+
+static double dot3(const double *a, const double *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+static void unit3(double *a) { double l = sqrt(dot3(a, a)); a[0] /= l; a[1] /= l; a[2] /= l; }
+static void cross3(const double *a, const double *b, double *o)
+{
+    o[0] = a[1] * b[2] - a[2] * b[1]; o[1] = a[2] * b[0] - a[0] * b[2]; o[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+static double zoom = 1.6, soft = 2.5;   /* pixels round an edge that may be either */
+static View look_at(double ex, double ey, double ez, double x, double y, double z, double shape)
+{
+    View v = { { 0 }, { ex, ey, ez }, { x - ex, y - ey, z - ez }, { 0 }, { 0 }, 0, 0 };
+    const double above[3] = { 0, 1, 0 };
+    double near = 0.3, far = 3000, a = far / (far - near), b = -near * a;
     int k;
 
-    for (k = 0; k < 3; k++)                                 /* the light, in the quad's frame */
-        l[k] = light[0] * frame[k * 3] + light[1] * frame[k * 3 + 1] + light[2] * frame[k * 3 + 2];
-    r[0] = l[2]; r[1] = 0; r[2] = -l[0];
-    unit(r);
-    u[0] = r[1] * l[2] - r[2] * l[1]; u[1] = r[2] * l[0] - r[0] * l[2]; u[2] = r[0] * l[1] - r[1] * l[0];
+    unit3(v.ahead);
+    cross3(above, v.ahead, v.right);
+    unit3(v.right);
+    cross3(v.ahead, v.right, v.up);
+    v.high = zoom;
+    v.wide = v.high / shape;
     for (k = 0; k < 3; k++) {
-        rows[k] = 14.5f * r[k];
-        rows[4 + k] = 14.5f * u[k];
-        rows[8 + k] = -l[k];
+        v.rows[k] = (float)(v.wide * v.right[k]);
+        v.rows[4 + k] = (float)(v.high * v.up[k]);
+        v.rows[8 + k] = (float)(a * v.ahead[k]);
+        v.rows[12 + k] = (float)v.ahead[k];
     }
-    for (k = 0; k < 3; k++)
-        rows[4 * k + 3] = (k == 2 ? 1.0f : 0.0f) - (rows[4 * k] * middle[0] + rows[4 * k + 1] * middle[1] + rows[4 * k + 2] * middle[2]);
+    v.rows[3] = (float)(-v.wide * dot3(v.right, v.eye));
+    v.rows[7] = (float)(-v.high * dot3(v.up, v.eye));
+    v.rows[11] = (float)(b - a * dot3(v.ahead, v.eye));
+    v.rows[15] = (float)-dot3(v.ahead, v.eye);
+    return v;
 }
 
-static void fill(const CaptureTarget *t, float alpha, float depth)
+static Place place_at(double x, double y, double z, double heading, double pitch, double scaled)
 {
-    VkClearAttachment what[2];
-    VkClearRect where;
-    Target *target = use_target(t);
-
-    memset(what, 0, sizeof what);
-    memset(&where, 0, sizeof where);
-    where.layerCount = 1;
-    where.rect.extent.width = target->width;
-    where.rect.extent.height = target->height;
-    what[0].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    what[0].clearValue.color.float32[0] = what[0].clearValue.color.float32[1] = what[0].clearValue.color.float32[2] = 1;
-    what[0].clearValue.color.float32[3] = alpha;
-    what[1].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-    what[1].clearValue.depthStencil.depth = depth;
-    begin_pass(target);
-    vkCmdClearAttachments(now->cb, 2, what, 1, &where);
+    double c = cos(heading), s = sin(heading), d = cos(pitch), e = sin(pitch);
+    Place p = { { scaled * c, scaled * s * e, scaled * s * d, x, 0, scaled * d, scaled * -e, y, scaled * -s, scaled * c * e, scaled * c * d, z } };
+    return p;
 }
 
-/* As if the game had just drawn the `of`th quad's picture, all of it dark, at its `n`th address. */
-static void draw_picture(int n, int of)
+static const float dim[3] = { 0.4f, 0.4f, 0.5f }, bright[3] = { 0.8f, 0.8f, 0.7f };
+static const float fog_line[2] = { -1 / 400.0f, 1.5f };        /* from 200 to 600 metres */
+
+/* A draw of `vertices` points of a blob, at `place`, in one colour. */
+static CaptureDraw put_draw(const View *v, const uint32_t area[4], uint32_t shader, uint32_t blob, uint32_t vertices,
+                            const Place *place, const float colour[3])
 {
-    CaptureTarget t = { 0x10000u * (n + 1), 0x8000, 256, 256 };
+    static const uint32_t no_state[128];
+    float k[CAPTURE_CONSTANTS / 16][4];
     CaptureDraw d;
-    MaskRows *rows;
-    float frame[9];
-    int k;
+    int i, j, m;
 
+    memset(k, 0, sizeof k);
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 4; j++) {
+            double sum = j == 3 ? v->rows[i * 4 + 3] : 0;
+            for (m = 0; m < 3; m++)
+                sum += v->rows[i * 4 + m] * place->m[m * 4 + j];
+            k[96 + i][j] = (float)sum;
+        }
+    memcpy(k[101], dim, 12);
+    memcpy(k[102], bright, 12);
+    memcpy(k[110], colour, 12);
+    memcpy(k[186], fog_line, 8);
     memset(&d, 0, sizeof d);
-    d.target = t;
-    d.viewport[0] = d.viewport[1] = 1;
-    d.viewport[2] = d.viewport[3] = 254;
-    fill(&t, 1, 1);
-    note_picture(&d, use_target(&t));
-    rows = mask_rows_of(t.color, 1);
-    rows->last = s_frame;
-    rows->n = 1;
-    rows->seen[0].count = 9;
-    for (k = 0; k < GAME_CAMERAS; k++)
-        quad_frame(picture_pose(t.color, k), rows->frame[k]);
-    quad_frame(&frame_quads[of], frame);
-    picture_rows(frame, rows->seen[0].rows);
-    t.color |= MASK_BIT;
-    t.depth |= MASK_BIT;
-    fill(&t, 1, 0.5f);
+    d.target.color = 0x100;
+    d.target.depth = 0x200;
+    d.target.width = WIDE;
+    d.target.height = HIGH;
+    memcpy(d.viewport, area, 16);
+    d.vertex_shader = shader;
+    d.primitive = 5;
+    d.count = d.vertices = vertices;
+    d.stream_blob[0] = blob;
+    d.stream_stride[0] = 12;
+    d.constants_blob = put_blob(0, BLOB_DATA, k, sizeof k);
+    d.stage_state_blob = put_blob(0, BLOB_DATA, no_state, sizeof no_state);
+    d.depth_test = d.depth_write = 1;
+    d.depth_func = 0x203;
+    d.color_write = 0x01010101;
+    d.fog_enable = 1;
+    d.fog_color = 0xFF808890u;
+    return d;
 }
 
-/* Looks straight down at flat ground at height 0, `x`, `z` in the middle of part `part` of `parts`. */
-static void view(float x, float z, int part, int parts, const float rows_scale)
-{
-    float s = 2 / ACROSS * rows_scale;
-    float rows[16] = { s, 0, 0, -s * x, 0, 0, s * 640 / 480 * parts, -s * 640 / 480 * parts * z, 0, -0.01f, 0, 0.5f, 0, 0, 0, 1 };
-    Target *t = use_target(&screen);
-    VkViewport vp = { 0, 0, (float)t->width, 0, 0, 1 };
-    VkRect2D inside = { { 0, 0 }, { t->width, 0 } };
+static const float box_points[108] = {
+#define FACE(a, b, c, d) a, b, c, a, c, d
+#define P(x, y, z) x * 0.5f, y * 0.5f, z * 0.5f
+    FACE(P(-1, -1, -1), P(-1, 1, -1), P(1, 1, -1), P(1, -1, -1)), FACE(P(-1, -1, 1), P(1, -1, 1), P(1, 1, 1), P(-1, 1, 1)),
+    FACE(P(-1, -1, -1), P(-1, -1, 1), P(-1, 1, 1), P(-1, 1, -1)), FACE(P(1, -1, -1), P(1, 1, -1), P(1, 1, 1), P(1, -1, 1)),
+    FACE(P(-1, 1, -1), P(-1, 1, 1), P(1, 1, 1), P(1, 1, -1)), FACE(P(-1, -1, -1), P(1, -1, -1), P(1, -1, 1), P(-1, -1, 1)) };
+static const float plane_points[18] = { -64, 0, -64, -64, 0, 64, 64, 0, 64, -64, 0, -64, 64, 0, 64, 64, 0, -64 };
 
-    vp.y = (float)t->height * (part + 1) / parts;
-    vp.height = -(float)t->height / parts;
-    inside.offset.y = (int)(t->height * part / parts);
-    inside.extent.height = t->height / parts;
-    draw_under_quads(t, rows, &vp, &inside, frame_quads, frame_quad_count);
+/* The parts of a quad: a body, and a rider's arm out to one side. Each is a box of its own size. */
+typedef struct { double at[3], heading, pitch; } Quad;
+static const double part_size[2][3] = { { 1.0, 0.9, 1.9 }, { 1.5, 0.25, 0.3 } }, part_at[2][3] = { { 0, 0, 0 }, { 0.5, 1.0, -0.2 } };
+
+static Place part_place(const Quad *q, int part)
+{
+    Place whole = place_at(q->at[0], q->at[1], q->at[2], q->heading, q->pitch, 1), p;
+    int i, k;
+
+    for (i = 0; i < 3; i++) {
+        p.m[i * 4 + 3] = whole.m[i * 4 + 3];
+        for (k = 0; k < 3; k++) {
+            p.m[i * 4 + k] = whole.m[i * 4 + k] * part_size[part][k];
+            p.m[i * 4 + 3] += whole.m[i * 4 + k] * part_at[part][k];
+        }
+    }
+    return p;
 }
 
-static uint8_t *picture_back;
-static long dark_at(int part, int parts, float x, float z, float *cx, float *cz)
-{
-    int px, py, top = 480 * part / parts, high = 480 / parts;
-    double sx = 0, sy = 0;
-    long n = 0;
+static const float red[3] = { 1, 0, 0 }, sand[3] = { 0.8f, 0.7f, 0.5f }, green[3] = { 0, 0.6f, 0 };
 
-    for (py = top; py < top + high; py++)
-        for (px = 0; px < 640; px++)
-            if (picture_back[54 + 4 * (py * 640 + px)] < 200) {
-                sx += px + 0.5;
-                sy += py + 0.5 - top;
-                n++;
+static const Place no_place = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 } };
+
+static void put_quad(const View *v, const uint32_t area[4], const Quad *q, int bones)
+{
+    CaptureDraw d;
+    Place p = part_place(q, 0);
+
+    d = put_draw(v, area, LIT, BOX, 36, &p, red);
+    put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+    p = part_place(q, 1);               /* its points sent again each frame, as a bent model's are */
+    if (bones) {                        /* its place is in the constants its points pick, the matrix being the camera's */
+        float points[108], (*k)[4];
+        Place whole = place_at(q->at[0], q->at[1], q->at[2], q->heading, q->pitch, 1);
+        int i;
+        for (i = 0; i < 108; i++)
+            points[i] = (float)(box_points[i] * part_size[1][i % 3] + part_at[1][i % 3]);
+        d = put_draw(v, area, BENT, put_blob(0, BLOB_VERTICES, points, sizeof points), 36, &no_place, red);
+        k = (float (*)[4])(records + used - 128 * 4 - sizeof(CaptureBlob) - sizeof(CaptureRecord) - CAPTURE_CONSTANTS);
+        for (i = 0; i < 12; i++)
+            k[30 + i / 4][i % 4] = (float)whole.m[i];
+    } else {
+        d = put_draw(v, area, PLACED, put_blob(0, BLOB_VERTICES, box_points, sizeof box_points), 36, &p, red);
+    }
+    put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+}
+
+typedef struct { int quads_last, ground_of_the_games, prop, bones; } How;
+static void put_view(const View *v, const uint32_t area[4], const Quad *q, int quads, How how)
+{
+    Place sky = { { 20, 0, 0, v->eye[0], 0, 20, 0, v->eye[1], 0, 0, 20, v->eye[2] } };
+    CaptureDraw d;
+    int i;
+
+    if (!how.quads_last)
+        for (i = 0; i < quads; i++)
+            put_quad(v, area, &q[i], how.bones);
+    d = put_draw(v, area, PLACED, BOX, 3, &sky, green);
+    d.depth_write = 0;
+    d.count = 0;
+    put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+    d = put_draw(v, area, PLACED, PLANE, 0, &no_place, green);     /* brings the camera */
+    put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+    if (how.ground_of_the_games) {
+        Place tile = { { 1, 0, 0, floor(q->at[0] / 64) * 64, 0, 1, 0, 0, 0, 0, 1, floor(q->at[2] / 64) * 64 } };
+        d = put_draw(v, area, LIT, PLANE, 6, &tile, sand);
+        put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+    }
+    if (how.prop) {                     /* it stands beside where the quad comes by */
+        Place p = place_at(500, 0.5, -298.4, 0, 0, 1);
+        d = put_draw(v, area, LIT, PROP, 36, &p, green);
+        put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+    }
+    if (how.quads_last)
+        for (i = 0; i < quads; i++)
+            put_quad(v, area, &q[i], how.bones);
+}
+
+static void begin_records(int first)
+{
+    used = 0;
+    passing_id = FIRST_PASSING;
+    if (first)
+        put(CAPTURE_RESET, "", 0, NULL, 0);
+    put_blob(BOX, BLOB_VERTICES, box_points, sizeof box_points);
+    put_blob(PLANE, BLOB_VERTICES, plane_points, sizeof plane_points);
+    put_blob(PROP, BLOB_VERTICES, box_points, sizeof box_points);
+    {
+        CaptureClear c = { { 0x100, 0x200, WIDE, HIGH }, 0xF1, 0xFF204060u, { 0, 0, WIDE, HIGH } };
+        put(CAPTURE_CLEAR, &c, sizeof c, NULL, 0);
+    }
+}
+
+static void play(const Quad *q, int quads)
+{
+    size_t at = 0;
+
+    if (quads) {
+        QuadPlace places[GAME_QUADS];
+        for (int i = 0; i < quads; i++) {
+            Place p = place_at(q[i].at[0], q[i].at[1], q[i].at[2], q[i].heading, q[i].pitch, 1);
+            QuadPlace one = { { (float)p.m[3], (float)p.m[7], (float)p.m[11] }, { (float)p.m[2], (float)p.m[6], (float)p.m[10] },
+                              { (float)p.m[1], (float)p.m[5], (float)p.m[9] }, !i, 0, 0x5000u + 0x100u * i };
+            places[i] = one;
+        }
+        put(CAPTURE_QUADS, places, quads * sizeof *places, NULL, 0);
+    }
+    VkRenderer_BeginFrame();
+    VkRenderer_TakeQuads(records, used);
+    while (at < used) {
+        const CaptureRecord *r = (const CaptureRecord *)(records + at);
+        VkRenderer_Record(r->type, r + 1, r->bytes);
+        at += sizeof *r + r->bytes;
+    }
+    VkRenderer_EndFrame();
+}
+
+/* ---- what should be seen ---- */
+
+static int in_box(const Place *p, const double from[3], const double way[3], double low, double *hit)
+{
+    double enter = -1e30, leave = 1e30;
+    int k, i;
+
+    for (k = 0; k < 3; k++) {           /* its sides, by the box's own axes */
+        double size = 0, a = 0, b = 0;
+        for (i = 0; i < 3; i++) {
+            size += p->m[i * 4 + k] * p->m[i * 4 + k];
+            a += p->m[i * 4 + k] * (from[i] - p->m[i * 4 + 3]);
+            b += p->m[i * 4 + k] * way[i];
+        }
+        a /= size;
+        b /= size;
+        if (fabs(b) < 1e-12) {
+            if (fabs(a) > 0.5) return 0;
+            continue;
+        }
+        double t0 = (-0.5 - a) / b, t1 = (0.5 - a) / b;
+        enter = fmax(enter, fmin(t0, t1));
+        leave = fmin(leave, fmax(t0, t1));
+    }
+    *hit = enter;
+    return leave > fmax(enter, low);
+}
+
+/* 1 on a quad, 2 the ground in a quad's shadow, 3 the ground in the light, 0 near an edge or neither. */
+static int truth(const View *v, const uint32_t area[4], int px, int py, const Quad *q, int quads, double ground, double *away)
+{
+    int seen[5], n, i, part;
+    static const double off[5][2] = { { 0, 0 }, { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+    const double to_sun[3] = { sun_way[0], sun_way[1], sun_way[2] };
+
+    for (n = 0; n < 5; n++) {
+        double x = ((px + 0.5 + off[n][0] * soft - area[0]) / area[2] * 2 - 1) / v->wide, y = (1 - (py + 0.5 + off[n][1] * soft - area[1]) / area[3] * 2) / v->high;
+        double way[3], at[3], t, best = 1e30;
+        for (i = 0; i < 3; i++)
+            way[i] = v->ahead[i] + x * v->right[i] + y * v->up[i];
+        seen[n] = 0;
+        if (way[1] < 0) {
+            best = (ground - v->eye[1]) / way[1];
+            seen[n] = 3;
+            if (!n) *away = best;
+            for (i = 0; i < 3; i++)
+                at[i] = v->eye[i] + best * way[i];
+        }
+        for (i = 0; i < quads; i++)
+            for (part = 0; part < 2; part++) {
+                Place p = part_place(&q[i], part);
+                if (in_box(&p, v->eye, way, 0, &t) && t < best) {
+                    best = t;
+                    seen[n] = 1;
+                }
             }
-    *cx = n ? (float)(x + (sx / n / 640 - 0.5) * ACROSS) : 0;
-    *cz = n ? (float)(z + (0.5 - sy / n / high) * ACROSS * high / 640) : 0;
-    return n;
+        for (i = 0; seen[n] == 3 && i < quads; i++)
+            for (part = 0; part < 2; part++) {
+                Place p = part_place(&q[i], part);
+                if (in_box(&p, at, to_sun, 0, &t)) {
+                    seen[n] = 2;
+                }
+            }
+    }
+    for (n = 1; n < 5; n++)
+        if (seen[n] != seen[0])
+            return 0;
+    return seen[0];
 }
 
-static void read_back(void)
+static uint8_t *picture_back, *plain_back;
+static int bad;
+
+static void read_back(uint8_t *into)
 {
     FILE *f;
 
-    VkRenderer_EndFrame();
     if (!VkRenderer_Save("shadow.bmp") || !(f = fopen("shadow.bmp", "rb"))) { printf("no picture\n"); exit(3); }
-    if (fread(picture_back, 1, 54 + 640 * 480 * 4, f) != 54 + 640 * 480 * 4) exit(3);
+    if (fread(into, 1, 54 + WIDE * HIGH * 4, f) != 54 + WIDE * HIGH * 4) exit(3);
     fclose(f);
 }
 
-static QuadPlace quad_at_height(float x, float y, float z, float heading, int player, uint32_t picture, uint32_t body)
+static void keep(const char *name)
 {
-    QuadPlace q = { { x, y, z }, { sinf(heading), 0, cosf(heading) }, { 0, 1, 0 }, player, picture, body };
-    return q;
+    char path[600];
+
+    if (getenv("QPR2_TEST_PICTURES")) {
+        snprintf(path, sizeof path, "%s/%s.bmp", getenv("QPR2_TEST_PICTURES"), name);
+        VkRenderer_Save(path);
+    }
 }
 
-static int bad;
-static void expect(const char *what, float x, float y, float z, long n, float cx, float cz)
+/* Holds one view against the truth, `plain_back` being the same without the quads' shadows. */
+static void check(const char *what, const View *v, const uint32_t area[4], const Quad *q, int quads, double ground, double fades)
 {
-    float wx = x - light[0] / light[1] * y, wz = z - light[2] / light[1] * y;
-    int ok = n > 100 && fabsf(cx - wx) < 0.1f && fabsf(cz - wz) < 0.1f;
+    long shaded = 0, lit = 0, quad = 0, wrong_shaded = 0, wrong_lit = 0, wrong_quad = 0;
+    double flat = sun_way[1], worst = 0;
+    int px, py, k, ok;
 
-    printf("%s: %ld dark pixels round %.2f, %.2f; the light says %.2f, %.2f%s\n", what, n, cx, cz, wx, wz, ok ? "" : "  WRONG");
+    for (py = (int)area[1]; py < (int)(area[1] + area[3]); py++)
+        for (px = (int)area[0]; px < (int)(area[0] + area[2]); px++) {
+            const uint8_t *c = picture_back + 54 + 4 * (py * WIDE + px), *b = plain_back + 54 + 4 * (py * WIDE + px);
+            double away = 0, off = 0;
+            int is = truth(v, area, px, py, q, quads, ground, &away);
+
+            for (k = 0; k < 3; k++) {
+                double left = is == 2 ? dim[2 - k] / (dim[2 - k] + bright[2 - k] * flat) : 1, fog = (0xFF808890u >> 8 * k & 255), clear;
+                clear = fmin(1, fmax(0, away * fog_line[0] + fog_line[1]));
+                left = 1 - (1 - left) * fades;
+                /* the fog before it is not darkened */
+                off = fmax(off, fabs(c[k] - (is == 2 ? b[k] * left + fog * (1 - clear) * (1 - left) : b[k])));
+            }
+            if (is == 1) { quad++; wrong_quad += c[2] < 250 || c[1] > 5; }
+            if (is == 2) { shaded++; wrong_shaded += off > 6; worst = fmax(worst, off); }
+            if (is == 3) { lit++; wrong_lit += off > 3; }
+        }
+    ok = shaded > 150 && quad > 50 && lit > 5000 && wrong_shaded <= shaded / 50 && wrong_lit <= 20 && !wrong_quad;
+    printf("%s: %ld pixels in the shadow, %ld of them wrong; %ld in the light, %ld wrong; %ld on the quad, %ld wrong%s\n",
+           what, shaded, wrong_shaded, lit, wrong_lit, quad, wrong_quad, ok ? "" : "  WRONG");
     bad += !ok;
+}
+
+static const uint32_t whole[4] = { 0, 0, WIDE, HIGH };
+
+static void one(const char *what, View v, const Quad *q, int quads, double ground, How how, double fades)
+{
+    int turn, i;
+
+    memcpy(eye_now, v.eye, sizeof eye_now);
+    for (turn = 0; turn < 2; turn++) {
+        begin_records(0);
+        put_view(&v, whole, q, quads, how);
+        play(q, turn ? quads : 0);
+        read_back(turn ? picture_back : plain_back);
+    }
+    for (i = 0; what[i] && what[i] != ':'; i++)
+        ;
+    {   char name[80]; snprintf(name, sizeof name, "%.*s", i, what); keep(name); }
+    check(what, &v, whole, q, quads, ground, fades);
+}
+
+/* The game's vertex shaders are programs of its own; these two do what matters of them. */
+static void make_shaders(void)
+{
+    static const char code[] =
+        "ByteAddressBuffer vertex_data : register(t0);\n"
+        "cbuffer VshConstants : register(b0) { float4 k[192]; };\n"
+        "cbuffer Draw : register(b1) { uint4 stream_at[2]; uint4 stream_stride[2]; float4 screen; float4 alpha; float4 uv[4]; float4 fog_setup; float4 fog_color; };\n"
+        "struct Out { float4 pos : SV_Position; float4 d0 : COLOR0; float4 d1 : COLOR1; float4 t[4] : TEXCOORD0; float fog : FOG; };\n"
+        "Out main(uint id : SV_VertexID) {\n"
+        "  float4 v = float4(asfloat(vertex_data.Load3(stream_at[0].x + id * stream_stride[0].x)), 1);\n"
+        "  if (bent) v = float4(dot(v, k[30]), dot(v, k[31]), dot(v, k[32]), 1);\n"
+        "  float4 c = float4(dot(v, k[96]), dot(v, k[97]), dot(v, k[98]), dot(v, k[99]));\n"
+        "  float3 s = c.xyz / c.w * k[58].xyz + k[59].xyz;\n"
+        "  Out o;\n"
+        "  o.pos = float4(((s.x - screen.x) / screen.z * 2 - 1) * c.w, (1 - (s.y - screen.y) / screen.w * 2) * c.w, s.z / 16777215.0 * c.w, c.w);\n"
+        "  o.d0 = float4(k[110].rgb, 1); o.d1 = 0; o.t[0] = o.t[1] = o.t[2] = o.t[3] = float4(0, 0, 0, 1);\n"
+        "  o.fog = k[110].g > 0.1 ? c.w * k[186].x + k[186].y : 1;\n"
+        "  return o;\n}\n";
+    static char whole_code[4096];
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        Shader *s = &shaders[shader_count++];
+        s->handle = PLACED + (uint32_t)i;
+        s->length = 3;
+        s->declaration[0] = 1u << 29;
+        s->declaration[1] = 2u << 29 | 0x32 << 16;
+        s->declaration[2] = 0xFFFFFFFFu;
+        snprintf(whole_code, sizeof whole_code, "static const bool bent = %s;\n%s", i == 2 ? "true" : "false", code);
+        s->module = make_module(whole_code, 0);
+        s->world = 1;
+        s->lit = i > 0;
+        s->bends = i == 2;
+    }
 }
 
 static void smooth_test(void)
@@ -159,7 +468,7 @@ static void smooth_test(void)
     for (i = 0; i < 2; i++) {
         CaptureRecord r = { CAPTURE_QUADS, 2 * sizeof(QuadPlace) };
         /* the other order in each frame: they are told apart by body */
-        QuadPlace a = quad_at_height(100.0f + i, 5, 0, 0, 1, 0, 0x5000), b = quad_at_height(50.0f - i * 20, 5, 0, 0, 0, 7, 0x6000);
+        QuadPlace a = { { 100.0f + i, 5, 0 }, { 0, 0, 1 }, { 0, 1, 0 }, 1, 0, 0x5000 }, b = { { 50.0f - i * 20, 5, 0 }, { 0, 0, 1 }, { 0, 1, 0 }, 0, 7, 0x6000 };
         memcpy(data[i], &r, sizeof r);
         memcpy((char *)data[i] + sizeof r, i ? &a : &b, sizeof a);
         memcpy((char *)data[i] + sizeof r + sizeof a, i ? &b : &a, sizeof a);
@@ -173,65 +482,123 @@ static void smooth_test(void)
     bad += frame_quad_count != 2 || fabsf(frame_quads[0].at[0] - 100.25f) > 1e-3f || fabsf(frame_quads[1].at[0] - 30) > 1e-3f;
 }
 
+/* Rides far over the map: the ground must be there in every picture, made and brought in the background. */
+static void ride(void)
+{
+    double worst = 0, sum = 0;
+    int i, holes = 0, frames_of = 400;
+
+    for (i = 0; i < frames_of; i++) {
+        double x = -900 + i * 4.5, z = -700 + i * 3.0, since;
+        View v = look_at(x, 6, z, x + 9, 2, z + 6, 640.0 / 480);
+        Quad q = { { x + 9, 0.6, z + 6 }, 1.0, 0 };
+        const uint8_t *c;
+
+        memcpy(eye_now, v.eye, sizeof eye_now);
+        begin_records(0);
+        put_view(&v, whole, &q, 1, (How){ 0 });
+        since = clock_ms();
+        play(&q, 1);
+        since = clock_ms() - since;
+        if (i > 2) {
+            sum += since;
+            worst = fmax(worst, since);
+        }
+        if (i % 5 == 0) {
+            read_back(picture_back);
+            c = picture_back + 54 + 4 * (470 * WIDE + 20);      /* near the bottom: blue where there is none */
+            holes += c[0] > c[2];
+        }
+    }
+    printf("a ride of %d pictures over the map: %.2f ms on the processor each, the longest %.1f ms; %d without ground\n", frames_of,
+           sum / (frames_of - 3), worst, holes);
+    bad += holes != 0;
+}
+
 int main(int argc, char **argv)
 {
-    static const Scenery none = { NULL, NULL };
-    static const float heights[] = { 0.6f, 3, 8, 14 };
-    float cx, cz;
-    char what[80];
-    long n;
+    Quad q[3] = { { { 500, 0.62, -300 }, 0.9, 0 } }, far_off = { { 3700, 1.4, -3600 }, 2.4, -0.4 };
+    const How usual = { 0 }, last = { 1, 0, 0, 0 }, games = { 0, 1, 0, 0 }, prop = { 0, 1, 1, 0 }, bones = { 0, 0, 0, 1 };
     int i;
 
     (void)argc;
-    picture_back = malloc(54 + 640 * 480 * 4);
+    records = malloc(8 << 20);
+    picture_back = malloc(54 + WIDE * HIGH * 4);
+    plain_back = malloc(54 + WIDE * HIGH * 4);
     smooth_test();
     VkRenderer_Create(1, argv[1], failed);
-    scenery = &none;
-    for (i = 0; i < 4; i++) {
-        VkRenderer_BeginFrame();
-        frame_quads[0] = quad_at_height(500, heights[i], -300, 0.9f, 1, 0, 0x5000);
-        frame_quad_count = 1;
-        draw_picture(0, 0);
-        fill(&screen, 1, 0.5f);
-        view(500, -300, 0, 1, 1);
-        read_back();
-        n = dark_at(0, 1, 500, -300, &cx, &cz);
-        snprintf(what, sizeof what, "%.1f m up", heights[i]);
-        expect(what, 500, heights[i], -300, n, cx, cz);
+    VkRenderer_SetScenery(Scenery_Open());
+    make_shaders();
+    begin_records(1);
+    play(q, 0);
+
+    /* a small map: the game draws the ground */
+    one("small map", look_at(503, 3.4, -306, 500, 0.2, -300, 640.0 / 480), q, 1, 0, games, 1);
+    /* a large one, whose ground is ours */
+    map_file = argv[2];
+    one("large map", look_at(503, 3.4, -306, 500, 0.2, -300, 640.0 / 480), q, 1, 0, usual, 1);
+    one("quads drawn last", look_at(495, 2.4, -303, 500, 0.2, -300, 640.0 / 480), q, 1, 0, last, 1);
+    one("a rider of bones", look_at(499, 5, -294, 500, 0.2, -299.5, 640.0 / 480), q, 1, 0, bones, 1);
+    q[0].at[1] = 7;
+    q[0].pitch = 0.7;
+    soft = 7;
+    one("seven metres up and tipped", look_at(509, 9, -287, 501, 1, -297, 640.0 / 480), q, 1, 0, usual, 1);
+    soft = 2.5;
+    one("at the far corner of 8 km", look_at(3704, 4, -3607, 3700, 0.4, -3600, 640.0 / 480), &far_off, 1, 0, usual, 1);
+    q[0].at[1] = 0.62;
+    q[0].pitch = 0;
+    q[1] = (Quad){ { 503, 0.62, -298 }, 2.2, 0.1 };
+    q[2] = (Quad){ { 501.4, 0.62, -300.4 }, 0.7, 0 };           /* shadow upon shadow */
+    one("three together", look_at(499, 5, -294, 501, 0.2, -299.5, 640.0 / 480), q, 3, 0, usual, 1);
+    zoom = 60;                          /* through a long lens: far enough for half of it to be fog */
+    one("three from afar in the fog", look_at(420, 160, 70, 501, 0.2, -299.5, 640.0 / 480), q, 3, 0, usual, 1);
+    one("the same on a small map", look_at(420, 160, 70, 501, 0.2, -299.5, 640.0 / 480), q, 3, 0, games, 1);
+    zoom = 1.6;
+
+    {   /* split screen, one above the other */
+        const uint32_t areas[2][4] = { { 0, 0, WIDE, HIGH / 2 }, { 0, HIGH / 2, WIDE, HIGH / 2 } };
+        View v[2] = { look_at(503, 3.4, -294, 500, 0.2, -299, 640.0 / 240), look_at(3704, 4, -3607, 3700, 0.4, -3600, 640.0 / 240) };
+        Quad two[2] = { q[0], far_off };
+        for (i = 0; i < 2; i++) {
+            begin_records(0);
+            put_view(&v[0], areas[0], two, 2, usual);
+            memcpy(eye_now, v[0].eye, sizeof eye_now);
+            {   /* the second player's view is cleared for itself */
+                CaptureClear c = { { 0x100, 0x200, WIDE, HIGH }, 0x01, 0, { 0, HIGH / 2, WIDE, HIGH / 2 } };
+                put(CAPTURE_CLEAR, &c, sizeof c, NULL, 0);
+            }
+            put_view(&v[1], areas[1], two, 2, usual);
+            play(two, i ? 2 : 0);
+            read_back(i ? picture_back : plain_back);
+        }
+        keep("split screen");
+        check("split screen, first", &v[0], areas[0], two, 2, 0, 1);
+        check("split screen, second", &v[1], areas[1], two, 2, 0, 1);
     }
-    /* two views of one picture, each with its own rider, and a third rider's picture drawn as often */
-    for (i = 0; i < 6; i++) {
-        VkRenderer_BeginFrame();
-        frame_quads[0] = quad_at_height(0, 1, 0, 0, 1, 0x10000, 0x5000);
-        frame_quads[1] = quad_at_height(900, 2, 70, 2, 1, 0, 0x6000);
-        frame_quads[2] = quad_at_height(-900, 2, 70, 1, 0, 0x30000, 0x7000);
-        frame_quad_count = 3;
-        draw_picture(0, 0);
-        draw_picture(1, 1);
-        draw_picture(2, 2);
-        fill(&screen, 1, 0.5f);
-        view(0, 0, 0, 2, 1);
-        view(900, 70, 1, 2, 1);
-        read_back();
+
+    {   /* an object of the track's has its baked shadow: a quad beside it does not give it another */
+        View v = look_at(503, 3.4, -306, 500, 0.2, -300, 640.0 / 480);
+        Quad away = { { 540, 0.62, -300 }, 0, 0 };
+        map_file = "";
+        memcpy(eye_now, v.eye, sizeof eye_now);
+        for (i = 0; i < 60; i++) {      /* seen from afar first */
+            begin_records(0);
+            put_view(&v, whole, &away, 1, prop);
+            play(&away, 1);
+        }
+        for (i = 0; i < 4; i++) {
+            begin_records(0);
+            put_view(&v, whole, q, 1, prop);
+            play(q, i < 3);
+            if (i == 2) read_back(picture_back);
+        }
+        keep("beside an object");
+        i = caster_count;
+        printf("beside an object: %d parts found (2)%s\n", i, i == 2 ? "" : "  WRONG");
+        bad += i != 2;
     }
-    n = dark_at(0, 2, 0, 0, &cx, &cz);
-    expect("split screen, first", 0, 1, 0, n, cx, cz);
-    n = dark_at(1, 2, 900, 70, &cx, &cz);
-    expect("split screen, second", 900, 2, 70, n, cx, cz);
-    /* far more pictures than there is room to remember: later races still get theirs */
-    for (i = 3; i < 90; i++) {
-        VkRenderer_BeginFrame();
-        frame_quads[0] = quad_at_height(0, 1, 0, 0, 0, 0x10000u * (i + 1), 0x5000);
-        frame_quad_count = 1;
-        draw_picture(i, 0);
-        fill(&screen, 1, 0.5f);
-        view(0, 0, 0, 1, 1);
-        if (i < 89)
-            VkRenderer_EndFrame();
-    }
-    read_back();
-    n = dark_at(0, 1, 0, 0, &cx, &cz);
-    expect("the 90th picture", 0, 1, 0, n, cx, cz);
+    map_file = argv[2];
+    ride();
     VkRenderer_Close();
     printf("complaints from Vulkan's checks: %u\n", VkRenderer_Complaints());
     return bad || VkRenderer_Complaints() ? 1 : 0;

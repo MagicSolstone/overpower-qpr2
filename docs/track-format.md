@@ -342,25 +342,34 @@ move and the sky choice does not turn it.
   lighting they shipped with.
 - An object whose triangles cannot be read (the game's big trees) casts a
   rounded stand-in half as wide as its outline.
+- A shadow takes away the sun and leaves the ambient light, whatever casts it: at
+  most tracks' colours that is 38 of 100 on flat ground, a little bluish. On a
+  large map the game works it out at each point; on a small one it is painted in at
+  save time, from the map's colours then.
 - Quads and riders get a shadow on your own ground from our renderer, live
   (Vulkan only, ticked box or not). The game makes its own by drawing the
-  track's surfaces under a quad again, and your ground has none. Ours uses the
-  game's own silhouette: each draw the game makes of a quad or rider part into
-  its 256 square picture is made again into a mask of ours, with the depth test
-  on, and the ground point under each quad is put through the picture's own
-  camera (the rows most of its draws share; every part has its own place in
-  them) from the quad's frame, along the light, so it falls right on slopes and
-  from a quad in the air (it fades out between 16 and 24 m along the light). Points inside the quad's own volume are left
-  alone, so a rider does not shade the seat (`vk_quad_shadows.inc`). Which quads,
-  and where, is noted as the game asks for each one's shadow (`000AB0F0`,
-  `Quads_Read`); the quad each camera follows is added from the camera's target,
-  since the game does not ask for that one in its own view. The places are recorded
-  with the frame, on the game's thread (`CAPTURE_QUADS`), and above 60 pictures a
-  second blended with it (`blend_quads` in `smooth.c`): read while drawing, they are
-  those of a later moment and the shadow jumps about under its quad.
-  `tools/test_quad_shadows.py` draws some and measures where they fall. A quad's picture is the address its
-  effects object holds (`+188`, first word, `+4`), so each is matched exactly;
-  the followed quad's is the one drawn every frame.
+  track's surfaces under a quad again, and your ground has none. Ours is a
+  shadow map (`vk_quad_shadows.inc`): each part of a quad or rider that the game
+  draws into the view is drawn again as the sun sees it. Its place is the draw's
+  matrix (c96 to c99) divided by the camera's; a part is what is solid, under 3 m
+  in radius and within 4 m of a quad, unless its model has been standing still far
+  from any quad (then it is the track's, and its shadow a baked one). So the shape
+  is that of the picture being drawn, limbs and lean included, at any frame rate.
+  It is followed 24 m down the sun's rays, growing softer, and fades over the last 8.
+  - Our own ground asks the map as it is shaded; where a quad's shadow meets a
+    baked one, the sun is taken away once.
+  - What the game draws itself (the ground of a small map, ramps) is shaded
+    afterwards, by the place each pixel's depth gives. The quads are drawn into a
+    second depth picture from the camera to know their own pixels, which are left
+    alone. Here a quad's shadow inside a painted one is darker than either.
+  - A quad off the screen is not drawn by the game, so it casts nothing.
+  - Where the quads are comes with the frame, noted on the game's thread
+    (`CAPTURE_QUADS`; `000AB0F0`, `Quads_Read`; the quad each camera follows is added
+    from the camera's target).
+  - The log's `[QUADSHADOW]` line, about twice a minute, says how many quads and
+    parts were found. "0 of them in view with 0 parts" in a race is a fault.
+  - `tools/test_quad_shadows.py` draws made-up frames and holds every pixel
+    against the sun's rays.
 - The Studio's 3D view does not show them.
 
 ### Lamps (street lights)

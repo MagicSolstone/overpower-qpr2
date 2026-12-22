@@ -28,7 +28,8 @@
 
 #define IN_FLIGHT     2
 #define MAX_SHADERS   256
-#define MAX_TARGETS   512                 /* a quad's shadow takes two: the game's picture and our mask */
+#define MAX_TARGETS   512
+#define CAST_BIT      0x40000000u        /* addresses of our own targets: out of the game's memory */
 #define MAX_SAMPLERS  64
 #define MAX_PIPELINES 4096                 /* a power of two */
 #define MAX_SETS      4096                 /* a power of two */
@@ -94,6 +95,7 @@ typedef struct {
     int broken;
     int world;                  /* places points with the matrix in c96..c99 */
     int lit;                    /* and lights them with c101..c103 */
+    int bends;                  /* and picks constants by the vertex: a model with bones */
 } Shader;
 static Shader shaders[MAX_SHADERS];
 static int shader_count;
@@ -118,6 +120,46 @@ typedef struct {
 } Target;
 static Target targets[MAX_TARGETS], *in_pass;
 static int target_count;
+
+/* Where in its list something named by a number was last found. The lists are long and their
+ * records large, and every draw looks in all three: too slow one by one. */
+#define SEEN_ROOM 1024                      /* a power of two */
+static uint16_t shader_seen[SEEN_ROOM], pixel_seen[SEEN_ROOM], target_seen[SEEN_ROOM];
+
+static uint16_t *seen_at(uint16_t *seen, uint32_t number)
+{
+    return &seen[(number * 2654435761u) >> 22];
+}
+
+static int find_shader(uint32_t handle)
+{
+    uint16_t *seen = seen_at(shader_seen, handle);
+    int i;
+
+    if (*seen < shader_count && shaders[*seen].handle == handle)
+        return *seen;
+    for (i = 0; i < shader_count; i++)
+        if (shaders[i].handle == handle) {
+            *seen = (uint16_t)i;
+            return i;
+        }
+    return -1;
+}
+
+static int find_pixel_shader(uint32_t handle)
+{
+    uint16_t *seen = seen_at(pixel_seen, handle);
+    int i;
+
+    if (*seen < pixel_count && pixels_of[*seen].handle == handle)
+        return *seen;
+    for (i = 0; i < pixel_count; i++)
+        if (pixels_of[i].handle == handle) {
+            *seen = (uint16_t)i;
+            return i;
+        }
+    return -1;
+}
 
 typedef struct { const uint8_t *data; uint32_t at, bytes, placed; } Blob;
 static Blob kept[BLOB_IDS], passing[BLOB_IDS], missing;
@@ -396,8 +438,6 @@ static void begin_pass(Target *t)
     bound.have_area = 0;
 }
 
-static unsigned commands_serial;           /* which commands are being recorded */
-
 static void begin_commands(void)
 {
     VkCommandBufferBeginInfo info = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
@@ -405,7 +445,8 @@ static void begin_commands(void)
     CHECK(vkResetCommandPool(device, now->pool, 0));
     CHECK(vkBeginCommandBuffer(now->cb, &info));
     memset(&bound, 0, sizeof bound);
-    commands_serial++;
+    if (index_buffer.buffer)
+        vkCmdBindIndexBuffer(now->cb, index_buffer.buffer, 0, VK_INDEX_TYPE_UINT16);
     /* Every picture is its own submission, and nothing else orders it after the one
      * before: they share the screen, the shadow targets and the textures. Without
      * this the card may start a picture while the last is still being drawn, which
@@ -466,9 +507,15 @@ static Target *target_of(const CaptureTarget *t)
     Target *r;
     int i;
 
-    for (i = 0; i < target_count; i++)
-        if (targets[i].key == key)
-            break;
+    uint16_t *seen = seen_at(target_seen, t->color ^ t->depth * 31);
+
+    if (*seen < target_count && targets[*seen].key == key)
+        i = *seen;
+    else
+        for (i = 0; i < target_count; i++)
+            if (targets[i].key == key)
+                break;
+    *seen = (uint16_t)i;
     if (i == MAX_TARGETS) {
         fprintf(stderr, "[VULKAN] too many targets\n");
         s_fail();
@@ -491,8 +538,9 @@ static Target *target_of(const CaptureTarget *t)
     end_pass();
     r->base_width = t->width;
     r->base_height = t->height;
-    r->width = t->width * scale;
-    r->height = t->height * scale;
+    /* the quads' cast is large as it is */
+    r->width = t->width * (t->width > 640 && (t->color & CAST_BIT) && scale > 2 ? 2 : scale);
+    r->height = t->height * (t->width > 640 && (t->color & CAST_BIT) && scale > 2 ? 2 : scale);
     r->data = t->color;
     make_image(&r->color, r->width, r->height, 1, VK_FORMAT_R8G8B8A8_UNORM,
                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
@@ -827,7 +875,7 @@ static Target *screen_target(void)
 
     for (i = 0; i < target_count; i++) {
         Target *r = &targets[i];
-        if (r->frame != s_frame)
+        if (r->frame != s_frame || (r->data & CAST_BIT))
             continue;
         if (!best || r->width * r->height > best->width * best->height
             || (r->width * r->height == best->width * best->height && r->order > best->order))
@@ -1422,7 +1470,9 @@ static VkDescriptorSet set_of(const SetKey *k)
     draw.range = sizeof(DrawConstants);
     data.buffer = vertex_buffer.buffer;
     data.offset = 0;
-    data.range = VK_WHOLE_SIZE;
+    data.range = IN_FLIGHT * VERTEX_PASSING + VERTEX_KEPT;
+    if (data.range > properties.limits.maxStorageBufferRange)
+        data.range = properties.limits.maxStorageBufferRange;
     for (n = 0; n < 4; n++) {
         images[n].sampler = VK_NULL_HANDLE;
         images[n].imageView = k->view[n];
@@ -1522,10 +1572,26 @@ static void clear(const CaptureClear *c, int has_viewport)
         what[n].clearValue.depthStencil.depth = 1.0f;
         vkCmdClearAttachments(now->cb, 1, &what[n], 1, &where);
     }
-    quad_mask_clear(c, has_viewport);
 }
 
-/* One draw. `over`, if given, stands for the draw's constants (the quad's shadow mask: vk_quad_shadows.inc). */
+/* Has the shader's module made, if it can be. */
+static int build_vertex_shader(Shader *vs)
+{
+    static char code[256 * 1024];
+
+    if (!vs->module && !vs->broken) {
+        Draw_VertexShaderSource(code, sizeof code, vs->program, vs->words, vs->declaration);
+        vs->module = make_module(code, 0);
+        vs->broken = !vs->module;
+        vs->world = strstr(code, "k[96]") && strstr(code, "k[99]");
+        vs->lit = vs->world && strstr(code, "k[101]") && strstr(code, "k[102]") && strstr(code, "k[103]");
+        vs->bends = strstr(code, " + a0)") != NULL;
+    }
+    return vs->module != VK_NULL_HANDLE;
+}
+
+/* One draw. `over`, if given, stands for the draw's constants, and the draw is one of ours
+ * (a quad's shadow: vk_quad_shadows.inc), not of the game's own picture. */
 static void draw_one(const CaptureDraw *d, const float (*over)[4])
 {
     Target *target = (dbg.draws++, use_target(&d->target));
@@ -1548,11 +1614,7 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
         constants = &patched;
         bound.have_constants = 0;                   /* not the ones the other draws share */
     }
-    for (k = 0; k < shader_count; k++)
-        if (shaders[k].handle == d->vertex_shader)
-            vs_index = k;
-    if (target && !over)
-        note_picture(d, target);
+    vs_index = find_shader(d->vertex_shader);
     if (!target || vs_index < 0 || d->primitive < 5 || !constants->data || !state->data
         || constants->bytes < CAPTURE_CONSTANTS || (indices && !indices->placed))
         goto skip;
@@ -1560,16 +1622,8 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
         if (d->stream_blob[k] && !blob_of(d->stream_blob[k])->placed)
             goto skip;
     vs = &shaders[vs_index];
-    if (!vs->module && !vs->broken) {
-        Draw_VertexShaderSource(code, sizeof code, vs->program, vs->words, vs->declaration);
-        vs->module = make_module(code, 0);
-        vs->broken = !vs->module;
-        vs->world = strstr(code, "k[96]") && strstr(code, "k[99]");
-        vs->lit = vs->world && strstr(code, "k[101]") && strstr(code, "k[102]") && strstr(code, "k[103]");
-    }
-    for (k = 0; k < pixel_count; k++)
-        if (pixels_of[k].handle == d->pixel_shader)
-            ps_index = k;
+    build_vertex_shader(vs);
+    ps_index = find_pixel_shader(d->pixel_shader);
     ps = ps_index < 0 ? &plain_pixel : &pixels_of[ps_index];
     if (!ps->module) {
         Draw_PixelShaderSource(code, sizeof code, ps_index < 0 ? NULL : ps->definition);
@@ -1677,12 +1731,6 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
     return;
 skip:
     s_stats.skipped++;
-}
-
-static void draw(const CaptureDraw *d)
-{
-    draw_one(d, NULL);
-    quad_mask_draw(d);
 }
 
 /* ---- visibility tests -------------------------------------------------- */
@@ -2077,16 +2125,44 @@ void VkRenderer_BeginFrame(void)
     s_frame++;
     memset(&s_stats, 0, sizeof s_stats);
     vertex_passing = index_passing = 0;
-    vkCmdBindIndexBuffer(now->cb, index_buffer.buffer, 0, VK_INDEX_TYPE_UINT16);
 }
 
-/* The frame's quads come at its end, and are wanted from its first draws on. */
+static int taken_ahead;                 /* this frame's model data is on the card already */
+
+static void reset_kept(void)
+{
+    uint32_t i;
+
+    /* the kept data is written over next, so the card must be done with it */
+    if (s_stats.draws) {
+        finish_now();
+    } else {
+        for (i = 0; i < IN_FLIGHT; i++)
+            if (frames[i].submitted)
+                CHECK(vkWaitForFences(device, 1, &frames[i].fence, VK_TRUE, UINT64_MAX));
+    }
+    for (i = 0; i < BLOB_IDS; i++)
+        kept[i].placed = 0;
+    vertex_kept = index_kept = 0;
+    forget_pieces();
+}
+
+static void forget_textures(void)
+{
+    for (int i = 0; i < (int)TEXTURE_IDS; i++)
+        textures[i].have = 0;
+}
+
+/* The frame's quads come at its end, and are wanted from its first draws on. Where there
+ * are any, so is everything that may be a part of one: their shadows are drawn before all
+ * of the frame's own draws are. A frame of the game's own tracks has none, and is left be. */
 void VkRenderer_TakeQuads(const uint8_t *records, size_t used)
 {
-    size_t at = 0;
+    size_t at;
 
-    frame_quad_count = 0;
-    while (at + sizeof(CaptureRecord) <= used) {
+    frame_quad_count = solid_draw_count = 0;
+    taken_ahead = 0;
+    for (at = 0; at + sizeof(CaptureRecord) <= used; ) {
         const CaptureRecord *r = (const CaptureRecord *)(records + at);
 
         if (r->type == CAPTURE_QUADS && r->bytes / sizeof(QuadPlace) <= GAME_QUADS) {
@@ -2095,18 +2171,33 @@ void VkRenderer_TakeQuads(const uint8_t *records, size_t used)
         }
         at += sizeof *r + r->bytes;
     }
+    if (!frame_quad_count || !scenery)
+        return;
+    taken_ahead = 1;
+    for (at = 0; at + sizeof(CaptureRecord) <= used; ) {
+        const CaptureRecord *r = (const CaptureRecord *)(records + at);
+
+        if (r->type == CAPTURE_RESET)
+            reset_kept();
+        else if (r->type == CAPTURE_BLOB)
+            take_blob((const CaptureBlob *)(r + 1), r->bytes - (uint32_t)sizeof(CaptureBlob));
+        else if (r->type == CAPTURE_SHADER && find_shader(((const CaptureShader *)(r + 1))->handle) < 0)
+            take_shader((const CaptureShader *)(r + 1));
+        else if (r->type == CAPTURE_DRAW)
+            shadow_look((const CaptureDraw *)(r + 1));
+        at += sizeof *r + r->bytes;
+    }
 }
 
 void VkRenderer_Record(uint32_t type, const void *body, uint32_t bytes)
 {
-    uint32_t i;
-
     switch (type) {
     case CAPTURE_BLOB:
-        take_blob(body, bytes - sizeof(CaptureBlob));
+        if (!taken_ahead)
+            take_blob(body, bytes - sizeof(CaptureBlob));
         break;
     case CAPTURE_DRAW:
-        draw(body);
+        draw_one(body, NULL);
         break;
     case CAPTURE_CLEAR:
         clear(body, bytes >= sizeof(CaptureClear));
@@ -2124,20 +2215,9 @@ void VkRenderer_Record(uint32_t type, const void *body, uint32_t bytes)
         take_pixel_shader(body);
         break;
     case CAPTURE_RESET:
-        /* the kept data is written over next, so the card must be done with it */
-        if (s_stats.draws) {
-            finish_now();
-            vkCmdBindIndexBuffer(now->cb, index_buffer.buffer, 0, VK_INDEX_TYPE_UINT16);
-        } else {
-            for (i = 0; i < IN_FLIGHT; i++)
-                if (frames[i].submitted)
-                    CHECK(vkWaitForFences(device, 1, &frames[i].fence, VK_TRUE, UINT64_MAX));
-        }
-        for (i = 0; i < BLOB_IDS; i++)
-            kept[i].placed = 0;
-        for (i = 0; i < TEXTURE_IDS; i++)
-            textures[i].have = 0;
-        vertex_kept = index_kept = 0;
+        if (!taken_ahead)
+            reset_kept();
+        forget_textures();
         break;
     }
 }

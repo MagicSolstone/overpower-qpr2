@@ -274,7 +274,8 @@ map, Linux harness): a texture, times a vertex colour, times two, then fog blend
 the distance along the view, from half the draw distance (350 m) to all of it (700 m),
 in the colour `4C4C4C`. New ground from the Studio is lit by the game's shader as well:
 the track's ambient plus sun x max(normal . (-0.175, 0.827, -0.535), 0), over a colour
-the Studio has already shaded. That is why sand on it looks washed out. The original
+the Studio has already shaded. That is why sand on it looked washed out (from 1.0.14 on
+that colour is the same all over; a map made before needs saving again). The original
 ground is mostly drawn with its light already in the vertex colours.
 
 **What ours does** (`ground_mesh.c`, `vulkan/vk_scenery.inc`):
@@ -288,8 +289,10 @@ ground is mostly drawn with its light already in the vertex colours.
   far ground uneven in tone. Steep ground is textured from the sides too, so it does
   not stretch.
 - Light: the ambient and sun colours of the track, read off the game's lit draws
-  (before the first one is seen: those of Dunes1), on smooth normals. Flat ground
-  comes out as bright as its texture, which is close to the original Dunes sand.
+  (before the first one is seen: those of Dunes1), on smooth normals. Under those of
+  Dunes1 flat ground comes out as bright as its texture, which is close to the
+  original Dunes sand; a darker or brighter track light darkens or brightens it as it
+  does the quads. A shadow, baked or a quad's, takes away the sun's part of it.
 - Fog: the game's own start, end and colour for the view.
 - Levels of detail: every height within one tile of the camera's, every 4th to three
   tiles, every 8th to six. Where two levels meet, the finer side's edge is laid on the
@@ -332,13 +335,12 @@ flat ground).
   textures or fog; it was not run.
 - Shadows of quads and riders: the game's own do not show on our ground, since
   it makes them from the track's surfaces. Ours are drawn in their place, and
-  hills and objects cast their own (track-format.md, "Cast shadows"). Looked at
-  headless on Linux, on a large and a small map; split screen was not.
-- One buffer per tile, made off the drawing thread and culled to the view. Now the
-  whole near ground is rebuilt and uploaded, waiting for the GPU, each time the camera
-  enters another tile.
-- Split screen: one set of tiles is kept, so two cameras over different tiles would
-  rebuild it at every view. Not tried.
+  hills and objects cast their own (track-format.md, "Cast shadows"), checked in
+  tests only since they became a shadow map (`tools/test_quad_shadows.py`).
+- One buffer per tile, culled to the view. The near ground is rebuilt whole when the
+  camera enters another tile, but on a thread of its own (`maker` in `scenery.c`), and
+  put on the card 6 MB a picture while the old one is still drawn (`bring_ground`), so
+  no picture waits for it.
 - Levels of detail change as a step: morphing.
 - Dust and spray on our ground: not looked at.
 - Which textures a large map uses cannot be chosen: one for each kind of surface.

@@ -1574,6 +1574,18 @@ const noiseAt=(x,y)=>{               // smooth random 0..1, from a hash of the g
   const i=Math.floor(x), j=Math.floor(y), fx=x-i, fy=y-j, sx=fx*fx*(3-2*fx), sy=fy*fy*(3-2*fy);
   return (h(i,j)*(1-sx)+h(i+1,j)*sx)*(1-sy)+(h(i,j+1)*(1-sx)+h(i+1,j+1)*sx)*sy;
 };
+// a small map's shadows are painted for these colours: others need them painted again
+const lightState=()=>JSON.stringify(["mAmbientColour","mSunColour"].map(k=>{const c=(track.colours||{})[k]; return c&&[+c.R,+c.G,+c.B]}));
+// What a shadow leaves of the ground's light, for red, green and blue: the ambient of all
+// the game lights it with. A slope the sun hardly reaches has little to lose.
+function skyShare(x,z){
+  const of=(name,usual)=>{const c=(track.colours||{})[name]; return c?["R","G","B"].map(k=>+c[k]||0):usual};
+  const sky=of("mAmbientColour",[.4,.4,.5]), sun=of("mSunColour",[.8,.8,.7]), y=(a,b)=>View3D.terrainHeight(a,b);
+  const l=y(x-1,z), r=y(x+1,z), n=y(x,z-1), f=y(x,z+1);
+  const dx=l===null||r===null?0:(l-r)/2, dz=n===null||f===null?0:(n-f)/2;
+  const facing=Math.max(0,(dx*SUN[0]+SUN[1]+dz*SUN[2])/Math.hypot(dx,1,dz));
+  return sky.map((s,i)=>s/Math.max(s+sun[i]*facing,.001));
+}
 async function bakeTiles(t,shade){
   const N=128,T=16,S=512,step=t.size/N,tileM=T*step, tex=await Promise.all(t.textures.map(texturePixels)), out={};
   const kinds=t.textures.length;
@@ -1606,7 +1618,8 @@ async function bakeTiles(t,shade){
           const al=f.d[a+3]/255;
           r+=(f.d[a]*al+(f.base?f.base[0]:0)*(1-al))*q; g+=(f.d[a+1]*al+(f.base?f.base[1]:0)*(1-al))*q; b+=(f.d[a+2]*al+(f.base?f.base[2]:0)*(1-al))*q;
         }
-        const o=(py*S+px)*3, lit=shade?1-.45*shade.at(x,z)/255:1; rgb[o]=r*lit; rgb[o+1]=g*lit; rgb[o+2]=b*lit;
+        const o=(py*S+px)*3, dark=shade?shade.at(x,z)/255:0, left=dark?skyShare(x,z):null;
+        rgb[o]=r*(left?1-dark*(1-left[0]):1); rgb[o+1]=g*(left?1-dark*(1-left[1]):1); rgb[o+2]=b*(left?1-dark*(1-left[2]):1);
       }
     }
     const zipped=await new Response(new Blob([rgb]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
@@ -1978,7 +1991,7 @@ async function openTrack(name,keepView){
   track=await api("/api/track/"+name).catch(failed);
   Tiled.close();
   if(track.terrain&&track.terrain.tiled) await Tiled.open(name,track.terrain).catch(failed);
-  trailPick=null; track.roadsWas=JSON.stringify(trails());
+  trailPick=null; track.roadsWas=JSON.stringify(trails()); track.lightWas=lightState();
   track.name=name; track.removed=[]; track.terrainChanged=false; track.lighting=track.custom&&track.custom.lighting; track.lightingChanged=false;
   track.lights=JSON.parse(JSON.stringify((track.custom&&track.custom.lights)||[])); track.lightsWas=JSON.stringify(track.lights);
   track.boxes.push(...(track.line||[]).map((p,i)=>linePoint(i+1,p.slice(0,3),p[3].map(n=>n+1),p[4])));
@@ -2225,7 +2238,7 @@ async function save(){
   const ours=!!(track.custom&&track.terrain), wanted=ours&&$("#shadows").checked;
   const thing=b=>b.kind==="object";
   const stale=ours&&(wanted!==track.custom.shadows||track.terrainChanged||
-    (wanted&&(boxes.some(thing)||added.some(thing)||track.removed.length||(track.terrain.tiled&&Tiled.changed))));
+    (wanted&&(boxes.some(thing)||added.some(thing)||track.removed.length||(track.terrain.tiled?Tiled.changed:lightState()!==track.lightWas))));
   if(lineState()!==track.lineWas) changes.line=lineForSaving();
   try{
     say("Saving...");

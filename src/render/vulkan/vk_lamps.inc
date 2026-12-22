@@ -32,9 +32,6 @@ static struct {
     VkDescriptorSetLayout slots;
     VkPipelineLayout layout;
     VkPipeline brighten, tint;
-    VkDescriptorPool pool;
-    struct { VkImageView depth; VkDescriptorSet set; unsigned serial; } sets[8];
-    int set_count;
     int failed;
 } lamps;
 
@@ -104,27 +101,8 @@ static void make_lamp_pipelines(void)
     VkDescriptorSetLayoutCreateInfo slots = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
     VkPushConstantRange lamp = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128 };
-    VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 8 };
-    VkDescriptorPoolCreateInfo pool = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-    VkPipelineShaderStageCreateInfo stages[2];
-    VkPipelineVertexInputStateCreateInfo input = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-    VkPipelineInputAssemblyStateCreateInfo assembly = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
-    VkPipelineViewportStateCreateInfo viewport = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
-    VkPipelineRasterizationStateCreateInfo raster = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
-    VkPipelineMultisampleStateCreateInfo samples = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
-    VkPipelineColorBlendAttachmentState blend = { 0 };
-    VkPipelineColorBlendStateCreateInfo blending = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
-    VkDynamicState moving[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
-    VkPipelineDynamicStateCreateInfo dynamic = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
-    VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
-    int i, kind;
+    VkShaderModule vs, ps;
 
-    if (!under.pass)
-        make_under_pipeline();              /* its render pass: the colour alone */
-    if (under.failed) {
-        lamps.failed = 1;
-        return;
-    }
     binding.binding = SLOT_TEXTURES;
     binding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
     binding.descriptorCount = 1;
@@ -137,89 +115,15 @@ static void make_lamp_pipelines(void)
     layout.pushConstantRangeCount = 1;
     layout.pPushConstantRanges = &lamp;
     CHECK(vkCreatePipelineLayout(device, &layout, NULL, &lamps.layout));
-    pool.maxSets = 8;
-    pool.poolSizeCount = 1;
-    pool.pPoolSizes = &size;
-    CHECK(vkCreateDescriptorPool(device, &pool, NULL, &lamps.pool));
-
-    memset(stages, 0, sizeof stages);
-    for (i = 0; i < 2; i++) {
-        stages[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        stages[i].stage = i ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
-        stages[i].module = make_module(i ? lamp_pixels : lamp_vertex, i);
-        stages[i].pName = "main";
-        if (!stages[i].module) {
-            lamps.failed = 1;
-            return;
-        }
+    vs = make_module(lamp_vertex, 0);
+    ps = make_module(lamp_pixels, 1);
+    if (!vs || !ps) {
+        lamps.failed = 1;
+        return;
     }
-    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    viewport.viewportCount = viewport.scissorCount = 1;
-    raster.polygonMode = VK_POLYGON_MODE_FILL;
-    raster.cullMode = VK_CULL_MODE_NONE;
-    raster.lineWidth = 1;
-    samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-    blend.blendEnable = VK_TRUE;
-    blend.colorBlendOp = VK_BLEND_OP_ADD;
-    blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-    blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-    blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    blend.alphaBlendOp = VK_BLEND_OP_ADD;
-    blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
-    blending.attachmentCount = 1;
-    blending.pAttachments = &blend;
-    dynamic.dynamicStateCount = 2;
-    dynamic.pDynamicStates = moving;
-    info.stageCount = 2;
-    info.pStages = stages;
-    info.pVertexInputState = &input;
-    info.pInputAssemblyState = &assembly;
-    info.pViewportState = &viewport;
-    info.pRasterizationState = &raster;
-    info.pMultisampleState = &samples;
-    info.pColorBlendState = &blending;
-    info.pDynamicState = &dynamic;
-    info.layout = lamps.layout;
-    info.renderPass = under.pass;
-    for (kind = 0; kind < 2; kind++) {              /* brighten what is there, then add the lamp's colour */
-        blend.srcColorBlendFactor = kind ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_DST_COLOR;
-        CHECK(vkCreateGraphicsPipelines(device, pipeline_cache, 1, &info, NULL, kind ? &lamps.tint : &lamps.brighten));
-    }
-}
-
-static VkDescriptorSet lamp_set(VkImageView depth)
-{
-    VkDescriptorImageInfo image = { 0 };
-    VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
-    int i;
-
-    for (i = 0; i < lamps.set_count && lamps.sets[i].depth != depth; i++)
-        ;
-    if (i == lamps.set_count) {
-        VkDescriptorSetAllocateInfo set = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
-
-        if (i == 8)
-            return VK_NULL_HANDLE;
-        set.descriptorPool = lamps.pool;
-        set.descriptorSetCount = 1;
-        set.pSetLayouts = &lamps.slots;
-        CHECK(vkAllocateDescriptorSets(device, &set, &lamps.sets[i].set));
-        lamps.sets[i].depth = depth;
-        lamps.sets[i].serial = 0;
-        lamps.set_count++;
-    }
-    if (lamps.sets[i].serial != commands_serial) {
-        lamps.sets[i].serial = commands_serial;
-        image.imageView = depth;
-        image.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        write.dstSet = lamps.sets[i].set;
-        write.dstBinding = SLOT_TEXTURES;
-        write.descriptorCount = 1;
-        write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-        write.pImageInfo = &image;
-        vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
-    }
-    return lamps.sets[i].set;
+    /* brighten what is there, then add the lamp's colour */
+    lamps.brighten = over_pipeline(lamps.layout, vs, ps, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ONE);
+    lamps.tint = over_pipeline(lamps.layout, vs, ps, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE);
 }
 
 /* The part of the view that the lamp's box covers, as pixels; the whole view when a corner is behind
@@ -273,8 +177,6 @@ static int lamp_reach(const float rows[16], const VkViewport *vp, const VkRect2D
 /* Over everything solid drawn so far in this view of `t`. Returns whether it drew. */
 static int draw_lamps(Target *t, const float rows[16], const VkViewport *vp, const VkRect2D *inside)
 {
-    VkRenderPassBeginInfo begin = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
-    VkMemoryBarrier written = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
     VkDescriptorSet set;
     float frame[32];
     int i, k, begun = 0;
@@ -285,9 +187,10 @@ static int draw_lamps(Target *t, const float rows[16], const VkViewport *vp, con
         make_lamp_pipelines();
     if (lamps.failed)
         return 0;
-    set = lamp_set(t->depth.view);
+    set = passing_set(lamps.slots);
     if (!set)
         return 0;
+    show_depth(set, SLOT_TEXTURES, t->depth.view);
     memset(frame, 0, sizeof frame);
     memcpy(frame, rows, 64);
     frame[16] = vp->x;
@@ -303,23 +206,7 @@ static int draw_lamps(Target *t, const float rows[16], const VkViewport *vp, con
         if (w < -lamp[3] || !lamp_reach(rows, vp, inside, lamp, &reach))
             continue;                               /* behind the camera, or not in view */
         if (!begun) {
-            end_pass();
-            if (!t->colour_only)
-                under_target(t);
-            written.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-            written.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            vkCmdPipelineBarrier(now->cb,
-                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &written, 0, NULL, 0, NULL);
-            change_layout(t->depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1,
-                          VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            begin.renderPass = under.pass;
-            begin.framebuffer = t->colour_only;
-            begin.renderArea.extent.width = t->width;
-            begin.renderArea.extent.height = t->height;
-            vkCmdBeginRenderPass(now->cb, &begin, VK_SUBPASS_CONTENTS_INLINE);
-            vkCmdSetViewport(now->cb, 0, 1, vp);
-            vkCmdSetScissor(now->cb, 0, 1, inside);
+            begin_over(t, vp, inside);
             vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lamps.layout, 0, 1, &set, 0, NULL);
             begun = 1;
         }
@@ -338,8 +225,6 @@ static int draw_lamps(Target *t, const float rows[16], const VkViewport *vp, con
     }
     if (!begun)
         return 0;
-    vkCmdEndRenderPass(now->cb);
-    change_layout(t->depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1,
-                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    end_over(t);
     return 1;
 }
