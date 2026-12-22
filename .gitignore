@@ -19,6 +19,9 @@ logs/
 # Replacement textures (may contain game art)
 /mods/
 /map-backups/
+/test-rides/
+/play-request.json*
+/menu-ways.txt
 __pycache__/
 # Release downloads made by tools\make_release.py
 /dist/

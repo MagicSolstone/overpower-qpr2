@@ -128,6 +128,26 @@ running. Checked on Linux headless (request consumed, game started, track chosen
 the editor's side with a request file; the Windows build of the game change has not
 been compiled yet.
 
+## Editor: straight into the map, and Test from here (2026-12-22)
+
+Both Test buttons now also set `QPR2_TRACK_GO=1`: `src/render/quick_start.c` gets through the title and the menus by
+itself, behind a cover. It presses Start until the main menu, then the buttons that led to the map's mode the last time
+the player chose it, then A on each page (profile, rider, vehicle and so on as the game remembers them). The strip on
+Track Select answers with the Studio's map. The way to each mode is learned, not built in: the first choice by hand is
+written to `menu-ways.txt` in the data folder (`QPR2_MENU_WAYS`), as page and button names. Which button is lit does
+not matter, since the name in the message to `0x000BCBD0` is replaced. It stops when the player's quad is there, on B,
+at a page that asks for a new profile, or when nothing happens for a while; a way that no longer works is forgotten.
+
+**Test from here** (Shift + T) sends the start positions as a group, moved to the middle of the 3D view and turned to
+face the way it looks. `track_editor.py` makes a copy of the map in `test-rides/` (hard links where it can) with only
+those changed, and the launcher starts the game with `QPR2_TRACKS` pointing there, so the map and its records stay as
+they are. Old copies go at the next test. A race still counts its laps from the real start line, through every
+checkpoint in order. The launcher closes the game of the last test first, never one started with Play.
+
+Checked by `tools/test_quick_start.py` (stand-in menus, a made-up map), in the Studio page with a made-up map, and the
+launcher's part with a stand-in window. **Not yet in the game**: that the main menu's presses pass `0x000BCBD0` with
+their names is taken from the options list, where it was seen. `[QUICK]` lines in the game's log say what happened.
+
 ## Wishlist (December 2026, from the project owner)
 
 Not planned in any order; things to pick from. Items marked (decomp) probably need more of the

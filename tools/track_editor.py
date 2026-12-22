@@ -24,6 +24,7 @@ import shutil
 import statistics
 import struct
 import sys
+import tempfile
 import zipfile
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -701,16 +702,54 @@ def library_delete(name):
     return {"deleted": True, "kept": maps}
 
 
-def request_play(key):
+def copy_for_test(key, grid, home):
+    """A copy of a map that starts somewhere else, for one ride: {at, position, rotation} for each start position.
+    Its files are the map's own (linked, not copied, where the disk can), except the one that is changed. Its
+    records stay in the copy too. The launcher clears old copies away."""
+    target = Target(key)
+    path = row_path(target.base)
+    data = bytearray(target.find(path).read_bytes())
+    starts = {b["at"]: b for b in track_data.boxes(bytes(data)) if track_data.kind(b["name"]) == "grid"}
+    if not grid:
+        raise ValueError("this map has no start positions")
+    for spot in grid:
+        if int(spot["at"]) not in starts:
+            raise ValueError("no start position at %s: save the map and try again" % spot["at"])
+        track_data.write_box(data, dict(starts[int(spot["at"])], position=[float(v) for v in spot["position"]][:3],
+                                        rotation=[float(v) for v in spot["rotation"]][:9]))
+
+    def link(source, to):
+        try:
+            os.link(source, to)
+        except OSError:
+            shutil.copyfile(source, to)
+
+    home.mkdir(parents=True, exist_ok=True)
+    tracks = Path(tempfile.mkdtemp(prefix="ride-", dir=home)) / "tracks"
+    copy = tracks / key[1:]
+    shutil.copytree(TRACKS / key[1:], copy, copy_function=link)
+    changed = copy / "files" / path
+    changed.unlink(missing_ok=True)         # it is the map's own file until it is replaced
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_bytes(data)
+    return tracks
+
+
+def request_play(key, grid=None):
     """Test in game: ask the launcher (which started this editor) to start the game
-    with this track chosen."""
+    with this track chosen; with `grid`, a copy of it that starts there."""
     where = os.environ.get("QPR2_PLAY_REQUEST")
     if not where:
         raise ValueError("open the editor from the launcher's MAP EDITOR button to test in the game")
     if not key.startswith("@") or not (TRACKS / key[1:] / "track.json").is_file():
         raise ValueError("only your own tracks can be tried in the game")
     Path(where).parent.mkdir(parents=True, exist_ok=True)
-    Path(where).write_text(json.dumps({"track": key}), "utf-8")
+    wanted = {"track": key}
+    if grid is not None:
+        wanted["tracks"] = str(copy_for_test(key, grid, Path(where).parent / "test-rides"))
+    note = Path(where + ".new")             # the launcher may look at any moment
+    note.write_text(json.dumps(wanted), "utf-8")
+    note.replace(where)
     return {"asked": True}
 
 
@@ -3748,7 +3787,7 @@ class Handler(BaseHTTPRequestHandler):
                 delete_model(str(changes["name"]))
                 return self.reply({"deleted": True})
             if self.path == "/api/play":
-                return self.reply(request_play(str(changes["key"])))
+                return self.reply(request_play(str(changes["key"]), changes.get("grid")))
             if self.path.startswith("/api/vehicle/"):
                 return self.reply(save_vehicle(unquote(self.path[len("/api/vehicle/"):]), changes["items"]))
             if self.path.startswith("/api/layout/"):

@@ -15,6 +15,7 @@
 #include "recomp/gen/recomp_types.h"
 #include "recomp/gen/recomp_funcs.h"
 #include "options_menu.h"
+#include "quick_start.h"
 
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))
 #define ROWS 6
@@ -190,6 +191,33 @@ void MenuGfx_Handler(void)
         rebuild(1);
 }
 
+/* A press of A on any page: seen by quick_start.c, which may want another button of it. */
+static void quick_start(uint32_t msg)
+{
+    char name[48];
+    const char *instead;
+    static uint32_t text;
+    uint32_t at, i;
+
+    if (msg < 0x10000u || msg > 0x7000000u || MEM32(msg + 4) != 0)
+        return;
+    at = MEM32(msg);
+    if (at < 0x10000u || at > 0x7000000u)
+        return;
+    for (i = 0; i < sizeof name - 1 && MEM8(at + i); i++)
+        name[i] = (char)MEM8(at + i);
+    name[i] = 0;
+    instead = QuickStart_Pressed(name);
+    if (!instead || !strcmp(instead, name))
+        return;
+    if (!text)
+        text = guest_alloc(80);
+    if (text) {
+        set_text(text, instead);
+        MEM32(msg) = text;
+    }
+}
+
 /* Entry of the page stack's message router (0x000BCBD0): hands each message
  * to the top of the stack. An options list made by the screen transition has
  * no handler under it, so presses on it go nowhere; give them to the options
@@ -198,6 +226,7 @@ void MenuGfx_Route(void)
 {
     uint32_t manager = g_ecx, top, msg, name, kind, args[1];
     int i;
+    quick_start(ARG(0));
     if (!s_handler)
         return;
     top = MEM32(manager + MEM32(manager - 4) * 8 - 76);

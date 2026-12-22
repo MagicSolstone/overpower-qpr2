@@ -21,6 +21,8 @@
 #include "recomp/gen/recomp_funcs.h"
 #include "custom_tracks.h"
 #include "custom_records.h"
+#include "cameras.h"
+#include "quick_start.h"
 
 /* from the runtime */
 #ifdef _WIN32
@@ -105,6 +107,7 @@ static volatile LONG showing;           /* your maps can be chosen on this page 
 static volatile LONG list_here;
 static volatile LONG final_page;        /* confirming here starts the game */
 static int applied = NONE;
+static int picked = NONE;               /* QPR2_TRACK_PICK */
 static volatile LONG redo;              /* a menu page was made: set the card again */
 static volatile LONG left_menus;        /* a game was started: our pictures are gone */
 
@@ -499,6 +502,8 @@ int CustomTracks_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_
     int at = picker_at, top = picker_top;
     char line[40];
 
+    if (QuickStart_Panel(pixels, room, width, height, place))
+        return 1;
     if (!picker_open)
         return hint_panel(pixels, room, width, height, place);
     if (room < PANEL_W * PANEL_H || m == NONE || !track_count)
@@ -596,6 +601,8 @@ static void watch_pad(int pad, uint8_t *report)
     if (pad < 0 || pad > 3)
         return;
     Options_WatchPad(pad, report);      /* may take the buttons (options_menu.c) */
+    if (pad == 0)
+        QuickStart_Pad(report, GetTickCount());
     if (picker_open && (!showing || mode == NONE))
         picker_close();
     {   /* the list of tracks: the pad is ours while it is open */
@@ -698,6 +705,7 @@ void CustomTracks_Mode(void)
     if (!track_count)
         return;
     name = text_at(ARG(0));         /* most calls here pass no name */
+    QuickStart_Mode(name);
     for (i = 0; name[0] && i < (int)(sizeof MODES_SEEN / sizeof MODES_SEEN[0]); i++) {
         if (!strcmp(name, MODES_SEEN[i].name)) {
             mode = MODES_SEEN[i].mode;
@@ -714,6 +722,7 @@ void CustomTracks_Page(void)
     if (!track_count)
         return;
     page = text_at(ARG(1));
+    QuickStart_Page(page);
     if (!strcmp(page, "ID_MAINMENUPAGE"))
         mode = NONE;
     m = mode;
@@ -724,7 +733,7 @@ void CustomTracks_Page(void)
          * visit went with the page that held them. */
         if (!strcmp(page, "ID_TRACK_SELECT_PAGE")) {
             int i;
-            chosen[RACE] = NONE;
+            chosen[RACE] = QuickStart_Choosing() ? picked : NONE;
             for (i = 0; i < track_count; i++)
                 tracks[i].picture = 0;
         }
@@ -747,7 +756,7 @@ void CustomTracks_Page(void)
      * A picks, B keeps the original; Y there opens it again. */
     if (m == FREESTYLE && !strcmp(page, "ID_FREESTYLE_TIME_SELECT")) {
         int list[MOST + 1];
-        if (picker_list(FREESTYLE, list) > 1)
+        if (picker_list(FREESTYLE, list) > 1 && !QuickStart_Choosing())
             picker_open_now();
     }
     fprintf(stderr, "[CUSTOM] page %s%s\n", page, show ? " (your maps offered)" : "");
@@ -960,6 +969,11 @@ static void records_follow(void)
 
 void CustomTracks_Frame(void)
 {
+    if (QuickStart_Choosing()) {
+        QuadPlace quads[GAME_QUADS];
+        if (Quads_Read(quads) > 0 && quads[0].player)
+            QuickStart_Racing();
+    }
     apply_choice();
     records_follow();
 }
@@ -1158,7 +1172,10 @@ void decomp_00057E30(void)
         selected = MEM32(self + 0xCCu);
     }
     if (MEM32(g_esp) == BACK_FROM_SELECTED && mode == RACE && track_count) {
-        int list[MOST], n = race_maps(list), want = NONE, number = (int)selected;
+        int list[MOST], n = race_maps(list), want = NONE, number = (int)selected, k;
+        for (k = 0; k < n && QuickStart_Choosing(); k++)
+            if (list[k] == picked)
+                selected = TRACK_ITEMS + (uint32_t)k;   /* the Studio's map, wherever the strip stands */
         if (selected >= TRACK_ITEMS && (int)(selected - TRACK_ITEMS) < n) {
             uint32_t flags = MEM32(self + 0xC0u), i;
             int base;
@@ -1366,10 +1383,15 @@ void CustomTracks_Init(void)
 
         for (i = 0; pick && *pick && i < track_count; i++)
             if (!strcmp(tracks[i].folder, pick)) {
-                chosen[tracks[i].mode] = i;
+                chosen[tracks[i].mode] = picked = i;
                 fprintf(stderr, "[CUSTOM] starting with '%s' chosen\n", tracks[i].name);
                 break;
             }
+        /* QPR2_TRACK_GO=1: and straight into it */
+        pick = getenv("QPR2_TRACK_GO");
+        i = picked != NONE && pick && *pick == '1';
+        QuickStart_Init(i ? MODE_NAME[tracks[picked].mode] : NULL, i ? tracks[picked].name : NULL,
+                        getenv("QPR2_MENU_WAYS"));
     }
     usb_gamepad_set_filter(watch_pad);
 #ifdef _WIN32

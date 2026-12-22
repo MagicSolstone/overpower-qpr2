@@ -42,6 +42,7 @@ else:
     GAME = "qpr2_recomp"
 LOG = os.path.join(DATA, "logs", "launcher.log")
 EDITOR_LOG = os.path.join(DATA, "logs", "editor.log")
+TEST_RIDES = os.path.join(DATA, "test-rides")               # copies of a map that start elsewhere, by the map editor
 PLAY_REQUEST = os.path.join(DATA, "play-request.json")      # left by the map editor
 SAVED = os.path.join(DATA, "launcher.json")
 GAME_LOG = os.path.join(DATA, "logs", "game.log")
@@ -477,6 +478,7 @@ def game_environment(choices):
     env.setdefault("RECOMP_USB_PADS", str(controllers()))
     env.pop("QPR2_LIVE", None)
     env.pop("QPR2_LIVE_ONLY", None)
+    env["QPR2_MENU_WAYS"] = os.path.join(DATA, "menu-ways.txt")     # how you get to each mode (quick_start.c)
     env["QPR2_SETTINGS_FILE"] = SAVED       # the in-game options screen (F1) keeps its changes here
     for s in SETTINGS:
         value = choices[s["key"]]
@@ -583,7 +585,8 @@ class Launcher:
         self.window = window
         self.task = None                # (process, what it is) while one runs
         self.editor = None              # (process, port) once it was opened
-        self.pick = ""                  # a track to start the game with chosen
+        self.pick = {}                  # the Studio's test: what to add to the game's settings
+        self.testing = None             # the game it started, while that runs
         window.after(700, self.watch_requests)
         self.read_to = 0
         self.choices = load_choices()
@@ -1398,20 +1401,54 @@ class Launcher:
         self.start("setup", script, "Setting up. The first time takes several minutes.")
 
     def watch_requests(self):
-        """The map editor's Test in game button leaves a note here: start the game
-        with that track chosen."""
+        """The map editor's Test buttons leave a note here: start the game straight
+        in that track, or in the copy of it that starts where they said."""
         try:
             if os.path.exists(PLAY_REQUEST):
                 with open(PLAY_REQUEST, encoding="utf-8") as f:
-                    wanted = json.load(f).get("track", "")
+                    wanted = json.load(f)
                 os.remove(PLAY_REQUEST)
+                self.end_test()
                 if self.task is None or self.task[0].poll() is not None:
-                    self.pick = wanted.lstrip("@")
-                    self.play()
-                    self.pick = ""
+                    self.pick = {"QPR2_TRACK_PICK": wanted.get("track", "").lstrip("@"), "QPR2_TRACK_GO": "1"}
+                    if wanted.get("tracks"):
+                        self.pick["QPR2_TRACKS"] = wanted["tracks"]
+                    self.clear_rides(wanted.get("tracks", ""))
+                    try:
+                        self.play()
+                    finally:
+                        self.pick = {}
+                    if self.task and self.task[1] == "play" and self.task[0].poll() is None:
+                        self.testing = self.task[0]
         except (OSError, ValueError):
             pass
         self.window.after(700, self.watch_requests)
+
+    def end_test(self):
+        """Another test while the game of the last one is still open: that one closes. A game
+        started with Play is never touched."""
+        game, self.testing = self.testing, None
+        if game is None or game.poll() is not None:
+            return
+        if WINDOWS:             # the start script and the game under it
+            subprocess.run(["taskkill", "/f", "/t", "/pid", str(game.pid)], capture_output=True, creationflags=HIDDEN)
+        else:
+            game.terminate()
+        try:
+            game.wait(5)
+        except subprocess.TimeoutExpired:
+            game.kill()
+            game.wait()
+
+    def clear_rides(self, keep):
+        """The copies of earlier tests (editor: copy_for_test), but for the one to start now."""
+        try:
+            for name in os.listdir(TEST_RIDES):
+                folder = os.path.join(TEST_RIDES, name)
+                if name.startswith("ride-") and not os.path.abspath(keep or "-").startswith(folder + os.sep):
+                    shutil.rmtree(folder, ignore_errors=True)
+        except OSError:
+            pass
 
     def play(self):
         if game_running():
@@ -1423,8 +1460,7 @@ class Launcher:
         self.save()
         if not WINDOWS:
             env = player_environment(self.choices)
-            if self.pick:
-                env["QPR2_TRACK_PICK"] = self.pick
+            env.update(self.pick)
             problem = linux.missing_pieces(env)
             if problem:
                 messagebox.showerror("QPR2", problem)
@@ -1436,16 +1472,14 @@ class Launcher:
         if PREBUILT:
             self.start("play", [os.path.join(RECOMP, "build-clean-v1", "Release", GAME)],
                        self.playing("Playing. The first start on a PC is slow for a few minutes."),
-                       dict(player_environment(self.choices),
-                            **({"QPR2_TRACK_PICK": self.pick} if self.pick else {})),
+                       dict(player_environment(self.choices), **self.pick),
                        cwd=RECOMP, log=GAME_LOG)
             return
         self.start("play", [shutil.which("powershell") or "powershell", "-NoProfile",
                             "-ExecutionPolicy", "Bypass", "-File",
                             os.path.join(RECOMP, "rebuild-and-run.ps1"), "-Mode", "Play"],
                    self.playing("Starting the game. The first start on a PC is slow for a few minutes."),
-                   dict(game_environment(self.choices),
-                        **({"QPR2_TRACK_PICK": self.pick} if self.pick else {})))
+                   dict(game_environment(self.choices), **self.pick))
 
     def playing(self, message):
         if vulkan_for_large_maps(self.choices):

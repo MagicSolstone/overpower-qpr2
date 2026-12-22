@@ -130,7 +130,7 @@
   <button id="mapsetbtn" title="Look, weather, ground, pictures, flyover and checks">Map settings</button>
   <span class="sep"></span>
   <button id="save" class="primary" title="Ctrl+S">Save</button>
-  <button id="testgame" title="Saves, then starts the game with this track chosen">Test in game</button>
+  <button id="testgame" title="Saves, then starts the game straight in this map">Test in game</button><button id="testhere" title="Saves, then starts the game with you at the middle of the view, facing the way you look. The map's own start stays where it is. (Shift + T)">Test from here</button>
   <span class="sep"></span>
   <button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y or Ctrl+Shift+Z">Redo</button>
   <button id="revert">Remove my changes</button>
@@ -2393,7 +2393,7 @@ const KEYS=[
   ["Tools",[["1 to 5","Edit, Route, AI line, Sculpt, Paint"],["Tab","3D view or flat map"],["Esc","Stop what you are doing, back to Edit"],["F","Look at the selection"],["Right mouse + drag","Turn the view (W A S D fly, Q E down and up)"],["Wheel","Zoom"],["Middle mouse + drag","Slide the view"]]],
   ["Moving things",[["G","Move (then X, Y or Z, or type a number)"],["R","Turn"],["S","Scale"],["Click, then drag","Move over the ground"],["Alt + arrows","Slide the selection along the view (Shift: 10 times as far)"],["Page Up / Down","Raise or lower by a quarter metre"],["End","Put on the ground"],["[   ]","Turn 15 degrees (Shift: 90)"],["-   =","Smaller, bigger by a tenth"],["Ctrl while moving","Snap to the grid"]]],
   ["Copying and keeping",[["Ctrl + D","Duplicate"],["Shift + D","Duplicate and move the copy"],["Ctrl + C, Ctrl + V","Copy and paste, also into another map"],["A","Add an object"],["P","Save the selection to your library, for every map"],["Delete or X","Remove"],["Ctrl + A","Select every object"],["Shift + click or drag","Add to the selection"],["Right click on a library item","Remove it from the library"]]],
-  ["The file",[["Ctrl + S","Save"],["Ctrl + Z","Undo"],["Ctrl + Y, Ctrl + Shift + Z","Redo"],["F1 or ?","This list"]]],
+  ["The file",[["Ctrl + S","Save"],["Shift + T","Test from here: the game starts at the middle of the view"],["Ctrl + Z","Undo"],["Ctrl + Y, Ctrl + Shift + Z","Redo"],["F1 or ?","This list"]]],
 ];
 function showKeys(){
   const el=$("#keys .cols"); el.textContent="";
@@ -2445,6 +2445,7 @@ onkeydown=e=>{
     if(!View3D.visible()) return say("Use these in the 3D view.");
     setTool("select"); setGizmo(kind); View3D.start(kind); return;
   }
+  if(e.shiftKey&&key==="t"&&!e.ctrlKey) return testGame(true);
   if(key==="f") return View3D.frame();
   if(key==="a") return openAdd($("#add").style.display==="none");
   if(key==="p"&&!e.ctrlKey) return keepPicked();
@@ -2480,14 +2481,43 @@ $("#bradius").oninput=e=>{brush.radius=+e.target.value; showBrush(); View3D.redr
 $("#bstrength").oninput=e=>{brush.strength=+e.target.value; showBrush(); View3D.redraw()};
 $("#to3d").onclick=()=>setView(false); $("#to2d").onclick=()=>setView(true);
 $("#undo").onclick=undo; $("#redo").onclick=redo; $("#save").onclick=save;
-$("#testgame").onclick=async()=>{
+// The start positions as a group, put round `to` and facing `ahead`, each on the ground there.
+async function gridAt(to,ahead){
+  const grid=track.boxes.filter(b=>b.kind==="grid"), out=[]; if(!grid.length) return out;
+  const mid=[0,2].map(i=>grid.reduce((s,b)=>s+b.position[i],0)/grid.length);
+  const way=[6,8].map(i=>grid.reduce((s,b)=>s+b.rotation[i],0)), long=Math.hypot(...way)||1, f=way.map(v=>v/long);
+  const face=[ahead[1],0,-ahead[0],0,1,0,ahead[0],0,ahead[1]];
+  for(const b of grid){
+    const dx=b.position[0]-mid[0], dz=b.position[2]-mid[1], along=dx*f[0]+dz*f[1], across=dx*f[1]-dz*f[0];
+    let x=to[0]+along*ahead[0]+across*ahead[1], z=to[2]+along*ahead[1]-across*ahead[0];
+    if(track.terrain?.tiled&&!await Tiled.ready(x,z)){x=to[0]; z=to[2]}
+    let y=track.terrain?groundAt(x,z):heightAt(x,z,to[1]);
+    if(!Number.isFinite(y)){x=to[0]; z=to[2]; y=track.terrain?groundAt(x,z):heightAt(x,z,to[1])}     // off the map: with the others
+    if(!Number.isFinite(y)) throw new Error("there is no ground at the middle of the view");
+    out.push({at:b.at,position:[x,above(b,y),z],rotation:face});
+  }
+  return out;
+}
+async function testGame(here){
   if(!track.custom) return say("Make your own copy of a track first (Map library), then test that.");
+  // (saving opens the map again, so where you look is noted first)
+  const to=[...View3D.viewPoint().target], ahead=View3D.heading();
+  if(here&&!View3D.visible()) return say("Test from here needs the 3D view (Tab): look at the place to start from.");
   await save(); if(dirty) return;                        // a refused save stops here
   try{
-    await api("/api/play",{key:track.name});
-    say("Asked the launcher to start the game with this track chosen. In the game: choose "+({race:"Race",freestyle:"Freestyle",challenge:"Challenge"}[track.custom.mode]||"the mode")+" (your track is already picked; E / Q change it).");
+    let grid, note="";
+    if(here){
+      if(track.terrain?.tiled) await Tiled.ready(to[0],to[2]);
+      grid=await gridAt(to,ahead);
+      const line=isRace()?linePoints():[], far=line.length?Math.min(...line.map(b=>Math.hypot(b.position[0]-to[0],b.position[2]-to[2]))):0;
+      if(far>40) note=` This is ${Math.round(far)} m from the AI line: the game puts riders back on it after 5 seconds off it.`;
+    }
+    await api("/api/play",{key:track.name,grid});
+    const mode={race:"Race",freestyle:"Freestyle",challenge:"Challenge"}[track.custom.mode];
+    say(`Starting the game ${here?"here":"in this map"}. The first time, choose ${mode} yourself when the menu shows; after that it goes straight in.`+note);
   }catch(err){say("Not started: "+err.message)}
-};
+}
+$("#testgame").onclick=()=>testGame(false); $("#testhere").onclick=()=>testGame(true);
 $("#copy").onclick=copyPicked; $("#remove").onclick=removePicked;
 $("#drop").onclick=dropPicked; $("#addcp").onclick=()=>addCheckpoint();
 $("#lower").onclick=()=>nudge(-0.25); $("#raise").onclick=()=>nudge(0.25);

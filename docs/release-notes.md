@@ -12,6 +12,9 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
   turn between the game's frames. At speed, tyres and whole quads could be mixed up with each other and jump; far out on large maps the smoothing
   stopped in turns. Wheels now turn smoothly too. The game still runs at 60, so it plays the same.
 - New frame rate **Match my screen**: as many pictures as your screen can show, also when that varies; and 240.
+- Studio: **Test in game** goes straight into your map, without the title and the menus, and **Test from here** (Shift + T)
+  starts you at the spot you are looking at, facing that way. The first time for each mode you choose Race, Freestyle or
+  Challenge once by hand; the game remembers the way. B brings the menus back. Pressing Test again closes the last test.
 - Studio: shape the ground under **part of a trail**. Pick a point for one corner, or Shift+click a second point for a
   stretch; the part is shown in orange and the rest of the track keeps its ground.
 - Studio: "Keep jumps and bumps" raises, banks and adds berms without levelling what is there; "Replace my last try"
