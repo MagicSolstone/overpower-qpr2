@@ -101,9 +101,9 @@ const answers = {
   const lamp = await page.evaluate(() => {
     lit(true); track.terrain.heights = track.terrain.heights.map(() => 0); View3D.groundChanged();
     const c = (R, G, B) => ({A: "1", R: "" + R, G: "" + G, B: "" + B});
-    track.colours = {mAmbientColour: c(.1, .1, .15), mSunColour: c(.05, .05, .1)}; track.boxes.length = 1; track.lights = [];
+    track.colours = {mAmbientColour: c(.1, .1, .15), mSunColour: c(.05, .05, .1)}; track.boxes.length = 1;
     const l = {x: 10, y: 5, z: -20, color: "#ff8040", radius: 25, intensity: .8}, before = fromAbove();
-    track.lights = [l]; const after = fromAbove(); let worst = 0, brightest = 0;
+    track.boxes.push(...lampsFrom([l])); const after = fromAbove(); let worst = 0, brightest = 0;
     for (let z = -50; z < 10; z += 1.5) for (let x = -20; x < 40; x += 1.5) {
       const d = Math.hypot(x - l.x, l.y, z - l.z), was = before(x, z), is = after(x, z);
       const fall = Math.max(0, 1 - d / l.radius) ** 2 * (.35 + .65 * l.y / d);
@@ -118,15 +118,15 @@ const answers = {
   assert(lamp.brightest > 40 && lamp.worst <= 4, "as vk_lamps.inc");
 
   // in the 3D view a lamp can be taken by its dot and dragged over the ground
-  await page.evaluate(() => { setView(false); track.lights = [{x: 0, y: 6, z: 0, color: "#ffb060", radius: 25, intensity: 2}]; showLamps(); setTool("select"); View3D.focus([0, 6, 0], 60) });
+  await page.evaluate(() => { setView(false); track.boxes.length = 1; track.boxes.push(...lampsFrom([{x: 0, y: 6, z: 0, color: "#ffb060", radius: 25, intensity: 2}])); setTool("select"); View3D.focus([0, 6, 0], 60) });
   await page.waitForTimeout(300);
   const at = await page.evaluate(() => { const r = document.querySelector("#over").getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] });
   await page.mouse.move(...at); await page.mouse.down(); await page.mouse.move(at[0] + 60, at[1], {steps: 5}); await page.mouse.up();
-  const moved = await page.evaluate(() => track.lights[0]);
+  const moved = await page.evaluate(() => lampsForSaving()[0]);
   console.log("dragged", JSON.stringify(moved));
   assert(Math.hypot(moved.x, moved.z) > 3 && Math.abs(moved.y - 6) < .11, "over the ground, at its height");
   await page.evaluate(() => undo());
-  assert.deepStrictEqual(await page.evaluate(() => [track.lights[0].x, track.lights[0].z]), [0, 0]);
+  assert.deepStrictEqual(await page.evaluate(() => [lampsForSaving()[0].x, lampsForSaving()[0].z]), [0, 0]);
   await page.evaluate(() => { track.terrain = null; View3D.redraw() }); await page.waitForTimeout(200);   // the game's own ground
   assert.deepStrictEqual(wrong, []);
   await browser.close();

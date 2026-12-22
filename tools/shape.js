@@ -19,7 +19,7 @@ function groundGrid() {
 function standingIn(x0, z0, x1, z1) {
   const standing = track.boxes.filter(b => {
     const [x, , z] = b.position;
-    return (b.kind === "object" || ON_GROUND.includes(b.kind)) && x > x0 && x < x1 && z > z0 && z < z1;
+    return (b.kind === "object" || b.kind === "lamp" || ON_GROUND.includes(b.kind)) && x > x0 && x < x1 && z > z0 && z < z1;
   }).map(b => [b, groundAt(b.position[0], b.position[2])])
     .filter(([b, y]) => Number.isFinite(y) && (b.kind !== "object" || Math.abs(b.position[1] - y) < 1));
   return () => {

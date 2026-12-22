@@ -390,9 +390,8 @@
         <label>Brightness <input type="range" id="lbright" min="0.3" max="2" step="0.05" value="1"></label>
         <p><button id="lfromambient">Take the ambient colour</button> <button id="lreset">Back to normal</button></p>
         <h2>Lamps</h2>
-        <div>Street lights and the like: each one lights the ground and everything near it in its colour. Drag its dot in the 3D view (Edit tool) to move it. Up to 64.</div>
-        <div id="lamplist"></div>
-        <p><button id="lampadd">Add a lamp at the middle of the view</button></p>
+        <div>Street lights and the like are things of the map: Add, Lamp, then click the ground. Select one to set its colour, reach and strength; copies keep them.</div>
+        <p><button id="lampadd">Add lamps</button></p>
         <div id="shadowbox">
           <h2>Shadows</h2>
           <label class="tick"><input type="checkbox" id="shadows"> Cast shadows from hills and objects</label>
@@ -648,6 +647,12 @@ function drawMap(){
       ctx.fillRect(sx-2,sy-2,4,4);
       if(b===picked) label(b.name,sx+9,sy-7);
       continue;
+    } else if(b.kind==="lamp"){
+      if(chosen.has(b)){ctx.beginPath(); ctx.arc(sx,sy,lampReach(b)*view.scale,0,7); ctx.setLineDash([5,5]); ctx.lineWidth=1.5; ctx.strokeStyle=b.color; ctx.stroke(); ctx.setLineDash([])}
+      ctx.fillStyle=b.color; ctx.beginPath(); ctx.arc(sx,sy,chosen.has(b)?7:5,0,7); ctx.fill();
+      ctx.strokeStyle="#fff"; ctx.lineWidth=chosen.has(b)?3:1.5; ctx.stroke();
+      if(b===picked) label(b.name,sx+11,sy-7);
+      continue;
     } else {
       const w=b.size[0]/2, d=b.size[2]/2;
       outline(corners(b.position,b.rotation,-w,w,-d,d)); ctx.stroke();
@@ -656,7 +661,7 @@ function drawMap(){
     ctx.beginPath(); ctx.arc(sx,sy,b===picked?5:3,0,7); ctx.fill();
     if(b===picked||(b.kind==="checkpoint"&&view.scale>0.6)) label(b.name,sx+7,sy-5);
   }
-  if(picked&&shown.has(picked.kind)&&picked.kind!=="AI line"){
+  if(picked&&shown.has(picked.kind)&&!["AI line","lamp"].includes(picked.kind)){
     const [sx,sy]=toScreen(picked.position[0],picked.position[2]), [hx,hy]=handle(picked);
     ctx.strokeStyle="#fff"; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(hx,hy); ctx.stroke();
     ctx.fillStyle="#fff"; ctx.strokeStyle="#000"; ctx.beginPath(); ctx.arc(hx,hy,7,0,7); ctx.fill(); ctx.stroke();
@@ -676,7 +681,7 @@ cv.onpointerdown=e=>{
     if(h!==null) placeObject(placing,[wx,h,wz],e.shiftKey);
     return;
   }
-  if(picked&&shown.has(picked.kind)&&picked.kind!=="AI line"){
+  if(picked&&shown.has(picked.kind)&&!["AI line","lamp"].includes(picked.kind)){
     const [hx,hy]=handle(picked);
     if(Math.hypot(hx-x,hy-y)<11){remember(); mapHeld={x,y,turning:picked}; return}
   }
@@ -798,6 +803,7 @@ function showBox(){
     el.append(note); return;
   }
   if(b.kind==="water") return waterFields(el,b,n);
+  if(b.kind==="lamp") return lampFields(el,b,n);
   if(b.kind==="respawn"){const p=document.createElement("p"); p.textContent="A wall: whoever drives through it is put back on the track. Stand these along places riders must not go, never across the road."; el.append(p)}
   const object=b.kind==="object", arch=b.kind==="arch";
   const named=field(el,"Name",b.name,v=>b.name=v); named.maxLength=63; named.disabled=object||arch;
@@ -820,7 +826,7 @@ function showHead(){
   $("#box").style.display=trail||laying||brushing?"none":"";
   $("#selactions").style.display=b?"flex":"none";
   $("#addcp").parentElement.style.display=b&&/^checkpoint \d+/i.test(b.name)?"":"none";
-  $("#arrayrow").style.display=b&&b.kind==="object"?"":"none";     // groups and rows are for objects
+  $("#arrayrow").style.display=b&&["object","lamp"].includes(b.kind)?"":"none";     // groups and rows are for objects and lamps
   $("#racebox").style.display=b||trail||laying||brushing?"none":"";
   let kind="Nothing selected", title=track.custom?track.custom.name:track.name;
   if(trail){const n=trailNodes().length; kind=`Trail ${trailPick.road+1}`;
@@ -859,13 +865,13 @@ function showCollision(el,b){
 
 // ---- undo -----------------------------------------------------------------
 // undo and redo keep whole copies of what can change
-const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked),track.terrain,!!track.terrainChanged,track.lighting||null,!!track.lightingChanged,track.solid,track.lights||[],track.water]);
+const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked),track.terrain,!!track.terrainChanged,track.lighting||null,!!track.lightingChanged,track.solid,track.water]);
 // (a large map's ground is not in them: a stroke keeps the tiles it changes, in .tiles)
 function remember(){past.push({state:snapshot()}); if(past.length>60) past.shift(); future=[]}
 function restore(state){
-  const [boxes,removed,settings,colours,at,terrain,terrainChanged,lighting,lightingChanged,solid,lights,water]=JSON.parse(state);
+  const [boxes,removed,settings,colours,at,terrain,terrainChanged,lighting,lightingChanged,solid,water]=JSON.parse(state);
   const groundDiffers=JSON.stringify(terrain)!==JSON.stringify(track.terrain);
-  Object.assign(track,{boxes,removed,settings,colours,terrain,terrainChanged:terrainChanged||groundDiffers,lighting:lighting||undefined,lightingChanged:!!lightingChanged,solid,lights,water}); picked=boxes[at]||null; dirty=true;
+  Object.assign(track,{boxes,removed,settings,colours,terrain,terrainChanged:terrainChanged||groundDiffers,lighting:lighting||undefined,lightingChanged:!!lightingChanged,solid,water}); picked=boxes[at]||null; dirty=true;
   showBox(); showSettings(); showGround(); showLighting(); if(trailPick||tool==="road") showTrails(); View3D.groundChanged(); redraw();
 }
 function step(from,to){
@@ -882,6 +888,7 @@ function copyOf(b){
   const c=structuredClone(b);
   c.copy=b.copy??b.at; delete c.at;
   if(c.kind==="water") c.name=waterName();
+  if(c.kind==="lamp") c.name=lampName();
   c.position[0]+=4; c.position[2]+=4;
   track.boxes.push(c); return c;
 }
@@ -1077,7 +1084,9 @@ function copyPicked(){
   }
   const chosen=View3D.selection().filter(b=>!FIXED.includes(b.kind)&&b.kind!=="AI line");
   if(!chosen.length) return say(picked?"The game expects exactly the ones it has of these.":"Select something first.");
-  remember(); View3D.choose(chosen.map(copyOf)); dirty=true; showBox(); redraw();
+  const fit=withinLamps(chosen); if(!fit.length) return say(noLamps());
+  remember(); View3D.choose(fit.map(copyOf)); dirty=true; showBox(); redraw();
+  if(fit.length<chosen.length) say(noLamps());
 }
 // Ctrl+C keeps a copy of the selection; Ctrl+V puts it back, then you move it.
 // The copy lives across tracks, so things can be carried from one map to another.
@@ -1094,12 +1103,16 @@ function pasteClipboard(){
   remember();
   // a copy is made from the file record it came from, which only exists in the same track;
   // in another track a model object is made new instead
-  const same=clipboardFrom===track.name, usable=clipboard.filter(b=>same&&b.copy!==undefined||b.kind==="object");
-  if(!usable.length){past.pop(); return say("Only objects can be carried to another track; the other kinds are copied within their own track.")}
-  const added=usable.map(b=>{const c=structuredClone(b); if(!same||c.copy===undefined){delete c.copy; c.model=true} track.boxes.push(c); return c});
+  const same=clipboardFrom===track.name, own=b=>["water","lamp"].includes(b.kind)&&!!track.custom;       // made new on any map of your own
+  const usable=withinLamps(clipboard.filter(b=>same&&b.copy!==undefined||b.kind==="object"||own(b)));
+  if(!usable.length){past.pop(); return say(clipboard.some(b=>b.kind==="lamp")?noLamps():"Only objects, lamps and water can be carried to another track; the other kinds are copied within their own track.")}
+  const added=usable.map(b=>{const c=structuredClone(b); if(!same||c.copy===undefined){delete c.copy; if(c.kind==="object") c.model=true}
+    if(c.kind==="lamp") c.name=lampName(); if(c.kind==="water") c.name=waterName();
+    track.boxes.push(c); return c});
+  for(const b of added) if(b.kind==="lamp"||b.kind==="water") reveal(b.kind);
   View3D.choose(added); dirty=true; showBox(); redraw();
   if(View3D.visible()){setTool("select"); View3D.start("move")}
-  say(`Pasted ${added.length}${added.length<clipboard.length?" (only objects can go to another track)":""}. Move them and click to put them down.`);
+  say(`Pasted ${added.length}${added.length<clipboard.length?` of ${clipboard.length} (${clipboard.filter(b=>b.kind==="lamp").length>added.filter(b=>b.kind==="lamp").length?noLamps().slice(0,-1):"the rest belong to their own track"})`:""}. Move them and click to put them down.`);
 }
 function forget(b){
   if(b.at!==undefined) track.removed.push(b.at);
@@ -1153,6 +1166,7 @@ function dropPicked(){
   // boxes and arches are measured from their middle, objects from their foot
   chosen.forEach((b,i)=>{ if(isPad(b)&&settlePad(b)) return;
     if(b.kind==="water"){if(under[i]!==null) b.position[1]=under[i]+WATER_OVER-b.size[1]/2; return}
+    if(b.kind==="lamp"){if(under[i]!==null) b.position[1]=under[i]+LAMP_UP; return}
     if(under[i]!==null)
     b.position[1]=under[i]+(b.kind==="AI line"?lineHeight():b.kind==="object"?0:b.kind==="arch"?b.size[1]/2:Math.min(b.size[1]/2,1.5))});
   dirty=true; showBox(); redraw();
@@ -1167,6 +1181,7 @@ function setGizmo(kind){
   View3D.setGizmo(kind);
 }
 function placeObject(name,position,more){
+  if(name==="lamp:") return placeLamp(position,more);
   if(name==="water:"){
     if(!track.custom) return say("Water can only be added to your own maps. Copy this track in the Map library first.");
     remember();
@@ -1178,11 +1193,12 @@ function placeObject(name,position,more){
   remember();
   if(name.startsWith("prefab:")){
     const f=prefabs.find(f=>f.name===name.slice(7)); if(!f){past.pop(); return}
-    const added=f.items.map(i=>({kind:"object",model:true,name:i.name,
-      position:[position[0]+i.offset[0],position[1]+i.offset[1],position[2]+i.offset[2]],size:[...i.size],rotation:[...i.rotation]}));
-    for(const b of added) track.boxes.push(b);
+    const added=withinLamps(f.items.map(i=>{const at=i.offset.map((v,k)=>position[k]+v);
+      return i.lamp?newLamp("",at,i.lamp):{kind:"object",model:true,name:i.name,position:at,size:[...i.size],rotation:[...i.rotation]}}));
+    if(!added.length){past.pop(); return say(noLamps())}
+    for(const b of added){if(b.kind==="lamp"){b.name=lampName(); reveal("lamp")} track.boxes.push(b)}
     View3D.choose(added); dirty=true; if(!more) setTool("select");
-    showBox(); redraw(); say(`Placed "${f.name}" (${added.length}). Ctrl+Z undoes it.`); return;
+    showBox(); redraw(); say(`Placed "${f.name}" (${added.length}). `+(added.length<f.items.length?noLamps():"Ctrl+Z undoes it.")); return;
   }
   picked={kind:"object",model:true,name:name+".clm",position:[...position],size:[...(library.get(name.toLowerCase())?.size||[1,1,1])],rotation:[...IDENTITY]};
   track.boxes.push(picked); dirty=true;
@@ -1191,19 +1207,21 @@ function placeObject(name,position,more){
   showBox(); redraw();
 }
 
-// ---- water and boost pads --------------------------------------------------
-// The things of the Add panel that do something: tools/water.py writes them out for the game.
-const SPECIAL="Water and boost pads";
-const SPECIALS=[["water:","Water","background:linear-gradient(#5aa9c0,#1d5a68)","A pool, lake or river. Dig a hollow, then place it: riders splash through, and come off where it is deeper than 1 m."],
+// ---- lamps, water and boost pads -------------------------------------------
+// The things of the Add panel that do something: lamps.js, and tools/water.py for the rest.
+const SPECIAL="Lamps, water and boost pads";
+const SPECIALS=[["lamp:","Lamp","background:radial-gradient(circle at 50% 35%,#fff 0 5px,#ffb060 9px,#6b4a2c 26px,#1c1e24 46px)","Lights the ground and everything near it. Set its colour, reach and strength; copies keep them. Up to 64 on a map."],
+  ["water:","Water","background:linear-gradient(#5aa9c0,#1d5a68)","A pool, lake or river. Dig a hollow, then place it: riders splash through, and come off where it is deeper than 1 m."],
   ["mod_Boost_pad","Boost pad","background:repeating-linear-gradient(160deg,#ff9614 0 9px,#1c1e24 9px 18px)","Riding over it gives a push and a second and a half of boost, without using up the rider's own."],
   ["mod_Strong_boost_pad","Strong boost pad","background:repeating-linear-gradient(160deg,#28beff 0 9px,#1c1e24 9px 18px)","As the boost pad, but pushing harder and to a higher speed."]];
 async function chooseSpecial([name,label]){
-  if(name!=="water:"&&!library.has(name.toLowerCase())){
+  if(name==="lamp:"&&!track.custom) return say(noLamps());
+  if(!name.endsWith(":")&&!library.has(name.toLowerCase())){
     try{say("Making the boost pads..."); await api("/api/pads",{}); await loadLibrary(); await View3D.load(true)}
     catch(err){return say("Not made: "+err.message)}
   }
   placing=name; setTool("place"); showPalette();
-  say(name==="water:"?"Click the lowest ground the water is to cover.":`Click the ground to place the ${label.toLowerCase()}. It points away from you; its arrows show the way it is ridden.`);
+  say(name==="lamp:"?`Click the ground to hang a lamp ${lampLook.up.toFixed(1)} m above it. Shift keeps placing.`:name==="water:"?"Click the lowest ground the water is to cover.":`Click the ground to place the ${label.toLowerCase()}. It points away from you; its arrows show the way it is ridden.`);
 }
 
 // ---- the object list -------------------------------------------------------
@@ -2043,39 +2061,10 @@ function showLighting(){
   $("#ltint").value=l.tint; $("#lbright").value=l.brightness;
   $("#lsky").value=l.skyTint||"#ffffff";
   putLight();
-  showLamps();
   showFog();
 }
 $("#shadows").onchange=()=>{dirty=true; View3D.redraw(); redraw()};
-// ---- lamps: where they are, what colour, how far they reach
-const MOST_LAMPS=64;
-function showLamps(){
-  View3D.redraw();
-  const list=$("#lamplist"); list.textContent="";
-  (track.lights||[]).forEach((l,i)=>{
-    const row=document.createElement("div"); row.className="lamp";
-    const field=(label,key,min,max,step)=>{
-      const lab=document.createElement("label"), inp=document.createElement("input");
-      inp.type="number"; inp.min=min; inp.max=max; inp.step=step; inp.value=l[key]; inp.style.width="64px";
-      inp.onchange=()=>{const v=+inp.value; if(!isFinite(v)) return; remember(); l[key]=Math.max(min,Math.min(max,v)); dirty=true; showLamps()};
-      lab.append(label+" ",inp); row.append(lab," "); return inp};
-    const name=document.createElement("b"); name.textContent="Lamp "+(i+1); row.append(name," ");
-    const colour=document.createElement("input"); colour.type="color"; colour.value=l.color;
-    colour.onchange=()=>{remember(); l.color=colour.value; dirty=true; View3D.redraw()};
-    row.append(colour," ");
-    field("Reach m","radius",1,200,1); field("Strength","intensity",0,8,0.1);
-    field("x","x",-1e5,1e5,0.1); field("Height","y",-1e5,1e5,0.1); field("z","z",-1e5,1e5,0.1);
-    const look=document.createElement("button"); look.textContent="Look at"; look.onclick=()=>View3D.focus([l.x,l.y,l.z],Math.max(30,l.radius*2));
-    const del=document.createElement("button"); del.textContent="Delete"; del.onclick=()=>{remember(); track.lights.splice(i,1); dirty=true; showLamps()};
-    row.append(look," ",del); list.append(row);
-  });
-  $("#lampadd").disabled=(track.lights||[]).length>=MOST_LAMPS;
-}
-$("#lampadd").onclick=()=>{
-  const at=View3D.centre(); remember();
-  (track.lights=track.lights||[]).push({x:+at[0].toFixed(1),y:+(at[1]+5).toFixed(1),z:+at[2].toFixed(1),color:"#ffb060",radius:25,intensity:2});
-  dirty=true; showLamps(); say("Lamp added 5 m above the middle of the view. Save to keep it.");
-};
+$("#lampadd").onclick=()=>{openAdd(true); $("#group").value=SPECIAL; showPalette(); chooseSpecial(SPECIALS[0])};
 // ---- fog, on the Look page: the track's own settings, the two distances as parts of the draw distance
 const hex=c=>"#"+["R","G","B"].map(k=>Math.round(Math.max(0,Math.min(1,+c[k]))*255).toString(16).padStart(2,"0")).join("");
 function showFog(){
@@ -2126,7 +2115,7 @@ async function openTrack(name,keepView){
   if(track.terrain&&track.terrain.tiled) await Tiled.open(name,track.terrain).catch(failed);
   trailPick=null; track.roadsWas=JSON.stringify(trails()); track.lightWas=lightState();
   track.name=name; track.removed=[]; track.terrainChanged=false; track.lighting=newerLighting(track.custom&&track.custom.lighting); track.lightingChanged=!!track.custom&&track.lighting!==track.custom.lighting;
-  track.lights=JSON.parse(JSON.stringify((track.custom&&track.custom.lights)||[])); track.lightsWas=JSON.stringify(track.lights);
+  track.boxes.push(...lampsFrom(track.custom&&track.custom.lights)); track.lightsWas=JSON.stringify(lampsForSaving());
   track.water={...WATER_LOOK,...(track.custom&&track.custom.water)}; track.waterWas=JSON.stringify(track.water);
   track.boxes.push(...(track.line||[]).map((p,i)=>linePoint(i+1,p.slice(0,3),p[3].map(n=>n+1),p[4])));
   delete track.line;
@@ -2186,7 +2175,7 @@ function groundAt(x,z){
 // gate box's own height, so one left under raised ground drops the quad through it.
 const ON_GROUND=["grid","start line","respawn","checkpoint","AI line"];
 // where one of them goes when it is put on ground of height `under`
-const above=(b,under)=>under+(b.kind==="AI line"?0:["grid","start line","respawn"].includes(b.kind)?1.5:Math.min(b.size[1]/2,4));
+const above=(b,under)=>under+(b.kind==="AI line"?0:b.kind==="lamp"?LAMP_UP:["grid","start line","respawn"].includes(b.kind)?1.5:Math.min(b.size[1]/2,4));
 // Runs a change to the ground within `reach` of (x, z), and moves what stands
 // there up or down by as much as the ground under it moved.
 function carryWith(x,z,reach,change){
@@ -2401,10 +2390,10 @@ async function save(){
   if(errors.length&&!confirm(`${errors.length} problem(s) would stop this track playing:`+NL+NL+errors.slice(0,6).map(p=>"- "+p.text).join(NL)+NL+NL+"Save anyway?")) return;
   const original=new Map(JSON.parse(track.original).map(b=>[b.kind+":"+b.at,JSON.stringify(b)]));
   const boxes=track.boxes.filter(b=>b.at!==undefined&&JSON.stringify(b)!==original.get(b.kind+":"+b.at));
-  const added=track.boxes.filter(b=>b.at===undefined&&b.kind!=="AI line");
+  const added=track.boxes.filter(b=>b.at===undefined&&b.kind!=="AI line"&&b.kind!=="lamp");
   const changes={boxes,added,removed:track.removed,settings:track.settings,colours:track.colours};
   if(track.lightingChanged) changes.lighting=track.lighting;
-  if(JSON.stringify(track.lights||[])!==track.lightsWas) changes.lights=track.lights||[];
+  const lit=lampsForSaving(); if(JSON.stringify(lit)!==track.lightsWas) changes.lights=lit;
   if(JSON.stringify(track.water)!==track.waterWas) changes.water=track.water;
   if(JSON.stringify(track.solid)!==track.solidWas) changes.solid=track.solid;
   if(track.introChanged) changes.intro=track.intro;
@@ -2464,31 +2453,38 @@ function slide(dx,dz){                   // arrows with Alt: along the view, not
   dirty=true; showBox(); redraw();
 }
 function repeatPicked(){
-  const b=picked; if(!b||b.kind!=="object") return say("Select one object, then repeat it in a row.");
+  const b=picked; if(!b||!["object","lamp"].includes(b.kind)) return say("Select one object or lamp, then repeat it in a row.");
   const n=Math.max(2,Math.min(60,Math.round(+$("#arrayn").value||5))), gap=+$("#arraygap").value||0;
   const m=library.get(b.name.slice(0,-4).toLowerCase());
-  const length=m?(m.high[0]-m.low[0])*b.size[0]:4, step=length+gap;
+  const length=b.kind==="lamp"?(gap>0?0:lampReach(b)):m?(m.high[0]-m.low[0])*b.size[0]:4, step=length+gap;
+  const lamp=b.kind==="lamp", f=View3D.heading(), way=lamp?[f[1],0,-f[0]]:b.rotation;      // a lamp has no sides: across the view
+  if(lamp&&!withinLamps([b]).length) return say(noLamps());
+  const ground=heightAt(b.position[0],b.position[2],b.position[1]), up=lamp&&ground!==null?b.position[1]-ground:0;
   remember(); const added=[];
   for(let i=1;i<n;i++){
+    if(!withinLamps([b]).length) break;
     const c=structuredClone(b); c.copy=b.copy??b.at; delete c.at;
-    for(let k=0;k<3;k++) c.position[k]=b.position[k]+b.rotation[k]*step*i;
-    if(b.copy===undefined&&b.at===undefined){delete c.copy; c.model=true}
-    if(c.at===undefined&&c.copy===undefined) c.model=true;
-    const under=heightAt(c.position[0],c.position[2],c.position[1]); if(under!==null) c.position[1]=under;
+    for(let k=0;k<3;k++) c.position[k]=b.position[k]+way[k]*step*i;
+    if(lamp) c.name=lampName();
+    else if(c.copy===undefined){delete c.copy; c.model=true}
+    const under=heightAt(c.position[0],c.position[2],c.position[1]); if(under!==null) c.position[1]=under+up;
     track.boxes.push(c); added.push(c);
   }
   View3D.choose([b,...added]); dirty=true; showBox(); redraw();
-  say(`Made a row of ${n}. Move or turn the first one's neighbours together: they are all selected.`);
+  say(`Made a row of ${added.length+1}. Move or turn the first one's neighbours together: they are all selected.`);
 }
 async function keepPicked(){
-  const chosen=View3D.selection().filter(b=>b.kind==="object");
-  if(!chosen.length) return say("Select one or more objects first (only objects can be kept).");
+  const chosen=View3D.selection().filter(b=>b.kind==="object"||b.kind==="lamp");
+  if(!chosen.length) return say("Select one or more objects or lamps first (only those can be kept).");
   const first=chosen[0].name.replace(/\.clm$/i,""), name=prompt("Name for this in your library:",chosen.length>1?"My group":first);
   if(!name) return;
   const cx=chosen.reduce((s,b)=>s+b.position[0],0)/chosen.length, cz=chosen.reduce((s,b)=>s+b.position[2],0)/chosen.length;
-  const low=Math.min(...chosen.map(b=>b.position[1]));
+  // a lamp hangs over the ground: it keeps that height, also when kept alone
+  const foot=b=>b.kind==="lamp"?heightAt(b.position[0],b.position[2],b.position[1])??b.position[1]-LAMP_UP:b.position[1];
+  const standing=chosen.filter(b=>b.kind==="object"), low=Math.min(...(standing.length?standing:chosen).map(foot));
   try{
-    await api("/api/prefab",{name,items:chosen.map(b=>({name:b.name,offset:[b.position[0]-cx,b.position[1]-low,b.position[2]-cz],size:b.size,rotation:b.rotation}))});
+    await api("/api/prefab",{name,items:chosen.map(b=>({name:b.name,offset:[b.position[0]-cx,b.position[1]-low,b.position[2]-cz],size:b.size,rotation:b.rotation,
+      ...(b.kind==="lamp"&&{lamp:{color:b.color,radius:lampReach(b),intensity:b.intensity}})}))});
     await loadPrefabs(); $("#group").value="My groups"; showPalette(); openAdd(true);
     say(`Kept "${name}" as a group: it is under Add an object, My groups, for every map.`);
   }catch(err){say("Not kept: "+err.message)}
@@ -2814,6 +2810,7 @@ $("#create").onclick=async()=>{
 <script src="/roads.js"></script>
 <script src="/course.js"></script>
 <script src="/water.js"></script>
+<script src="/lamps.js"></script>
 <script src="/layers.js"></script>
 <script src="/shape.js"></script>
 <script src="/profile.js"></script>

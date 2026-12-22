@@ -40,25 +40,23 @@ function reveal(kind) {
 function layerItems(layer, wanted) {
   const found = text => !wanted || (text + " " + layer.name).toLowerCase().includes(wanted);
   if (layer.kinds[0] === "trail") return trailRows().filter(r => found(r.find));
-  if (layer.kinds[0] === "lamp") return (track.lights || []).map((l, i) => ({text: `Lamp ${i + 1}`, colour: l.color, title: "Its settings are under Map, Look",
-    click: () => View3D.focus([l.x, l.y, l.z], Math.max(30, l.radius * 2))})).filter(r => found(r.text));
   const chosen = new Set(View3D.selection()), name = b => b.name.replace(/\.clm$/i, "");
   return track.boxes.filter(b => layer.kinds.includes(b.kind) && found(name(b)))
     .sort((a, b) => a.kind.localeCompare(b.kind) || name(a).localeCompare(name(b), undefined, {numeric: true}))
-    .map(b => ({text: name(b), on: chosen.has(b), click(e) {
+    .map(b => ({text: name(b), on: chosen.has(b), colour: b.color, click(e) {
       const now = View3D.selection();
       View3D.choose(e.shiftKey ? (now.includes(b) ? now.filter(c => c !== b) : [b, ...now]) : [b]);
       showBox(); if (!e.shiftKey) View3D.frame();
     }}));
 }
-const layerCount = layer => layer.kinds[0] === "trail" ? trails().length : layer.kinds[0] === "lamp" ? (track.lights || []).length
+const layerCount = layer => layer.kinds[0] === "trail" ? trails().length
   : track.boxes.reduce((n, b) => n + layer.kinds.includes(b.kind), 0);
 
 function showThings() {
   if (!track || tab !== "layers") { listed = ""; return }
   const wanted = document.querySelector("#findthing").value.trim().toLowerCase(), chosen = View3D.selection();
   const state = JSON.stringify([track.name, wanted, LAYERS.map(layerCount), [...openLayers], [...shown], chosen.length > 50 ? chosen.length : chosen.map(b => track.boxes.indexOf(b)),
-    picked && picked.name, trailPick && [trailPick.road, ...trailNodes()], trails().map(t => [t.kind, t.points.length, !!t.route])]);
+    picked && picked.name, lamps().map(b => b.color), trailPick && [trailPick.road, ...trailNodes()], trails().map(t => [t.kind, t.points.length, !!t.route])]);
   if (state === listed) return;
   listed = state;
   const el = document.querySelector("#things"), top = document.querySelector("#layers").scrollTop; el.textContent = "";

@@ -70,6 +70,7 @@ ROADS_SCRIPT = Path(__file__).with_name("roads.js")
 COURSE_SCRIPT = Path(__file__).with_name("course.js")
 WATER_SCRIPT = Path(__file__).with_name("water.js")
 LAYERS_SCRIPT = Path(__file__).with_name("layers.js")
+LAMPS_SCRIPT = Path(__file__).with_name("lamps.js")
 SHAPE_SCRIPT = Path(__file__).with_name("shape.js")
 PROFILE_SCRIPT = Path(__file__).with_name("profile.js")
 PORT = int(os.environ.get("PORT") or 8137)
@@ -226,6 +227,9 @@ def save_prefab(name, items):
     clean = []
     for item in list(items)[:200]:
         model = str(item["name"])
+        if item.get("lamp"):
+            clean.append({"name": "Lamp", "offset": [float(v) for v in item["offset"]][:3], "lamp": clean_lamp(item["lamp"])})
+            continue
         if not re.fullmatch(r"[\w .\-]{1,40}\.clm", model):
             raise ValueError(f"object not usable: {model}")
         clean.append({"name": model, "offset": [float(v) for v in item["offset"]][:3],
@@ -2980,18 +2984,20 @@ def set_lighting(target, light):
 LAMPS_MOST = 64     # the game's own limit (src/render/vulkan/vk_renderer.h TRACK_LAMPS)
 
 
+def clean_lamp(lamp):
+    """A lamp's own settings, wherever it hangs."""
+    colour = str(lamp.get("color", "#ffb060"))
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
+        raise ValueError("a lamp's colour must look like #ff8040")
+    return {"color": colour, "radius": max(1.0, min(200.0, float(lamp.get("radius", 20)))),
+            "intensity": max(0.0, min(8.0, float(lamp.get("intensity", 1))))}
+
+
 def set_lights(target, lamps):
     """Keep a track's lamps (street lights) in its track.json; the game reads them from there."""
     if not isinstance(lamps, list) or len(lamps) > LAMPS_MOST:
         raise ValueError(f"a track can have up to {LAMPS_MOST} lamps")
-    clean = []
-    for lamp in lamps:
-        colour = str(lamp.get("color", "#ffb060"))
-        if not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
-            raise ValueError("a lamp's colour must look like #ff8040")
-        clean.append({"x": round(float(lamp["x"]), 2), "y": round(float(lamp["y"]), 2), "z": round(float(lamp["z"]), 2),
-                      "color": colour, "radius": max(1.0, min(200.0, float(lamp.get("radius", 20)))),
-                      "intensity": max(0.0, min(8.0, float(lamp.get("intensity", 1))))})
+    clean = [{**{k: round(float(lamp[k]), 2) for k in "xyz"}, **clean_lamp(lamp)} for lamp in lamps]
     path = target.folder.parent / "track.json"
     info = json.loads(path.read_text("utf-8"))
     if clean:
@@ -3709,6 +3715,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(WATER_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/layers.js":
             return self.reply(LAYERS_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/lamps.js":
+            return self.reply(LAMPS_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/api/choices":
             return self.reply(setting_choices())
         if self.path == "/api/tracks":

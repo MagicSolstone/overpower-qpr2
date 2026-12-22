@@ -5,7 +5,7 @@ const fs = require("fs"), vm = require("vm"), assert = require("assert"), path =
 const read = name => fs.readFileSync(path.join(__dirname, name), "utf8"), html = read("track_editor.html");
 
 // every #name the scripts look up is on the page, or made by a script
-const scripts = ["layers.js", "editor3d.js", "profile.js", "shape.js", "roads.js", "course.js", "water.js", "shell.js"].map(read).join("\n") + html;
+const scripts = ["layers.js", "lamps.js", "editor3d.js", "profile.js", "shape.js", "roads.js", "course.js", "water.js", "shell.js"].map(read).join("\n") + html;
 const there = new Set([...scripts.matchAll(/\bid ?= ?"([\w-]+)"/g), ...scripts.matchAll(/\.id ?= ?"([\w-]+)"/g)].map(m => m[1]));
 const wanted = new Set([...scripts.matchAll(/(?:\$|querySelector)\("#([\w-]+)/g)].map(m => m[1]));
 assert.deepStrictEqual([...wanted].filter(name => !there.has(name)), [], "looked up, but not on the page");
@@ -23,11 +23,12 @@ const on = {"#findthing": new Element(), "#things": new Element(), "#layers": ne
 const box = (kind, name) => ({kind, name});
 let chosen = [];
 const page = {document: {createElement: tag => new Element(tag), querySelector: s => on[s], querySelectorAll: () => []},
-  track: {name: "m", terrain: {tiled: true}, lights: [{x: 1, y: 2, z: 3, radius: 5, color: "#ff0000"}],
-    boxes: [box("object", "tree10.clm"), box("object", "tree9.clm"), box("grid", "Start 1"), box("start line", "Line"), ...Array.from({length: 300}, (_, i) => box("object", "rock"))]},
+  track: {name: "m", terrain: {tiled: true},
+    boxes: [box("object", "tree10.clm"), box("object", "tree9.clm"), box("grid", "Start 1"), box("start line", "Line"), {...box("lamp", "Lamp 1"), color: "#ff0000"}, ...Array.from({length: 300}, (_, i) => box("object", "rock"))]},
   shown: new Set(["object", "grid", "start line", "arch", "trail"]), COLOURS: {}, picked: null, trailPick: null, listed: "", focused: 0,
   trails: () => [{kind: "dirt", points: [0, 1, 2]}], trailNodes: () => [], trailRows: () => [{text: "Trail 1: dirt", find: "Trail 1: dirt", click() {}}],
-  View3D: {selection: () => chosen, choose(list) { chosen = list; }, frame() {}, focus() { page.focused++; }, redraw() {}}, showBox() {}, showVersions() {}, redraw() {}};
+  View3D: {selection: () => chosen, choose(list) { chosen = list; }, frame() { page.focused++; }, redraw() {}}, showBox() {}, showVersions() {}, redraw() {}};
+page.lamps = () => page.track.boxes.filter(b => b.kind === "lamp");
 vm.createContext(page); vm.runInContext(read("layers.js"), page);
 const rows = c => on["#things"].children.filter(e => e.className.split(" ")[0] === c), row = name => rows("layer").find(e => e.children[0].dataset.layer === name);
 
@@ -42,7 +43,8 @@ on["#findthing"].value = "TREE"; page.showThings();
 assert.deepStrictEqual(rows("thing").map(e => e.textContent), ["tree9", "tree10"]); assert.strictEqual(rows("layer").length, 1);
 rows("thing")[0].onclick({}); assert.strictEqual(chosen[0], page.track.boxes[1]);
 rows("thing")[1].onclick({shiftKey: true}); assert.strictEqual(chosen.length, 2, "Shift adds"); assert.strictEqual(rows("thing").filter(e => e.className.endsWith(" on")).length, 2);
-on["#findthing"].value = "lamp"; page.showThings(); rows("thing")[0].onclick({}); assert.strictEqual(page.focused, 1); assert(page.shown.has("lamp"), "what is gone to is shown");
+on["#findthing"].value = "lamp"; page.showThings(); assert(rows("thing")[0].style.boxShadow.includes("#ff0000"), "in its colour");
+page.focused = 0; rows("thing")[0].onclick({}); assert.strictEqual(page.focused, 1); assert.strictEqual(chosen[0].kind, "lamp", "and selected like anything else"); assert(page.shown.has("lamp"), "what is gone to is shown");
 page.reveal("grid"); assert(page.shown.has("grid") && page.shown.has("arch"));
 page.track.terrain.tiled = false; on["#findthing"].value = ""; page.showThings(); assert(!row("Trails"), "trails are for large maps");
 console.log("layers right");

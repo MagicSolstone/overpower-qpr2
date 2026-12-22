@@ -43,7 +43,7 @@ the settings of what is selected:
 | Fog | The **Map** tab, **Look**: colour, where it starts, where it is solid, draw distance. While that page is open the 3D view draws it as the game does |
 | Light (your own tracks) | Same page: a look sets the track's ambient, sun and fog colours, which light the ground, objects and quads, and a tint for the sky alone. A tint and brightness of the whole scene can go on top (Vulkan). Neither touches the menus or the race display. See "The track's light" |
 | Shadows | On your own ground, hills and placed objects cast them (Look page, on unless unticked). The view shows them as you edit; **Show**, **Shadows and lamps** hides them there. See "Cast shadows" |
-| Lamps (your own tracks) | The **Map** tab, **Look**, **Lamps**: add one, set colour, reach, strength. Its dot in the 3D view can be dragged over the ground (Edit tool). See "Lamps" |
+| Lamps (your own tracks) | **Add**, Lamp, then click the ground (Shift keeps placing). A lamp is a thing of the map like any other: select, move, duplicate, copy and paste (also into another map), repeat in a row, keep in a group, undo. Copies keep its colour, reach and strength, and the next new one takes them too. The Layers tab lists them in their own row. See "Lamps" |
 | Track card picture | The **Map** tab, **Pictures**: from the 3D view or a picture file |
 | Track Select icon (race maps) | Same page: drawn from the driving line, or a picture file (`track.json` `icon`, 64 by 64) |
 | Water (your own tracks) | **Add**, **Water**: click the lowest ground it is to cover, then set its level, width and length on the right. See "Water and boost pads" |
@@ -433,9 +433,10 @@ Save keeps it. A track with no sky gets no tint.
 ### Lamps (street lights)
 
 `track.json` can hold `"lights"`: up to 64 of
-`{"x", "y", "z", "color": "#rrggbb", "radius": 1-200 (metres), "intensity": 0-8}`. The Studio's Look page has a
-**Lamps** list (Add a lamp at the middle of the view, then type its place, colour, reach and strength); lamps are
-kept when a map is copied. They need our Vulkan renderer. For each lamp, after the ground and quad shadows and
+`{"x", "y", "z", "color": "#rrggbb", "radius": 1-200 (metres), "intensity": 0-8}`. In the Studio they are
+things of the map (`tools/lamps.js`): boxes of the kind `lamp` whose size is the reach, so the Scale handles set it; only a
+save puts them in `track.json` instead of the game's own files. Lamps are kept when a map is copied, and a group kept in the
+library can hold them (a post with its light). They need our Vulkan renderer. For each lamp, after the ground and quad shadows and
 before the map's own tint and haze, a pass reads the depth buffer, works out where in the world each pixel is, and
 for those within the lamp's reach adds light that falls off with the square of the distance from the lamp
 (`vk_lamps.inc`): the existing colour is made brighter by the lamp's colour (so textures stay), and a little of
@@ -449,8 +450,8 @@ the part of the screen a lamp's reach can reach.
   thin edges can show a little grain. Seen in the game on Linux with one lamp beside the quads.
 - Only the race view's depth is read; split screen has not been looked at.
 - The Studio's 3D view and map show their light with the same sums, but not what stands in a lamp's way: there it shines
-  through walls. A dot marks each lamp, with a line down to the ground and, while the Look page is open, a ring at its
-  reach; drag the dot with the Edit tool to move the lamp over the ground at the same height.
+  through walls. A dot marks each lamp, with a line down to the ground and, for those selected, a ring at its reach. Drag the
+  dot with the Edit tool: the lamp keeps its height over the ground.
 - Lighting tested in the game on Linux (headless), on one map, with an orange and a blue lamp by the quads: the ground,
   the quads and the riders in reach light up in the lamp's colour. Not tested: 64 lamps, Windows, a night map.
 

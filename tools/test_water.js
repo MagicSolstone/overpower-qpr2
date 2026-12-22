@@ -47,9 +47,9 @@ const saved = [];
   const say = f => page.evaluate(f), near = (a, b, by, what) => assert(Math.abs(a - b) < by, `${what}: ${a}, not ${b}`);
 
   // water: chosen in the Add panel and placed by a click
-  await say(() => { openAdd(true); $("#group").value = "Water and boost pads"; showPalette() });
-  assert.deepStrictEqual(await say(() => [...document.querySelectorAll("#palette button")].map(b => b.textContent)), ["Water", "Boost pad", "Strong boost pad"]);
-  await page.click("#palette button:nth-child(1)");
+  await say(() => { openAdd(true); $("#group").value = SPECIAL; showPalette() });
+  assert.deepStrictEqual(await say(() => [...document.querySelectorAll("#palette button")].map(b => b.textContent)), ["Lamp", "Water", "Boost pad", "Strong boost pad"]);
+  await page.click("#palette button:nth-child(2)");
   assert.strictEqual(await say(() => placing), "water:");
   await say(() => { View3D.focus([0, -10, 60], 90); View3D.redraw() }); await page.waitForTimeout(200);
   const over = await page.locator("#over").boundingBox();
@@ -78,7 +78,7 @@ const saved = [];
   await say(() => { track.boxes.pop(); picked = null });
 
   // a boost pad lies along the slope, pointing away from the view
-  await say(() => openAdd(true)); await page.click("#palette button:nth-child(3)"); await page.waitForTimeout(500);
+  await say(() => openAdd(true)); await page.click("#palette button:nth-child(4)"); await page.waitForTimeout(500);
   assert.strictEqual(await say(() => placing), "mod_Strong_boost_pad");
   await say(() => placeObject(placing, [-60, heightAt(-60, -50, 0), -50], false));
   const pad = await say(() => ({b: picked, way: View3D.heading(), h: heading(picked)}));

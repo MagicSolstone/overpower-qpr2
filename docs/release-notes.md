@@ -23,6 +23,8 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 - Studio: **Test in game** goes straight into your map, without the title and the menus, and **Test from here** (Shift + T)
   starts you at the spot you are looking at, facing that way. The first time for each mode you choose Race, Freestyle or
   Challenge once by hand; the game remembers the way. B brings the menus back. Pressing Test again closes the last test.
+- Studio: **lamps are objects** now (Add, Lamp): place, move, duplicate, copy and paste them, also into another map; repeat one
+  in a row, or keep a post and its lamp together as a group. Copies keep the colour, reach and strength.
 - Studio: **water** on your own maps (Add, Water): pools, lakes and rivers with waves, reflections and depth, in a
   colour you choose. Riders splash through it and come off where it is deeper than 1 m. Seen with Vulkan only.
 - Studio: **boost pads**, an ordinary and a strong one. Riding over one boosts any rider without using up their own boost.

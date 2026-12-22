@@ -561,9 +561,9 @@ const View3D = (() => {
   }
   // the main program again, with the shadows and the lamps (a card's picture is taken by plain day, without lamps)
   function lightUp(shades) {
-    const list = litOn && !plain && track.custom && track.lights || [], at = [], colour = [];
-    for (const l of list.slice(0, 64)) {
-      at.push(l.x, l.y, l.z, l.radius); colour.push(...rgb(l.color).map(v => v * l.intensity), 0);
+    const next = nextLamp(), list = litOn && !plain && track.custom ? [...lamps(), ...(next ? [next] : [])] : [], at = [], colour = [];
+    for (const l of list.slice(0, MOST_LAMPS)) {
+      at.push(...l.position, lampReach(l)); colour.push(...rgb(l.color).map(v => v * l.intensity), 0);
     }
     gl.useProgram(program);
     gl.uniform1f(loc.shaded, 0);
@@ -571,31 +571,35 @@ const View3D = (() => {
     if (at.length) { gl.uniform4fv(loc.lampAt, at); gl.uniform4fv(loc.lampColour, colour) }
     gl.uniform1i(loc.lamps, at.length / 4);
   }
-  // the lamps' places: a dot in the colour, a line down to the ground, and how far it reaches while the Look page is open
-  const lampSpot = l => shown.has("lamp") && track.custom ? project([l.x, l.y, l.z]) : null;
-  function lampAtPointer() {
-    return (track.lights || []).find(l => { const s = lampSpot(l); return s && Math.hypot(s[0] - mouse[0], s[1] - mouse[1]) < 11 });
-  }
+  // the lamps' places: a dot in the colour, a line down to the ground, and how far those in hand reach
   function drawLamps(ctx) {
-    for (const l of track.lights || []) {
-      const s = lampSpot(l), y = track.terrain ? terrainHeight(l.x, l.z) : null;
-      if (!s) continue;
-      const foot = y !== null && project([l.x, y, l.z]), moving = held && held.lamp === l;
-      ctx.lineWidth = 1; ctx.strokeStyle = "rgba(255,255,255,0.6)";
-      if (foot) { ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(foot[0], foot[1]); ctx.stroke() }
-      if (settingFog() || moving) {
+    if (!shown.has("lamp") || !track.custom) return;
+    const chosen = selection(), next = nextLamp();
+    for (const b of next ? [...lamps(), next] : lamps()) {
+      const [x, y, z] = b.position, s = project(b.position), on = chosen.includes(b), ground = track.terrain ? terrainHeight(x, z) : null;
+      if (on || b === next) {
         ctx.beginPath();
         for (let i = 0, pen = false; i <= 48; i++) {
-          const a = i * Math.PI / 24, x = l.x + l.radius * Math.sin(a), z = l.z + l.radius * Math.cos(a);
-          const p = project([x, (track.terrain ? terrainHeight(x, z) : null) ?? l.y, z]);
+          const a = i * Math.PI / 24, px = x + lampReach(b) * Math.sin(a), pz = z + lampReach(b) * Math.cos(a);
+          const p = project([px, (track.terrain ? terrainHeight(px, pz) : null) ?? y, pz]);
           if (p) ctx[pen ? "lineTo" : "moveTo"](p[0], p[1]);
           pen = !!p;
         }
-        ctx.strokeStyle = l.color; ctx.setLineDash([5, 5]); ctx.stroke(); ctx.setLineDash([]);
+        ctx.lineWidth = 1; ctx.strokeStyle = b.color; ctx.setLineDash([5, 5]); ctx.stroke(); ctx.setLineDash([]);
       }
-      ctx.beginPath(); ctx.arc(s[0], s[1], moving ? 8 : 6, 0, 7); ctx.fillStyle = l.color; ctx.fill();
-      ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
+      if (!s) continue;
+      const foot = ground !== null && project([x, ground, z]);
+      ctx.lineWidth = 1; ctx.strokeStyle = "rgba(255,255,255,0.6)";
+      if (foot) { ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(foot[0], foot[1]); ctx.stroke() }
+      ctx.beginPath(); ctx.arc(s[0], s[1], on || b === hover ? 8 : 6, 0, 7); ctx.fillStyle = b.color; ctx.fill();
+      ctx.lineWidth = on ? 3 : 2; ctx.strokeStyle = b === picked ? "#ffe040" : "#fff"; ctx.stroke();
     }
+  }
+  // the lamp a click would hang now: it already shines
+  function nextLamp() {
+    if (tool !== "place" || placing !== "lamp:" || held !== null || !visible()) return null;
+    const at = groundHit(...mouse);
+    return at && newLamp("", [at[0], at[1] + lampLook.up, at[2]], lampLook);
   }
 
   // ---- drawing -------------------------------------------------------------
@@ -657,11 +661,11 @@ const View3D = (() => {
     if (tool === "place" && placing && held === null) {
       const at = groundHit(...mouse);
       if (at && placing === "water:") paint(unit, modelMatrix([at[0], at[1] + WATER_OVER / 2, at[2]], UPRIGHT, [40, WATER_OVER, 40]), [...rgb(COLOURS.water), 1], true);
-      else if (at) for (const part of mesh(placing).parts) paint(part, modelMatrix(at, UPRIGHT, ONE), [0.7, 1.3, 0.8, 1]);
+      else if (at && placing !== "lamp:") for (const part of mesh(placing).parts) paint(part, modelMatrix(at, UPRIGHT, ONE), [0.7, 1.3, 0.8, 1]);
     }
     // boxes as outlines
     for (const b of track.boxes) {
-      if (b.kind === "object" || b.kind === "arch" || b.kind === "AI line" || !shown.has(b.kind)) continue;
+      if (b.kind === "object" || b.kind === "arch" || b.kind === "AI line" || b.kind === "lamp" || !shown.has(b.kind)) continue;
       const colour = chosen.has(b) ? [1, 1, 1] : rgb(COLOURS[b.kind]);
       paint(unit, modelMatrix(b.position, b.rotation, b.size.map(v => Math.max(0.2, v))), [...colour, 1], true);
       const front = [0, 1, 2].map(i => b.position[i] + b.rotation[6 + i] * (b.size[2] / 2 + 2.5));
@@ -993,7 +997,7 @@ const View3D = (() => {
   // the handles on screen: for each axis the line or ring to draw and to grab
   function handles() {
     const chosen = selection().filter(b => shown.has(b.kind));
-    if (!chosen.length) return [];
+    if (!chosen.length || gizmo === "rotate" && chosen.every(b => b.kind === "lamp")) return [];
     const pivot = middle(chosen), centre = project(pivot);
     if (!centre) return [];
     const size = Math.hypot(...sub(pivot, axes().eye)) * 0.11, out = [];
@@ -1044,7 +1048,13 @@ const View3D = (() => {
   function begin(kind, axis, from, modal) {
     const chosen = selection();
     if (!chosen.length) return false;
-    op = {kind, axis, from: [...from], at: [...from], modal, typed: "", changed: false, wasDirty: dirty,
+    // a lamp is dragged by the ground below it, not by what shows behind it
+    let lift = [0, 0];
+    if (picked.kind === "lamp") {
+      const [x, y, z] = picked.position, ground = heightAt(x, z, y), s = project(picked.position), foot = ground !== null && project([x, ground, z]);
+      if (s && foot) lift = [foot[0] - s[0], foot[1] - s[1]];
+    }
+    op = {kind, axis, lift, from: [...from], at: [...from], modal, typed: "", changed: false, wasDirty: dirty,
       snap: snapping, pivot: middle(chosen),
       items: chosen.map(b => ({b, position: [...b.position], rotation: [...b.rotation], size: [...b.size]}))};
     redraw();
@@ -1062,6 +1072,7 @@ const View3D = (() => {
     if (keep && op.changed) for (const {b} of op.items) {
       if (isPad(b) && !(op.kind === "move" && op.axis === 1)) settlePad(b);
       if (b.kind === "water") levelWater(b);
+      if (b.kind === "lamp") levelLamp(b);
     }
     op = null; showBox(); redraw();
   }
@@ -1078,7 +1089,7 @@ const View3D = (() => {
     const step = (v, size) => op.snap && !has ? Math.round(v / size) * size : v;
     if (op.kind === "move") {
       if (op.axis === null && !has) {                   // along the ground
-        const a = groundHit(...op.from), c = groundHit(...op.at);
+        const [a, c] = [op.from, op.at].map(p => groundHit(p[0] + op.lift[0], p[1] + op.lift[1]));
         if (a && c) for (const {b} of op.items) {
           const p = b.position, was = heightAt(p[0], p[2], p[1]);
           p[0] += step(c[0] - a[0], 0.5); p[2] += step(c[2] - a[2], 0.5);
@@ -1122,8 +1133,9 @@ const View3D = (() => {
         if (b.kind === "arch") continue;
         for (let i = 0; i < 3; i++) {
           // a model of the game's has one size, whichever handle is pulled
-          if (op.axis !== null && op.axis !== i && (b.kind !== "object" || ownShape(b))) continue;
-          b.size[i] = Math.max(b.kind === "object" ? 0.002 : 0.2, b.size[i] * f);
+          if (op.axis !== null && op.axis !== i && b.kind !== "lamp" && (b.kind !== "object" || ownShape(b))) continue;
+          if (b.kind === "lamp") b.size[i] = Math.max(1, Math.min(200, b.size[i] * f));     // its reach
+          else b.size[i] = Math.max(b.kind === "object" ? 0.002 : 0.2, b.size[i] * f);
         }
         if (op.axis === null) for (let i = 0; i < 3; i++) b.position[i] = op.pivot[i] + (b.position[i] - op.pivot[i]) * f;
       }
@@ -1251,20 +1263,6 @@ const View3D = (() => {
     groundStale = true; track.terrainChanged = true; dirty = true; redraw();
   }
 
-  // a lamp goes over the ground with the pointer, as high above it as it was
-  function dragLamp() {
-    if (!held.moved && Math.hypot(mouse[0] - held.from[0], mouse[1] - held.from[1]) < 4) return;
-    const l = held.lamp, at = groundHit(...mouse);
-    if (!at) return;
-    if (!held.moved) {
-      remember(); held.moved = true; dirty = true;
-      const foot = project([l.x, l.y - (held.above = l.y - ((track.terrain ? terrainHeight(l.x, l.z) : null) ?? at[1])), l.z]);
-      held.off = foot ? [foot[0] - held.from[0], foot[1] - held.from[1]] : [0, 0];
-    }
-    const under = groundHit(mouse[0] + held.off[0], mouse[1] + held.off[1]);
-    if (!under) return;
-    l.x = +under[0].toFixed(1); l.y = +(under[1] + held.above).toFixed(1); l.z = +under[2].toFixed(1);
-  }
   function pointerDown(e) {
     mouse = [e.offsetX, e.offsetY];
     if (op && op.modal) { end(e.button === 0); held = null; return }
@@ -1315,8 +1313,6 @@ const View3D = (() => {
     }
     const axis = handleAt(...mouse);
     if (axis !== null && begin(gizmo, axis, mouse, false)) { held = {op: true}; return }
-    const lamp = tool === "select" && !e.shiftKey && lampAtPointer();
-    if (lamp) { held = {lamp, from: [...mouse], moved: false}; redraw(); return }
     const node = tool === "select" && shown.has("trail") && trailNodeAt();
     if (node) { pressNode(node, e.shiftKey); redraw(); return }
     const b = pickAt(...mouse);
@@ -1338,8 +1334,8 @@ const View3D = (() => {
     }
     if (!held) {
       if (tool === "select") {
-        const lamp = lampAtPointer() || shown.has("trail") && trailNodeAt(), h = lamp ? null : pickAt(...mouse);
-        over.style.cursor = h || lamp ? "pointer" : "default";
+        const node = shown.has("trail") && trailNodeAt(), h = node ? null : pickAt(...mouse);
+        over.style.cursor = h || node ? "pointer" : "default";
         if (h !== hover) { hover = h; redraw() }
       } else redraw();
       return;
@@ -1354,7 +1350,6 @@ const View3D = (() => {
       cam.x += -a.r[0] * dx * k + flat[0] * dy * k; cam.z += -a.r[2] * dx * k + flat[2] * dy * k;
       held.x = e.clientX; held.y = e.clientY;
     } else if (held.trail) dragTrail();
-    else if (held.lamp) dragLamp();
     else if (held.room) {
       const at = groundHit(...mouse);
       if (at) setRoom(held.room, held.side, at[0], at[2], e.shiftKey);
@@ -1389,7 +1384,6 @@ const View3D = (() => {
       });
       choose([...new Set([...selection(), ...found])]); showBox();
     }
-    if (held && held.lamp && held.moved) { showLamps(); say("Lamp moved. Save to keep it.") }
     if (held && held.deselect) { choose([]); if (tool === "select") trailPick = null; showBox() }
     held = null; redraw();
   }
