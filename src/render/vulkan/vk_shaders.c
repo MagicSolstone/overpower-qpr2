@@ -12,7 +12,7 @@
 #include <glslang/Include/glslang_c_interface.h>
 #include <glslang/Public/resource_limits_c.h>
 #include "vk_shaders.h"
-#ifndef _WIN32
+#ifndef _MSC_VER
 void qpr2_glslang_entry_point(void *shader);
 #endif
 
@@ -80,7 +80,7 @@ uint32_t *VkShaders_Build(const char *code, int pixel, size_t *bytes)
     input.resource = glslang_default_resource();
 
     shader = glslang_shader_create(&input);
-#ifdef _WIN32
+#ifdef _MSC_VER
     glslang_shader_set_entry_point(shader, "main");
 #else
     qpr2_glslang_entry_point(shader);       /* vk_entry_point.cpp */

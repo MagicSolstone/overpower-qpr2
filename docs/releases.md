@@ -32,6 +32,25 @@ Steps (a version `vX`):
 `.github\workflows\release.yml` is a separate, manual workflow that makes the build-it-yourself installer and
 zip (no program inside); it is not the normal route.
 
+## A Windows test build made on Linux (2026-12-22)
+
+For trying a change on Windows when only a Linux machine is at hand. Releases are still made as above, with Microsoft's compiler.
+
+1. `apt install gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix`.
+2. Build glslang 15.4.0 (with the SPIRV-Tools of its `known_good.json` and `-DENABLE_OPT=ON`) with `recomp/tools/mingw-w64-x86_64.cmake` as
+   the toolchain.
+3. Lay out a folder like the Vulkan SDK: `Include/vulkan`, `Include/glslang`, and `Lib/`: all of glslang's libraries joined into `glslang.lib`
+   with the other names linked to it, and `vulkan-1.lib` made with `x86_64-w64-mingw32-dlltool -y` (a delay import library, so the
+   game starts without Vulkan) from the names of the functions the renderer uses.
+4. `VULKAN_SDK=<that folder> cmake -S recomp -B <build> -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=...` with `-static` for the linker, then
+   build `qpr2_recomp`. `src/mingw_compat.h` and `.c` hold what MinGW's libraries lack.
+5. `python3 tools/make_windows_test.py <version> <the exe> <an earlier release's windows.zip> <folder>` makes the folder and the zip;
+   Inno Setup under Wine compiles `installer/qpr2.iss` from it (`/DPrebuilt`, as in `make_prebuilt.py`).
+
+Tried under Wine 9 for test 16: it starts and goes as far as 1.0.13 does there without a disc's files, the renderer draws a made-up scene
+in full, and the setup replaces an installed 1.0.13 and leaves its game files and maps. No race was run, nor a real Windows PC. Wine
+needs an almost empty environment (`env -i`) here.
+
 ## What is in a release, and the open question
 
 Game files are never included. The program is the game's own code translated to C (the recomp, by

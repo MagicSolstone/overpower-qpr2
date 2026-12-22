@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0a990b2..fc1814d 100644
+index 0a990b2..277cac0 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -11,9 +11,9 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -14,7 +14,7 @@ index 0a990b2..fc1814d 100644
          "The analysis/lift pipeline can still run on other hosts.")
  endif()
  
-@@ -111,6 +111,87 @@ add_executable(${PROJECT_NAME} WIN32
+@@ -111,6 +111,95 @@ add_executable(${PROJECT_NAME} WIN32
  )
  
  target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
@@ -60,7 +60,15 @@ index 0a990b2..fc1814d 100644
 +        target_link_libraries(${PROJECT_NAME} PRIVATE "${QPR2_VULKAN_SDK}/Lib/${library}.lib")
 +    endforeach()
 +    # Loaded only when asked for, so the game still starts on a PC without it.
-+    target_link_options(${PROJECT_NAME} PRIVATE "/DELAYLOAD:vulkan-1.dll")
++    # MinGW: Lib/vulkan-1.lib must be a delay import library (tools/make_windows_test.py).
++    if(MSVC)
++        target_link_options(${PROJECT_NAME} PRIVATE "/DELAYLOAD:vulkan-1.dll")
++    else()
++        target_compile_options(${PROJECT_NAME} PRIVATE -msse4.2 -include "${CMAKE_CURRENT_SOURCE_DIR}/../src/mingw_compat.h")
++        target_sources(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src/render/vulkan/vk_entry_point.cpp"
++            "${CMAKE_CURRENT_SOURCE_DIR}/../src/mingw_compat.c")
++        target_link_libraries(${PROJECT_NAME} PRIVATE stdc++)
++    endif()
 +    target_link_libraries(${PROJECT_NAME} PRIVATE delayimp)
 +    message(STATUS "QPR2: with the Vulkan renderer (${QPR2_VULKAN_SDK})")
 +elseif(WIN32)
@@ -102,7 +110,7 @@ index 0a990b2..fc1814d 100644
  if(WIN32)
      target_link_libraries(${PROJECT_NAME} PRIVATE
          d3d11
-@@ -158,3 +239,26 @@ if(MSVC)
+@@ -158,3 +247,26 @@ if(MSVC)
          "$<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>")
  endif()
  
