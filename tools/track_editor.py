@@ -37,6 +37,7 @@ import blank_map
 import library as lib
 import models
 import rider_mesh
+import backups
 import music_pack
 import romwalk
 import terrain
@@ -55,6 +56,7 @@ TRACKS = MODS_HOME / "tracks"
 MODELS = MODS_HOME / "models"        # your own shapes
 LIBRARY = MODS_HOME / "library"      # your source files (library.py)
 PREFABS = MODS_HOME / "prefabs"      # groups of objects kept for any map: one .json each
+BACKUPS = backups.beside(TRACKS)      # earlier versions of your maps: map-backups, beside mods
 PAGE = Path(__file__).with_name("track_editor.html")
 SHELL_SCRIPT = Path(__file__).with_name("shell.js")   # the menu every screen shares
 PICK_SCRIPT = Path(__file__).with_name("libpick.js")   # the menu every screen shares
@@ -3314,7 +3316,7 @@ def new_track(name, mode, source):
         raise ValueError(f"a {mode} track cannot start from {origin.base}")
     stem = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "track"
     folder, n = TRACKS / stem, 2
-    while folder.exists():
+    while folder.exists() or BACKUPS.taken(folder.name):    # a deleted map keeps its name, so it can come back
         folder, n = TRACKS / f"{stem}-{n}", n + 1
 
     row = origin.find(row_path(origin.base)).read_bytes()
@@ -3515,10 +3517,17 @@ def rename(key, name):
 def delete(key):
     if not Target(key).custom:
         raise ValueError("only custom tracks can be deleted")
+    BACKUPS.keep(key[1:], "Before deleting")
     shutil.rmtree(TRACKS / key[1:])
     if not any(TRACKS.iterdir()):
         TRACKS.rmdir()
     tidy()
+
+
+def restore(folder, version):
+    BACKUPS.restore(folder, version)
+    use_loose_files()                   # deleting the last map turned them off
+    return "@" + folder
 
 
 class Server(ThreadingHTTPServer):
@@ -3601,6 +3610,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/tracks":
             return self.reply({"original": track_names(), "custom": custom_tracks(),
                                "modes": {mode: rules["from"] for mode, rules in MODES.items()}})
+        if self.path == "/api/deleted":
+            return self.reply({"deleted": BACKUPS.deleted()})
+        if (self.key("/api/versions/") or "").startswith("@"):
+            return self.reply({"versions": BACKUPS.listing(self.key("/api/versions/")[1:])})
         if self.key("/api/track/"):
             return self.reply(load(self.key("/api/track/")))
         try:
@@ -3820,6 +3833,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.key("/api/icon/"):
                 set_picture(self.key("/api/icon/"), None if changes.get("remove") else texture_bytes(changes), "icon")
                 return self.reply({"ok": True})
+            if (self.key("/api/keep/") or "").startswith("@"):
+                return self.reply({"id": BACKUPS.keep(self.key("/api/keep/")[1:], str(changes["why"])[:80], changes.get("name"))})
+            if (self.key("/api/version-name/") or "").startswith("@"):
+                BACKUPS.rename(self.key("/api/version-name/")[1:], str(changes["id"]), changes.get("name"))
+                return self.reply({"ok": True})
+            if self.path == "/api/restore":     # the map may be a deleted one, so it is not in the address
+                return self.reply({"key": restore(str(changes["folder"]), str(changes["id"]))})
             if self.key("/api/revert/"):
                 revert(self.key("/api/revert/"))
                 return self.reply({"reverted": True})

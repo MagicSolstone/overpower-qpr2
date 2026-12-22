@@ -105,6 +105,17 @@ stadium maps skip them. All 19 original tracks check clean. Found on the way: th
 Stadium tracks would not open in the editor because the disc has "not a number" picture
 coordinates in their scenery; the server now writes zeros there.
 
+## Editor: earlier versions of a map (2026-12-22)
+
+`tools/backups.py` keeps versions of your own maps in `map-backups/<map>`, beside `mods`. The Studio keeps one before
+and one after each Save (none when nothing changed), and one before deleting; so does the launcher when a track pack
+replaces a map or a track is removed. Files are cut into 256 KB pieces kept once, so a brush stroke on a large map adds
+its piece, not the map. The newest 30 stay, then the last of each day for 30 days and of each week for 26 weeks; named
+ones stay always. Going back writes and checks the old version whole before it takes the place of the map, and keeps
+the map as it was first. Not covered: changes to the original tracks, your shapes (`mods/models`), and work not saved
+yet. Exports do not carry versions. Checked by `tools/test_backups.py` and in the Studio page with a made-up map; not
+with a real one, nor on Windows.
+
 ## Editor: Test in game (2026-12-09)
 
 On one of your own tracks the editor's **Test in game** button saves (with the check),

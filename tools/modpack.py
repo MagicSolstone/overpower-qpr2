@@ -137,6 +137,15 @@ def _move(old, new):
             time.sleep(0.1)
 
 
+def _keep(tracks, folder, why):
+    """A version to go back to (backups.py), before a track is taken away."""
+    import backups
+    try:
+        backups.beside(tracks).keep(folder, why)
+    except (OSError, ValueError) as e:
+        raise PackError("Nothing was changed: \"%s\" could not be backed up first (%s)." % (folder, e)) from e
+
+
 def _own_models(folder):
     """(path on disk, name in the pack) of your own shapes that are on the track:
     those whose model the track's files carry. A track folder is mods/tracks/<name>
@@ -165,6 +174,7 @@ def install(pack, tracks, replace=False):
     if os.path.exists(target):
         if not replace:
             raise PackError("A track called \"%s\" is already installed." % name)
+        _keep(tracks, name, "Before a track pack replaced it")
         shutil.rmtree(target)
     os.makedirs(tracks, exist_ok=True)
     staging = target + ".installing"
@@ -260,6 +270,7 @@ def remove(tracks, folder):
     target = os.path.join(tracks, folder)
     if not os.path.isfile(os.path.join(target, "track.json")):
         raise PackError("No such track: " + folder)
+    _keep(tracks, folder, "Before deleting")
     shutil.rmtree(target)
 
 

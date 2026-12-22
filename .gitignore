@@ -18,6 +18,7 @@
 logs/
 # Replacement textures (may contain game art)
 /mods/
+/map-backups/
 __pycache__/
 # Release downloads made by tools\make_release.py
 /dist/

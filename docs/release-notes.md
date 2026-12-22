@@ -5,6 +5,9 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 
 ## New in 1.0.14
 
+- Studio: **earlier versions** of your maps. Every Save is kept: Map settings, Earlier versions lists them, goes back to
+  any of them (what you had is kept too) and names the ones to keep for good. A deleted map can be got back at the end
+  of the Map library.
 - Studio: shape the ground under **part of a trail**. Pick a point for one corner, or Shift+click a second point for a
   stretch; the part is shown in orange and the rest of the track keeps its ground.
 - Studio: "Keep jumps and bumps" raises, banks and adds berms without levelling what is there; "Replace my last try"

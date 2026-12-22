@@ -1125,7 +1125,7 @@ class Launcher:
     def mod_remove(self):
         import modpack
         t = self.mod_chosen()
-        if t and messagebox.askyesno("QPR2", "Remove \"%s\"? This deletes its folder." % t["name"]):
+        if t and messagebox.askyesno("QPR2", "Remove \"%s\"? You can get it back in the Studio's Map library." % t["name"]):
             try:
                 modpack.remove(TRACKS_DIR, t["folder"])
             except (modpack.PackError, OSError) as e:
