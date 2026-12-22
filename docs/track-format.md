@@ -41,7 +41,8 @@ the settings of what is selected:
 | Change the brush without leaving the view | **Ctrl+wheel**: size (sculpt, paint, scatter). **Alt+wheel**: strength (sculpt). The ring goes from green (gentle) to red (strongest). Strength sets how fast Raise, Lower, Smooth and Flatten work, and how high Cliff lifts |
 | Fog | **Map settings**, **Look**: colour, where it starts, where it is solid, draw distance. While that page is open the 3D view draws it as the game does |
 | Light (your own tracks) | Same page: a look sets the track's ambient, sun and fog colours, which light the ground, objects and quads, and a tint for the sky alone. A tint and brightness of the whole scene can go on top (Vulkan). Neither touches the menus or the race display. See "The track's light" |
-| Shadows | On your own ground, hills and placed objects cast them (Look page, on unless unticked). See "Cast shadows" |
+| Shadows | On your own ground, hills and placed objects cast them (Look page, on unless unticked). The view shows them as you edit; **Show**, **Shadows and lamps** hides them there. See "Cast shadows" |
+| Lamps (your own tracks) | **Map settings**, **Look**, **Lamps**: add one, set colour, reach, strength. Its dot in the 3D view can be dragged over the ground (Edit tool). See "Lamps" |
 | Track card picture | **Map settings**, **Pictures & flyover**: from the 3D view or a picture file |
 | Track Select icon (race maps) | Same page: drawn from the driving line, or a picture file (`track.json` `icon`, 64 by 64) |
 | How many objects | About **900** on a whole map. Past that the game leaves some out of the race, however far apart they are (tested on Windows with palm trees; the originals hold up to 663). The Scatter brush stops there, and Save and **Check** warn |
@@ -346,6 +347,11 @@ move and the sky choice does not turn it.
   most tracks' colours that is 38 of 100 on flat ground, a little bluish. On a
   large map the game works it out at each point; on a small one it is painted in at
   save time, from the map's colours then.
+- The Studio's 3D view and map show these shadows live: `editor3d.js` draws the ground and the objects as the sun sees
+  them into three depth maps (2048 pixels a side, each five times as wide as the one before) round the point looked at,
+  again only when something in them changes. The rules are the same (ground only, `mod_tr_` models left out, the stand-in).
+  Its edges are finer than the game's close up, and coarser far off. It follows the tick on the Look page.
+  `tools/test_view_light.py` compares it with the shadows that Save makes, and the lamps with the sums in `vk_lamps.inc`.
 - Quads and riders get a shadow on your own ground from our renderer, live
   (Vulkan only, ticked box or not). The game makes its own by drawing the
   track's surfaces under a quad again, and your ground has none. Ours is a
@@ -414,7 +420,9 @@ the part of the screen a lamp's reach can reach.
   do hills in front of the camera. What is out of view, or behind the thing that would shade, casts nothing, and
   thin edges can show a little grain. Seen in the game on Linux with one lamp beside the quads.
 - Only the race view's depth is read; split screen has not been looked at.
-- The Studio's 3D view does not show them or the marker of one; the list's **Look at** takes the view there.
+- The Studio's 3D view and map show their light with the same sums, but not what stands in a lamp's way: there it shines
+  through walls. A dot marks each lamp, with a line down to the ground and, while the Look page is open, a ring at its
+  reach; drag the dot with the Edit tool to move the lamp over the ground at the same height.
 - Lighting tested in the game on Linux (headless), on one map, with an orange and a blue lamp by the quads: the ground,
   the quads and the riders in reach light up in the lamp's colour. Not tested: 64 lamps, Windows, a night map.
 

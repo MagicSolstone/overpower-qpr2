@@ -180,7 +180,7 @@
     <details class="pop"><summary id="paintname">Texture</summary><div>
       <div class="swatches" id="swatches"></div>
       <div id="largenote" style="display:none">A large map: paint sets how the ground looks and drives. Changes are
-        kept in 128 m tiles; Save writes the ones you touched. It is drawn by the Vulkan renderer, without shadows.</div>
+        kept in 128 m tiles; Save writes the ones you touched. It is drawn by the Vulkan renderer.</div>
       <div class="small-only">
         <h2>Add a game texture</h2>
         <div class="row"><select id="texworld"></select><input id="texfind" placeholder="search" size="14"></div>
@@ -253,6 +253,7 @@
     <div id="things"></div>
     <h2>Show</h2><div id="kinds"></div>
     <label class="tick"><input type="checkbox" id="atmo" checked> Sky, fog and water as the game draws them</label>
+    <label class="tick"><input type="checkbox" id="litview" checked> Shadows and lamps as the game draws them</label>
   </div>
   <button id="addbtn" class="primary" title="A">+ Add object</button>
   <div id="add" style="display:none">
@@ -345,13 +346,13 @@
         <label>Brightness <input type="range" id="lbright" min="0.3" max="2" step="0.05" value="1"></label>
         <p><button id="lfromambient">Take the ambient colour</button> <button id="lreset">Back to normal</button></p>
         <h2>Lamps</h2>
-        <div>Street lights and the like: each one lights the ground and everything near it in its colour. Seen in the game, not in this view. Up to 64.</div>
+        <div>Street lights and the like: each one lights the ground and everything near it in its colour. Drag its dot in the 3D view (Edit tool) to move it. Up to 64.</div>
         <div id="lamplist"></div>
         <p><button id="lampadd">Add a lamp at the middle of the view</button></p>
         <div id="shadowbox">
           <h2>Shadows</h2>
           <label class="tick"><input type="checkbox" id="shadows"> Cast shadows from hills and objects</label>
-          <div>Made when you Save and seen in the game, not in this view.</div>
+          <div>This view shows them as you edit; the game's are made when you Save.</div>
         </div>
       </div>
     </div>
@@ -1858,6 +1859,7 @@ function settingField(el,k,v){
   el.append(l); return i;
 }
 document.getElementById("atmo").onchange=e=>View3D.setAtmosphere(e.target.checked);
+document.getElementById("litview").onchange=e=>{View3D.setLit(e.target.checked); redraw()};
 // ---- the flyover camera ----------------------------------------------------------------
 const INTRO_NAMES=[["camera","Camera starts at"],["node","Camera moves to"],["focus","Looks toward"]];
 function showIntro(){
@@ -1962,10 +1964,11 @@ function showLighting(){
   showLamps();
   showFog();
 }
-$("#shadows").onchange=()=>{dirty=true};
+$("#shadows").onchange=()=>{dirty=true; View3D.redraw(); redraw()};
 // ---- lamps: where they are, what colour, how far they reach
 const MOST_LAMPS=64;
 function showLamps(){
+  View3D.redraw();
   const list=$("#lamplist"); list.textContent="";
   (track.lights||[]).forEach((l,i)=>{
     const row=document.createElement("div"); row.className="lamp";
@@ -1976,7 +1979,7 @@ function showLamps(){
       lab.append(label+" ",inp); row.append(lab," "); return inp};
     const name=document.createElement("b"); name.textContent="Lamp "+(i+1); row.append(name," ");
     const colour=document.createElement("input"); colour.type="color"; colour.value=l.color;
-    colour.onchange=()=>{remember(); l.color=colour.value; dirty=true};
+    colour.onchange=()=>{remember(); l.color=colour.value; dirty=true; View3D.redraw()};
     row.append(colour," ");
     field("Reach m","radius",1,200,1); field("Strength","intensity",0,8,0.1);
     field("x","x",-1e5,1e5,0.1); field("Height","y",-1e5,1e5,0.1); field("z","z",-1e5,1e5,0.1);

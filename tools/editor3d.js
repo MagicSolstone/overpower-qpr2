@@ -23,18 +23,49 @@ const View3D = (() => {
   const FS = `#version 300 es
   precision highp float; in vec2 t; in vec3 w; out vec4 colour;
   uniform sampler2D image; uniform vec4 tint; uniform float flatness, ceiling; uniform vec3 eye, haze, fog, light, ambient, sun;
+  // the sun's shadows, on the ground alone as in the game: three maps, each wider than the one before
+  uniform highp sampler2DArrayShadow shade; uniform mat4 toShade[3]; uniform float shaded;
+  uniform vec4 lampAt[64], lampColour[64]; uniform int lamps;       // place and reach, colour
+  float sunGone(vec3 p){
+    for(int i=0;i<3;i++){
+      vec3 q=(toShade[i]*vec4(p,1.)).xyz;
+      if(max(abs(q.x),abs(q.y))>0.99) continue;
+      q=q*.5+.5; float lit=0.;
+      for(int k=0;k<9;k++) lit+=texture(shade,vec4(q.xy+vec2(k%3-1,k/3-1)/2048.,float(i),q.z));
+      return 1.-lit/9.;
+    }
+    return 0.;
+  }
   void main(){
     if(w.y>ceiling) discard;
     vec4 c = flatness>0.5 ? tint : texture(image,t)*tint;
     if(c.a<0.2) discard;
+    vec3 n=normalize(cross(dFdx(w),dFdy(w))); if(n.y<0.) n=-n;
     if(flatness<0.5){
-      vec3 n=normalize(cross(dFdx(w),dFdy(w))); if(n.y<0.) n=-n;
-      c.rgb*=(ambient+sun*max(0.,dot(n,vec3(-0.1751,0.8267,-0.5348))))/1.0633;   // as the game lights it (vk_scenery.inc)
+      float facing=max(0.,dot(n,vec3(-0.1751,0.8267,-0.5348)));
+      if(shaded>0.5&&facing>0.) facing*=1.-sunGone(w);
+      c.rgb*=(ambient+sun*facing)/1.0633;   // as the game lights it (vk_scenery.inc)
     }
     float far=fog.z*clamp((length(w-eye)-fog.x)/max(fog.y-fog.x,1.),0.,1.);
-    colour=vec4(mix(c.rgb,haze,far)*light,flatness>0.5?c.a:1.);
+    c.rgb=mix(c.rgb,haze,far);
+    for(int i=0;i<lamps;i++){               // vk_lamps.inc, but for what stands in a lamp's way
+      vec3 to=lampAt[i].xyz-w; float d=length(to);
+      if(d>=lampAt[i].w) continue;
+      float fall=1.-d/lampAt[i].w;
+      vec3 lit=lampColour[i].rgb*(fall*fall*(.35+.65*abs(dot(n,to/max(d,.001)))));
+      c.rgb=min(c.rgb*(1.+1.4*lit)+.35*lit,1.);
+    }
+    colour=vec4(c.rgb*light,flatness>0.5?c.a:1.);
   }`;
 
+  // what the sun sees, for the shadows
+  const SHADE_VS = `#version 300 es
+  layout(location=0) in vec3 pos; uniform mat4 view, model;
+  void main(){ gl_Position=view*(model*vec4(pos,1.)); }`;
+  const SHADE_FS = `#version 300 es
+  precision mediump float; void main(){}`;
+
+  let stamp = 0;                       // numbers the buffers: tells whether a picture has the same ones
   function shader(kind, source) {
     const s = gl.createShader(kind); gl.shaderSource(s, source); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
@@ -47,7 +78,7 @@ const View3D = (() => {
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
-    return {vao, vbo, count: data.length / 5, mode: mode === undefined ? gl.TRIANGLES : mode};
+    return {vao, vbo, stamp: ++stamp, count: data.length / 5, mode: mode === undefined ? gl.TRIANGLES : mode};
   }
   function drop(list) { for (const m of list) { gl.deleteBuffer(m.vbo); gl.deleteVertexArray(m.vao) } }
 
@@ -238,9 +269,10 @@ const View3D = (() => {
   const buffers = groups => [...groups].map(([game, data]) => ({...buffer(data), image: terrainTexture({game})}));
   // `look`: the point the tiles are detailed around, the tiles from it drawn with
   // every height, and those drawn at all (-1: the coarse picture only)
-  function drawTiles(identity, lit, look = {x: cam.x, z: cam.z, near: NEAR, reach: cam.dist > 1500 ? -1 : MIDDLE}) {
+  function tileParts(look = {x: cam.x, z: cam.z, near: NEAR, reach: cam.dist > 1500 ? -1 : MIDDLE}) {
     const map = Tiled.map;
-    if (!map) return;
+    const parts = [];
+    if (!map) return parts;
     const s = map.spec, side = Tiled.N * s.spacing, across = map.tiles;
     const fx = Math.floor((look.x - s.x) / side), fz = Math.floor((look.z - s.z) / side);
     const covered = new Set();
@@ -262,7 +294,7 @@ const View3D = (() => {
         }
         if (!m) continue;
         covered.add(t.at);
-        for (const part of m.parts) paint(part, identity, lit);
+        parts.push(...m.parts);
       }
     for (const [at, m] of detailed) if (!covered.has(at)) { drop(m.parts); detailed.delete(at) }
     for (let bz = 0; bz * BLOCK < across; bz++) for (let bx = 0; bx * BLOCK < across; bx++) {
@@ -280,9 +312,10 @@ const View3D = (() => {
         m = {sign, parts: buffers(Tiled.farTriangles(tiles))};
         blocks.set(key, m);
       }
-      for (const part of m.parts) paint(part, identity, lit);
+      parts.push(...m.parts);
     }
     if (more) requestAnimationFrame(redraw);
+    return parts;
   }
 
   // ---- trails on a large map ----------------------------------------------
@@ -422,6 +455,142 @@ const View3D = (() => {
     return m;
   }
 
+  // ---- the sun's shadows ---------------------------------------------------
+  // What the game shows once the map is saved (castShadows, ground_mesh.c), live: hills and placed objects shade the ground.
+  // Three square maps round the point looked at, as the sun sees it, each five times as wide as the one before; made again only
+  // when something in them, or the point, has changed.
+  const SUN_WAY = [-0.1751, 0.8267, -0.5348], SHADE_SIDE = 2048;
+  const SUN_RIGHT = (v => v.map(k => k / Math.hypot(...v)))(cross([0, 1, 0], SUN_WAY)), SUN_UP = cross(SUN_WAY, SUN_RIGHT);
+  let shadeProgram, shadeLoc, shadeMap = null, shadeFrame = null, shadeKeys = [], shadeMatrices = new Float32Array(48), litOn = true;
+  const shadowsOn = () => !!(litOn && track.custom && track.terrain && !track.terrain.blocky && document.querySelector("#shadows").checked);
+
+  // a model's triangles whole, and for one that has none to be read a rounded stand-in, half as wide as its
+  // outline, so that it does not shade like a house (the game's big trees)
+  function solidCorners(m) {
+    if (m.corners.length) return m.corners;
+    const [lo, hi] = [m.low, m.high], mid = [0, 1, 2].map(k => (lo[k] + hi[k]) / 2);
+    const rx = (hi[0] - lo[0]) / 4, rz = (hi[2] - lo[2]) / 4, out = [];
+    for (let i = 0; i < 8; i++) {
+      const around = a => [mid[0] + rx * Math.cos(a * Math.PI / 4), lo[1] + (hi[1] - lo[1]) * 0.65, mid[2] + rz * Math.sin(a * Math.PI / 4)];
+      for (const end of [[mid[0], hi[1], mid[2]], [mid[0], lo[1], mid[2]]]) out.push(...end, ...around(i), ...around(i + 1));
+    }
+    return out;
+  }
+  function caster(m) {
+    if (!m.corners) return null;                  // on its way
+    if (!m.caster) {
+      const from = solidCorners(m), data = new Float32Array(from.length / 3 * 5);
+      for (let i = 0; i < from.length / 3; i++) data.set([from[i * 3], from[i * 3 + 1], from[i * 3 + 2]], i * 5);
+      m.caster = buffer(data);
+    }
+    return m.caster;
+  }
+
+  // `parts`: the ground as it is about to be drawn; round `centre`, the nearest map `reach` metres to each side
+  function castSun(parts, centre, reach) {
+    if (!shadowsOn()) return false;
+    if (!shadeMap) {
+      shadeMap = gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, shadeMap);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.DEPTH_COMPONENT24, SHADE_SIDE, SHADE_SIDE, 3);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+        [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]])
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v);
+      gl.activeTexture(gl.TEXTURE0);
+      shadeFrame = gl.createFramebuffer();
+    }
+    // the things that cast, with their places in the sun's own view, and a number that changes with any of them
+    const things = [];
+    let sign = parts.length;
+    const mix = v => { sign = Math.imul(sign ^ v, 16777619) ^ (sign >>> 13) };
+    for (const p of parts) mix(p.stamp);
+    if (shown.has("object")) for (const b of track.boxes) {
+      if (b.kind !== "object" || /^mod_tr_/i.test(b.name)) continue;
+      const m = mesh(b.name.slice(0, -4)), part = caster(m);
+      if (!part) continue;
+      const matrix = modelMatrix(b.position, b.rotation, drawnSize(b));
+      for (const v of new Int32Array(matrix.buffer)) mix(v);
+      mix(part.stamp);
+      const mid = [0, 1, 2].map(k => (m.low[k] + m.high[k]) / 2), half = [0, 1, 2].map(k => (m.high[k] - m.low[k]) / 2);
+      const at = [0, 1, 2].map(k => matrix[k] * mid[0] + matrix[4 + k] * mid[1] + matrix[8 + k] * mid[2] + matrix[12 + k]);
+      const far = [0, 1, 2].reduce((sum, a) => sum + half[a] * Math.hypot(matrix[a * 4], matrix[a * 4 + 1], matrix[a * 4 + 2]), 0);
+      things.push({part, matrix, far, right: dot(at, SUN_RIGHT), up: dot(at, SUN_UP)});
+    }
+    const identity = modelMatrix([0, 0, 0], UPRIGHT, ONE), before = gl.getParameter(gl.VIEWPORT);
+    let begun = false;
+    reach = 1.2 ** Math.ceil(Math.log(Math.max(20, reach)) / Math.log(1.2)) * 1.15;
+    for (let i = 0; i < 3; i++, reach *= 5) {
+      // moved in steps, so that a small move of the view leaves it as it is and edges do not crawl
+      const step = reach / 8, right = Math.round(dot(centre, SUN_RIGHT) / step) * step, up = Math.round(dot(centre, SUN_UP) / step) * step;
+      const near = Math.round(dot(centre, SUN_WAY) / step) * step, deep = reach + 1000;      // to the sun, and how far each way from there
+      const key = [sign, right, up, near, reach].join();
+      if (shadeKeys[i] === key) continue;
+      shadeKeys[i] = key;
+      const m = shadeMatrices.subarray(i * 16, i * 16 + 16);
+      for (let k = 0; k < 3; k++) { m[k * 4] = SUN_RIGHT[k] / reach; m[k * 4 + 1] = SUN_UP[k] / reach; m[k * 4 + 2] = -SUN_WAY[k] / deep; m[k * 4 + 3] = 0 }
+      m[12] = -right / reach; m[13] = -up / reach; m[14] = near / deep; m[15] = 1;
+      if (!begun) {
+        begun = true;
+        gl.useProgram(shadeProgram); gl.bindFramebuffer(gl.FRAMEBUFFER, shadeFrame);
+        gl.viewport(0, 0, SHADE_SIDE, SHADE_SIDE); gl.enable(gl.DEPTH_TEST); gl.enable(gl.POLYGON_OFFSET_FILL);
+        gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+      }
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, shadeMap, 0, i);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.uniformMatrix4fv(shadeLoc.view, false, m);
+      // the ground a little deeper, more where it lies aslant, or it would shade itself
+      gl.polygonOffset(3, 0.4 / (2 * deep) * 2 ** 24); gl.uniformMatrix4fv(shadeLoc.model, false, identity);
+      for (const p of parts) { gl.bindVertexArray(p.vao); gl.drawArrays(p.mode, 0, p.count) }
+      gl.polygonOffset(0, 0);
+      for (const t of things) {
+        if (Math.abs(t.right - right) > reach + t.far || Math.abs(t.up - up) > reach + t.far || t.far < reach / SHADE_SIDE) continue;
+        gl.uniformMatrix4fv(shadeLoc.model, false, t.matrix); gl.bindVertexArray(t.part.vao); gl.drawArrays(gl.TRIANGLES, 0, t.part.count);
+      }
+    }
+    if (begun) {
+      gl.disable(gl.POLYGON_OFFSET_FILL); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(...before);
+    }
+    return true;
+  }
+  // the main program again, with the shadows and the lamps (a card's picture is taken by plain day, without lamps)
+  function lightUp(shades) {
+    const list = litOn && !plain && track.custom && track.lights || [], at = [], colour = [];
+    for (const l of list.slice(0, 64)) {
+      at.push(l.x, l.y, l.z, l.radius); colour.push(...rgb(l.color).map(v => v * l.intensity), 0);
+    }
+    gl.useProgram(program);
+    gl.uniform1f(loc.shaded, 0);
+    if (shades) gl.uniformMatrix4fv(loc.toShade, false, shadeMatrices);
+    if (at.length) { gl.uniform4fv(loc.lampAt, at); gl.uniform4fv(loc.lampColour, colour) }
+    gl.uniform1i(loc.lamps, at.length / 4);
+  }
+  // the lamps' places: a dot in the colour, a line down to the ground, and how far it reaches while the Look page is open
+  const lampSpot = l => litOn && track.custom ? project([l.x, l.y, l.z]) : null;
+  function lampAtPointer() {
+    return (track.lights || []).find(l => { const s = lampSpot(l); return s && Math.hypot(s[0] - mouse[0], s[1] - mouse[1]) < 11 });
+  }
+  function drawLamps(ctx) {
+    for (const l of track.lights || []) {
+      const s = lampSpot(l), y = track.terrain ? terrainHeight(l.x, l.z) : null;
+      if (!s) continue;
+      const foot = y !== null && project([l.x, y, l.z]), moving = held && held.lamp === l;
+      ctx.lineWidth = 1; ctx.strokeStyle = "rgba(255,255,255,0.6)";
+      if (foot) { ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(foot[0], foot[1]); ctx.stroke() }
+      if (settingFog() || moving) {
+        ctx.beginPath();
+        for (let i = 0, pen = false; i <= 48; i++) {
+          const a = i * Math.PI / 24, x = l.x + l.radius * Math.sin(a), z = l.z + l.radius * Math.cos(a);
+          const p = project([x, (track.terrain ? terrainHeight(x, z) : null) ?? l.y, z]);
+          if (p) ctx[pen ? "lineTo" : "moveTo"](p[0], p[1]);
+          pen = !!p;
+        }
+        ctx.strokeStyle = l.color; ctx.setLineDash([5, 5]); ctx.stroke(); ctx.setLineDash([]);
+      }
+      ctx.beginPath(); ctx.arc(s[0], s[1], moving ? 8 : 6, 0, 7); ctx.fillStyle = l.color; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
+    }
+  }
+
   // ---- drawing -------------------------------------------------------------
   function paint(part, matrix, tint, flat) {
     if (part.image && part.image.missing) return;
@@ -442,6 +611,7 @@ const View3D = (() => {
       cv.width = Math.round(w * ratio); cv.height = Math.round(h * ratio);
     }
     over.width = w; over.height = h;
+    const parts = [...ground, ...large() ? tileParts() : []], shades = castSun(parts, [cam.x, cam.y, cam.z], cam.dist * 1.1);
     const a = axes(), env = atmosphere();
     let sky = [0.55, 0.68, 0.82];
     if (env) sky = env.haze;
@@ -450,6 +620,7 @@ const View3D = (() => {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.useProgram(program);
+    gl.uniform1f(loc.shaded, 0); gl.uniform1i(loc.lamps, 0);
     gl.uniformMatrix4fv(loc.view, false, viewMatrix(a, w / h));
     gl.uniform1f(loc.ceiling, 1e9);
     gl.uniform3fv(loc.eye, a.eye); gl.uniform3fv(loc.haze, sky);
@@ -459,9 +630,12 @@ const View3D = (() => {
     const identity = modelMatrix([0, 0, 0], UPRIGHT, ONE), white = [1, 1, 1, 1];
     if (env) drawSky(a, env);
     // new ground replaces the original scenery, also before it is saved
+    lightUp(shades);
     if (!track.terrain) for (const part of world) paint(part, identity, white);
-    for (const part of ground) paint(part, identity, white);
-    if (large()) { drawTiles(identity, white); drawTrails(identity, white) }
+    gl.uniform1f(loc.shaded, shades ? 1 : 0);
+    for (const part of parts) paint(part, identity, white);
+    if (large()) drawTrails(identity, white);
+    gl.uniform1f(loc.shaded, 0);
     const chosen = new Set(selection());
     for (const b of track.boxes) {
       if (b.kind !== "object" || !shown.has("object")) continue;
@@ -469,6 +643,7 @@ const View3D = (() => {
       const tint = chosen.has(b) && !plain ? [1.5, 1.35, 0.7, 1] : white;
       for (const part of m.parts) paint(part, modelMatrix(b.position, b.rotation, drawnSize(b)), part.image ? tint : [0.7, 0.6, 0.45, 1]);
     }
+    gl.uniform1i(loc.lamps, 0);
     if (env) drawWater(env);
     if (plain) return;
     gl.uniform3fv(loc.light, [1, 1, 1]);                // the editor's own marks keep their colours
@@ -499,6 +674,7 @@ const View3D = (() => {
     gl.enable(gl.DEPTH_TEST);
     if (tool === "sculpt" && brush.mode !== "slope" && brush.mode !== "jump" || tool === "paint" || tool === "scatter") drawBrush(identity);
     labels();
+    drawLamps(over.getContext("2d"));
     if (tool === "road") drawTrailPoints(over.getContext("2d"));
     if (tool === "sculpt" && brush.mode === "slope") drawSlope(over.getContext("2d"));
     if (tool === "sculpt" && brush.mode === "jump" && track.terrain) drawJump(over.getContext("2d"));
@@ -511,6 +687,10 @@ const View3D = (() => {
     dirtyFrame = false;
     if (groundStale) buildGround();
     cv.width = width; cv.height = height;
+    const span = Math.max(width, height) / 2 / look.scale, map = large() ? Tiled.map : null;
+    const across = map ? Math.ceil(span / (Tiled.N * map.spec.spacing)) : 0;
+    const parts = [...ground, ...large() ? tileParts({x: look.x, z: look.z, near: across <= 5 ? across : -1, reach: across <= 12 ? across : -1}) : []];
+    const shades = castSun(parts, [look.x, track.terrain ? terrainHeight(look.x, look.z) || 0 : 0, look.z], span * 1.1);
     const sx = 2 * look.scale / width, sy = 2 * look.scale / height;
     // world x goes right, z up the screen, and whatever is higher hides what is under it
     const straightDown = new Float32Array([sx, 0, 0, 0, 0, 0, -1 / 5000, 0, 0, sy, 0, 0, -look.x * sx, -look.z * sy, 0, 1]);
@@ -523,19 +703,17 @@ const View3D = (() => {
     gl.uniform3fv(loc.eye, [look.x, 0, look.z]); gl.uniform3fv(loc.haze, [0, 0, 0]);
     gl.uniform3fv(loc.fog, [1e9, 2e9, 0]);
     gl.uniform3fv(loc.light, terrainLight);
+    lightUp(shades);
     const identity = modelMatrix([0, 0, 0], UPRIGHT, ONE), white = [1, 1, 1, 1];
     // a stadium has a roof: cut its scenery off a little above the highest place raced or started on
     const roofed = !track.terrain && /^stadium/i.test(track.env);
     gl.uniform1f(loc.ceiling, roofed ? 12 + Math.max(...track.boxes.filter(b => b.kind === "grid" || b.kind === "AI line").map(b => b.position[1])) : 1e9);
     if (!track.terrain) for (const part of world) paint(part, identity, white);
     gl.uniform1f(loc.ceiling, 1e9);
-    for (const part of ground) paint(part, identity, white);
-    if (large()) {
-      const map = Tiled.map;
-      const across = map ? Math.ceil(Math.max(width, height) / 2 / look.scale / (Tiled.N * map.spec.spacing)) : 0;
-      drawTiles(identity, white, {x: look.x, z: look.z, near: across <= 5 ? across : -1, reach: across <= 12 ? across : -1});
-      drawTrails(identity, white);
-    }
+    gl.uniform1f(loc.shaded, shades ? 1 : 0);
+    for (const part of parts) paint(part, identity, white);
+    if (large()) drawTrails(identity, white);
+    gl.uniform1f(loc.shaded, 0);
     const chosen = new Set(selection());
     for (const b of track.boxes) {
       if (b.kind !== "object" || !shown.has("object")) continue;
@@ -1058,6 +1236,20 @@ const View3D = (() => {
     groundStale = true; track.terrainChanged = true; dirty = true; redraw();
   }
 
+  // a lamp goes over the ground with the pointer, as high above it as it was
+  function dragLamp() {
+    if (!held.moved && Math.hypot(mouse[0] - held.from[0], mouse[1] - held.from[1]) < 4) return;
+    const l = held.lamp, at = groundHit(...mouse);
+    if (!at) return;
+    if (!held.moved) {
+      remember(); held.moved = true; dirty = true;
+      const foot = project([l.x, l.y - (held.above = l.y - ((track.terrain ? terrainHeight(l.x, l.z) : null) ?? at[1])), l.z]);
+      held.off = foot ? [foot[0] - held.from[0], foot[1] - held.from[1]] : [0, 0];
+    }
+    const under = groundHit(mouse[0] + held.off[0], mouse[1] + held.off[1]);
+    if (!under) return;
+    l.x = +under[0].toFixed(1); l.y = +(under[1] + held.above).toFixed(1); l.z = +under[2].toFixed(1);
+  }
   function pointerDown(e) {
     mouse = [e.offsetX, e.offsetY];
     if (op && op.modal) { end(e.button === 0); held = null; return }
@@ -1108,6 +1300,8 @@ const View3D = (() => {
     }
     const axis = handleAt(...mouse);
     if (axis !== null && begin(gizmo, axis, mouse, false)) { held = {op: true}; return }
+    const lamp = tool === "select" && !e.shiftKey && lampAtPointer();
+    if (lamp) { held = {lamp, from: [...mouse], moved: false}; redraw(); return }
     const b = pickAt(...mouse);
     // with Shift, a click and a dragged box are told apart on release
     if (e.shiftKey) held = {band: [[...mouse], [...mouse]], on: b};
@@ -1127,8 +1321,9 @@ const View3D = (() => {
     }
     if (!held) {
       if (tool === "select") {
-        const h = pickAt(...mouse);
-        if (h !== hover) { hover = h; over.style.cursor = h ? "pointer" : "default"; redraw() }
+        const lamp = lampAtPointer(), h = lamp ? null : pickAt(...mouse);
+        over.style.cursor = h || lamp ? "pointer" : "default";
+        if (h !== hover) { hover = h; redraw() }
       } else redraw();
       return;
     }
@@ -1142,6 +1337,7 @@ const View3D = (() => {
       cam.x += -a.r[0] * dx * k + flat[0] * dy * k; cam.z += -a.r[2] * dx * k + flat[2] * dy * k;
       held.x = e.clientX; held.y = e.clientY;
     } else if (held.trail) dragTrail();
+    else if (held.lamp) dragLamp();
     else if (held.room) {
       const at = groundHit(...mouse);
       if (at) setRoom(held.room, held.side, at[0], at[2], e.shiftKey);
@@ -1175,6 +1371,7 @@ const View3D = (() => {
       });
       choose([...new Set([...selection(), ...found])]); showBox();
     }
+    if (held && held.lamp && held.moved) { showLamps(); say("Lamp moved. Save to keep it.") }
     if (held && held.deselect) { choose([]); showBox() }
     held = null; redraw();
   }
@@ -1240,16 +1437,7 @@ const View3D = (() => {
       const m = mesh(name);
       for (let i = 0; i < 100 && !m.corners; i++) await new Promise(done => setTimeout(done, 50));
       if (!m.corners) return [];
-      if (m.corners.length) return m.corners;
-      // no triangles to be had (the game's big trees): a rounded stand-in, half
-      // as wide as its outline, so that it does not shade like a house
-      const [lo, hi] = [m.low, m.high], mid = [0, 1, 2].map(k => (lo[k] + hi[k]) / 2);
-      const rx = (hi[0] - lo[0]) / 4, rz = (hi[2] - lo[2]) / 4, out = [];
-      for (let i = 0; i < 8; i++) {
-        const around = a => [mid[0] + rx * Math.cos(a * Math.PI / 4), lo[1] + (hi[1] - lo[1]) * 0.65, mid[2] + rz * Math.sin(a * Math.PI / 4)];
-        for (const end of [[mid[0], hi[1], mid[2]], [mid[0], lo[1], mid[2]]]) out.push(...end, ...around(i), ...around(i + 1));
-      }
-      return out;
+      return solidCorners(m);
     },
     // the middle of what is in view, for putting new things
     centre() { return groundHit(cv.clientWidth / 2, cv.clientHeight / 2) || [cam.x, cam.y, cam.z] },
@@ -1262,12 +1450,16 @@ const View3D = (() => {
       cv = canvas; over = overlay; ctx = over.getContext("2d");
       gl = cv.getContext("webgl2", {antialias: true});
       if (!gl) return false;
-      program = gl.createProgram();
-      gl.attachShader(program, shader(gl.VERTEX_SHADER, VS));
-      gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FS));
-      gl.linkProgram(program);
+      const join = (vs, fs) => {
+        const p = gl.createProgram();
+        gl.attachShader(p, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+        return p;
+      };
+      program = join(VS, FS); shadeProgram = join(SHADE_VS, SHADE_FS);
+      shadeLoc = {view: gl.getUniformLocation(shadeProgram, "view"), model: gl.getUniformLocation(shadeProgram, "model")};
       loc = {};
-      for (const n of ["view", "model", "tint", "flatness", "ceiling", "eye", "haze", "fog", "light", "ambient", "sun"]) loc[n] = gl.getUniformLocation(program, n);
+      for (const n of ["view", "model", "tint", "flatness", "ceiling", "eye", "haze", "fog", "light", "ambient", "sun", "shade", "toShade", "shaded", "lampAt", "lampColour", "lamps"]) loc[n] = gl.getUniformLocation(program, n);
+      gl.useProgram(program); gl.uniform1i(loc.shade, 1);      // apart from the pictures, also while there are no shadows
       const corner = i => [i & 1 ? 0.5 : -0.5, i & 2 ? 0.5 : -0.5, i & 4 ? 0.5 : -0.5];
       const edges = [];
       for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) edges.push(...corner(i), 0, 0, ...corner(i | bit), 0, 0);
@@ -1299,11 +1491,12 @@ const View3D = (() => {
     },
     // a track has been opened: fetch its scenery and look at the start
     setAtmosphere(on) { atmoOn = on; redraw() },
+    setLit(on) { litOn = on; redraw() },
     setTerrainLight(scene, sky) { terrainLight = scene; skyLight = sky || [1, 1, 1]; redraw() },
     async load(keepCamera) {
       const mine = ++generation;
       drop(world); world = []; skyFile = null;
-      for (const m of meshes.values()) drop(m.parts);
+      for (const m of meshes.values()) { drop(m.parts); if (m.caster) drop([m.caster]) }
       meshes.clear(); groundStale = true; dropTiles(); redraw();
       if (!keepCamera) {
         const start = track.boxes.find(b => b.kind === "grid") || track.boxes[0];
