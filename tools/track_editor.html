@@ -193,12 +193,17 @@
     <div id="routebox" class="opt" style="display:none"><label title="The checkpoints, start and computer riders' line are laid along this trail, and again when you change it. Respawn walls across it are removed">Race route <input type="checkbox" id="rroute"></label>
       <button id="rlay">Lay out the race again</button></div>
     <details class="pop" id="trailshape" style="display:none"><summary>Shape the ground</summary><div>
+      <label title="Shift+click a second point to choose a stretch: from the point in hand to that one, the way the trail runs">Which part <select id="tsscope"><option value="point">Around this point</option><option value="stretch">The chosen stretch</option><option value="all">The whole trail</option></select></label>
+      <div id="tspart"></div>
       <label>Raise (m, below 0 digs) <input type="number" id="tsraise" value="0" step="0.5" min="-20" max="20"></label>
       <label>Bank the corners (degrees) <input type="number" id="tsbank" value="10" min="0" max="30"></label>
       <label>Corner berms (m) <input type="number" id="tsberm" value="0" step="0.5" min="0" max="6"></label>
       <label>Soft edge (m) <input type="number" id="tssoft" value="8" min="2" max="60"></label>
+      <label id="tsendsrow" title="How far the shaping takes to come in and go out at the two ends of the part">Blend the ends (m) <input type="number" id="tsends" value="12" min="0" max="80"></label>
+      <label title="Adds Raise, bank and berms to the ground as it is, so jumps, whoops and what you sculpted stay">Keep jumps and bumps <input type="checkbox" id="tsbumps"></label>
+      <label title="Pressing again takes back the last try on this same part first, so you can change the numbers until it is right">Replace my last try <input type="checkbox" id="tsagain" checked></label>
       <div class="row"><button id="tsmake">Shape the ground</button></div>
-      <div>Levels the trail side to side and takes out its bumps; hills stay. Each press adds Raise and berms again.</div>
+      <div>Levels the trail side to side and takes out its bumps; hills stay. Ground outside the part is not touched.</div>
     </div></details>
     <button id="rnew">New trail (Enter)</button><button id="rpoint">Delete point (Del)</button><button id="rdelete">Delete trail</button>
   </div>
@@ -1259,7 +1264,7 @@ async function loadLibrary(){
 }
 
 // ---- tools -------------------------------------------------------------------
-const HELP={scatter:"Drag over the ground to scatter the chosen models; hold Shift to take them away.",road:"Click the ground to lay trail points; drag one to move it.",
+const HELP={scatter:"Drag over the ground to scatter the chosen models; hold Shift to take them away.",road:"Click the ground to lay trail points; drag one to move it. Shift+click a second point to choose the stretch between.",
   select:"G move, R turn, S scale (then X, Y or Z, or type a number). Drag the coloured handles. Shift+click or Shift+drag selects more. F looks at it. Right drag turns the view (+WASD flies), wheel zooms.",
   line:"Where computer riders drive. Click the ground to add a point. Drag an orange point to move it, or its white handles to set the room. Past the red dashes, riders are put back. Delete removes, Esc stops.",
   route:"Click the ground to add the next checkpoint there. Select a checkpoint first to add after that one. Esc stops.",
@@ -1277,6 +1282,7 @@ function showTrails(){
   if(chosen){const w=chosen.points[trailPick.point]?.[2]??chosen.width; $("#nwidth").value=w; $("#nwidthn").textContent=w}
   $("#routebox").style.display=chosen&&isRace()?"":"none";
   $("#trailshape").style.display=chosen?"":"none";
+  if(chosen) showSpan(chosen);
   $("#rroute").checked=!!chosen?.route;
   const el=$("#roadkinds"); el.textContent="";
   for(const k of Roads.KINDS){
@@ -1285,6 +1291,19 @@ function showTrails(){
     b.append(i,tag(k.name)); b.onclick=()=>changeTrail({kind:k.kind}); el.append(b);
   }
 }
+// which part of the trail Shape the ground will change, in words
+function showSpan(t){
+  const scope=$("#tsscope"), chosen=trailPick.to!==undefined&&trailPick.to!==trailPick.point&&!!t.points[trailPick.to];
+  scope.options[1].disabled=!chosen;
+  if(!chosen&&scope.value==="stretch") scope.value="point";
+  $("#tsendsrow").style.display=scope.value==="all"?"none":"";
+  const span=trailSpan(t,trailPick,scope.value), line=Roads.curve(t), count=line.length-1;
+  let long=0;
+  for(let n=span?span[0]:0;n<(span?span[1]:count);n++){const a=line[n%count], b=line[n%count+1]; long+=Math.hypot(b[0]-a[0],b[1]-a[1])}
+  $("#tspart").textContent=`${Math.round(long)} m, shown in orange.`+(scope.value==="point"?" Shift+click another point for a longer stretch.":"");
+}
+$("#trailshape").ontoggle=()=>View3D.redraw();
+$("#tsscope").onchange=()=>{showTrails(); View3D.redraw()};
 function changeTrail(what){
   if(what.kind) trailKind=what.kind;
   if(what.width) trailWidth=what.width;
@@ -1296,7 +1315,7 @@ function newTrail(){trailPick=null; showTrails(); View3D.redraw(); say("Click th
 function deleteTrail(pointOnly){
   const t=trailPick&&trails()[trailPick.road];
   if(!t) return say("Click a trail point first.");
-  remember();
+  remember(); delete trailPick.to;
   if(pointOnly&&t.points.length>1){t.points.splice(trailPick.point,1); trailPick.point=Math.max(0,trailPick.point-1)}
   else{trails().splice(trailPick.road,1); trailPick=null}
   dirty=true; showTrails(); View3D.redraw(); courseChanged();
@@ -1317,11 +1336,19 @@ $("#rroute").onchange=e=>{
   if(e.target.checked) t.route=true;
   dirty=true; showTrails(); View3D.redraw(); courseChanged();
 };
+let lastTry=null, shapeBusy=false;                             // the last shaping of a trail, and its undo step
 $("#tsmake").onclick=()=>{
-  const t=trailPick&&trails()[trailPick.road]; if(!t) return;
+  let t=trailPick&&trails()[trailPick.road]; if(!t) return;
   const n=(id,low,high)=>Math.max(low,Math.min(high,+$("#"+id).value||0));
-  shapeTrail(t,{raise:n("tsraise",-20,20),bank:n("tsbank",0,30),berm:n("tsberm",0,6),soft:n("tssoft",2,60)})
-    .catch(err=>say("The ground was not shaped: "+err.message));
+  if(shapeBusy) return;
+  const part=JSON.stringify([trailPick.road,trailPick.point,trailPick.to,$("#tsscope").value,t.points,t.width,!!t.route]);
+  // the last thing done was a try at this same part: take it back, and start from the ground before it
+  if($("#tsagain").checked&&lastTry&&lastTry.part===part&&past.length&&past[past.length-1]===lastTry.step){undo(); t=trails()[trailPick.road]}
+  shapeBusy=true;
+  shapeTrail(t,{span:trailSpan(t,trailPick,$("#tsscope").value),ends:n("tsends",0,80),bumps:$("#tsbumps").checked,raise:n("tsraise",-20,20),bank:n("tsbank",0,30),berm:n("tsberm",0,6),soft:n("tssoft",2,60)})
+    .then(done=>{lastTry=done?{part,step:past[past.length-1]}:null})
+    .catch(err=>{lastTry=null; say("The ground was not shaped: "+err.message)})
+    .finally(()=>shapeBusy=false);
 };
 $("#slmake").onclick=()=>makeSlope().catch(err=>say("The slope was not made: "+err.message));
 $("#rlay").onclick=()=>{remember(); layCourse().catch(err=>say("The race was not laid out: "+err.message))};
@@ -2368,7 +2395,7 @@ $("#makebtn").onclick=()=>$("#add").classList.toggle("making");
 $("#scattermodels").onclick=()=>openAdd(true);
 $("#layersbtn").onclick=()=>{$("#layers").style.display=$("#layers").style.display==="none"?"":"none"};
 // a popup on the bar closes when anything outside it is pressed
-addEventListener("pointerdown",e=>{for(const d of document.querySelectorAll("#options details[open]")) if(!d.contains(e.target)) d.open=false},true);
+addEventListener("pointerdown",e=>{for(const d of document.querySelectorAll("#options details[open]")) if(!d.contains(e.target)&&!(d.id==="trailshape"&&e.target.id==="over")) d.open=false},true);
 for(const b of document.querySelectorAll("[data-brush]")) b.onclick=()=>{
   brush.mode=b.dataset.brush; for(const o of document.querySelectorAll("[data-brush]")) o.classList.toggle("on",o===b); setTool("sculpt");
   $("#slopebox").style.display=brush.mode==="slope"?"":"none"; $("#jumpbox").style.display=brush.mode==="jump"?"":"none";

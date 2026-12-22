@@ -14,6 +14,14 @@ const Roads = (() => {
     {name: "Tarmac", kind: "tarmac", game: "Industrial/IN_track_asphalt"}];
   const kindOf = kind => KINDS.find(k => k.kind === kind) || KINDS[1];
 
+  const steps = (b, c) => Math.max(1, Math.ceil(Math.hypot(c[0] - b[0], c[1] - b[1]) / PIECE));
+  // where in curve() each point of the trail is; a route's last entry is its first point again
+  function marks(trail) {
+    const points = trail.points, count = points.length, out = [0];
+    for (let i = 0; i < (trail.route && count >= 3 ? count : count - 1); i++) out.push(out[i] + steps(points[i], points[(i + 1) % count]));
+    return out;
+  }
+
   // Catmull-Rom through the points, as roads.py's curve(): [x, z, width]; a race route closes
   function curve(trail) {
     const points = trail.points, count = points.length, closed = !!trail.route && count >= 3;
@@ -22,9 +30,9 @@ const Roads = (() => {
     const out = [[points[0][0], points[0][1], wide(points[0])]];
     for (let i = 0; i < (closed ? count : count - 1); i++) {
       const a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2);
-      const steps = Math.max(1, Math.ceil(Math.hypot(c[0] - b[0], c[1] - b[1]) / PIECE));
-      for (let n = 1; n <= steps; n++) {
-        const t = n / steps;
+      const parts = steps(b, c);
+      for (let n = 1; n <= parts; n++) {
+        const t = n / parts;
         out.push([...[0, 1].map(k => 0.5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t
           + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t * t * t)), wide(b) + (wide(c) - wide(b)) * t]);
       }
@@ -57,5 +65,5 @@ const Roads = (() => {
     return out;
   }
 
-  return {KINDS, kindOf, curve, strip};
+  return {KINDS, kindOf, curve, marks, strip};
 })();

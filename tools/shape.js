@@ -33,8 +33,11 @@ function standingIn(x0, z0, x1, z1) {
 // Sets the ground along `line`: [{x, z, y, half, lean, berm}], y the height
 // wanted in the middle, half the half width kept at it, lean the rise per metre
 // towards the right of travel, berm a ridge's height on the right (+) or left
-// (-) edge. `soft` metres beyond the edge blend back into the ground.
-async function shapeAlong(line, closed, soft) {
+// (-) edge, fade how much of all this is done there (1 if not given). `soft` metres
+// beyond the edge blend back into the ground. With `add`, y is added to the ground as it
+// is instead of replacing it. `keep` is roads to leave alone: [[x, z, width], [x, z, width],
+// whether it is more of the line's own road].
+async function shapeAlong(line, closed, soft, {add = false, keep = []} = {}) {
   const g = groundGrid(), boxes = [];
   for (let i = 0; i + 1 < line.length; i++) {
     const a = line[i], b = line[i + 1];
@@ -63,6 +66,23 @@ async function shapeAlong(line, closed, soft) {
       }
   });
 
+  // how far each of those grid points is from the edge of a road to leave alone
+  const clear = 5;
+  for (const [a, b, own] of keep) {
+    const dx = b[0] - a[0], dz = b[1] - a[1], long = dx * dx + dz * dz, wide = Math.max(a[2], b[2]) / 2 + clear;
+    const c0 = Math.max(0, Math.ceil((Math.min(a[0], b[0]) - wide - g.x) / g.step)), c1 = Math.min(g.cells, Math.floor((Math.max(a[0], b[0]) + wide - g.x) / g.step));
+    const r0 = Math.max(0, Math.ceil((Math.min(a[1], b[1]) - wide - g.z) / g.step)), r1 = Math.min(g.cells, Math.floor((Math.max(a[1], b[1]) + wide - g.z) / g.step));
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      const p = near.get(r * (g.cells + 1) + c);
+      if (!p) continue;
+      const px = g.x + c * g.step - a[0], pz = g.z + r * g.step - a[1], t = long ? Math.max(0, Math.min(1, (px * dx + pz * dz) / long)) : 0;
+      const beyond = Math.hypot(px - dx * t, pz - dz * t) - (a[2] + (b[2] - a[2]) * t) / 2;
+      p.free = Math.min(p.free ?? clear, beyond);
+      if (own && beyond <= 0 && beyond < p.over) p.other = true;      // on the same trail, but past the stretch
+    }
+  }
+  const ease = v => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v) };
+
   const xs = line.map(p => p.x), zs = line.map(p => p.z);
   const reach = Math.max(...line.map(p => p.half)) + soft + 4;
   const carry = standingIn(Math.min(...xs) - reach, Math.min(...zs) - reach, Math.max(...xs) + reach, Math.max(...zs) + reach);
@@ -72,14 +92,17 @@ async function shapeAlong(line, closed, soft) {
     const mix = k => (p.a[k] || 0) + ((p.b[k] || 0) - (p.a[k] || 0)) * p.t;
     const now = g.get(p.c, p.r);
     if (now === null) continue;
-    let weight = p.over <= 0 ? 1 : p.over >= soft ? 0 : 1 - p.over / soft;
-    weight = weight * weight * (3 - 2 * weight);
-    const target = mix("y") + mix("lean") * Math.max(-p.half, Math.min(p.half, p.offset));
+    // done in part near the ends of a stretch, and beside a road that is to stay (all of it on the line's own)
+    let part = (p.a.fade ?? 1) + ((p.b.fade ?? 1) - (p.a.fade ?? 1)) * p.t;
+    if (p.free !== undefined) part *= 1 - (1 - ease(p.free / clear)) * ease(p.over / 2);
+    if (part <= 0 || p.other) continue;
+    const weight = (p.over <= 0 ? 1 : ease(1 - p.over / soft)) * part;
+    const target = (add ? now : 0) + mix("y") + mix("lean") * Math.max(-p.half, Math.min(p.half, p.offset));
     let height = now + (target - now) * weight;
     const berm = mix("berm");
     if (berm) {                                  // a ridge 8 m across, on the edge
       const from = Math.abs(p.offset - Math.sign(berm) * p.half);
-      if (from < 4) height += Math.abs(berm) * Math.cos(from / 4 * Math.PI / 2) ** 2;
+      if (from < 4) height += part * Math.abs(berm) * Math.cos(from / 4 * Math.PI / 2) ** 2;
     }
     if (Math.abs(height - now) > 0.001) { g.set(p.c, p.r, height); changed++ }
   }
@@ -140,9 +163,30 @@ async function makeSlope() {
 }
 
 // ---- the ground under a trail --------------------------------------------------
-async function shapeTrail(trail, {raise, bank, berm, soft}) {
+// Which part of a trail to shape: [from, to] places in its curve, `to` past the end of
+// the list where a route's stretch runs over its first point; null for all of it.
+// "stretch" is from the point in hand to the one Shift+clicked, the way the trail runs;
+// "point" from the point before the one in hand to the one after.
+function trailSpan(trail, pick, scope) {
+  const count = trail.points.length, loop = !!trail.route && count >= 3;
+  if (scope === "all" || count < 2 || !pick) return null;
+  let from = pick.point, to = pick.to;
+  if (scope === "stretch") {
+    if (to === undefined || to === from || !trail.points[to]) return null;
+    if (!loop && to < from) [from, to] = [to, from];
+  } else if (loop) [from, to] = [(from + count - 1) % count, (from + 1) % count];
+  else [from, to] = [Math.max(0, from - 1), Math.min(count - 1, from + 1)];
+  const marks = Roads.marks(trail), whole = marks[marks.length - 1];
+  return [marks[from], marks[to] + (loop && to <= from ? whole : 0)];
+}
+
+// `span` as trailSpan gives it. Only that part of the ground is changed: the shaping
+// comes in over the first `ends` metres and goes out over the last, and the rest of the
+// trail, and other trails, keep the ground they have. `bumps` leaves jumps and bumps in.
+async function shapeTrail(trail, {raise, bank, berm, soft, span = null, ends = 12, bumps = false}) {
   if (!trail || trail.points.length < 2) return say("Pick a trail with two or more points first.");
-  const curve = Roads.curve(trail), closed = !!trail.route, count = curve.length - (closed ? 1 : 0);
+  const curve = Roads.curve(trail), closed = !!trail.route && trail.points.length >= 3, count = curve.length - (closed ? 1 : 0);
+  if (span && closed && span[1] - span[0] >= count) span = null;
   await groundGrid().load(curve.map(p => [p[0], p[1], p[0], p[1]]));
   const at = i => closed ? (i % count + count) % count : Math.max(0, Math.min(count - 1, i));
   const ground = curve.slice(0, count).map(p => groundAt(p[0], p[1]) || 0);
@@ -161,14 +205,30 @@ async function shapeTrail(trail, {raise, bank, berm, soft}) {
     for (let k = -reach; k <= reach; k++) sum += list[at(i + k)];
     return sum / (2 * reach + 1);
   };
-  const line = curve.map((p, n) => {
-    const i = at(n), k = smooth(turns, i);
+  const [first, last] = span || [0, curve.length - 1], along = [0], line = [];
+  for (let n = first; n <= last; n++) {
+    const i = at(n), p = curve[i], k = smooth(turns, i);
+    if (n > first) along.push(along[along.length - 1] + Math.hypot(p[0] - curve[at(n - 1)][0], p[1] - curve[at(n - 1)][1]));
     // right of travel is inside a corner that turns right, so it goes down
-    return {x: p[0], z: p[1], half: p[2] / 2, y: smooth(ground, i) + raise,
-      lean: -k * Math.tan(bank * Math.PI / 180), berm: Math.abs(k) > 0.15 ? -k * berm : 0};
-  });
-  await shapeStep(() => shapeAlong(line, closed, soft));
-  say("Ground shaped to the trail. Ctrl+Z takes it back.");
+    line.push({x: p[0], z: p[1], half: p[2] / 2, y: (bumps ? 0 : smooth(ground, i)) + raise,
+      lean: -k * Math.tan(bank * Math.PI / 180), berm: Math.abs(k) > 0.15 ? -k * berm : 0});
+  }
+  const keep = [], length = along[along.length - 1];
+  if (span) {
+    const reach = Math.max(0.01, Math.min(ends, length * 0.4)), ease = v => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v) };
+    line.forEach((p, n) => {                       // a trail's own two ends have nothing after them to meet
+      p.fade = Math.min(!closed && first === 0 ? 1 : ease(along[n] / reach), !closed && last === count - 1 ? 1 : ease((length - along[n]) / reach));
+    });
+    for (let n = 0; n + 1 < curve.length; n++)
+      if (!(n >= first && n < last || closed && n + count >= first && n + count < last)) keep.push([curve[n], curve[n + 1], true]);
+    for (const other of trails()) if (other !== trail && other.points.length > 1) {
+      const c = Roads.curve(other);
+      for (let n = 0; n + 1 < c.length; n++) keep.push([c[n], c[n + 1]]);
+    }
+  }
+  await shapeStep(() => shapeAlong(line, closed && !span, soft, {add: bumps, keep}));
+  say(`${span ? `${Math.round(length)} m of the trail` : "The whole trail"} shaped. Ctrl+Z takes it back.`);
+  return true;
 }
 
 // ---- jump stamps ---------------------------------------------------------------

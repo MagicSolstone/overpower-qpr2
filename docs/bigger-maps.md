@@ -434,6 +434,14 @@ a soft edge. Road, with a trail point chosen: the ground under the trail is leve
 about 40 m taken out, optionally raised or dug, banked in corners (full below 40 m radius) and given berms on the
 outside (tools/shape.js). Race boxes, and objects standing within 1 m of the ground, move with it. One undo step.
 
+**Shaping part of a trail (2026-12-22).** Shape the ground now changes only a part: around the point in hand (from the
+point before to the one after), a stretch (Shift+click a second point; on a route it may run over the start), or the
+whole trail. The shaping comes in and goes out over "Blend the ends", and the rest of the trail and other trails keep
+their ground, also inside the soft edge. "Keep jumps and bumps" adds raise, bank and berms to the ground as it is
+instead of levelling it. "Replace my last try" takes the last press back first when it was for the same part. Moving
+trail points does not move ground already shaped. Checked by tools/test_trail_shape.py and in a browser with a
+made-up map; not in the game.
+
 **Jump stamps (2026-12-16).** Sculpt, then Jump: kicker, tabletop, double or whoops, with height, length and width,
 pressed and dragged the way it is ridden. The height is added to the ground (tools/shape.js); one undo step.
 

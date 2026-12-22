@@ -320,25 +320,42 @@ const View3D = (() => {
         pen = !!s;
       }
       ctx.stroke();
+      if (chosen && trail.points.length > 1 && (trailPick.to !== undefined || document.querySelector("#trailshape").open)) {     // what Shape the ground would change
+        const line = Roads.curve(trail), count = line.length - 1;
+        const [from, to] = trailSpan(trail, trailPick, document.querySelector("#tsscope").value) || [0, count];
+        ctx.strokeStyle = "#ff8c1a"; ctx.lineWidth = 5; ctx.beginPath(); pen = false;
+        for (let i = from; i <= to; i++) {
+          const s = trailSpot(line[i > count ? i - count : i]);
+          if (s) ctx[pen ? "lineTo" : "moveTo"](s[0], s[1]);
+          pen = !!s;
+        }
+        ctx.stroke();
+      }
       trail.points.forEach((p, i) => {
         const s = trailSpot(p);
         if (!s) return;
-        ctx.beginPath(); ctx.arc(s[0], s[1], chosen && trailPick.point === i ? 7 : 5, 0, 7);
-        ctx.fillStyle = chosen && trailPick.point === i ? "#ffe040" : "#fff"; ctx.fill();
+        ctx.beginPath(); ctx.arc(s[0], s[1], chosen && (trailPick.point === i || trailPick.to === i) ? 7 : 5, 0, 7);
+        ctx.fillStyle = chosen && trailPick.point === i ? "#ffe040" : chosen && trailPick.to === i ? "#ff8c1a" : "#fff"; ctx.fill();
         ctx.lineWidth = 2; ctx.strokeStyle = "#000"; ctx.stroke();
       });
     });
   }
   // a press with the road tool: a point, the middle of a trail, the next point, or a new trail
-  function pressTrail() {
+  function pressTrail(stretch) {
     const list = trails();
     for (let n = list.length - 1; n >= 0; n--)
       for (let i = 0; i < list[n].points.length; i++) {
         const s = trailSpot(list[n].points[i]);
         if (s && Math.hypot(s[0] - mouse[0], s[1] - mouse[1]) < 11) {
+          if (stretch && trailPick && trailPick.road === n) {      // from the point in hand to here
+            trailPick.to = i === trailPick.point ? undefined : i;
+            document.querySelector("#tsscope").value = trailPick.to === undefined ? "point" : "stretch";
+            showTrails(); return;
+          }
           trailPick = {road: n, point: i}; held = {trail: true, moved: false}; showTrails(); return;
         }
       }
+    if (stretch) return say("Shift+click a point of the same trail to choose the stretch between.");
     const at = groundHit(...mouse);
     if (!at) return;
     const here = [at[0], at[2]];
@@ -355,6 +372,7 @@ const View3D = (() => {
       }
     }
     const t = trailPick && list[trailPick.road];
+    if (t) delete trailPick.to;                    // the points are about to be numbered anew
     if (t && (trailPick.point === 0 || trailPick.point === t.points.length - 1)) {
       if (trailPick.point === 0 && t.points.length > 1) t.points.unshift(here);
       else { t.points.push(here); trailPick.point = t.points.length - 1 }
@@ -1038,7 +1056,7 @@ const View3D = (() => {
     if (document.activeElement) document.activeElement.blur();
     if (e.button === 2) { held = {orbit: true, x: e.clientX, y: e.clientY}; return }
     if (e.button === 1) { held = {pan: true, x: e.clientX, y: e.clientY}; e.preventDefault(); return }
-    if (tool === "road") { pressTrail(); redraw(); return }
+    if (tool === "road") { pressTrail(e.shiftKey); redraw(); return }
     if (tool === "scatter") {
       const at = groundHit(...mouse);
       if (!at) return;
