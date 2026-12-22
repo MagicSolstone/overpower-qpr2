@@ -14,6 +14,10 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 - Light on your own maps matches: a shadow now takes away the sun and leaves the sky's light, the same for quads,
   objects and hills. The ground of large maps gets darker and brighter with the map's light, as the quads do, so maps
   with dusk or night colours look darker than before.
+- Fixed: a night, dusk or other look coloured the menus, loading and result screens too. A look now lights the track
+  itself and tints only the sky; menus and the race display keep their own colours. Open an older map that has a look
+  in the Studio and save it once to get the new light.
+- The Studio's 3D view shows the light of the chosen look.
 - Fixed: objects and small maps made in the Studio were lit twice, the second time from the wrong side.
   **Save your map again** (and make your own models again) to get this.
 - Large maps no longer stop for a moment as you ride from one part into the next.

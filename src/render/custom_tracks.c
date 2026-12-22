@@ -29,7 +29,7 @@ typedef wchar_t HostPath;
 typedef char HostPath;
 #endif
 void xbox_set_file_overlay(const HostPath *folder);
-void VkRenderer_SetTrackLight(float red, float green, float blue);
+void VkRenderer_SetTrackLight(const float scene[3], const float sky[3]);
 void VkRenderer_SetTrackLamps(const float (*lamps)[8], int count);
 #define TRACK_LAMPS 64
 void usb_gamepad_set_filter(void (*filter)(int pad, uint8_t *report));
@@ -69,7 +69,7 @@ static struct {
     char base[24];              /* the original track it is made from (track.json "base") */
     uint32_t *thumb;           /* its picture as a small square, once read */
     int thumb_tried;
-    float light[3];             /* its lighting: red, green, blue multipliers of the picture */
+    float light[3], sky[3];     /* its lighting: red, green, blue multipliers of the scene, and of its sky besides */
     float lamps[TRACK_LAMPS][8];/* its lamps (track.json "lights") */
     int lamp_count;
 } tracks[MOST];
@@ -924,13 +924,13 @@ static void apply_choice(void)
     if (wanted == NONE) {
         xbox_set_file_overlay(NULL);
         put_records(live, original);
-        VkRenderer_SetTrackLight(1.0f, 1.0f, 1.0f);
+        VkRenderer_SetTrackLight(NULL, NULL);
         VkRenderer_SetTrackLamps(NULL, 0);
         show_card(NONE);
         fprintf(stderr, "[CUSTOM] original tracks\n");
     } else {
         xbox_set_file_overlay(tracks[wanted].files);
-        VkRenderer_SetTrackLight(tracks[wanted].light[0], tracks[wanted].light[1], tracks[wanted].light[2]);
+        VkRenderer_SetTrackLight(tracks[wanted].light, tracks[wanted].sky);
         VkRenderer_SetTrackLamps((const float (*)[8])tracks[wanted].lamps, tracks[wanted].lamp_count);
         if (!tracks[wanted].settings)
             tracks[wanted].settings = read_settings();
@@ -1252,7 +1252,8 @@ static void add_track(const char *folder, const char *name)
     if (!json_value(json, "about", tracks[track_count].about, sizeof tracks[0].about))
         tracks[track_count].about[0] = 0;
     tracks[track_count].light[0] = tracks[track_count].light[1] = tracks[track_count].light[2] = 1.0f;
-    {   /* "lighting": {"tint": "#rrggbb", "brightness": n} */
+    tracks[track_count].sky[0] = tracks[track_count].sky[1] = tracks[track_count].sky[2] = 1.0f;
+    {   /* "lighting": {"tint": "#rrggbb", "brightness": n, "skyTint": "#rrggbb"} */
         char tint[16];
         unsigned rgb;
 
@@ -1265,6 +1266,11 @@ static void add_track(const char *folder, const char *name)
             tracks[track_count].light[0] = (float)((rgb >> 16) & 255) / 255.0f * bright;
             tracks[track_count].light[1] = (float)((rgb >> 8) & 255) / 255.0f * bright;
             tracks[track_count].light[2] = (float)(rgb & 255) / 255.0f * bright;
+        }
+        if (json_value(json, "skyTint", tint, sizeof tint) && tint[0] == '#' && sscanf(tint + 1, "%6x", &rgb) == 1) {
+            tracks[track_count].sky[0] = (float)((rgb >> 16) & 255) / 255.0f;
+            tracks[track_count].sky[1] = (float)((rgb >> 8) & 255) / 255.0f;
+            tracks[track_count].sky[2] = (float)(rgb & 255) / 255.0f;
         }
     }
     tracks[track_count].lamp_count = 0;

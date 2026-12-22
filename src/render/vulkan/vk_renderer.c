@@ -2245,6 +2245,7 @@ void VkRenderer_EndFrame(void)
     }
     memset(&dbg, 0, sizeof dbg);
     scenery_view_end();
+    light_scene();                      /* a view without a display */
     end_pass();
     atmo_apply();
     vkCmdWriteTimestamp(now->cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, now->stamps, 1);
@@ -2518,9 +2519,12 @@ void VkRenderer_OpenWindow(void *window, int vsync)
             : window_mode == VK_PRESENT_MODE_FIFO_KHR ? "waiting for the screen" : "immediate");
 }
 
-void VkRenderer_SetTrackLight(float red, float green, float blue)
+void VkRenderer_SetTrackLight(const float scene[3], const float sky[3])
 {
-    track_light[0] = red; track_light[1] = green; track_light[2] = blue;
+    static const float none[3] = { 1.0f, 1.0f, 1.0f };
+
+    memcpy(track_light, scene ? scene : none, sizeof track_light);
+    memcpy(sky_light, sky ? sky : none, sizeof sky_light);
 }
 
 void VkRenderer_SetTitle(const char *title)

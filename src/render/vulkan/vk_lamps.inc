@@ -10,7 +10,7 @@
  * colour added, which gives dark places the lamp's tint. A lamp's light is stopped by what the view
  * itself shows in the way (a screen-space shadow: a wall, a quad, a hill in front of the camera), not by
  * what is out of view or behind it.
- * The map's lighting and the fog go over them afterwards, in the atmosphere pass. */
+ * The map's own light and the haze go over them afterwards (vk_atmosphere.inc). */
 
 #define LAMPS_MOST TRACK_LAMPS
 

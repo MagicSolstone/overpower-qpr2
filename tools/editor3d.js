@@ -22,14 +22,14 @@ const View3D = (() => {
   void main(){ vec4 p=model*vec4(pos,1.); w=p.xyz; t=uv; gl_Position=view*p; }`;
   const FS = `#version 300 es
   precision highp float; in vec2 t; in vec3 w; out vec4 colour;
-  uniform sampler2D image; uniform vec4 tint; uniform float flatness, ceiling; uniform vec3 eye, haze, fog, light;
+  uniform sampler2D image; uniform vec4 tint; uniform float flatness, ceiling; uniform vec3 eye, haze, fog, light, ambient, sun;
   void main(){
     if(w.y>ceiling) discard;
     vec4 c = flatness>0.5 ? tint : texture(image,t)*tint;
     if(c.a<0.2) discard;
     if(flatness<0.5){
-      vec3 n=normalize(cross(dFdx(w),dFdy(w)));
-      c.rgb*=0.62+0.5*abs(dot(n,normalize(vec3(0.35,0.85,0.4))));
+      vec3 n=normalize(cross(dFdx(w),dFdy(w))); if(n.y<0.) n=-n;
+      c.rgb*=(ambient+sun*max(0.,dot(n,vec3(-0.1751,0.8267,-0.5348))))/1.0633;   // as the game lights it (vk_scenery.inc)
     }
     float far=fog.z*clamp((length(w-eye)-fog.x)/max(fog.y-fog.x,1.),0.,1.);
     colour=vec4(mix(c.rgb,haze,far)*light,flatness>0.5?c.a:1.);
@@ -445,7 +445,7 @@ const View3D = (() => {
     let sky = [0.55, 0.68, 0.82];
     if (env) sky = env.haze;
     gl.viewport(0, 0, cv.width, cv.height);
-    gl.clearColor(...sky.map((v, i) => v * terrainLight[i]), 1);
+    gl.clearColor(...sky.map((v, i) => v * terrainLight[i] * skyLight[i]), 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.useProgram(program);
@@ -454,6 +454,7 @@ const View3D = (() => {
     gl.uniform3fv(loc.eye, a.eye); gl.uniform3fv(loc.haze, sky);
     gl.uniform3fv(loc.fog, fogNow(env));
     gl.uniform3fv(loc.light, terrainLight);            // the track's lighting, on everything as in the game
+    sunlight();
     const identity = modelMatrix([0, 0, 0], UPRIGHT, ONE), white = [1, 1, 1, 1];
     if (env) drawSky(a, env);
     // new ground replaces the original scenery, also before it is saved
@@ -554,7 +555,12 @@ const View3D = (() => {
   const fogNow = env => env && settingFog() ? [env.fog[0], env.fog[1], 1]
     : large() ? [1500, 14000, 0.7] : env ? env.fog : [250, 1650, 0.75];
   // ---- sky, fog and water, as the track's settings describe them ----------------
-  let terrainLight = [1, 1, 1];
+  let terrainLight = [1, 1, 1], skyLight = [1, 1, 1];
+  // the track's own ambient and sun colours, which the game lights everything but the sky with
+  function sunlight() {
+    gl.uniform3fv(loc.ambient, (!plain && colourOf("mAmbientColour")) || [0.4, 0.4, 0.5]);
+    gl.uniform3fv(loc.sun, (!plain && colourOf("mSunColour")) || [0.8, 0.8, 0.7]);
+  }
   let sheet = null, atmoOn = true, skyFile = null, skyParts = [];
   const colourOf = name => {
     const c = track.colours && track.colours[name];
@@ -586,7 +592,9 @@ const View3D = (() => {
     gl.uniform3fv(loc.fog, [1e9, 2e9, 0]);              // the sky is not behind fog
     gl.disable(gl.DEPTH_TEST);
     const matrix = modelMatrix([a.eye[0], a.eye[1] + 0.3 * 2500 + env.offset * 0.2, a.eye[2]], UPRIGHT, [2500, 2500, 2500]);
-    for (const part of skyParts) paint(part, matrix, [1, 1, 1, 1]);
+    gl.uniform3fv(loc.ambient, [1.0633, 1.0633, 1.0633]); gl.uniform3fv(loc.sun, [0, 0, 0]);   // nor is it lit
+    for (const part of skyParts) paint(part, matrix, [...skyLight, 1]);
+    sunlight();
     gl.enable(gl.DEPTH_TEST);
     gl.uniform3fv(loc.fog, fogNow(env));
   }
@@ -1258,7 +1266,7 @@ const View3D = (() => {
       gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FS));
       gl.linkProgram(program);
       loc = {};
-      for (const n of ["view", "model", "tint", "flatness", "ceiling", "eye", "haze", "fog", "light"]) loc[n] = gl.getUniformLocation(program, n);
+      for (const n of ["view", "model", "tint", "flatness", "ceiling", "eye", "haze", "fog", "light", "ambient", "sun"]) loc[n] = gl.getUniformLocation(program, n);
       const corner = i => [i & 1 ? 0.5 : -0.5, i & 2 ? 0.5 : -0.5, i & 4 ? 0.5 : -0.5];
       const edges = [];
       for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) edges.push(...corner(i), 0, 0, ...corner(i | bit), 0, 0);
@@ -1290,7 +1298,7 @@ const View3D = (() => {
     },
     // a track has been opened: fetch its scenery and look at the start
     setAtmosphere(on) { atmoOn = on; redraw() },
-    setTerrainLight(factor) { terrainLight = factor; redraw() },
+    setTerrainLight(scene, sky) { terrainLight = scene; skyLight = sky || [1, 1, 1]; redraw() },
     async load(keepCamera) {
       const mine = ++generation;
       drop(world); world = []; skyFile = null;

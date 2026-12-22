@@ -373,6 +373,8 @@ static void make_under_pass(void)
     VkSubpassDescription subpass = { 0 };
     VkRenderPassCreateInfo pass = { VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO };
 
+    if (under.pass)
+        return;
     colour.format = VK_FORMAT_R8G8B8A8_UNORM;
     colour.samples = VK_SAMPLE_COUNT_1_BIT;
     colour.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
@@ -407,6 +409,7 @@ static VkPipeline over_pipeline(VkPipelineLayout layout, VkShaderModule vs, VkSh
     VkPipeline out = VK_NULL_HANDLE;
     int i;
 
+    make_under_pass();                  /* lamps and the track's light come here with no quad in sight */
     memset(stages, 0, sizeof stages);
     for (i = 0; i < 2; i++) {
         stages[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;

@@ -40,7 +40,7 @@ the settings of what is selected:
 | New ground (your own tracks only) | **Map settings**, **Ground**: hills, flat, volcano or canyon, 256 to 1024 m. Then Raise, Lower, Smooth, Flatten, Cliff, and Paint. Blocky style and distant mountains are options |
 | Change the brush without leaving the view | **Ctrl+wheel**: size (sculpt, paint, scatter). **Alt+wheel**: strength (sculpt). The ring goes from green (gentle) to red (strongest). Strength sets how fast Raise, Lower, Smooth and Flatten work, and how high Cliff lifts |
 | Fog | **Map settings**, **Look**: colour, where it starts, where it is solid, draw distance. While that page is open the 3D view draws it as the game does |
-| Light (your own tracks) | Same page: tint and brightness of everything in the track, in the game (Vulkan) and in the Studio's views |
+| Light (your own tracks) | Same page: a look sets the track's ambient, sun and fog colours, which light the ground, objects and quads, and a tint for the sky alone. A tint and brightness of the whole scene can go on top (Vulkan). Neither touches the menus or the race display. See "The track's light" |
 | Shadows | On your own ground, hills and placed objects cast them (Look page, on unless unticked). See "Cast shadows" |
 | Track card picture | **Map settings**, **Pictures & flyover**: from the 3D view or a picture file |
 | Track Select icon (race maps) | Same page: drawn from the driving line, or a picture file (`track.json` `icon`, 64 by 64) |
@@ -372,13 +372,27 @@ move and the sky choice does not turn it.
     against the sun's rays.
 - The Studio's 3D view does not show them.
 
+### The track's light
+
+A night map is made by its ambient, sun and fog colours in `Setup\Tracks.xml`, as the
+game has them for its own tracks. The sky dome is a picture nothing lights, so
+`track.json` can darken it: `"lighting": {"tint", "brightness", "skyTint"}`, the first two
+for the whole scene, the last for the sky besides.
+
+The renderer multiplies the scene by them once a view, after its last solid and dusty
+draw and before the first of the display (`light_scene` in `vk_atmosphere.inc`), and only in
+a view with the game's sky. Until 1.0.14 it multiplied the finished picture whenever the map
+was chosen, so menus, loading and result screens were tinted too, and the looks darkened the
+ground twice. A map saved with such a look opens in the Studio with the sky's tint instead;
+Save keeps it. A track with no sky gets no tint.
+
 ### Lamps (street lights)
 
 `track.json` can hold `"lights"`: up to 64 of
 `{"x", "y", "z", "color": "#rrggbb", "radius": 1-200 (metres), "intensity": 0-8}`. The Studio's Look page has a
 **Lamps** list (Add a lamp at the middle of the view, then type its place, colour, reach and strength); lamps are
 kept when a map is copied. They need our Vulkan renderer. For each lamp, after the ground and quad shadows and
-before the map's own tint and fog, a pass reads the depth buffer, works out where in the world each pixel is, and
+before the map's own tint and haze, a pass reads the depth buffer, works out where in the world each pixel is, and
 for those within the lamp's reach adds light that falls off with the square of the distance from the lamp
 (`vk_lamps.inc`): the existing colour is made brighter by the lamp's colour (so textures stay), and a little of
 the colour is added on top. Lamps that are behind the camera or off the view are skipped, and the pass covers only

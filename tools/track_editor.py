@@ -2918,7 +2918,10 @@ def set_lighting(target, light):
     tint = str(light.get("tint", "#ffffff"))
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", tint):
         raise ValueError("lighting tint must look like #ff8040")
-    info["lighting"] = {"tint": tint, "brightness": max(0.0, min(3.0, float(light.get("brightness", 1.0))))}
+    sky = str(light.get("skyTint", "#ffffff"))
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", sky):
+        raise ValueError("lighting skyTint must look like #ff8040")
+    info["lighting"] = {"tint": tint, "brightness": max(0.0, min(3.0, float(light.get("brightness", 1.0)))), "skyTint": sky}
     path.write_text(json.dumps(info, indent=1), "utf-8")
 
 

@@ -1,4 +1,4 @@
-/* The light and shadows of a map of our own, drawn by the real renderer and scenery code from
+/* The light and shadows of a map of our own (and that its light stays off the menus), drawn by the real renderer and scenery code from
  * made-up frames in the game's order, and held against what the sun's rays say pixel by pixel:
  * the shadow of each quad's parts must be where they are, as dark as the sky's light alone
  * leaves it, and never on the quad itself. No game data. Run by test_quad_shadows.py. */
@@ -482,6 +482,77 @@ static void smooth_test(void)
     bad += frame_quad_count != 2 || fabsf(frame_quads[0].at[0] - 100.25f) > 1e-3f || fabsf(frame_quads[1].at[0] - 30) > 1e-3f;
 }
 
+/* The track's own light: on the ground, the quads and the sky of a race, and on nothing of the
+ * display or of a picture that has no sky, as the menus' have not. */
+static void track_light_test(const Quad *q)
+{
+    static const float scene[3] = { 0.5f, 0.75f, 1.5f }, night[3] = { 0.2f, 0.25f, 0.5f }, none[3] = { 1, 1, 1 };
+    static const char *const name[3] = { "race", "race in split screen", "menu" };
+    View v = look_at(503, 3.4, -306, 500, 0.2, -300, 640.0 / 480), flat;
+    int kind, turn, x, y, k;
+
+    memset(&flat, 0, sizeof flat);      /* the display: no perspective */
+    flat.rows[0] = flat.rows[5] = flat.rows[15] = 1;
+    flat.rows[11] = 0.5f;
+    memcpy(eye_now, v.eye, sizeof eye_now);
+    for (kind = 0; kind < 3; kind++) {
+        long wrong[4] = { 0 }, all[4] = { 0 };
+        for (turn = 0; turn < 2; turn++) {
+            int half, halves = kind == 1 ? 2 : 1;
+            VkRenderer_SetTrackLight(turn ? scene : none, turn ? night : none);
+            begin_records(0);
+            for (half = 0; half < halves; half++) {
+                const uint32_t area[4] = { 0, (uint32_t)(half * HIGH / 2), WIDE, (uint32_t)(HIGH / halves) };
+                /* two panels: one solid, one half see-through */
+                const Place solid = { { 0.4, 0, 0, -0.6, 0, 0.4, 0, 0, 0, 0, 0, 0 } }, half_seen = { { 0.4, 0, 0, 0.6, 0, 0.4, 0, 0, 0, 0, 0, 0 } };
+                CaptureDraw d;
+                if (half) {
+                    CaptureClear c = { { 0x100, 0x200, WIDE, HIGH }, 0x01, 0, { 0, HIGH / 2, WIDE, HIGH / 2 } };
+                    put(CAPTURE_CLEAR, &c, sizeof c, NULL, 0);
+                }
+                if (kind < 2)
+                    put_view(&v, area, q, 1, (How){ 0, 1, 0, 0 });
+                else
+                    put_quad(&v, area, q, 0);           /* a model turning in a menu */
+                d = put_draw(&flat, area, PLACED, BOX, 36, &solid, green);
+                d.depth_test = d.depth_write = d.fog_enable = 0;
+                d.blend = 1; d.blend_source = 1; d.blend_dest = 0;
+                put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+                d = put_draw(&flat, area, PLACED, BOX, 6, &half_seen, green);
+                d.depth_test = d.depth_write = d.fog_enable = 0;
+                d.blend = 1; d.blend_source = 1; d.blend_dest = 1;      /* added to what is there */
+                put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+            }
+            play(q, 0);
+            read_back(turn ? picture_back : plain_back);
+            if (turn) keep(name[kind]);
+        }
+        for (y = 0; y < HIGH; y++)
+            for (x = 0; x < WIDE; x++) {
+                const uint8_t *a = plain_back + 54 + 4 * (y * WIDE + x), *b = picture_back + 54 + 4 * (y * WIDE + x);
+                int half = kind == 1 && y >= HIGH / 2, high = kind == 1 ? HIGH / 2 : HIGH, in = y - half * (HIGH / 2);
+                int row = in > high * 0.42 && in < high * 0.58, edge = abs(in - (int)(high * 0.4)) <= high * 0.021 || abs(in - (int)(high * 0.6)) <= high * 0.021;
+                int solid = x > 70 && x < 186, seen = x > 454 && x < 570, near_one = (x > 58 && x < 198) || (x > 442 && x < 582), is;
+                double off = 0;
+                if (near_one && (edge || (row && !solid && !seen))) continue;
+                is = row && solid ? 0 : row && seen ? 1 : a[0] == 0x60 && a[1] == 0x40 && a[2] == 0x20 ? 3 : 2;
+                for (k = 0; k < 3; k++) {
+                    double under = is == 1 ? a[k] - 255 * green[2 - k] : a[k];
+                    double by = kind == 2 || is == 0 ? 1 : scene[2 - k] * (is == 3 || (is == 1 && fabs(under - (k == 0 ? 0x60 : k == 1 ? 0x40 : 0x20)) < 1.5) ? night[2 - k] : 1);
+                    if (is == 1 && a[k] == 255) continue;
+                    off = fmax(off, fabs(fmin(255, fmin(255, under * by) + (a[k] - under)) - b[k]));
+                }
+                all[is]++;
+                wrong[is] += off > 2.5;
+            }
+        printf("a track's light in a %s: %ld of %ld wrong on the panel, %ld of %ld through it, %ld of %ld on the scene, %ld of %ld on the sky%s\n", name[kind],
+               wrong[0], all[0], wrong[1], all[1], wrong[2], all[2], wrong[3], all[3],
+               wrong[0] + wrong[1] + wrong[2] + wrong[3] > 40 || !all[0] || !all[1] || !all[2] || !all[3] ? "  WRONG" : "");
+        bad += wrong[0] + wrong[1] + wrong[2] + wrong[3] > 40 || !all[0] || !all[1] || !all[2] || !all[3];
+    }
+    VkRenderer_SetTrackLight(NULL, NULL);
+}
+
 /* Rides far over the map: the ground must be there in every picture, made and brought in the background. */
 static void ride(void)
 {
@@ -597,6 +668,7 @@ int main(int argc, char **argv)
         printf("beside an object: %d parts found (2)%s\n", i, i == 2 ? "" : "  WRONG");
         bad += i != 2;
     }
+    track_light_test(q);
     map_file = argv[2];
     ride();
     VkRenderer_Close();

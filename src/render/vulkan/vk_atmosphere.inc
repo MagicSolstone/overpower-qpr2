@@ -30,9 +30,11 @@ typedef struct {
     int fog;
     int approx;                         /* no direction known */
     float fog_start, fog_end, colour[3];
+    int lit;                            /* the track's own light is on it */
 } AtmoView;
 
-static float track_light[3] = { 1.0f, 1.0f, 1.0f };   /* a custom track's lighting: multiplies the picture */
+/* A custom track's light: what its scene is multiplied by, and its sky besides (light_scene). */
+static float track_light[3] = { 1.0f, 1.0f, 1.0f }, sky_light[3] = { 1.0f, 1.0f, 1.0f };
 
 static struct {
     int shown_log, logged;
@@ -52,7 +54,11 @@ static struct {
     Image out[IN_FLIGHT], scene[IN_FLIGHT], sun;
     VkFramebuffer out_fb[IN_FLIGHT], sun_fb;
     uint32_t out_width, out_height;
-    int snapped;                        /* the scene was copied before the display was drawn */
+    int snapped;                        /* how many views' scenes were copied before their display was drawn */
+    VkDescriptorSetLayout light_slots;
+    VkPipelineLayout light_layout;
+    VkPipeline light;
+    int light_failed;
     const Target *shown;                /* whose picture the latest frame's copy is */
     int shown_slot;
 } atmo = { .level = -1 };
@@ -75,7 +81,7 @@ static const char atmo_pixels[] =
 "Texture2D<float4> shown : register(t3);\n"
 "SamplerState linear_clamp : register(s0);\n"
 "[[vk::push_constant]] cbuffer P { float4 p0; float4 rect; float4 fogc; float4 fogr;\n"
-"                                   float4 r0; float4 r1; float4 r3; float4 p7; float4 tint; };\n"
+"                                   float4 r0; float4 r1; float4 r3; float4 p7; };\n"
 "float luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\n"
 "bool is_sky(float2 q) { return depth.Load(int3(q, 0)) > 0.99999; }\n"
 "/* the sky's glow at q: how far over a bright sky it is */\n"
@@ -201,17 +207,35 @@ static const char atmo_pixels[] =
 "    c *= 1.0 - 0.22 * g * saturate(dot(off, off) - 0.35);\n"
 "  }\n"
 "  /* what the game drew over the scene (the display) is added back as it was */\n"
-"  c *= tint.rgb;                                  /* the track's own lighting */\n"
 "  float3 drawn = shown.Load(int3(px, 0)).rgb;\n"
 "  float3 over = drawn - colour.Load(int3(px, 0)).rgb;\n"
-/* where the display was drawn, keep it as the game drew it: the tint and the grade are for the scene, not the menus */
+/* where the display was drawn, keep it as the game drew it: the grade is for the scene, not the menus */
 "  float hud = smoothstep(0.3, 0.7, max(abs(over.r), max(abs(over.g), abs(over.b))));\n"      /* lettering and dials keep their colour; soft panels blend with the lit scene */
 "  return float4(lerp(saturate(saturate(c) + over), drawn, hud), 1);\n"
 "}\n";
 
+/* The light on what a view shows: half of what the pixel is multiplied by, as the blend doubles it. */
+static const char light_pixels[] =
+"Texture2D<float> depth : register(t0);\n"
+"[[vk::push_constant]] cbuffer P { float4 scene; float4 sky; };\n"
+"float4 main(float4 pos : SV_Position) : SV_Target {\n"
+"  bool open = depth.Load(int3(pos.xy, 0)) > 0.99999;\n"
+"  return float4(scene.rgb * (open ? sky.rgb : 1) * 0.5, 1);\n"
+"}\n";
+
+static int track_lit(void)
+{
+    int i;
+
+    for (i = 0; i < 3; i++)
+        if (track_light[i] != 1.0f || sky_light[i] != 1.0f)
+            return 1;
+    return 0;
+}
+
 static int atmo_on(void)
 {
-    return atmo.active || track_light[0] != 1.0f || track_light[1] != 1.0f || track_light[2] != 1.0f;
+    return atmo.active || track_lit();
 }
 
 static int atmo_option(const char *name, int most)
@@ -295,15 +319,87 @@ static AtmoView *atmo_open(const CaptureDraw *d, Target *target, const float (*c
     return v;
 }
 
+static void make_light(void)
+{
+    VkDescriptorSetLayoutBinding binding = { 0 };
+    VkDescriptorSetLayoutCreateInfo slots = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+    VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+    VkPushConstantRange push = { VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32 };
+    VkShaderModule vs = make_module(atmo_vertex, 0), ps = make_module(light_pixels, 1);
+
+    if (!vs || !ps) {
+        fprintf(stderr, "[ATMO] the light's shader would not build: maps keep the game's light alone\n");
+        atmo.light_failed = 1;
+        return;
+    }
+    binding.binding = SLOT_TEXTURES;
+    binding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    binding.descriptorCount = 1;
+    binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    slots.bindingCount = 1;
+    slots.pBindings = &binding;
+    CHECK(vkCreateDescriptorSetLayout(device, &slots, NULL, &atmo.light_slots));
+    layout.setLayoutCount = 1;
+    layout.pSetLayouts = &atmo.light_slots;
+    layout.pushConstantRangeCount = 1;
+    layout.pPushConstantRanges = &push;
+    CHECK(vkCreatePipelineLayout(device, &layout, NULL, &atmo.light_layout));
+    /* twice what is there times ours, so that it can brighten too */
+    atmo.light = over_pipeline(atmo.light_layout, vs, ps, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_SRC_COLOR);
+}
+
+/* Puts the track's light on the view that is open, once, when its scene is done and nothing
+ * of the display is drawn yet: that goes over it in its own colours, see-through parts and
+ * all. Only a view with the game's sky: the menus' models, the loading and result screens
+ * have none, and it used to be put on the whole finished picture, them included. */
+static void light_scene(void)
+{
+    AtmoView *v = atmo.open && atmo.count ? &atmo.views[atmo.count - 1] : NULL;
+    Target *t = atmo.target;
+    VkDescriptorSet set;
+    VkViewport vp = { 0 };
+    VkRect2D inside;
+    float push[8] = { 0 }, x, y;
+
+    if (!v || v->lit || v->approx || !t || !track_lit() || atmo.light_failed)
+        return;
+    if (!atmo.light)
+        make_light();
+    if (atmo.light_failed || !(set = passing_set(atmo.light_slots)))
+        return;
+    v->lit = 1;
+    x = (float)t->width / 640;
+    y = (float)t->height / 480;
+    vp.width = (float)t->width;
+    vp.height = (float)t->height;
+    vp.maxDepth = 1;
+    inside.offset.x = (int32_t)(v->area[0] * x + 0.5f);
+    inside.offset.y = (int32_t)(v->area[1] * y + 0.5f);
+    inside.extent.width = (uint32_t)((v->area[0] + v->area[2]) * x + 0.5f) - (uint32_t)inside.offset.x;
+    inside.extent.height = (uint32_t)((v->area[1] + v->area[3]) * y + 0.5f) - (uint32_t)inside.offset.y;
+    memcpy(push, track_light, sizeof track_light);
+    memcpy(push + 4, sky_light, sizeof sky_light);
+    show_depth(set, SLOT_TEXTURES, t->depth.view);
+    begin_over(t, &vp, &inside);
+    vkCmdBindPipeline(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, atmo.light);
+    vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, atmo.light_layout, 0, 1, &set, 0, NULL);
+    vkCmdPushConstants(now->cb, atmo.light_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
+    vkCmdDraw(now->cb, 3, 1, 0, 0);
+    end_over(t);
+    memset(&bound, 0, sizeof bound);    /* the game's draws bind theirs again */
+}
+
 /* The screen is cleared: a new view begins. */
 static void atmo_clear(void)
 {
+    light_scene();
     atmo.sky = atmo.open = 0;
 }
 
 static void atmo_images(uint32_t width, uint32_t height);
 
-/* Copies the screen target as it is now. Ends the game's render pass; the next draw
+/* Copies the screen target as it is now: all of it, then of further views (split screen)
+ * their own part, as the first's display is on the rest by then. Ends the game's render pass; the next draw
  * begins it again. */
 static void atmo_snapshot(Target *r)
 {
@@ -318,10 +414,17 @@ static void atmo_snapshot(Target *r)
     copy.extent.width = r->width;
     copy.extent.height = r->height;
     copy.extent.depth = 1;
+    if (atmo.snapped) {
+        const uint32_t *area = atmo.views[atmo.count - 1].area;
+        copy.srcOffset.x = copy.dstOffset.x = (int32_t)(area[0] * r->width / 640);
+        copy.srcOffset.y = copy.dstOffset.y = (int32_t)(area[1] * r->height / 480);
+        copy.extent.width = area[2] * r->width / 640;
+        copy.extent.height = area[3] * r->height / 480;
+    }
     vkCmdCopyImage(now->cb, r->color.image, VK_IMAGE_LAYOUT_GENERAL, atmo.scene[frame_slot].image,
                    VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
     wait_for_earlier();
-    atmo.snapped = 1;
+    atmo.snapped = atmo.count;
 }
 
 /* Before each of the game's draws to the screen (as scenery_before does): finds
@@ -333,23 +436,29 @@ static void atmo_note(const CaptureDraw *d, Target *target, const float (*consta
     const float *w = constants[99];
     float length = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
 
-    /* The first draw of the on-screen display (it ignores depth and blends): the scene
-     * is finished. It is copied now so the effects are made from the scene alone and
-     * the display, drawn after, is added back unchanged. */
-    if (atmo_on() && !atmo.failed && atmo.count && !atmo.snapped && target == atmo.target
-        && d->target.width == 640 && d->target.height == 480 && d->blend && !d->depth_write
-        && (!d->depth_test || d->depth_func == 0x207))
-        atmo_snapshot(target);
+    /* The first draw of a view's on-screen display (it ignores depth and blends, or is
+     * placed without perspective): the scene is finished. The track's light goes on it. It is
+     * copied now so the effects are made from the scene alone and the display, drawn after,
+     * is added back unchanged. */
+    if (atmo_on() && atmo.open && atmo.count && target == atmo.target
+        && d->target.width == 640 && d->target.height == 480
+        && ((d->blend && !d->depth_write && (!d->depth_test || d->depth_func == 0x207))
+            || (world && length < 1e-6f && w[3] != 0))) {
+        light_scene();
+        if (atmo.active && !atmo.failed && atmo.snapped < atmo.count)
+            atmo_snapshot(target);
+    }
     if (atmo.log && atmo_on() && atmo.logged < 50 && d->target.width == 640 && d->target.height == 480) {
         atmo.logged++;
         fprintf(stderr, "[ATMO] draw %d world %d test %u write %u blend %u wlen %.2f open %d count %d\n",
                 atmo.logged, world, (unsigned)d->depth_test, (unsigned)d->depth_write,
                 (unsigned)d->blend, length, atmo.open, atmo.count);
     }
-    if (!atmo_on() || atmo.failed || !world || d->target.width != 640 || d->target.height != 480
+    if (!atmo_on() || !world || d->target.width != 640 || d->target.height != 480
         || !d->depth_test)
         return;
     if (!d->depth_write && !d->blend && length > 100.0f) {
+        light_scene();                  /* the view before, if it had no display and no clear came between */
         if (atmo.open && atmo.count && atmo.views[atmo.count - 1].approx)
             atmo.count--;               /* it had a sky after all: the ground has the camera */
         atmo.sky = 1;                   /* the sky: the next camera is a new view's */
@@ -388,7 +497,7 @@ static void atmo_make(void)
     VkDescriptorSetLayoutBinding slots[5];
     VkDescriptorSetLayoutCreateInfo set = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-    VkPushConstantRange push = { VK_SHADER_STAGE_FRAGMENT_BIT, 0, 144 };
+    VkPushConstantRange push = { VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128 };
     VkDescriptorPoolSize sizes[2] = { { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4 * IN_FLIGHT },
                                       { VK_DESCRIPTOR_TYPE_SAMPLER, IN_FLIGHT } };
     VkDescriptorPoolCreateInfo pool = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
@@ -559,7 +668,7 @@ static void atmo_box(float x, float y, float w, float h, float *vp, VkRect2D *in
 }
 
 static void atmo_draw(float whole_w, float whole_h, float x, float y, float w, float h,
-                      const float push[9][4])
+                      const float push[8][4])
 {
     VkViewport vp;
     VkRect2D inside;
@@ -573,7 +682,7 @@ static void atmo_draw(float whole_w, float whole_h, float x, float y, float w, f
     }
     vkCmdSetViewport(now->cb, 0, 1, &vp);
     vkCmdSetScissor(now->cb, 0, 1, &inside);
-    vkCmdPushConstants(now->cb, atmo.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 144, push);
+    vkCmdPushConstants(now->cb, atmo.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128, push);
     vkCmdDraw(now->cb, 3, 1, 0, 0);
 }
 
@@ -585,11 +694,11 @@ static void atmo_apply(void)
     VkDescriptorImageInfo images[5];
     VkRenderPassBeginInfo begin = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
     VkImageCopy copy;
-    float push[9][4], scale_x, scale_y;
+    float push[8][4], scale_x, scale_y;
     int i, slot = frame_slot;
 
     atmo.shown = NULL;
-    if (!atmo_on() || atmo.failed || !atmo.count || !r)
+    if (!atmo.active || atmo.failed || !atmo.count || !r)
         return;
     if (!atmo.pipeline) {
         atmo_make();
@@ -705,8 +814,6 @@ static void atmo_apply(void)
         push[7][1] = (float)atmo.level;
         push[7][2] = (float)atmo.bloom;
         push[7][3] = (float)atmo.grade;
-        push[8][0] = track_light[0]; push[8][1] = track_light[1]; push[8][2] = track_light[2];
-        push[8][3] = 1;
         push[4][3] = (float)atmo.fxaa;
         push[5][3] = (float)atmo.sharp;
         push[6][3] = (float)atmo.sky_look;
