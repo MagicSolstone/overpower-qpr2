@@ -157,7 +157,8 @@ static int is_hidden(const CaptureDraw *d, const Shader *vs, const float (*rows)
     uint32_t area[4];
     int i, j, k, first, last, ring;
 
-    if (hills.off || !vs->world || vs->bends || !extra.camera.known || test_open || !d->depth_test || !d->vertices || !blob
+    /* What is see-through is always drawn (leaves, a rider just put back, the display): little is won by leaving it out. */
+    if (hills.off || d->blend || d->alpha_test || !vs->world || vs->bends || !extra.camera.known || test_open || !d->depth_test || !d->vertices || !blob
         || blob & BLOB_PASSING || blob >= BLOB_IDS || d->target.width != 640 || d->target.height != 480)
         return 0;
     Draw_Area(&d->target, d->viewport, area);

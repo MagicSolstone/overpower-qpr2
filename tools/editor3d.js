@@ -65,10 +65,44 @@ const View3D = (() => {
   const SHADE_FS = `#version 300 es
   precision mediump float; void main(){}`;
 
+  // For a card that will not take the program above: no shadows and no lamps, but the map is there.
+  const SIMPLE_FS = `#version 300 es
+  precision highp float; in vec2 t; in vec3 w; out vec4 colour;
+  uniform sampler2D image; uniform vec4 tint; uniform float flatness, ceiling; uniform vec3 eye, haze, fog, light, ambient, sun;
+  void main(){
+    if(w.y>ceiling) discard;
+    vec4 c = flatness>0.5 ? tint : texture(image,t)*tint;
+    if(c.a<0.2) discard;
+    if(flatness<0.5){
+      vec3 n=normalize(cross(dFdx(w),dFdy(w))); if(n.y<0.) n=-n;
+      c.rgb*=(ambient+sun*max(0.,dot(n,vec3(-0.1751,0.8267,-0.5348))))/1.0633;
+    }
+    c.rgb=mix(c.rgb,haze,fog.z*clamp((length(w-eye)-fog.x)/max(fog.y-fog.x,1.),0.,1.));
+    colour=vec4(c.rgb*light,flatness>0.5?c.a:1.);
+  }`;
+
+  // ---- when something will not draw ---------------------------------------
+  // The view must never just be blank: each part of it is drawn on its own, so that one that fails takes nothing else
+  // along, and what went wrong is said in the view (viewNote, in the page).
+  let simple = false, lost = false, drawn = 0, reason = "";
+  const troubles = new Set();
+  function piece(what, work) {
+    try { return work() } catch (err) {
+      if (!troubles.has(what)) { troubles.add(what); console.error(what, err); viewNote(`Not everything here could be drawn (${what}: ${err.message}).`) }
+    }
+  }
+  function giveUp(why) {               // the flat map does without the card
+    console.error("3D view:", why); lost = true; reason = why;
+    setView(true); tellWhy();
+  }
+  function tellWhy() {
+    viewNote(`The 3D view does not work in this browser just now (${reason}). This is the flat map: you can edit on it as usual. Turning on hardware acceleration in the browser's settings, or another browser, brings 3D back.`);
+  }
+
   let stamp = 0;                       // numbers the buffers: tells whether a picture has the same ones
   function shader(kind, source) {
     const s = gl.createShader(kind); gl.shaderSource(s, source); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || "a shader was refused");
     return s;
   }
 
@@ -95,6 +129,7 @@ const View3D = (() => {
       t = {id: pixelTexture([150, 150, 150, 255])}; textures.set(url, t);
       const image = new Image();
       image.onload = () => {
+        if (lost || textures.get(url) !== t) return;           // of a card that is gone
         gl.bindTexture(gl.TEXTURE_2D, t.id);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
         gl.generateMipmap(gl.TEXTURE_2D); redraw();
@@ -450,7 +485,7 @@ const View3D = (() => {
       m = {parts: [], low: [-0.5, 0, -0.5], high: [0.5, 1, 0.5]}; meshes.set(key, m);
       const mine = generation;
       fetch("/api/mesh/" + encodeURIComponent(name)).then(r => r.ok ? r.json() : null).then(j => {
-        if (!j || mine !== generation) return;
+        if (!j || mine !== generation || lost) return;
         m.low = j.low; m.high = j.high;
         m.corners = Object.values(j.groups).flatMap(d => d.filter((_, i) => i % 5 < 3));   // for clicking
         for (const [texName, data] of Object.entries(j.groups))
@@ -469,7 +504,7 @@ const View3D = (() => {
   const SUN_WAY = [-0.1751, 0.8267, -0.5348], SHADE_SIDE = 2048;
   const SUN_RIGHT = (v => v.map(k => k / Math.hypot(...v)))(cross([0, 1, 0], SUN_WAY)), SUN_UP = cross(SUN_WAY, SUN_RIGHT);
   let shadeProgram, shadeLoc, shadeMap = null, shadeFrame = null, shadeKeys = [], shadeMatrices = new Float32Array(48), litOn = true;
-  const shadowsOn = () => !!(litOn && track.custom && track.terrain && !track.terrain.blocky && document.querySelector("#shadows").checked);
+  const shadowsOn = () => !!(litOn && !simple && track.custom && track.terrain && !track.terrain.blocky && document.querySelector("#shadows").checked);
 
   // a model's triangles whole, and for one that has none to be read a rounded stand-in, half as wide as its
   // outline, so that it does not shade like a house (the game's big trees)
@@ -615,15 +650,17 @@ const View3D = (() => {
   const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
 
   function render() {
-    if (!track || !cv.clientWidth) return;
-    if (groundStale) buildGround();
+    if (!track || !cv.clientWidth || lost) return;
+    if (groundStale) piece("the ground", buildGround);
     const w = cv.clientWidth, h = cv.clientHeight, ratio = window.devicePixelRatio || 1;
     if (cv.width !== Math.round(w * ratio) || cv.height !== Math.round(h * ratio)) {
       cv.width = Math.round(w * ratio); cv.height = Math.round(h * ratio);
     }
     over.width = w; over.height = h;
-    const parts = [...ground, ...large() ? tileParts() : []], shades = castSun(parts, [cam.x, cam.y, cam.z], cam.dist * 1.1);
-    const a = axes(), env = atmosphere();
+    const parts = [...ground, ...large() && piece("the ground", tileParts) || []];
+    const shades = piece("the shadows", () => castSun(parts, [cam.x, cam.y, cam.z], cam.dist * 1.1));
+    const a = axes(), env = piece("the sky", atmosphere);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     let sky = [0.55, 0.68, 0.82];
     if (env) sky = env.haze;
     gl.viewport(0, 0, cv.width, cv.height);
@@ -639,24 +676,43 @@ const View3D = (() => {
     gl.uniform3fv(loc.light, terrainLight);            // the track's lighting, on everything as in the game
     sunlight();
     const identity = modelMatrix([0, 0, 0], UPRIGHT, ONE), white = [1, 1, 1, 1];
-    if (env) drawSky(a, env);
+    if (env) piece("the sky", () => drawSky(a, env));
     // new ground replaces the original scenery, also before it is saved
-    lightUp(shades);
+    piece("the lamps", () => lightUp(shades));
     if (!track.terrain) for (const part of world) paint(part, identity, white);
     gl.uniform1f(loc.shaded, shades ? 1 : 0);
     for (const part of parts) paint(part, identity, white);
-    if (large()) drawTrails(identity, white);
+    if (large()) piece("the trails", () => drawTrails(identity, white));
     gl.uniform1f(loc.shaded, 0);
     const chosen = new Set(selection());
     for (const b of track.boxes) {
       if (b.kind !== "object" || !shown.has("object")) continue;
-      const m = mesh(b.name.slice(0, -4));
-      const tint = chosen.has(b) && !plain ? [1.5, 1.35, 0.7, 1] : white;
-      for (const part of m.parts) paint(part, modelMatrix(b.position, b.rotation, drawnSize(b)), part.image ? tint : [0.7, 0.6, 0.45, 1]);
+      piece("the object " + b.name, () => {
+        const m = mesh(b.name.slice(0, -4));
+        const tint = chosen.has(b) && !plain ? [1.5, 1.35, 0.7, 1] : white;
+        for (const part of m.parts) paint(part, modelMatrix(b.position, b.rotation, drawnSize(b)), part.image ? tint : [0.7, 0.6, 0.45, 1]);
+      });
     }
     gl.uniform1i(loc.lamps, 0);
-    drawWater(env);
+    piece("the water", () => drawWater(env));
     if (plain) return;
+    piece("the marks", () => drawMarks(chosen, identity));
+    if (drawn < 3) firstLook();
+  }
+  // Whether the first pictures arrived at all: a browser that has given up on 3D, or a card that takes the program and then
+  // does not draw with it, leaves no other sign.
+  function firstLook() {
+    drawn++;
+    const error = gl.getError(), corner = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, corner);
+    if (!error && corner[3]) return;
+    const why = error ? "graphics error " + error : "the pictures come out empty";
+    if (gl.isContextLost()) return;             // that has its own way back
+    if (simple) return giveUp(why);
+    console.error("3D view:", why, "- without shadows and lamps from here on");
+    try { simple = true; makePrograms(); drawn = 0; redraw() } catch (err) { giveUp(err.message) }
+  }
+  function drawMarks(chosen, identity) {
     gl.uniform3fv(loc.light, [1, 1, 1]);                // the editor's own marks keep their colours
     if (tool === "place" && placing && held === null) {
       const at = groundHit(...mouse);
@@ -695,7 +751,7 @@ const View3D = (() => {
   // perspective, so it lines up with the marks drawn over it at any zoom. Drawn
   // into the (hidden) 3D canvas, to be copied at once. null if 3D cannot draw.
   function overhead(look, width, height) {
-    if (!gl || gl.isContextLost() || !track || !width || !height) return null;
+    if (!gl || lost || gl.isContextLost() || !track || !width || !height) return null;
     dirtyFrame = false;
     if (groundStale) buildGround();
     cv.width = width; cv.height = height;
@@ -1389,6 +1445,10 @@ const View3D = (() => {
   }
 
   function tick(now) {
+    requestAnimationFrame(tick);         // first: whatever goes wrong below, there is a next picture
+    piece("the view", () => step(now));
+  }
+  function step(now) {
     if (visible()) {
       const speed = cam.dist * 0.012, flat = [Math.sin(cam.yaw), Math.cos(cam.yaw)];
       const move = (x, z) => { cam.x += x * speed; cam.z += z * speed; redraw() };
@@ -1403,9 +1463,42 @@ const View3D = (() => {
       if (held && held.stroke) { stroke(Math.min(0.1, (now - held.time) / 1000)); held.time = now }
       if (dirtyFrame && track) { dirtyFrame = false; render() }
     } else if (dirtyFrame && track) { dirtyFrame = false; drawMap() }   // a picture or model has arrived
-    requestAnimationFrame(tick);
   }
   const visible = () => cv && cv.style.display !== "none";
+
+  // ---- what is made on the card ---------------------------------------------
+  function join(vs, fs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || "a program was refused");
+    return p;
+  }
+  function makePrograms() {
+    program = join(VS, simple ? SIMPLE_FS : FS);
+    if (!simple) {
+      shadeProgram = join(SHADE_VS, SHADE_FS);
+      shadeLoc = {view: gl.getUniformLocation(shadeProgram, "view"), model: gl.getUniformLocation(shadeProgram, "model")};
+    }
+    loc = {};
+    for (const n of ["view", "model", "tint", "flatness", "ceiling", "eye", "haze", "fog", "light", "ambient", "sun", "shade", "toShade", "shaded", "lampAt", "lampColour", "lamps"]) loc[n] = gl.getUniformLocation(program, n);
+    gl.useProgram(program); gl.uniform1i(loc.shade, 1);      // apart from the pictures, also while there are no shadows
+  }
+  function makeAll() {
+    try { makePrograms() } catch (err) {
+      if (simple || gl.isContextLost()) throw err;
+      console.error("3D view:", err.message, "- without shadows and lamps from here on");
+      simple = true; makePrograms();
+    }
+    const corner = i => [i & 1 ? 0.5 : -0.5, i & 2 ? 0.5 : -0.5, i & 4 ? 0.5 : -0.5];
+    const edges = [];
+    for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) edges.push(...corner(i), 0, 0, ...corner(i | bit), 0, 0);
+    unit = buffer(edges, gl.LINES);
+  }
+  function forget() {                    // nothing of the card before is good on this one
+    world = []; ground = []; skyParts = []; skyFile = null; sheet = spare = ring = null;
+    meshes.clear(); textures.clear(); strips.clear(); detailed = new Map(); blocks = new Map();
+    shadeMap = shadeFrame = null; shadeKeys = []; groundStale = true;
+  }
 
   return {
     heading: () => [Math.sin(cam.yaw), Math.cos(cam.yaw)],
@@ -1414,6 +1507,8 @@ const View3D = (() => {
     redraw,
     overhead,
     visible,
+    broken: () => lost,
+    why: tellWhy,
     selection,
     choose,
     opKey,
@@ -1432,6 +1527,7 @@ const View3D = (() => {
     },
     // the middle square of the view without the editing marks, for track art
     capture() {
+      if (lost || !gl) throw new Error("the 3D view does not work in this browser just now");
       const hidden = cv.style.display;
       cv.style.display = "block";
       plain = true; render(); plain = false;
@@ -1462,21 +1558,21 @@ const View3D = (() => {
     init(canvas, overlay) {
       cv = canvas; over = overlay; ctx = over.getContext("2d");
       gl = cv.getContext("webgl2", {antialias: true});
-      if (!gl) return false;
-      const join = (vs, fs) => {
-        const p = gl.createProgram();
-        gl.attachShader(p, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
-        return p;
-      };
-      program = join(VS, FS); shadeProgram = join(SHADE_VS, SHADE_FS);
-      shadeLoc = {view: gl.getUniformLocation(shadeProgram, "view"), model: gl.getUniformLocation(shadeProgram, "model")};
-      loc = {};
-      for (const n of ["view", "model", "tint", "flatness", "ceiling", "eye", "haze", "fog", "light", "ambient", "sun", "shade", "toShade", "shaded", "lampAt", "lampColour", "lamps"]) loc[n] = gl.getUniformLocation(program, n);
-      gl.useProgram(program); gl.uniform1i(loc.shade, 1);      // apart from the pictures, also while there are no shadows
-      const corner = i => [i & 1 ? 0.5 : -0.5, i & 2 ? 0.5 : -0.5, i & 4 ? 0.5 : -0.5];
-      const edges = [];
-      for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) edges.push(...corner(i), 0, 0, ...corner(i | bit), 0, 0);
-      unit = buffer(edges, gl.LINES);
+      if (!gl) { giveUp("it offers no WebGL 2"); }
+      else {
+        try { makeAll() } catch (err) { giveUp(err.message) }
+        // The card was taken away (a driver restart, sleep, too much in use): what was made on it is gone, and is made again.
+        cv.addEventListener("webglcontextlost", e => {
+          e.preventDefault(); lost = true;
+          viewNote("The graphics card was taken from the 3D view. Waiting for it to come back...");
+          setTimeout(() => { if (lost && gl.isContextLost()) giveUp("the graphics card did not come back") }, 4000);
+        });
+        cv.addEventListener("webglcontextrestored", () => {
+          try { forget(); makeAll() } catch (err) { return giveUp(err.message) }
+          lost = false; drawn = 0; viewNote(""); setView(false);
+          if (track) piece("the scenery", () => this.load(true).catch(err => viewNote(`The scenery did not load: ${err.message}`)));
+        });
+      }
       over.onpointerdown = pointerDown; over.onpointermove = pointerMove; over.onpointerup = pointerUp;
       over.oncontextmenu = e => e.preventDefault();
       let altWheel = false;
@@ -1500,7 +1596,6 @@ const View3D = (() => {
       addEventListener("resize", redraw);
       Tiled.onArrived(redraw);
       requestAnimationFrame(tick);
-      return true;
     },
     // a track has been opened: fetch its scenery and look at the start
     setAtmosphere(on) { atmoOn = on; redraw() },
@@ -1508,9 +1603,13 @@ const View3D = (() => {
     setTerrainLight(scene, sky) { terrainLight = scene; skyLight = sky || [1, 1, 1]; redraw() },
     async load(keepCamera) {
       const mine = ++generation;
-      drop(world); world = []; skyFile = null;
-      for (const m of meshes.values()) { drop(m.parts); if (m.caster) drop([m.caster]) }
-      meshes.clear(); groundStale = true; dropTiles(); redraw();
+      troubles.clear();
+      if (gl && !lost) {
+        drop(world); for (const m of meshes.values()) { drop(m.parts); if (m.caster) drop([m.caster]) }
+        dropTiles();
+      }
+      world = []; skyFile = null; meshes.clear(); groundStale = true; redraw();
+      if (!gl || lost) return;
       if (!keepCamera) {
         const start = track.boxes.find(b => b.kind === "grid") || track.boxes[0];
         if (start) {

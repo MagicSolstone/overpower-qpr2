@@ -1,0 +1,32 @@
+diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
+index f566407..2f43c22 100644
+--- a/src/kernel/xbox_memory_layout.c
++++ b/src/kernel/xbox_memory_layout.c
+@@ -4880,6 +4880,27 @@ uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment)
+     return r;
+ }
+ 
++/* How much of the heap is free, and the largest piece of it. For a title that
++ * does not look whether it got what it asked for. */
++uint32_t xbox_HeapRoom(uint32_t *largest)
++{
++    uint32_t room, best;
++
++    AcquireSRWLockShared(&g_heap_lock);
++    room = best = XBOX_HEAP_TOP - (g_heap_next ? g_heap_next : XBOX_HEAP_BASE);
++    for (int i = 0; i < g_heap_block_count; i++) {
++        if (!g_heap_blocks[i].free)
++            continue;
++        room += g_heap_blocks[i].size;
++        if (g_heap_blocks[i].size > best)
++            best = g_heap_blocks[i].size;
++    }
++    ReleaseSRWLockShared(&g_heap_lock);
++    if (largest)
++        *largest = best;
++    return room;
++}
++
+ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
+ {
+     uint32_t result;

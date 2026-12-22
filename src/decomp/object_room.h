@@ -9,6 +9,9 @@
 #define GRID_ROOM  4400         /* the game: 1024, and it must never be the first to run out */
 /* Triangles of solid shape all placed objects may have together (tools\course.js MOST_SOLID). */
 #define SOLID_ROOM 130000
+/* Bytes the game must still find in one piece after them: loading the riders and their quads it asks for 16 MB at once, and
+ * does not look whether it got it. */
+#define LEFT_FOR_THE_GAME (18u << 20)
 
 /* From qpr2_trace_enter and qpr2_trace_leave, for every function they are called for. 1: it was one of these. */
 int ObjectRoom_Enter(uint32_t va);

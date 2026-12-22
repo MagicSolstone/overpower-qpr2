@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -27,6 +28,7 @@
 #endif
 #include "options_menu.h"
 #include "smooth.h"
+#include "capture.h"
 #include "../decomp/audio_mixer.h"
 #include "../decomp/audio_game.h"
 #ifdef QPR2_HAS_VULKAN
@@ -459,31 +461,36 @@ void Options_WatchPad(int pad, uint8_t *report)
     memset(report + PAD_DIGITAL, 0, 8);     /* the game sees no buttons */
 }
 
-/* The keys, as 1 while held: F1, up, down, left, right, Esc, Page Up, Page Down. */
-static void read_keys(int now[8])
+/* The keys, as 1 while held: F1, up, down, left, right, Esc, Page Up, Page Down, F8. */
+#define KEYS_WATCHED 9
+
+static void read_keys(int now[KEYS_WATCHED])
 {
 #ifdef _WIN32
-    static const int KEYS[] = { VK_F1, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_ESCAPE, VK_PRIOR, VK_NEXT };
+    static const int KEYS[] = { VK_F1, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_ESCAPE, VK_PRIOR, VK_NEXT, VK_F8 };
     int i;
-    for (i = 0; i < 8; i++)
+    for (i = 0; i < KEYS_WATCHED; i++)
         now[i] = (GetAsyncKeyState(KEYS[i]) & 0x8000) != 0;
 #else
     static const int KEYS[] = { SDL_SCANCODE_F1, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT,
-                                SDL_SCANCODE_RIGHT, SDL_SCANCODE_ESCAPE, SDL_SCANCODE_PAGEUP, SDL_SCANCODE_PAGEDOWN };
+                                SDL_SCANCODE_RIGHT, SDL_SCANCODE_ESCAPE, SDL_SCANCODE_PAGEUP, SDL_SCANCODE_PAGEDOWN,
+                                SDL_SCANCODE_F8 };
     const Uint8 *state = SDL_GetKeyboardState(NULL);
     int i;
-    for (i = 0; i < 8; i++)
+    for (i = 0; i < KEYS_WATCHED; i++)
         now[i] = state && state[KEYS[i]];
 #endif
 }
 
 static void watch_keys(void)
 {
-    static int down[8];
-    int i, now[8];
+    static int down[KEYS_WATCHED];
+    int i, now[KEYS_WATCHED];
     read_keys(now);
     if (now[0] && !down[0])
         set_open(!s_open);
+    if (now[8] && !down[8])
+        Capture_KeepFrame();
     if (s_open) {
         if (now[1] && !down[1]) press(0);
         if (now[2] && !down[2]) press(1);
@@ -493,7 +500,7 @@ static void watch_keys(void)
         if (now[6] && !down[6]) press(4);
         if (now[7] && !down[7]) press(5);
     }
-    for (i = 0; i < 8; i++)
+    for (i = 0; i < KEYS_WATCHED; i++)
         down[i] = now[i];
 }
 
@@ -521,12 +528,34 @@ static void wrapped(int x, int y, const char *s, uint32_t color)
     }
 }
 
+#define NOTICE_H 20
+static const char *volatile s_notice;       /* said on the game's thread, shown on the drawing one */
+static volatile time_t s_notice_until;
+
+void Options_Notice(const char *text)
+{
+    s_notice_until = time(NULL) + 6;
+    s_notice = text;
+}
+
 int Options_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t *height,
                   float *place)
 {
     const uint32_t BACK = 0xE0101822, TEXT = 0xFFEAF0F6, PICK = 0xFFFFC040, DIM = 0xFF8A93A0, STAR = 0xFF7AA2D8;
     int i, n, picked = -1;
     watch_keys();
+    if (!s_open && room >= W * H && s_notice && time(NULL) < s_notice_until) {
+        for (i = 0; i < W * NOTICE_H; i++)
+            pixels[i] = BACK;
+        Overlay_Text(pixels, W, NOTICE_H, 6, 6, s_notice, PICK, 1);
+        *width = W;
+        *height = NOTICE_H;
+        place[0] = 0.02f;
+        place[1] = 0.03f;
+        place[2] = 0.6f;
+        place[3] = 0.6f * (4.0f / 3.0f) * NOTICE_H / W;
+        return 1;
+    }
     if (!s_open || room < W * H)
         return 0;
     for (i = 0; i < W * H; i++)

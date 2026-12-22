@@ -28,7 +28,6 @@
 #include "spans.h"
 
 #define IN_FLIGHT     2
-#define MAX_SHADERS   256
 #define MAX_TARGETS   512
 #define CAST_BIT      0x40000000u        /* addresses of our own targets: out of the game's memory */
 #define MAX_SAMPLERS  64
@@ -1192,7 +1191,7 @@ static void take_shader(const CaptureShader *r)
         if (shaders[i].handle == r->handle)
             break;
     if (i == MAX_SHADERS)
-        return;
+        return;                         /* its draws are left out, and counted: tell_left_out */
     s = &shaders[i];
     if (i == shader_count) {
         shader_count++;
@@ -1601,6 +1600,23 @@ static int build_vertex_shader(Shader *vs)
     return vs->module != VK_NULL_HANDLE;
 }
 
+/* Draws of the game's that could not be made, by reason: something is missing on the screen, and the log must say so. */
+enum { NOT_KNOWN, NO_PROGRAM, NO_ROOM, MEANT, REASONS };
+static unsigned left_out[REASONS];
+
+static void tell_left_out(void)
+{
+    static unsigned frames_since;
+
+    if (++frames_since < 600)
+        return;
+    if (left_out[NOT_KNOWN] || left_out[NO_PROGRAM] || left_out[NO_ROOM])
+        fprintf(stderr, "[VULKAN] not drawn in the last %u pictures: %u draws whose data or program never came, %u whose program "
+                "would not build, %u for want of room\n", frames_since, left_out[NOT_KNOWN], left_out[NO_PROGRAM], left_out[NO_ROOM]);
+    memset(left_out, 0, sizeof left_out);
+    frames_since = 0;
+}
+
 /* One draw. `over`, if given, stands for the draw's constants, and the draw is one of ours
  * (a quad's shadow: vk_quad_shadows.inc), not of the game's own picture. */
 static void draw_one(const CaptureDraw *d, const float (*over)[4])
@@ -1618,6 +1634,7 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
     uint32_t area[4], stream_at[CAPTURE_STREAMS], offsets[2];
     Shader *vs;
     Pixel *ps;
+    int why = NOT_KNOWN;
 
     if (over) {
         patched = *constants;
@@ -1632,6 +1649,7 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
     for (k = 0; k < CAPTURE_STREAMS; k++)
         if (d->stream_blob[k] && !blob_of(d->stream_blob[k])->placed)
             goto skip;
+    why = NO_PROGRAM;
     vs = &shaders[vs_index];
     build_vertex_shader(vs);
     ps_index = find_pixel_shader(d->pixel_shader);
@@ -1640,9 +1658,12 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
         Draw_PixelShaderSource(code, sizeof code, ps_index < 0 ? NULL : ps->definition);
         ps->module = make_module(code, 1);
     }
-    if (!vs->module || !ps->module
-        || now->uniform_used + CAPTURE_CONSTANTS + sizeof(DrawConstants) + 1024 > UNIFORM_ROOM)
+    if (!vs->module || !ps->module)
         goto skip;
+    why = NO_ROOM;
+    if (now->uniform_used + CAPTURE_CONSTANTS + sizeof(DrawConstants) + 1024 > UNIFORM_ROOM)
+        goto skip;
+    why = MEANT;
     if (skip_kind(d))
         goto skip;
     if (!over && !drawing_a_rider && is_hidden(d, vs, (const float (*)[4])constants->data)) {
@@ -1672,6 +1693,7 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
                  dbg.draws, d->vertices, d->texture[0], a ? a->have : -1, a ? a->data : 0, a ? a->size_word : 0, d->blend, d->depth_test);
     }
     set = set_of(&key);
+    why = NO_ROOM;
     if (!set)
         goto skip;
     pipeline = pipeline_of(d, vs_index, ps_index);
@@ -1745,7 +1767,8 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
     s_stats.triangles += d->primitive == 5 ? d->count / 3 : d->count > 2 ? d->count - 2 : 0;
     return;
 skip:
-    s_stats.skipped++;
+    s_stats.skipped += why != MEANT;
+    left_out[why]++;
 }
 
 /* ---- visibility tests -------------------------------------------------- */
@@ -2142,6 +2165,7 @@ void VkRenderer_BeginFrame(void)
     keep_screen();
     atmo_begin();
     s_frame++;
+    tell_left_out();
     frame_ms = clock_ms();
     drawing_a_rider = 0;
     hidden_begin();

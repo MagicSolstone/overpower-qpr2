@@ -16,7 +16,6 @@
 #pragma comment(lib, "dxguid.lib")      /* IID_ID3D11DeviceContext1 */
 
 #define MAX_REFS    1024
-#define MAX_SHADERS 256
 
 #define CHECK(call) do { HRESULT hr_ = (call); if (FAILED(hr_)) { \
     fprintf(stderr, "[RENDER] failed %08lX at line %d\n", (unsigned long)hr_, __LINE__); \

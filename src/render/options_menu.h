@@ -14,6 +14,9 @@ void Options_WatchPad(int pad, uint8_t *report);
 int Options_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t *height,
                   float *place);
 
+/* A line of text in the corner for a few seconds. `text` must stay. */
+void Options_Notice(const char *text);
+
 /* The settings as rows of the game's own options page. */
 int Options_RowCount(void);
 void Options_RowText(int row, char *out, size_t size);

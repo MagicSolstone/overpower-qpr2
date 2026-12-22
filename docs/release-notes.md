@@ -32,7 +32,12 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
   the top and the windows over the view are gone, so there is more to see of the map. Add is with the tools on the left, and
   deleting a map is done in the Map library alone.
 - Fixed: on a map with much in it, palm leaves, all text of the race display and the pause menu, and riders put back on the
-  track could be missing: more model data was sent for each picture than there was room for.
+  track could be missing: more model data was sent for each picture than there was room for. Solid objects could also take the
+  memory the game needs for the riders and their quads.
+- **F8** in the game saves the picture you see together with everything it was drawn from. If something looks wrong, press it,
+  then Save a report in the launcher: it makes one file, `logs/report.zip`, with the log and that picture in it.
+- Studio: the view is never blank without a word. Where a browser cannot show 3D, or stops doing so, you get the flat map and a
+  note saying why; a single object that cannot be drawn no longer takes the rest of the map with it.
 - Studio: **trail points** can be picked with the Edit tool too, singly, a stretch at a time (Shift+click) or all, and moved,
   widened or deleted together. All a trail's settings, Shape the ground included, are in the panel on the right. The Layers tab
   shows, hides and lists them. **Q, W, E** switch between moving, turning and scaling.
@@ -52,7 +57,7 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
   steeply or is knocked about.
 - **Faster with many objects**. On your own maps, what stands behind a hill or outside the view is no longer drawn. Above
   60 fps a wood of the same tree no longer costs far more than one of several kinds.
-- **Up to 4000 objects on a map** (900 before). Solid objects share 130,000 triangles; past that they are drawn but not
+- **Up to 4000 objects on a map** (900 before). Solid objects share 90,000 triangles; past that they are drawn but not
   solid. The Studio warns before either limit.
 - Large maps: the ground no longer changes its detail in steps as you ride; it goes over smoothly, and full detail
   reaches twice as far.

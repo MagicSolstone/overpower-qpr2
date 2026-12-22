@@ -57,8 +57,8 @@ typedef struct {
 
 typedef struct {
     CaptureFrame copy;
-    uint32_t at[BLOB_IDS / 8];          /* where each per-frame blob's data is */
-    uint32_t size[BLOB_IDS / 8];        /* 0: none */
+    uint32_t at[BLOB_IDS];          /* where each per-frame blob's data is */
+    uint32_t size[BLOB_IDS];        /* 0: none */
     Seen draws[MOST_DRAWS];
     int count, first[BUCKETS], last[BUCKETS];
     int reset;
@@ -174,7 +174,7 @@ static uint32_t data_of(const Held *held, uint32_t id, uint32_t bytes)
 {
     uint32_t n = id & ~BLOB_PASSING;
 
-    if (!(id & BLOB_PASSING) || n >= BLOB_IDS / 8 || held->size[n] < bytes)
+    if (!(id & BLOB_PASSING) || n >= BLOB_IDS || held->size[n] < bytes)
         return 0;
     return held->at[n];
 }
@@ -336,7 +336,7 @@ static void read_frame(Held *held)
         } else if (r->type == CAPTURE_BLOB) {
             const CaptureBlob *b = (const CaptureBlob *)body;
             uint32_t n = b->id & ~BLOB_PASSING;
-            if (b->id & BLOB_PASSING && n < BLOB_IDS / 8) {
+            if (b->id & BLOB_PASSING && n < BLOB_IDS) {
                 held->at[n] = (uint32_t)(body + sizeof *b - f->data);
                 held->size[n] = r->bytes - sizeof *b;
             }
@@ -1981,8 +1981,8 @@ static void warp(const Held *held, const Held *before, float part)
 
 static void pair_up(Held *held, const Held *before)
 {
-    static uint8_t done[BLOB_IDS / 8];
-    static int made[BLOB_IDS / 8];      /* 1 + where its constants went in s_constants */
+    static uint8_t done[BLOB_IDS];
+    static int made[BLOB_IDS];      /* 1 + where its constants went in s_constants */
     static int nth[MOST_DRAWS], followed[MOST_DRAWS];
     int i, j, jumped = 0, alone = 0;
 

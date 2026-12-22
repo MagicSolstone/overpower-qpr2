@@ -580,6 +580,22 @@ def game_running():
     return GAME in listed.stdout
 
 
+def bundle(report):
+    """logs/report.zip: the report, the whole log of the last run, and the newest frame saved with F8
+    (src/render/capture.c) with its picture. Gives its path and whether a frame is in it."""
+    import zipfile
+    folder = os.path.dirname(str(report))
+    packed = os.path.join(folder, "report.zip")
+    logs = [report, GAME_LOG, *sorted(glob.glob(os.path.join(RECOMP, "logs", "clean-v1-*", "run.stderr.log")))[-1:]]
+    frame = sorted(glob.glob(os.path.join(folder, "frame-*.qpr2")))[-1:]
+    logs += frame + [name[:-5] + ".bmp" for name in frame]
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as out:
+        for name in logs:
+            if os.path.exists(name):
+                out.write(name, os.path.basename(str(name)))
+    return packed, bool(frame)
+
+
 class Launcher:
     def __init__(self, window):
         self.window = window
@@ -1295,8 +1311,16 @@ class Launcher:
         text = open(path, encoding="utf-8").read()
         self.window.clipboard_clear()
         self.window.clipboard_append(text)
-        messagebox.showinfo("QPR2", "Saved to %s\nand copied to the clipboard. Send it "
-                                    "if something does not work." % path)
+        try:
+            packed, frame = bundle(path)
+        except OSError as error:
+            return messagebox.showinfo("QPR2", "Saved to %s\nand copied to the clipboard. It could not be packed "
+                                               "together with the log (%s)." % (path, error))
+        messagebox.showinfo("QPR2", "Saved to %s\n(%.1f MB: the report, the game's log%s). Send that file if something "
+                                    "does not work. The report alone is also on the clipboard."
+                                    % (packed, os.path.getsize(packed) / 1048576,
+                                       " and the picture you saved with F8" if frame else
+                                       "; press F8 in the game while something looks wrong to add the picture"))
 
     def windows_report(self):
         """What this PC is, the settings in use and how the last run ended, in logs\\report.txt.

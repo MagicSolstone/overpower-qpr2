@@ -40,6 +40,7 @@ PATCHES = (
     (RUNTIME, "xboxrecomp-window-title.patch"),
     (RUNTIME, "xboxrecomp-pad-order.patch"),
     (RUNTIME, "xboxrecomp-key-bindings.patch"),
+    (RUNTIME, "xboxrecomp-heap-room.patch"),
 )
 
 

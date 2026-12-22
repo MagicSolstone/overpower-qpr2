@@ -121,6 +121,9 @@ def setup(disc):
     return 0
 
 
+TOLD = ("[WORLD]", "[LIVE]", "[VULKAN]", "[FRAME]", "[TRACKS]")
+
+
 def report():
     """Writes logs/report.txt: what this computer is and how the last run ended."""
     import platform
@@ -154,6 +157,9 @@ def report():
         log = home / "logs" / name
         if log.exists():
             lines = [l for l in log.read_text(errors="replace").splitlines() if "DMA_PUT" not in l]
+            told = [l for l in lines if l.startswith(TOLD) or "out of memory" in l][-200:]
+            if told:
+                out.append("--- %s, what the renderer and the map had to say\n%s" % (name, "\n".join(told)))
             out.append("--- %s (last 120 lines)\n%s" % (name, "\n".join(lines[-120:])))
     path = home / "logs" / "report.txt"
     path.write_text("\n".join(out), encoding="utf-8")

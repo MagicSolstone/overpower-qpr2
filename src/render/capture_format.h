@@ -21,6 +21,7 @@
 #define INDEX_KEPT     (16u << 20)
 #define BLOB_IDS       65536u
 #define TEXTURE_IDS    4096u
+#define MAX_SHADERS    1024             /* programs of either kind, those made up for corners included */
 
 enum { CAPTURE_SHADER = 1, CAPTURE_BLOB, CAPTURE_DRAW, CAPTURE_CLEAR, CAPTURE_TEXTURE,
        CAPTURE_PIXEL_SHADER,

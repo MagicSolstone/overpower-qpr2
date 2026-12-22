@@ -43,7 +43,7 @@ kilometre) and only draw what is within 450 to 700 m.
 | Guest heap | 48 MB of the console's 64 MB | runtime, `xbox_memory_layout.c` | `xbox_HeapAlloc: out of memory`, black screen |
 | Objects in the world grid | 1024; **4400 since 1.0.14 test 11** | grid made at `0x000A0FAE` (`push 0x400`), taken at `0x00071900` | the free list is popped without a check: the game goes on with address 0 (seen in its own code, run by itself) |
 | Things to draw | 1000; **4200 since test 11** | list made by `0x000EEC10`, called at `0x0001588A` | objects left out of the race: the "about 900" of older versions |
-| Triangles of solid objects | **130,000, our own limit** | counted at `0x000F9FF0` | about 110 bytes of the guest heap each; past it an object is drawn but not solid |
+| Triangles of solid objects | **90,000 in the Studio; in the game as many as leave 18 MB free** (at most 130,000) | counted at `0x000F9FF0` | about 110 bytes of the guest heap each; past it an object is drawn but not solid |
 | Occupied grid cells | the smaller of the cell count and 1024 | `0x00071530` | the same, by reading (`0x00071380`) |
 | Box search | 128 tree leaves | `0x001DAF08`, `0x000D2C80` | ground left out of the answer (now logged; not seen) |
 
@@ -484,7 +484,14 @@ levels without going over; it was not run.
 **4000 objects (2026-12-22, test 11).** `src/decomp/object_room.c` gives the game a draw list of 4200 and a world grid of
 4400. Tried with the game's own code run by itself, without a race: 4200 things taken and given back, 4300 objects put in an
 8 km map's grid and all found again; with the old size the game went on with address 0 at the 1024th. Solid objects also
-cost the game's memory, about 110 bytes a triangle, so they stop at 130,000 triangles in all: past it an object is still
+cost the game's memory, about 110 bytes a triangle, so they stop at 130,000 triangles in all (less since test 16, see below): past it an object is still
 drawn, but quads go through it. The Studio counts both, stops the Scatter brush there and says which model costs most.
 The log says at the start of a race `[WORLD] ... things to draw ... solid triangles`. Smoothing above 60 fps grows with what
 is in view: 991 draws take 0.9 ms a picture, 4091 take 5.5. Not tried: a race with this many.
+
+**Memory left for the riders (2026-12-22, test 16).** 130,000 triangles were too many: they take 14 MB, a race's heap has about
+29 MB free without them, and the game asks for one block of 16 MB while it loads the riders' quads. It does not look whether
+it got it. On your own maps an object is now made solid only while 18 MB stay free in one piece (`LEFT_FOR_THE_GAME`, measured with
+`xbox_HeapRoom`, `patches/xboxrecomp-heap-room.patch`), and the Studio stops at 90,000. The log says what is free after a
+map's objects are made. That this was behind the missing leaves, text and riders of tests 13 to 15 is a guess from the sums:
+it was not seen here.

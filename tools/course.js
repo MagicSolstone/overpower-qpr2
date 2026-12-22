@@ -90,7 +90,7 @@ const scatter = {models: new Set(), spacing: 6, small: 80, large: 130, clear: tr
 const MOST_OBJECTS = 4000;
 // And for this many triangles of solid shape in all (SOLID_ROOM there): every object
 // standing on the map has its own copy. What comes after can be driven through.
-const MOST_SOLID = 130000;
+const MOST_SOLID = 90000;
 const solidTriangles = b => {
   const key = b.name.slice(0, -4).toLowerCase(), m = library.get(key);
   return !m ? 0 : (track.solid || []).includes(key) ? m.made || m.triangles || 0 : m.triangles || 0;

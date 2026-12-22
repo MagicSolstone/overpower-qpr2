@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "host.h"
 #define RECOMP_GENERATED_CODE
 #include "recomp/gen/recomp_types.h"
@@ -35,6 +36,7 @@
 #include "capture_format.h"
 #include "d3d_trace.h"
 #include "live.h"
+#include "options_menu.h"
 #include "scenery.h"
 #include "texture_format.h"
 #ifdef __aarch64__
@@ -73,7 +75,6 @@
 #define BUSY_DRAWS     500              /* a frame with this many is a race */
 #define BUSY_FRAMES    600              /* record after this many in a row */
 #define DUMP_FRAMES    8                /* pictures kept around a recording */
-#define MAX_SHADERS    256
 #define TABLE          (1u << 17)       /* places in each lookup table */
 #define SAMPLES        4096
 
@@ -93,6 +94,8 @@ static int s_live;
 static int s_done;                      /* nothing left to record */
 static unsigned s_dump_left, s_missed_immediate, s_missed_library;
 static unsigned s_draws, s_busy, s_recorded;
+
+uint32_t xbox_HeapRoom(uint32_t *largest);      /* patches\xboxrecomp-heap-room.patch */
 
 static CaptureFrame *s_frame;           /* being filled, or NULL */
 static CaptureFrame s_file_frame;
@@ -143,7 +146,12 @@ static uint32_t s_number;               /* of the frame being recorded */
 static uint32_t s_kept_ids, s_passing_ids, s_vertex_kept, s_vertex_passing,
                 s_index_kept, s_index_passing;
 static uint32_t s_vertex_wanted, s_vertex_before;   /* passing vertices asked for in this frame, and in the last */
-static unsigned s_lost, s_crowded;      /* draws left out for want of room; blocks kept as passing room was out */
+static unsigned s_crowded;              /* blocks kept as passing room was out */
+/* Draws the renderer never hears of, by reason: each was once left out without a word. */
+enum { LOST_ROOM, LOST_PROGRAM, LOST_SHAPE, LOST_KINDS };
+static const char *const LOST[LOST_KINDS] = { "for want of room", "with an unknown program", "of a shape not handled" };
+static unsigned s_lost[LOST_KINDS];
+static uint32_t s_lost_program;         /* the last one that was not known */
 static int s_full;                      /* start over at the next frame */
 static size_t s_constants_at, s_stages_at;      /* last sent in this frame */
 static uint32_t s_constants_id, s_stages_id;
@@ -486,11 +494,14 @@ static void create_shader(uint32_t declaration, uint32_t program, uint32_t handl
 {
     uint32_t words, i;
 
-    if (!program || s_shader_count == MAX_SHADERS)
+    if (!program)
         return;
     words = 4 * (MEM32(program) >> 16);         /* header: type, instructions */
-    if (!words || words > 544)
+    if (!words || words > 544 || s_shader_count == MAX_SHADERS) {
+        fprintf(stderr, "[LIVE] a vertex program of %u words is not taken (%d are held): what it draws will be missing\n",
+                words, s_shader_count);
         return;
+    }
     for (i = 0; i < words; i++)
         s_shaders[s_shader_count].program[i] = MEM32(program + 4 + 4 * i);
     for (i = 0; i < 63 && MEM32(declaration + 4 * i) != 0xFFFFFFFFu; i++)
@@ -522,8 +533,12 @@ static void create_pixel_shader(uint32_t definition, uint32_t handle_at)
 {
     uint32_t i;
 
-    if (!definition || s_pixel_shader_count == MAX_SHADERS)
+    if (!definition)
         return;
+    if (s_pixel_shader_count == MAX_SHADERS) {
+        fprintf(stderr, "[LIVE] no room for another pixel program: what it draws will look wrong\n");
+        return;
+    }
     for (i = 0; i < 60; i++)
         s_pixel_shaders[s_pixel_shader_count].definition[i] = MEM32(definition + 4 * i);
     s_pending_pixel_at = handle_at;
@@ -642,16 +657,20 @@ static void finish_draw(CaptureDraw *d)
     if (!s_constants_id || memcmp(s_frame->data + s_constants_at,
                                   (const void *)XBOX_PTR(LIB_CONSTANTS), CAPTURE_CONSTANTS)) {
         s_constants_id = new_id(BLOB_DATA, CAPTURE_CONSTANTS, 1);
-        if (!s_constants_id)
+        if (!s_constants_id) {
+            s_lost[LOST_ROOM]++;
             return;
+        }
         s_constants_at = send(s_constants_id, BLOB_DATA, (const void *)XBOX_PTR(LIB_CONSTANTS),
                               CAPTURE_CONSTANTS);
     }
     if (!s_stages_id || memcmp(s_frame->data + s_stages_at,
                                (const void *)XBOX_PTR(LIB_STAGES), STAGE_BYTES)) {
         s_stages_id = new_id(BLOB_DATA, STAGE_BYTES, 1);
-        if (!s_stages_id)
+        if (!s_stages_id) {
+            s_lost[LOST_ROOM]++;
             return;
+        }
         s_stages_at = send(s_stages_id, BLOB_DATA, (const void *)XBOX_PTR(LIB_STAGES), STAGE_BYTES);
     }
     d->constants_blob = s_constants_id;
@@ -683,13 +702,19 @@ static void draw(int indexed)
     const uint16_t *indices = NULL;
     int shader = shader_of(d.vertex_shader);
 
-    if (shader < 0 || primitive < 5)
+    if (shader < 0 || primitive < 5) {
+        s_lost[shader < 0 ? LOST_PROGRAM : LOST_SHAPE] += primitive != 0;
+        if (shader < 0)
+            s_lost_program = d.vertex_shader;
         return;
+    }
     if (indexed) {
         const uint16_t *in = (const uint16_t *)XBOX_PTR(ARG(2));
         count = ARG(1);
-        if (!count || count > 65536)
+        if (!count || count > 65536) {
+            s_lost[LOST_SHAPE] += count != 0;
             return;
+        }
         low = 0xFFFF;
         for (i = 0; i < count; i++) {
             if (in[i] < low)  low = in[i];
@@ -702,8 +727,10 @@ static void draw(int indexed)
     } else {
         low = ARG(1);
         count = ARG(2);
-        if (!count || count > 65536)
+        if (!count || count > 65536) {
+            s_lost[LOST_SHAPE] += count != 0;
             return;
+        }
         high = low + count - 1;
     }
     d.vertices = high - low + 1;
@@ -719,7 +746,7 @@ static void draw(int indexed)
     d.index_blob = 0;
     send_shaders(shader, d.pixel_shader);
     if (indices && !(d.index_blob = indices_id(indices, count))) {
-        s_lost++;
+        s_lost[LOST_ROOM]++;
         return;
     }
     mask = streams_of(s_shaders[shader].declaration);
@@ -733,7 +760,7 @@ static void draw(int indexed)
         d.stream_blob[i] = vertices_id(CARD_MEMORY(MEM32(buffer + 4)) + (base + low) * stride,
                                        d.vertices * stride, buffer);
         if (!d.stream_blob[i]) {
-            s_lost++;
+            s_lost[LOST_ROOM]++;
             return;
         }
     }
@@ -792,7 +819,7 @@ static uint32_t made_up_shader(int shader)
             return handle;
     if (s_made_count == 64) {
         s_full = 1;                     /* the list begins anew with the next frame */
-        s_lost++;
+        s_lost[LOST_ROOM]++;
         return 0;
     }
     s_made[s_made_count++] = handle;
@@ -842,8 +869,10 @@ static void draw_corners(void)
     if (primitive == 7 || primitive == 8 || primitive == 10) {
         count = as_triangles(listed, NULL, primitive, count);
         primitive = 5;
-        if (!count || !(d.index_blob = indices_id(listed, count)))
+        if (!count || !(d.index_blob = indices_id(listed, count))) {
+            s_lost[count ? LOST_ROOM : LOST_SHAPE]++;
             return;
+        }
     }
     d.primitive = primitive;
     d.count = count;
@@ -853,6 +882,8 @@ static void draw_corners(void)
     d.stream_blob[0] = send_passing(BLOB_VERTICES, packed, d.vertices * stride);
     if (d.stream_blob[0])
         finish_draw(&d);
+    else
+        s_lost[LOST_ROOM]++;
 }
 
 /* ---- frames ----------------------------------------------------------- */
@@ -999,10 +1030,15 @@ static void report(void)
                 s_asked ? s_theirs / s_asked : 0, s_asked ? s_ours / s_asked : 0);
     s_asked = s_early = 0;
     s_theirs = s_ours = 0;
-    if (s_lost || s_crowded)
-        fprintf(stderr, "[LIVE] %u draws left out for want of room, %u blocks of models put elsewhere; %.1f MB of models "
-                "sent in the last frame\n", s_lost, s_crowded, s_vertex_before / 1048576.0);
-    s_lost = s_crowded = 0;
+    for (int i = 0; i < LOST_KINDS; i++)
+        if (s_lost[i])
+            fprintf(stderr, "[LIVE] %u draws left out %s (%d programs known, the last not known %08X)\n", s_lost[i], LOST[i],
+                    s_shader_count, s_lost_program);
+    if (s_crowded)
+        fprintf(stderr, "[LIVE] %u blocks of models put elsewhere; %.1f MB of models sent in the last frame\n", s_crowded,
+                s_vertex_before / 1048576.0);
+    memset(s_lost, 0, sizeof s_lost);
+    s_crowded = 0;
     s_sample_count = s_frames_sent = s_frames_seen = s_resets = s_missed_immediate = 0;
     since = now;
 }
@@ -1034,6 +1070,66 @@ static void record_cameras(void)
         record(CAPTURE_CAMERAS, cameras, (size_t)count * sizeof *cameras, NULL, 0);
 }
 
+/* ---- a frame to look into (F8) ---------------------------------------------
+ *
+ * For a fault that shows on one map only: all the renderer is told of one frame goes into a file, with its picture, so
+ * that it can be drawn again elsewhere (tools\replay_vk.c). The frame starts over, as what was sent before is not in it. */
+static volatile LONG s_keep;            /* 1 asked for, 2 it is the frame being filled */
+static char s_kept_name[640];
+
+void Capture_KeepFrame(void)
+{
+    InterlockedCompareExchange(&s_keep, 1, 0);
+}
+
+static void describe(void)
+{
+    uint32_t list = MEM32(0x001D3EA4u), kinds[4] = { 0 }, largest = 0, room = xbox_HeapRoom(&largest);
+    size_t at = 0;
+
+    while (at + sizeof(CaptureRecord) <= s_frame->used) {
+        const CaptureRecord *r = (const CaptureRecord *)(s_frame->data + at);
+        if (r->type == CAPTURE_DRAW) {
+            const CaptureDraw *d = (const CaptureDraw *)(r + 1);
+            kinds[0]++;
+            kinds[1] += d->blend != 0;
+            kinds[2] += d->alpha_test != 0;
+            kinds[3] += (d->stream_blob[0] & BLOB_PASSING) != 0;
+        }
+        at += sizeof *r + r->bytes;
+    }
+    fprintf(stderr, "[FRAME] %u draws: %u blended, %u alpha tested, %u made this frame; %u vertex and %u pixel programs; "
+            "%u textures\n", kinds[0], kinds[1], kinds[2], kinds[3], s_shader_count, s_pixel_shader_count, s_texture_count);
+    if (list >= 0x10000u && list < 0x03F00000u)
+        fprintf(stderr, "[FRAME] the game has %u things to draw, %u of them in view, from number %u on with see-through "
+                "parts\n", MEM32(list + 0x18), MEM32(list + 0x28), MEM32(list + 0x2C));
+    fprintf(stderr, "[FRAME] the game's memory: %.1f MB free, %.1f in one piece\n", room / 1048576.0, largest / 1048576.0);
+}
+
+static void keep_frame(void)
+{
+    const char *tracks = getenv("QPR2_TRACKS");
+    uint32_t magic = CAPTURE_MAGIC;
+    time_t now = time(NULL);
+    char when[32], path[700];
+    FILE *f;
+
+    strftime(when, sizeof when, "%Y%m%d-%H%M%S", localtime(&now));
+    snprintf(s_kept_name, sizeof s_kept_name, "%s%sframe-%s", tracks ? tracks : ".", tracks ? "/../../logs/" : "/", when);
+    snprintf(path, sizeof path, "%s.qpr2", s_kept_name);
+    f = fopen(path, "wb");
+    if (f) {
+        fwrite(&magic, sizeof magic, 1, f);
+        fwrite(s_frame->data, 1, s_frame->used, f);
+        fclose(f);
+    }
+    fprintf(stderr, "[FRAME] %s %s, %.1f MB\n", f ? "saved" : "could not write", path, s_frame->used / 1048576.0);
+    describe();
+    snprintf(path, sizeof path, "%s.bmp", s_kept_name);
+    record(CAPTURE_SHOT, path, strlen(path) + 1, NULL, 0);
+    Options_Notice(f ? "FRAME SAVED. NOW PRESS SAVE A REPORT IN THE LAUNCHER." : "THE FRAME COULD NOT BE SAVED.");
+}
+
 /* The game has finished a frame. */
 static void swap(void)
 {
@@ -1059,6 +1155,10 @@ static void swap(void)
                 s_time = next_time();
                 s_done = !s_time;
             }
+            if (s_keep == 2) {
+                keep_frame();
+                s_keep = 0;
+            }
             Live_Submit(s_frame);
             s_frames_sent++;
             if (s_sample_count < SAMPLES)
@@ -1067,10 +1167,11 @@ static void swap(void)
         s_spent = 0;
         report();
         begin_frame(Live_Acquire());
-        if (s_frame && s_full) {
+        if (s_frame && (s_full || s_keep == 1)) {
             forget_everything();
             record(CAPTURE_RESET, "", 0, NULL, 0);
             s_resets++;
+            s_keep = s_keep ? 2 : 0;
         }
     } else if (s_frame) {                       /* the file's frame is done */
         record_quads();

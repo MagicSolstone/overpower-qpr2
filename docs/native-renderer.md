@@ -262,6 +262,17 @@ Not tried: real second to fourth controllers, two or three players, other
 tracks, frame rate above 60 with four views. The recomp's own renderer
 (`play.cmd old`) still shows only one view.
 
+## A frame from someone else's map (2026-12-22)
+
+F8 in the game (`Capture_KeepFrame`, `capture.c`) makes the recorder start over, so that the next frame holds every program, texture
+and block it uses, and writes it as `logs/frame-<when>.qpr2` with the renderer's own picture beside it as `.bmp`. `tools/replay_vk.c`
+draws it again. `[FRAME]` lines in the log count its draws by kind, what the game's own list holds, and the free game memory.
+The launcher's Save a report packs the newest one with the log into `logs/report.zip`. Such a file holds parts of the game:
+it is for the person who looks into the fault and never belongs in the repository or a download.
+
+Draws that are lost are counted with the reason: `[LIVE] ... draws left out` by the recorder, `[VULKAN] not drawn in the last ...`
+by the renderer. No such line means that what is missing was never drawn by the game.
+
 ## Facts the recorder depends on
 
 - The library keeps a copy of all 192 vertex shader constants at `001A5398`,

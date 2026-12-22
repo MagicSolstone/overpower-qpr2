@@ -1,5 +1,6 @@
 """Room for the models of a frame: src/render/capture.c against made-up memory (capture_room_test.c). When it ran out,
 leaves, text and riders put back on the track went missing. py -3 tools\\test_capture_room.py"""
+import os
 import platform
 import shutil
 import subprocess
@@ -20,6 +21,7 @@ HOST = """#include <stdint.h>
 #include <stddef.h>
 typedef unsigned long DWORD; typedef int BOOL; typedef long LONG; typedef void *HANDLE; typedef union { long long QuadPart; } LARGE_INTEGER;
 int QueryPerformanceCounter(LARGE_INTEGER *t); int QueryPerformanceFrequency(LARGE_INTEGER *t); DWORD GetTickCount(void);
+LONG InterlockedCompareExchange(volatile LONG *at, LONG to, LONG was);
 """
 
 
@@ -37,7 +39,10 @@ class Room(unittest.TestCase):
             subprocess.run([CC, "-std=gnu11", "-O2", *(["-msse4.2"] if platform.machine().lower() in ("x86_64", "amd64") else ["-march=armv8-a+crc"]), "-w", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
                             "-I", folder, "-I", str(ROOT / "src" / "render"), "-I", str(ROOT / "src"),
                             str(ROOT / "tools" / "capture_room_test.c"), "-lm", "-o", str(program)], check=True)
-            done = subprocess.run([str(program)], capture_output=True, text=True)
+            (Path(folder) / "mods" / "tracks").mkdir(parents=True)
+            (Path(folder) / "logs").mkdir()
+            done = subprocess.run([str(program)], capture_output=True, text=True,
+                                  env={**os.environ, "QPR2_TRACKS": str(Path(folder) / "mods" / "tracks")})
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 

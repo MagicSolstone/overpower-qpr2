@@ -22,6 +22,8 @@
   .modes button{padding:9px 2px}
   #scatterchosen{display:block;color:#8d96a0;margin-top:6px}
   #help{position:absolute;left:50%;transform:translateX(-50%);bottom:10px;z-index:2;width:max-content;max-width:calc(100% - 40px);box-sizing:border-box;text-align:center;background:#000b;border:1px solid #2b3037;border-radius:6px;padding:6px 14px;color:#b8c0c9;pointer-events:none}
+  #viewnote{display:none;position:absolute;left:50%;top:60px;transform:translateX(-50%);z-index:3;max-width:min(620px,calc(100% - 40px));box-sizing:border-box;gap:12px;align-items:flex-start;background:#2a1d10f2;border:1px solid #f08020;border-radius:6px;padding:10px 14px;color:#f0e4d8}
+  #viewnote button{flex:none}
   details.pop{position:relative}
   details.pop>summary{list-style:none;cursor:pointer;background:#0a0c0e;border:1px solid #2b3037;border-radius:3px;padding:5px 9px}
   details.pop>summary:hover{border-color:#f08020}
@@ -239,6 +241,7 @@
     <canvas id="pfcanvas"></canvas>
   </div>
   <div id="help"></div>
+  <div id="viewnote" role="alert"><span></span><button onclick="viewNote('')" title="Close">Close</button></div>
   <div id="info"></div>
 </main>
 <aside>
@@ -502,6 +505,8 @@ const shown=new Set(["checkpoint","start line","grid","respawn","trick box","arc
 const IDENTITY=[1,0,0,0,1,0,0,0,1];
 
 function say(text){$("#status").textContent=text}
+// over the view itself, for what would otherwise leave it blank; "" takes it away
+function viewNote(text){$("#viewnote span").textContent=text; $("#viewnote").style.display=text?"flex":"none"}
 async function api(url,body){
   const r=await fetch(url,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   const j=await r.json(); if(!r.ok) throw new Error(j.error||r.status); return j}
@@ -596,9 +601,10 @@ function label(text,x,y){ctx.font="12px system-ui"; ctx.lineWidth=3; ctx.strokeS
 function drawMap(){
   if(!track) return;
   cv.width=cv.clientWidth; cv.height=cv.clientHeight;
-  const scene=View3D.overhead(view,cv.width,cv.height), chosen=new Set(View3D.selection());
+  let scene=null; try{scene=View3D.overhead(view,cv.width,cv.height)}catch(err){console.error("the flat map in 3D",err)}
+  const chosen=new Set(View3D.selection());
   if(scene) ctx.drawImage(scene,0,0);
-  else{
+  else if(paintedGround){                     // null: no map open yet
     const [ix,iy]=toScreen(paintedGround.left,paintedGround.top), k=view.scale/paintedGround.scale;
     ctx.drawImage(paintedGround.image,ix,iy,paintedGround.image.width*k,paintedGround.image.height*k);
   }
@@ -1557,9 +1563,10 @@ function openSettings(page){
   showTab("map");
 }
 function setView(flat){
+  if(!flat&&View3D.broken()) return View3D.why();             // only the flat map, and what stands in the way
   cv.style.display=flat?"block":"none"; $("#view").style.display=$("#over").style.display=flat?"none":"block";
   $("#to2d").classList.toggle("on",flat); $("#to3d").classList.toggle("on",!flat);
-  if(flat&&track.terrain) paintOwnGround();
+  if(flat&&track&&track.terrain) paintOwnGround();
   redraw();
 }
 
@@ -2108,8 +2115,8 @@ function showSettings(){
     field(el,name,hex(c),v=>["R","G","B"].forEach((k,i)=>c[k]=(parseInt(v.slice(1+2*i,3+2*i),16)/255).toFixed(3)),"color");
 }
 async function openTrack(name,keepView){
-  say("Loading..."); picked=null; dirty=false; past=[]; future=[]; listed="";
-  const failed=e=>{say(`Could not open ${name}: ${e.message}`); throw e};     // or it reads "Loading..." for ever
+  say("Loading..."); if(!View3D.broken()) viewNote(""); picked=null; dirty=false; past=[]; future=[]; listed="";
+  const failed=e=>{say(`Could not open ${name}: ${e.message}`); viewNote(`Could not open ${name}: ${e.message}. Choose another map at the top left, or this one again.`); throw e};     // or it reads "Loading..." for ever
   track=await api("/api/track/"+name).catch(failed);
   Tiled.close();
   if(track.terrain&&track.terrain.tiled) await Tiled.open(name,track.terrain).catch(failed);
@@ -2125,7 +2132,9 @@ async function openTrack(name,keepView){
   const was=view; paintGround(); if(keepView) view=was;
   $("#shadowbox").style.display=track.custom&&track.terrain&&!track.terrain.blocky?"block":"none";
   $("#shadows").checked=track.custom?.shadows!==false;
-  showBox(); showSettings(); showGround(); showCard(); showLighting(); showLooks(); fillNewLooks(); showWeather(); showIntro();
+  // one page of settings that fails must not keep the map from being shown
+  for(const show of [showBox,showSettings,showGround,showCard,showLighting,showLooks,fillNewLooks,showWeather,showIntro])
+    try{show()}catch(err){console.error(err); viewNote(`Some settings of this map could not be shown (${show.name}: ${err.message}).`)}
   $("#track").value=name;
   showVersions();
   $("#revert").style.display=track.modded?"":"none";
@@ -2818,12 +2827,14 @@ $("#create").onclick=async()=>{
 <script src="/editor3d.js"></script>
 <script>
 (async()=>{
-  if(!View3D.init($("#view"),$("#over"))) setView(true);
-  $("#track").onchange=e=>{if(!dirty||confirm("Discard unsaved changes?")) openTrack(e.target.value); else e.target.value=track.name};
-  setTool("select");
-  await refreshList();
-  await loadLibrary();
-  await openTrack($("#track").value);
+  // each step on its own: where one fails the rest still comes, and the view says what is missing
+  const step=async(what,work)=>{try{await work(); return true}catch(err){console.error(what,err); if(!$("#viewnote span").textContent) viewNote(`${what}: ${err.message}`); return false}};      // openTrack has its own words
+  await step("The view did not start",()=>View3D.init($("#view"),$("#over")));
+  $("#track").onchange=e=>{if(!dirty||confirm("Discard unsaved changes?")) step("The map did not open",()=>openTrack(e.target.value)); else e.target.value=track.name};
+  await step("The tools did not start",()=>setTool("select"));
+  if(!await step("The list of maps did not load",refreshList)) return;
+  const library=await step("The list of objects did not load",loadLibrary), said=$("#viewnote span").textContent;
+  if(await step("The map did not open",()=>openTrack($("#track").value))&&!library) viewNote(said);
 })();
 </script>
 </html>

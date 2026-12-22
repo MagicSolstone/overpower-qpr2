@@ -15,6 +15,22 @@ uint32_t g_eax, g_ecx, g_edx, g_esp;
 static CaptureFrame s_test;
 static int s_wrong;
 
+/* What a frame's end calls. */
+static size_t s_submitted;
+static const char *s_said;
+CaptureFrame *Live_Acquire(void) { s_test.used = 0; return &s_test; }
+void Live_Submit(CaptureFrame *frame) { s_submitted = frame->used; }
+int Quads_Read(QuadPlace *out) { (void)out; return 0; }
+int Cameras_Read(GameCamera *out) { (void)out; return 0; }
+int Track_Light(float *ambient, float *sun) { (void)ambient; (void)sun; return 0; }
+void Options_Notice(const char *text) { s_said = text; }
+LONG InterlockedCompareExchange(volatile LONG *at, LONG to, LONG was) { return __sync_val_compare_and_swap(at, was, to); }
+int Scenery_Quads(QuadPlace *out) { return 0; }
+uint32_t xbox_HeapRoom(uint32_t *largest) { *largest = 20u << 20; return 30u << 20; }
+DWORD GetTickCount(void) { return 1000; }
+int QueryPerformanceCounter(LARGE_INTEGER *t) { t->QuadPart = 0; return 1; }
+int QueryPerformanceFrequency(LARGE_INTEGER *t) { t->QuadPart = 1000; return 1; }
+
 #define EXPECT(what) do { if (!(what)) { printf("line %d: not so: %s\n", __LINE__, #what); s_wrong++; } } while (0)
 
 /* Whether the frame has this block, with these bytes. */
@@ -94,6 +110,42 @@ int main(void)
             i = (int)vertices_id(AT(5), 256, HEAD(5000));
             EXPECT((uint32_t)i & BLOB_PASSING && sent((uint32_t)i, g_memory + AT(5), 256));
         }
+    }
+
+    /* F8: the next frame whole, with what the renderer was sent long before, so that it can be drawn elsewhere */
+    s_live = 1;
+    s_frame = NULL;
+    swap();
+    vertices_id(AT(9), MODEL, HEAD(9));
+    swap();
+    vertices_id(AT(9), MODEL, HEAD(9));
+    swap();
+    EXPECT(!sent(vertices_id(AT(9), MODEL, HEAD(9)), g_memory + AT(9), MODEL) || s_test.used > MODEL);
+    Capture_KeepFrame();
+    swap();                             /* pressed in this one: the next is kept */
+    EXPECT(!s_said);
+    EXPECT(s_test.used >= sizeof(CaptureRecord) && ((CaptureRecord *)s_test.data)->type == CAPTURE_RESET);
+    i = (int)vertices_id(AT(9), MODEL, HEAD(9));
+    EXPECT(sent((uint32_t)i, g_memory + AT(9), MODEL));
+    {
+        static uint8_t kept[1 << 20];
+        size_t used = s_test.used, n;
+        char path[700];
+        FILE *f;
+
+        swap();
+        EXPECT(s_said && strstr(s_said, "SAVED") && !s_keep);
+        EXPECT(s_submitted > used);     /* and the order to save its picture went to the renderer */
+        snprintf(path, sizeof path, "%s.qpr2", s_kept_name);
+        f = fopen(path, "rb");
+        EXPECT(f);
+        n = f ? fread(kept, 1, sizeof kept, f) : 0;
+        if (f)
+            fclose(f);
+        EXPECT(n == used + 4 && *(uint32_t *)kept == CAPTURE_MAGIC && !memcmp(kept + 4, s_test.data, used));
+        s_said = NULL;
+        swap();
+        EXPECT(!s_said);                /* once for each press */
     }
     return s_wrong != 0;
 }

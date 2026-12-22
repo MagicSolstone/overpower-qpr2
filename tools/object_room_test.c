@@ -9,6 +9,10 @@ static uint32_t memory[0x200000 / 4];       /* the game's first 2 MB */
 ptrdiff_t g_xbox_mem_offset;
 uint32_t g_ecx, g_esp;
 static int failed;
+static uint32_t heap = 48u << 20;
+static const char *playing = "a map";
+uint32_t xbox_HeapRoom(uint32_t *largest) { if (largest) *largest = heap; return heap; }
+const char *CustomTracks_Files(void) { return playing; }
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); failed = 1; } } while (0)
 
 /* A call with these arguments, `from` being where it returns to; then argument n as the game would read it. */
@@ -64,6 +68,16 @@ int main(void)
     CHECK(solid(0x30000, 0x40000, SOLID_ROOM - 5) != 0);
     CHECK(solid(0x30000, 0x50000, 6) == 0);
     CHECK(solid(0x30000, 0x50000, 5) == 5); /* a small one after it still fits */
+    /* what the game needs after them stays, on your own maps */
+    CHECK(ObjectRoom_Enter(0x00031480));
+    heap = LEFT_FOR_THE_GAME + 4000 * 116;
+    CHECK(solid(0x30000, 0x40000, 4001) == 0);
+    CHECK(solid(0x30000, 0x40000, 4000) == 4000);
+    heap = 16u << 20;
+    CHECK(solid(0x30000, 0x40000, 1) == 0);
+    playing = NULL;
+    CHECK(solid(0x30000, 0x40000, 1) == 1);
+    CHECK(LEFT_FOR_THE_GAME > (16u << 20));
     g_ecx = 0;
     CHECK(ObjectRoom_Enter(0x000F9FF0) && ObjectRoom_Leave(0x000F9FF0));
     CHECK(!ObjectRoom_Enter(0x0007EC80) && !ObjectRoom_Leave(0x0007EC80));

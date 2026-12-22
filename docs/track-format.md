@@ -48,7 +48,7 @@ the settings of what is selected:
 | Track Select icon (race maps) | Same page: drawn from the driving line, or a picture file (`track.json` `icon`, 64 by 64) |
 | Water (your own tracks) | **Add**, **Water**: click the lowest ground it is to cover, then set its level, width and length on the right. See "Water and boost pads" |
 | Boost pads (your own tracks) | **Add**, **Boost pad** or **Strong boost pad**: it lies along the ground and points away from you. See "Water and boost pads" |
-| How many objects | Up to **4000** on a whole map (game versions before 1.0.14: about 900, past which some are left out of the race). Solid objects may have 130,000 triangles between them; past that they are drawn, but quads go through them. The Scatter brush stops at both, and Save and **Check** warn and name the model that costs most |
+| How many objects | Up to **4000** on a whole map (game versions before 1.0.14: about 900, past which some are left out of the race). Solid objects may have 90,000 triangles between them; past that they are drawn, but quads go through them. The Scatter brush stops at both, and Save and **Check** warn and name the model that costs most |
 | Top-down view | **Map** (or **Tab**): the 3D renderer looking straight down, so ground and models stay sharp at any zoom; drag things to move them. Stadium roofs are cut away. Where 3D cannot draw, it shows the old flat painting |
 
 | Cannot yet |
