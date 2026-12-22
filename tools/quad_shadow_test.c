@@ -29,7 +29,8 @@ int Track_Light(float *ambient, float *sun)
     return 1;
 }
 int Quads_Read(QuadPlace *out) { (void)out; return 0; }
-const char *CustomTracks_Files(void) { return NULL; }
+static const char *map_folder;          /* a custom map's files, or none */
+const char *CustomTracks_Files(void) { return map_folder; }
 const char *OwnGround_Track(void) { return *map_file ? "Test" : NULL; }
 int OwnGround_Behind(const OwnGround *g) { return strcmp(g->key, map_file) != 0; }
 void OwnGround_Follow(OwnGround *g)
@@ -580,6 +581,7 @@ static void make_shaders(void)
         s->world = 1;
         s->lit = i > 0;
         s->bends = i == 2;
+        s->places = i != 2;
     }
 }
 

@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include "host.h"
 #undef near                     /* windows.h makes nothing of these words */
 #undef far
@@ -388,6 +389,191 @@ static void look(SceneryCamera *camera, const float (*constants)[4], int world, 
     }
 }
 
+/* ---- what hills hide ---- */
+
+static struct { float *low; unsigned columns, rows, version; float x0, z0, cell; } s_low, s_low_small;
+static char s_low_folder[1024];
+
+/* From the lowest of each square to the lowest of it and those round it: far ground is drawn coarsely, and so may lie lower
+ * than the peaks it has. */
+static float *lowest_around(float *own, unsigned columns, unsigned rows)
+{
+    float *out = malloc((size_t)columns * rows * sizeof *out);
+
+    for (unsigned r = 0; out && r < rows; r++)
+        for (unsigned c = 0; c < columns; c++) {
+            float least = own[(size_t)r * columns + c];
+            for (int i = 0; i < 9; i++) {
+                int x = (int)c + i % 3 - 1, z = (int)r + i / 3 - 1;
+                float y = x < 0 || z < 0 || x >= (int)columns || z >= (int)rows ? -1e9f : own[(size_t)z * columns + x];
+                if (y < least)
+                    least = y;
+            }
+            out[(size_t)r * columns + c] = least - 0.3f;
+        }
+    free(own);
+    return out;
+}
+
+/* Of a large map's tiles. The grid must be ours to read (look_at_maker). */
+static void make_low(GroundGrid *g)
+{
+    unsigned step = 1, c, r;
+    float *own;
+
+    free(s_low.low);
+    s_low.low = NULL;
+    if (!g->columns || g->columns < 3 || g->rows < 3)
+        return;
+    while (step * g->spacing < 8 || (g->columns - 1) / step > 1024 || (g->rows - 1) / step > 1024)
+        step *= 2;
+    s_low.columns = (g->columns - 1) / step;
+    s_low.rows = (g->rows - 1) / step;
+    s_low.cell = step * g->spacing;
+    s_low.x0 = g->x0;
+    s_low.z0 = g->z0;
+    if (!s_low.columns || !s_low.rows || !(own = malloc((size_t)s_low.columns * s_low.rows * sizeof *own)))
+        return;
+    for (r = 0; r < s_low.rows * s_low.columns; r++)
+        own[r] = 1e9f;
+    for (r = 0; r <= s_low.rows * step; r++)
+        for (c = 0; c <= s_low.columns * step; c++) {
+            float y;
+            unsigned a = c / step, b = r / step;
+
+            if (!Ground_Point(g, c, r, &y))
+                y = -1e9f;
+            for (int i = 0; i < 4; i++) {               /* a height on an edge is of the squares to both sides */
+                unsigned x = a - (i & 1), z = b - (i >> 1);
+                if ((i & 1 && c % step) || (i >> 1 && r % step) || x >= s_low.columns || z >= s_low.rows)
+                    continue;
+                if (y < own[(size_t)z * s_low.columns + x])
+                    own[(size_t)z * s_low.columns + x] = y;
+            }
+        }
+    s_low.low = lowest_around(own, s_low.columns, s_low.rows);
+    s_low.version = ++s_stamp;
+}
+
+/* Of a map up to 1024 m, whose ground is models the game draws: tools\terrain.py keeps the heights they were made from
+ * in terrain.json, 129 x 129 of them. */
+static void read_low(const char *folder)
+{
+    char path[1100], *text = NULL, *at;
+    float *height = NULL, *own = NULL;
+    double size = 0, x = 0, z = 0;
+    long bytes;
+    FILE *f;
+    int i;
+
+    free(s_low_small.low);
+    s_low_small.low = NULL;
+    snprintf(path, sizeof path, "%s/../terrain.json", folder);
+    if (!(f = fopen(path, "rb")))
+        return;
+    fseek(f, 0, SEEK_END);
+    bytes = ftell(f);
+    rewind(f);
+    if (bytes > 0 && bytes < 16 << 20 && (text = malloc((size_t)bytes + 1)) && fread(text, 1, (size_t)bytes, f) == (size_t)bytes) {
+        text[bytes] = 0;
+        if ((at = strstr(text, "\"size\":"))) size = strtod(at + 7, NULL);
+        if ((at = strstr(text, "\"x\":"))) x = strtod(at + 4, NULL);
+        if ((at = strstr(text, "\"z\":"))) z = strtod(at + 4, NULL);
+        at = strstr(text, "\"heights\":");
+        at = at ? strchr(at, '[') : NULL;
+        height = malloc(129 * 129 * sizeof *height);
+        own = malloc(128 * 128 * sizeof *own);
+        for (i = 0; at && height && i < 129 * 129; i++) {
+            char *end;
+            height[i] = (float)strtod(at + 1, &end);
+            if (end == at + 1)
+                break;
+            at = end + strspn(end, " \r\n\t");
+            if (*at != ',')
+                at = i == 129 * 129 - 1 && *at == ']' ? at : NULL;
+        }
+        if (at && own && i == 129 * 129 && size >= 64 && size <= 4096) {
+            for (i = 0; i < 128 * 128; i++) {
+                const float *h = height + i / 128 * 129 + i % 128;
+                float least = h[0] < h[1] ? h[0] : h[1], next = h[129] < h[130] ? h[129] : h[130];
+                own[i] = least < next ? least : next;
+            }
+            s_low_small.low = lowest_around(own, 128, 128);
+            own = NULL;
+            s_low_small.columns = s_low_small.rows = 128;
+            s_low_small.cell = (float)(size / 128);
+            s_low_small.x0 = (float)x;
+            s_low_small.z0 = (float)z;
+            s_low_small.version = ++s_stamp;
+        }
+    }
+    fclose(f);
+    free(text);
+    free(height);
+    free(own);
+}
+
+/* The map can be changed in the Studio while the game runs. */
+static int changed(const char *folder)
+{
+    static unsigned asked;
+    static struct stat before;
+    struct stat now = { 0 };
+    char path[1100];
+    int differs = strcmp(folder, s_low_folder);
+
+    if (!differs && ++asked % 60)
+        return 0;
+    snprintf(path, sizeof path, "%s/../terrain.json", folder);
+    if (!*folder || stat(path, &now))
+        memset(&now, 0, sizeof now);
+    differs = differs || now.st_mtime != before.st_mtime || now.st_size != before.st_size;
+    before = now;
+    return differs;
+}
+
+static int low_ground(const SceneryCamera *camera, LowGround *out)
+{
+    const char *folder = CustomTracks_Files();
+    const struct View *view = &s_view[camera->place & 3];
+    int tiled = s_low.low && !OwnGround_Behind(&s_own), count, i;
+    GameCamera cameras[GAME_CAMERAS];
+    double eye[3], nearest = 1e9;
+
+    /* A camera taken from some model's own matrix (above) would hide the wrong things: it must be where one of the game's
+     * is, give or take the frames that one is ahead. */
+    GroundCamera_Eye(camera->rows, eye);
+    count = Cameras_Read(cameras);
+    for (i = 0; i < count; i++) {
+        double far = 0;
+        for (int k = 0; k < 3; k++)
+            far += (cameras[i].at[k] - eye[k]) * (cameras[i].at[k] - eye[k]);
+        if (far < nearest)
+            nearest = far;
+    }
+    if (!(nearest < 8.0 * 8.0))
+        return 0;
+
+    if (!tiled && changed(folder ? folder : "")) {
+        snprintf(s_low_folder, sizeof s_low_folder, "%s", folder ? folder : "");
+        read_low(s_low_folder);
+    }
+    if (tiled) {
+        if (!view->vertices || view->own != s_own.version)      /* not drawn yet: it hides nothing */
+            return 0;
+        out->low = s_low.low; out->columns = s_low.columns; out->rows = s_low.rows; out->version = s_low.version;
+        out->x0 = s_low.x0; out->z0 = s_low.z0; out->cell = s_low.cell;
+        out->reach = s_own.grid.tile ? view->far * s_own.grid.n * s_own.grid.spacing : 1e6f;
+        return 1;
+    }
+    if (!s_low_small.low)
+        return 0;
+    out->low = s_low_small.low; out->columns = s_low_small.columns; out->rows = s_low_small.rows; out->version = s_low_small.version;
+    out->x0 = s_low_small.x0; out->z0 = s_low_small.z0; out->cell = s_low_small.cell;
+    out->reach = 1500;
+    return 1;
+}
+
 static int data(SceneryCamera *camera, SceneryData *out, int last)
 {
     static const SceneryInstance identity = { { 0, 0, 0 }, 1.0f, 0, { 0, 0, 0 } };
@@ -430,6 +616,7 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
         s_shadow_version++;
         if (s_shadow)
             fprintf(stderr, "[GROUND] shadows, %u x %u\n", s_shadow_side, s_shadow_side);
+        make_low(&s_own.grid);
         s_shared = ++s_stamp;
     }
     view = &s_view[camera->place & 3];
@@ -506,7 +693,7 @@ int Scenery_Quads(QuadPlace *out)
 
 const Scenery *Scenery_Open(void)
 {
-    static const Scenery scenery = { look, data };
+    static const Scenery scenery = { look, data, low_ground };
 
     if (!s_folder) {
         const char *folder = getenv("QPR2_SCENERY");

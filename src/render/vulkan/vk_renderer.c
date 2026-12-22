@@ -96,6 +96,7 @@ typedef struct {
     int world;                  /* places points with the matrix in c96..c99 */
     int lit;                    /* and lights them with c101..c103 */
     int bends;                  /* and picks constants by the vertex: a model with bones */
+    int places;                 /* does nothing else to them (vk_hidden.inc) */
 } Shader;
 static Shader shaders[MAX_SHADERS];
 static int shader_count;
@@ -1594,6 +1595,7 @@ static int build_vertex_shader(Shader *vs)
         vs->world = strstr(code, "k[96]") && strstr(code, "k[99]");
         vs->lit = vs->world && strstr(code, "k[101]") && strstr(code, "k[102]") && strstr(code, "k[103]");
         vs->bends = strstr(code, " + a0)") != NULL;
+        vs->places = only_places(vs);
     }
     return vs->module != VK_NULL_HANDLE;
 }
@@ -1642,6 +1644,10 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
         goto skip;
     if (skip_kind(d))
         goto skip;
+    if (!over && !drawing_a_rider && is_hidden(d, vs, (const float (*)[4])constants->data)) {
+        atmo_note(d, target, (const float (*)[4])constants->data, vs->world);     /* its fog is the view's */
+        return;
+    }
     /* Light drawn as source "one minus destination alpha", added: it brightens only where the
      * picture's alpha is low. The console's picture has no alpha to speak of (it reads as 1, so
      * this adds nothing); ours does, and the light spread white over half of Swamp1. Left out
@@ -2137,6 +2143,7 @@ void VkRenderer_BeginFrame(void)
     s_frame++;
     frame_ms = clock_ms();
     drawing_a_rider = 0;
+    hidden_begin();
     memset(&s_stats, 0, sizeof s_stats);
     vertex_passing = index_passing = 0;
 }

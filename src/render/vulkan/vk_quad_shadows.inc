@@ -165,7 +165,7 @@ static int plain_points(const Shader *vs)
 
 static void measure(Piece *p, const Shader *vs, const Blob *b, uint32_t stride, uint32_t vertices)
 {
-    const uint8_t *data = vertex_buffer.at + b->at;
+    const uint8_t *data;
     uint32_t v;
     int k;
 
@@ -176,6 +176,8 @@ static void measure(Piece *p, const Shader *vs, const Blob *b, uint32_t stride, 
     p->measured = 3;
     if (!plain_points(vs) || stride < 12 || !vertices || (uint64_t)vertices * stride > b->bytes)
         return;
+    /* what lasts one frame is still in the frame: reading it back from the card's memory is very slow */
+    data = p >= pieces && p < pieces + BLOB_IDS ? vertex_buffer.at + b->at : b->data;
     memcpy(p->low, data, 12);
     memcpy(p->high, data, 12);
     p->measured = 1;

@@ -62,6 +62,14 @@ typedef struct {
     float shadow_x0, shadow_z0, shadow_per;
 } SceneryData;
 
+/* The lowest the ground is in and around each square of `cell` metres, for telling what it hides from sight
+ * (vulkan\vk_hidden.inc): rows along x from x0, z0. Hills count up to `reach` metres from the eye. */
+typedef struct {
+    const float *low;
+    unsigned columns, rows, version;
+    float x0, z0, cell, reach;
+} LowGround;
+
 typedef struct {
     /* Each depth-tested draw on screen. `world`: its shader places points with
      * the matrix in c96..c99. `lit`: it lights them with c101 to c103. `fog`:
@@ -72,6 +80,8 @@ typedef struct {
      * nothing for this track. `last`: do not wait for a later draw to bring
      * the camera; make it out from the sky if need be (ground_camera.h). */
     int (*data)(SceneryCamera *camera, SceneryData *out, int last);    /* always fills its light */
+    /* The low ground of the chosen map, once it is drawn; 0 if it has none that we know of. */
+    int (*low)(const SceneryCamera *camera, LowGround *out);
 } Scenery;
 
 /* The quads to shadow (cameras.h); none unless the chosen map's ground is our own, where

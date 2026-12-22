@@ -702,6 +702,8 @@ static double smooth_picture(unsigned rate)
     return picture ? draw_frame(picture) : -1;
 }
 
+static volatile LONG s_made;             /* frames of the game's since the log last said */
+
 static DWORD WINAPI draw_thread(LPVOID unused)
 {
     static double ms[SAMPLES];
@@ -825,6 +827,11 @@ static DWORD WINAPI draw_thread(LPVOID unused)
             fprintf(stderr, "[LIVE] drew %u frames in %.1f s; drawing median %.2f ms, 95th %.2f ms,"
                     " worst %.2f ms, showing %.2f ms on average; %u draws skipped\n", shown, (now_ms() - since) / 1000.0,
                     ms[samples / 2], ms[samples * 95 / 100], ms[samples - 1], showing / shown, skipped);
+#ifdef QPR2_HAS_VULKAN
+            if (s_vulkan)       /* which of the three is the slow one: the picture above, the card, or the game itself */
+                fprintf(stderr, "[LIVE] the graphics card took %.2f ms for the last picture; the game made %.0f frames a second\n",
+                        VkRenderer_GpuMs(), InterlockedExchange(&s_made, 0) * 1000.0 / (now_ms() - since));
+#endif
             samples = shown = skipped = 0;
             showing = 0;
             since = now_ms();
@@ -857,6 +864,7 @@ CaptureFrame *Live_Acquire(void)
 void Live_Submit(CaptureFrame *frame)
 {
     s_sent[frame - s_frames] = now_ms();
+    InterlockedIncrement(&s_made);
     InterlockedExchange(&s_state[frame - s_frames], FULL);
     s_fill = (s_fill + 1) % FRAMES;
     SetEvent(s_ready);

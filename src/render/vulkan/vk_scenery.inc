@@ -575,6 +575,7 @@ static void bring_ground(const SceneryData *data, unsigned n)
 }
 
 #include "vk_lamps.inc"
+#include "vk_hidden.inc"
 
 /* Draws ours into the current view, if it can by now. If no draw has brought
  * the camera it is made out from the sky and the game's own camera: ours cannot

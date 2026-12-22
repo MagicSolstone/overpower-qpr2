@@ -42,28 +42,34 @@ static inline int CloseHandle(HANDLE h) { (void)h; return 1; }
 """
 
 
+def build(folder, test):
+    """tools/<test> with the real renderer and scenery code, as a program in `folder`."""
+    render = ROOT / "src" / "render"
+    (Path(folder) / "platform").mkdir()
+    (Path(folder) / "platform" / "win32_compat.h").write_text(THREADS)
+    include = ["-I", folder, "-I", str(render), "-I", "/usr/include/SDL2"]
+    objects = []
+    for source in (ROOT / "tools" / test, render / "vulkan" / "vk_shaders.c", render / "vulkan" / "vk_entry_point.cpp",
+                   render / "scenery.c", render / "ground_camera.c", render / "ground_mesh.c", render / "ground_grid.c",
+                   render / "roads.c", render / "smooth.c", render / "motion.c", render / "draw_common.c", render / "texture_format.c", render / "vsh_hlsl.c", render / "psh_hlsl.c"):
+        objects.append(str(Path(folder) / (source.name + ".o")))
+        tool = [CXX] if source.suffix == ".cpp" else [CC, "-std=gnu11"]
+        subprocess.run(tool + ["-O1", "-w", "-c", *include, str(source), "-o", objects[-1]], check=True)
+    program = str(Path(folder) / "test")
+    subprocess.run([CXX, *objects, "-o", program, "-lvulkan", "-lSDL2", "-Wl,--start-group", "-lglslang", "-lMachineIndependent",
+                    "-lGenericCodeGen", "-lOSDependent", "-lSPIRV", "-lSPIRV-Tools-opt", "-lSPIRV-Tools",
+                    "-lglslang-default-resource-limits", "-Wl,--end-group", "-lm", "-lpthread"], check=True)
+    return program
+
+
 @unittest.skipUnless(READY, "no compiler or development files")
 class QuadShadows(unittest.TestCase):
     def test_they_fall_where_the_light_puts_them(self):
-        render = ROOT / "src" / "render"
         with tempfile.TemporaryDirectory() as folder:
-            (Path(folder) / "platform").mkdir()
-            (Path(folder) / "platform" / "win32_compat.h").write_text(THREADS)
+            program = build(folder, "quad_shadow_test.c")
             # 8 km of flat ground, its heights 8 m apart
             ground = Path(folder) / "ground.tiles"
             write(ground, 32, 32, -4096.0, -4096.0, 8.0, lambda c, r: 0, lambda c, r: 10 if (c // 9 + r // 7) % 3 else 9, n=32)
-            include = ["-I", folder, "-I", str(render), "-I", "/usr/include/SDL2"]
-            objects = []
-            for source in (ROOT / "tools" / "quad_shadow_test.c", render / "vulkan" / "vk_shaders.c", render / "vulkan" / "vk_entry_point.cpp",
-                           render / "scenery.c", render / "ground_camera.c", render / "ground_mesh.c", render / "ground_grid.c",
-                           render / "roads.c", render / "smooth.c", render / "motion.c", render / "draw_common.c", render / "texture_format.c", render / "vsh_hlsl.c", render / "psh_hlsl.c"):
-                objects.append(str(Path(folder) / (source.name + ".o")))
-                tool = [CXX] if source.suffix == ".cpp" else [CC, "-std=gnu11"]
-                subprocess.run(tool + ["-O1", "-w", "-c", *include, str(source), "-o", objects[-1]], check=True)
-            program = str(Path(folder) / "test")
-            subprocess.run([CXX, *objects, "-o", program, "-lvulkan", "-lSDL2", "-Wl,--start-group", "-lglslang", "-lMachineIndependent",
-                            "-lGenericCodeGen", "-lOSDependent", "-lSPIRV", "-lSPIRV-Tools-opt", "-lSPIRV-Tools",
-                            "-lglslang-default-resource-limits", "-Wl,--end-group", "-lm", "-lpthread"], check=True)
             ran = subprocess.run([program, folder + "/cache", str(ground)], cwd=folder, capture_output=True, text=True, timeout=300)
             print(ran.stdout, ran.stderr[-1500:] if ran.returncode else "")
             print("\n".join(x for x in ran.stderr.splitlines() if x.startswith("[WORLD] v") or x.startswith("[Q") or "rror" in x)[:3000])

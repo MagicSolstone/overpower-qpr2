@@ -37,6 +37,8 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
   put back on the track. All eight riders have one at the start line too.
 - Above 60 fps on the game's own tracks a quad's shadow no longer grows or twists for a moment when the quad pitches
   steeply or is knocked about.
+- **Faster with many objects**. On your own maps, what stands behind a hill or outside the view is no longer drawn. Above
+  60 fps a wood of the same tree no longer costs far more than one of several kinds.
 - Light on your own maps matches: a shadow now takes away the sun and leaves the sky's light, the same for quads,
   objects and hills. The ground of large maps gets darker and brighter with the map's light, as the quads do, so maps
   with dusk or night colours look darker than before.

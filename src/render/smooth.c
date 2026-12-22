@@ -30,9 +30,11 @@
 #define ALWAYS        0x207     /* the depth test that lets everything through */
 #define AT_THE_EYE    3.0f      /* metres: the game hangs the sun's cards this close before the camera */
 
+#define IDENTITY (17 + 2)       /* words: see identity() */
+
 typedef struct {
     const CaptureDraw *d;
-    uint32_t hash;
+    uint32_t hash, words[IDENTITY];
     int next;                   /* in the same bucket */
     int view;                   /* the camera of its pass, -1: none */
     int tracked;                /* `at` is its middle on the track; it may move */
@@ -164,8 +166,6 @@ static void identity(const CaptureDraw *d, uint32_t *out)
     for (i = 0; i < 2; i++)
         out[n++] = stable(d->stream_blob[i]);
 }
-
-#define IDENTITY (17 + 2)
 
 /* Where the data of a per-frame blob is in `held`'s copy; 0 if not there. */
 static uint32_t data_of(const Held *held, uint32_t id, uint32_t bytes)
@@ -337,7 +337,7 @@ static void read_frame(Held *held)
             }
         } else if (r->type == CAPTURE_DRAW && held->count < MOST_DRAWS) {
             Seen *s = &held->draws[held->count];
-            uint32_t words[IDENTITY], hash = 2166136261u, bucket;
+            uint32_t *words = s->words, hash = 2166136261u, bucket;
 
             s->d = (const CaptureDraw *)body;
             s->flat = on_the_screen(s->d->vertex_shader) || is_a_net(held, s->d);
@@ -555,7 +555,7 @@ static int s_reason;     /* why the last partner() found none: 1 nothing alike b
 
 static int partner(const Held *before, const Held *held, const Seen *now, int nth)
 {
-    uint32_t words[IDENTITY], theirs[IDENTITY];
+    const uint32_t *words = now->words, *theirs;
     const View *mine = view_of(held, now), *old = old_view(before, mine);
     const float *rows = rows_of(held, now->d);
     float here[3], there[3], nearest = STEP * STEP;
@@ -569,15 +569,13 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
         return -1;
     if (mine && old)
         place(mine, rows, here);
-    identity(now->d, words);
     for (i = before->first[now->hash & (BUCKETS - 1)]; i >= 0; i = before->draws[i].next) {
         const float *other;
         float far = 0;
 
         if (before->draws[i].hash != now->hash)
             continue;
-        identity(before->draws[i].d, theirs);
-        if (memcmp(words, theirs, sizeof words))
+        if (memcmp(words, before->draws[i].words, sizeof now->words))
             continue;
         other = rows_of(before, before->draws[i].d);
         if (!other)
@@ -626,7 +624,7 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
                 if (o->vertices != now->d->vertices || o->vertex_shader != now->d->vertex_shader ||
                     o->depth_write != now->d->depth_write)
                     continue;
-                identity(o, theirs);
+                theirs = before->draws[i].words;
                 fprintf(stderr, "[SKY] no alike (%u verts, write %u): now/before words that differ:", now->d->vertices,
                         now->d->depth_write);
                 for (j = 0; j < IDENTITY; j++)
@@ -692,13 +690,7 @@ static float gap(const float *a, const float *b, const float *step)     /* squar
 
 static int alike(const Seen *a, const Seen *b)
 {
-    uint32_t mine[IDENTITY], theirs[IDENTITY];
-
-    if (a->hash != b->hash || a->tracked != b->tracked)
-        return 0;
-    identity(a->d, mine);
-    identity(b->d, theirs);
-    return !memcmp(mine, theirs, sizeof mine);
+    return a->hash == b->hash && a->tracked == b->tracked && !memcmp(a->words, b->words, sizeof a->words);
 }
 
 /* Whether something alike is still in just the place `b` was: then that is what `b` was. */
@@ -1006,6 +998,68 @@ static void follow_loosely(Held *held, const Held *before, const int *found, uin
     }
 }
 
+/* A wood is many draws all alike. Each that stands where one stood before is that one: found by its place, as holding each
+ * against every other took longer than drawing them. Few alike are left to follow(), which weighs them all. */
+#define A_WOOD 32
+#define STOOD  0.02f            /* metres: what the arithmetic makes of standing still, far out on a large map */
+
+static const Seen *s_wood_of;
+static int by_x(const void *a, const void *b)
+{
+    float d = s_wood_of[*(const int *)a].at[0] - s_wood_of[*(const int *)b].at[0];
+    return d < 0 ? -1 : d > 0;
+}
+
+static void find_standing(Held *held, const Held *before, int first, int *found, uint8_t *taken)
+{
+    static const float still[3];
+    static int stood[MOST_DRAWS];
+    const Seen *one = &held->draws[first];
+    int count = 0, nows = 0, j, k;
+
+    for (j = first; j >= 0; j = held->draws[j].next)
+        nows += held->draws[j].hash == one->hash;
+    if (nows <= A_WOOD)
+        return;
+    for (j = before->first[one->hash & (BUCKETS - 1)]; j >= 0; j = before->draws[j].next)
+        if (before->draws[j].tracked && alike(one, &before->draws[j]))
+            stood[count++] = j;
+    s_wood_of = before->draws;
+    qsort(stood, count, sizeof *stood, by_x);
+    for (j = first; j >= 0; j = held->draws[j].next) {
+        Seen *n = &held->draws[j];
+        float nearest = STOOD * STOOD;
+        int low = 0, high = count, best = -1;
+
+        if (!n->tracked || n->view < 0 || !alike(one, n))
+            continue;
+        while (low < high) {
+            int middle = (low + high) / 2;
+            if (before->draws[stood[middle]].at[0] < n->at[0] - STOOD)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+        for (; low < count && before->draws[stood[low]].at[0] <= n->at[0] + STOOD; low++) {
+            const Seen *w = &before->draws[stood[low]];
+            float off = gap(n->at, w->at, still);
+
+            if (off < nearest && !taken[stood[low]] && s_old_view[n->view] == w->view) {
+                nearest = off;
+                best = stood[low];
+            }
+        }
+        if (best < 0)
+            continue;
+        found[j] = best;
+        taken[best] = 1;
+        n->off = nearest;
+        for (k = 0; k < 3; k++)
+            n->step[k] = n->at[k] - before->draws[best].at[k];
+        n->stepped = 1;
+    }
+}
+
 /* Pairs everything that may move: found[i] is its draw of the frame before, -1 if none fits, -2 if none is even alike. */
 static void follow(Held *held, const Held *before, int *found)
 {
@@ -1018,18 +1072,22 @@ static void follow(Held *held, const Held *before, int *found)
     for (i = 0; i < held->count; i++)
         found[i] = -1;
     for (i = 0; i < held->count; i++) {
-        int now[GROUP], was[GROUP], nows = 0, wases = 0, matches = 0, new_ones = 0;
+        int now[GROUP], was[GROUP], nows = 0, wases = 0, matches = 0, new_ones = 0, none = 1;
 
         if (seen[i] || !held->draws[i].tracked)
             continue;
+        find_standing(held, before, i, found, taken);
         for (j = i; j >= 0; j = held->draws[j].next)
             if (!seen[j] && alike(&held->draws[i], &held->draws[j])) {
                 seen[j] = 1;
-                if (nows < GROUP)
+                if (nows < GROUP && found[j] < 0)
                     now[nows++] = j;
             }
         for (j = before->first[held->draws[i].hash & (BUCKETS - 1)]; j >= 0; j = before->draws[j].next)
-            if (wases < GROUP && alike(&held->draws[i], &before->draws[j])) {
+            if (nows && wases < GROUP && alike(&held->draws[i], &before->draws[j])) {
+                none = 0;
+                if (taken[j])
+                    continue;
                 was[wases++] = j;
                 new_ones += !before->draws[j].stepped;
             }
@@ -1050,7 +1108,7 @@ static void follow(Held *held, const Held *before, int *found)
                 }
             }
         }
-        for (j = 0; j < nows && !wases; j++)
+        for (j = 0; j < nows && none; j++)
             found[now[j]] = -2;
         qsort(match, matches, sizeof *match, by_off);
         for (m = 0; m < matches; m++) {
@@ -1929,11 +1987,15 @@ static void pair_up(Held *held, const Held *before)
     memset(done, 0, sizeof done);
     memset(made, 0, sizeof made);
     memset(s_notes, 0, sizeof s_notes);
-    for (i = 0; i < held->count; i++) {
-        const Seen *s = &held->draws[i];
-        nth[i] = 0;
-        for (j = held->first[s->hash & (BUCKETS - 1)]; j >= 0 && j != i; j = held->draws[j].next)
-            nth[i] += held->draws[j].hash == s->hash;
+    for (i = 0; i < held->count; i++)
+        nth[i] = -1;
+    for (i = 0; i < held->count; i++) {         /* which of the alike it is */
+        int line = 0;
+        for (j = i; j >= 0 && nth[i] < 0; j = held->draws[j].next)
+            if (held->draws[j].hash == held->draws[i].hash && j != i)
+                nth[j] = ++line;
+        if (nth[i] < 0)
+            nth[i] = 0;
     }
     for (i = 0; i < held->view_count; i++) {
         const View *v = &held->views[i], *old = old_view(before, v);
@@ -2362,7 +2424,11 @@ const CaptureFrame *Smooth_Picture(float part)
             Pose_Seen(s_camera[c->view], &c->now, &c->now, NULL, 1.0f, out + MOVE_REGISTER * 4);
             continue;
         }
-        for (k = 0; k < CAPTURE_CONSTANTS / 4; k++) {
+        for (k = 0; k < CAPTURE_CONSTANTS / 4 && now != was; k++) {
+            if (!(k & 15) && !memcmp(&now[k], &was[k], 64)) {      /* most are as they were, all along */
+                k += 15;
+                continue;
+            }
             if (memcmp(&now[k], &was[k], 4) == 0)
                 continue;
             if (c->place != AS_NUMBERS && k >= MOVE_REGISTER * 4 && k < MOVE_REGISTER * 4 + 16)

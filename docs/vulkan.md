@@ -406,3 +406,33 @@ Flicker, third look: the saved pictures (launcher Advanced "Save pictures for a 
 scenery steady within a game frame, so the blend itself is right. `QPR2_SMOOTH_LOG=5` now also prints
 `[SHOWN] #n image k result r` for each picture handed to the window, numbered like the `[SEQ] #n` lines, so the order the
 pictures reach the screen can be compared with the part each was made for.
+
+## What hills hide is not drawn (2026-12-22)
+
+Reported: many objects behind a mountain, none of them in sight, and the frame rate fell. The game sends every object within the draw
+distance, and our ground is drawn after them (their draws bring the camera), so all of them were shaded in full and then
+covered, in every picture.
+
+`vk_hidden.inc` now asks before each draw whether anything of it can be seen. `scenery.c` keeps the lowest height in and
+around each square of the map (`LowGround`: from `ground.tiles`, or for a map up to 1024 m from the heights in `terrain.json`, read
+again when that file changes). For a direction from the eye these give how steep the hills rise up to each distance, worked out only for
+the directions asked about. An object is left out when they rise above the top of its box in every direction it covers,
+or when the box is past a side of the view. Drawn as before are: models with bones, points sent anew each frame, programs that do
+more to a point than place it with c96..c99 (`only_places`), anything while a visibility test counts, and everything when the
+camera found is not within 8 m of one of the game's. The game's own tracks have no such heights, and are drawn as before.
+
+`QPR2_DRAW_HIDDEN=1` draws everything. Every 1800 pictures the log says how many draws were left out:
+`[HIDDEN] of N draws a picture looked at, ...`. A high "shape not known" means the game places its objects in a way
+`only_places` does not follow; the game's programs come from the disc and could not be read where this was written.
+
+`tools/test_hidden.py` draws 600 objects round a mountain from 44 places with and without this: the pictures must be the same to the
+pixel. With the box's top taken too low on purpose, 19 of the 44 differ.
+
+Also:
+
+- The shadows of quads measured the points of riders by reading them back from the card's memory, in every picture. They are now read
+  from the frame itself.
+- Smoothing (above 60 fps) held each object against every other of its kind. One that stands still is now found by its
+  place (`find_standing`). 900 objects of one model, on the machine this was written on: 3.9 to 1.5 ms for each game frame, and
+  1.4 to 0.9 ms for each picture.
+- Every 5 seconds the log says what the graphics card took and how many frames the game made (`[LIVE] the graphics card took`).
