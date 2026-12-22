@@ -1,7 +1,8 @@
 /* Frame rate and physics rate settings. A PC addition, not game code.
  *
  *   QPR2_FRAME_RATE    20 to 360. Holds menus and races to this rate and turns
- *                      the runtime's own 60 fps limit off.
+ *                      the runtime's own 60 fps limit off. "screen": a picture each
+ *                      time the screen takes one, whatever its rate and however it varies.
  *   QPR2_PHYSICS_RATE  60 to 360. Race steps per second.
  *
  * Unset, nothing changes. Above 60 fps, our Vulkan renderer smooths the motion
@@ -38,7 +39,7 @@ static int can_smooth(void)
 static int setting(const char *name, int low, int high)
 {
     const char *text = getenv(name);
-    int value = text ? atoi(text) : 0;
+    int value = text ? !strcmp(text, "screen") ? RATES_SCREEN : atoi(text) : 0;
     return value >= low && value <= high ? value : 0;
 }
 
@@ -80,11 +81,11 @@ int Rates_Frame(void)   { return s_frame; }
 int Rates_Physics(void) { return s_physics; }
 int Rates_Output(void)  { return s_output; }
 
-/* Changes the smoothing rate while the game runs. Only where smoothing is
+/* Changes the smoothing rate while the game runs; at 60 its frames are shown as they are. Only where smoothing is
  * already on: the game's own steps stay at 60. */
 void Rates_SetOutput(int rate)
 {
-    if (s_output && rate > 60 && rate <= 360)
+    if (s_output && rate >= 60 && rate <= 360)
         s_output = rate;
 }
 

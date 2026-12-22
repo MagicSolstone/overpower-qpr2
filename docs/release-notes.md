@@ -8,6 +8,10 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 - Studio: **earlier versions** of your maps. Every Save is kept: Map settings, Earlier versions lists them, goes back to
   any of them (what you had is kept too) and names the ones to keep for good. A deleted map can be got back at the end
   of the Map library.
+- **Smoother above 60 fps** (experimental, Vulkan). Every quad, rider, wheel and the camera is now moved by its real place and
+  turn between the game's frames. At speed, tyres and whole quads could be mixed up with each other and jump; far out on large maps the smoothing
+  stopped in turns. Wheels now turn smoothly too. The game still runs at 60, so it plays the same.
+- New frame rate **Match my screen**: as many pictures as your screen can show, also when that varies; and 240.
 - Studio: shape the ground under **part of a trail**. Pick a point for one corner, or Shift+click a second point for a
   stretch; the part is shown in orange and the rest of the track keeps its ground.
 - Studio: "Keep jumps and bumps" raises, banks and adds berms without levelling what is there; "Replace my last try"

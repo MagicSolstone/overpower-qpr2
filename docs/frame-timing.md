@@ -53,7 +53,7 @@ launcher under Performance, Frame rate. Unset, the game behaves as before.
 
 | Setting | Effect |
 |---|---|
-| `QPR2_FRAME_RATE` (30, 60, 120, 144) | Holds menus and races to this rate and turns the runtime's 60 fps limit off. Above 60 with our Vulkan renderer, see Smooth motion below |
+| `QPR2_FRAME_RATE` (30, 60, 120, 144, 240, screen) | Holds menus and races to this rate and turns the runtime's 60 fps limit off. Above 60 with our Vulkan renderer, see Smooth motion below |
 | `QPR2_PHYSICS_RATE` (120, 144) | Race steps per second, written to `0x001DA024` each frame |
 
 The physics rate is raised to the frame rate when that is higher. No frame may
@@ -70,8 +70,9 @@ Measured with `tools\game_speed.ps1`, one scripted run each, rider at the start:
 | 120 | unset | about 119.5 | 1.00x |
 | 144 | unset | about 137 | 1.00x |
 
-Uncapped is not offered yet. It needs `0x000A1340` rewritten so that short
-frames are not rounded up.
+The game itself is not run uncapped: that needs `0x000A1340` rewritten so that short
+frames are not rounded up, and its physics change with the step. The pictures are
+(`QPR2_FRAME_RATE=screen`, below).
 
 ## What a higher step rate changes (2026-12-08)
 
@@ -105,26 +106,63 @@ step length like the others.
 
 ## Smooth motion: 60 steps, 120 or 144 pictures (2026-12-08)
 
-Choosing 120 or 144 with our Vulkan renderer now leaves the game at 60 frames and
+Choosing more than 60 with our Vulkan renderer now leaves the game at 60 frames and
 60 steps a second, so jumps, handling and the AI are the console's.
 `src\render\smooth.c` draws the extra pictures: each is a blend of the game's
 last two frames. The tables above about higher step rates apply only without it
 (another renderer, or `QPR2_SMOOTH=0`).
 
 - The picture is up to one game frame (17 ms) behind what the game has computed.
-- Draws are paired between frames by model, textures and shaders. Each pass's
-  camera is the matrix many draws share; it gives where anything else is on the
-  track, and a draw is paired only with one that was within 1 m of there. Every
-  quad has the same tyres, and a looser rule put tyres between quads.
+- Draws are paired between frames by model, textures and shaders, and by how they were moving (below).
 - The display over the race and the name markers are not blended: they move 60
   times a second.
-- Spinning wheels blend their position only.
 
 Measured in a scripted split-screen race at 144 on an RTX 5070: about 720
 pictures every 5 s, none skipped; the blending costs under 1 ms a game frame; in
 the moving player's view all but at most one draw of about 530 moved between
 frames. Not checked: other tracks, weather, replays, menus, Direct3D (not
 smoothed), Linux.
+
+### Where things are, not the numbers that draw them (2026-12-22)
+
+A draw's matrix is the camera's times the model's own place on the track. The old blend took the matrix as
+sixteen numbers. Now the camera is divided out (`src/render/motion.c`), and the camera's place and turn and the model's are
+blended separately and put together again, so the result is what the game would have drawn at that moment. Wheels turn
+between frames too, also more than half way round.
+
+Alike draws are told apart by their motion: each is paired with the one that would be here had it kept its speed. Something
+new in view takes the step that the parts round it agree on. Pairing with the nearest, as before, fails at speed: front
+and rear tyres are about 1.3 m apart, and a quad goes 0.45 m a frame at 60 mph and 1.1 m at 150.
+
+A camera counts as cut when its place or direction jumps. Before, the numbers of its matrix were compared: 3 km or
+more from a map's middle an ordinary turn changes those by tens of metres, so nothing was blended while turning.
+
+`tools/smooth_test.c` rides made-up races whose every position is known. The worst distance of any point of a part
+from where it truly was, in pictures between frames:
+
+| Ride | Before: tyres / quads / ground | Now |
+|---|---|---|
+| 60 mph, bends | 1.7 m / 0 / 3 mm | 3 mm at most |
+| 150 mph, six quads close together | 2.6 m / 2.3 m / 7 mm | 6 mm at most |
+| 100 mph, 4 km out on a large map | 2.3 m / 0.1 m / 1.0 m | 4 mm at most |
+
+It costs about 0.3 ms more a game frame with 1000 draws. **Not yet seen in the game**: the test's quads are its own idea
+of how the game draws them.
+
+### Which moment a picture shows, and matching the screen (2026-12-22)
+
+`src/render/pace.c` follows the game's frames and the screen's pictures as two steady clocks. A frame is shown to its end
+before the next is taken, and when the game's frames come unevenly the pictures wait up to 6 ms longer, so that a late one is still in time.
+
+`QPR2_FRAME_RATE=screen` (launcher and F1: Match my screen) begins a picture whenever the screen has taken the last,
+at most 360 a second. With V-Sync that is the screen's own rate; on a screen with a variable rate, or when the card
+cannot keep up, it is whatever comes, and each picture shows its own moment. Choosing 60 in the options screen while the
+smoothing runs now shows the game's frames as they are.
+
+`tools/pace_test.c` plays an uneven game on made-up screens of 60 to 240 Hz and one of variable rate: 0.05 to 0.3 ms off
+an even motion on the whole, 0.95 on the variable one (0.08 to 0.38, and 0.97, before), and the worst moments about half
+of what they were. The real drawing loop was run with a stand-in game on a software Vulkan: it kept 120, 240 and 360 a second,
+changed between them while running, and lost no game frame after its start. Not tried: a real screen, G-Sync or FreeSync.
 
 ## Not yet checked
 

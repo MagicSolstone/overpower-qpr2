@@ -1354,6 +1354,12 @@ static void blend_quads(const Held *held, const Held *before, float part)
         }
 }
 
+void Smooth_Forget(void)
+{
+    s_now = -1;
+    s_constants_count = s_positions_count = s_shift_count = s_blending = 0;
+}
+
 const CaptureFrame *Smooth_Picture(float part)
 {
     const Held *held, *before;

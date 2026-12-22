@@ -82,8 +82,8 @@ static Setting s_set[] = {
     { "skylook", "Sky", "Richer clouds and deeper blue. Strong can look grainy.", CHOICE, 1, "QPR2_SKY", 1, 3,
       LEVELS3("Subtle", "Strong"), 0 },
     /* speed */
-    { "rate", "Frame rate", "Above 60 is experimental and can flicker. Needs the new renderer.", CHOICE, 2, NULL, 1, 3,
-      { { "60", "60" }, { "120", "120" }, { "144", "144" } }, 0 },
+    { "rate", "Frame rate", "Screen shows as many as your screen can, also when that varies.", CHOICE, 2, NULL, 1, 5,
+      { { "60", "60" }, { "120", "120" }, { "144", "144" }, { "240", "240" }, { "Screen", "screen" } }, 0 },
     { "objects", "Smooth riders", "Only above 60. Blends riders and quads between frames.", CHOICE, 2, "QPR2_SMOOTH_OBJECTS", 1, 2,
       { { "Off", "0" }, { "On", "1" } }, 1 },
     { "vsync", "V-Sync", "Waits for the screen, which stops tearing.", SWITCH, 2, "RECOMP_PRESENT_VSYNC", 0, 2, OFF_ON, 1 },
@@ -232,7 +232,7 @@ static void start(void)
         int k;
         s->value = s->fallback;
         if (!strcmp(s->key, "rate")) {
-            s->value = s_motion >= 144 ? 2 : s_motion >= 120 ? 1 : 0;
+            s->value = s_motion >= 360 ? 4 : s_motion >= 240 ? 3 : s_motion >= 144 ? 2 : s_motion >= 120 ? 1 : 0;
         } else if (t && *t && s->kind == PERCENT) {
             s->value = clamp(atoi(t), 0, 100);
         } else if (t && *t) {
@@ -264,7 +264,7 @@ static void apply(Setting *s)
     } else if (!strcmp(k, "objects")) {
         Smooth_SetObjects(s->value);
     } else if (!strcmp(k, "rate")) {
-        static const int RATE[3] = { 60, 120, 144 };
+        static const int RATE[5] = { 60, 120, 144, 240, 360 };
         if (s_motion)                       /* smoothing is running: it can change its rate now */
             Rates_SetOutput(RATE[s->value]);
 #ifdef QPR2_HAS_VULKAN

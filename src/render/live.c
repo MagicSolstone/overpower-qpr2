@@ -15,6 +15,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #else
+#include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include "host.h"
@@ -26,6 +27,7 @@
 #include "nv2a_gpu_raster.h"
 #include "renderer.h"
 #include "smooth.h"
+#include "pace.h"
 #ifdef QPR2_HAS_VULKAN
 #include "video/present_layout.h"
 #include "vulkan/vk_renderer.h"
@@ -543,14 +545,20 @@ static int compare(const void *a, const void *b)
 
 /* ---- smooth motion (smooth.h) ----------------------------------------- */
 
-static double s_due;                    /* when the next picture is */
-static double s_begun;                  /* when the last frame taken began */
-static double s_period = 1000.0 / 60;   /* between the game's frames */
+static double s_due;                    /* when the next picture may be begun */
+static Pace s_pace;                     /* which moment it shows */
 static int s_moving;                    /* that frame has pictures to come */
 
 static int frame_waiting(void)
 {
     return InterlockedCompareExchange(&s_state[s_draw], FULL, FULL) == FULL;
+}
+
+static int frames_waiting(void)
+{
+    unsigned next = (s_draw + 1) % FRAMES;
+
+    return frame_waiting() ? 1 + (InterlockedCompareExchange(&s_state[next], FULL, FULL) == FULL) : 0;
 }
 
 static void wait_until(double due)
@@ -567,8 +575,10 @@ static void wait_until(double due)
     if (left > 0.1 && timer && SetWaitableTimer(timer, &wait, 0, NULL, NULL, FALSE))
         WaitForSingleObject(timer, 100);
 #else
-    if (left > 0.1)
-        Sleep(left > 1.0 ? (DWORD)left : 1);
+    if (left > 0.1) {
+        struct timespec wait = { 0, (long)((left < 100 ? left : 100) * 1e6) };
+        nanosleep(&wait, NULL);
+    }
 #endif
 }
 
@@ -629,27 +639,22 @@ static void dump_pictures(void)
 /* Draws the picture that is due, if any: -1 if none, else as draw_frame. */
 static double smooth_picture(unsigned rate)
 {
-    double now = now_ms(), gap = 1000.0 / rate, part;
+    double now = now_ms(), gap = 1000.0 / rate, part, moment;
     const CaptureFrame *picture;
     int fresh = frame_waiting();
 
-    if ((!fresh && !s_moving) || now < s_due - 0.5)
+    if ((!fresh && !s_moving) || now < s_due - 0.3)
         return -1;
+    moment = Pace_Moment(&s_pace, now);
+    fresh = Pace_Next(&s_pace, moment, frames_waiting());
     if (fresh) {
-        static double sent_before;
-        double sent = s_sent[s_draw], expected = s_begun + s_period;
-
-        if (sent - sent_before < 50.0)
-            s_period += 0.05 * (sent - sent_before - s_period);
-        sent_before = sent;
-        /* follow the game's clock without its jitter */
-        s_begun = fabs(sent - expected) > s_period ? sent : expected + 0.1 * (sent - expected);
+        Pace_Took(&s_pace, s_sent[s_draw]);
         Smooth_Take(&s_frames[s_draw]);
         dump_pictures();
         InterlockedExchange(&s_state[s_draw], EMPTY);
         s_draw = (s_draw + 1) % FRAMES;
     }
-    part = (now - s_begun) / s_period;
+    part = Pace_Part(&s_pace, moment);
     s_moving = part < 1.0;
     {   /* QPR2_SMOOTH_LOG=1: how evenly the pictures follow the game's frames. */
         static int on = -1, frames, pictures, held, early, late, total;
@@ -662,7 +667,7 @@ static double smooth_picture(unsigned rate)
                 bucket[last < 0.5 ? 0 : last < 0.8 ? 1 : last < 1.0 ? 2 : 3]++;
                 frames++;
             }
-            if (part > 1.0)
+            if (part >= 1.0)
                 held++;                 /* nothing new to show yet: the same again */
             if (drawn_at && now - drawn_at > worst_gap)
                 worst_gap = now - drawn_at;
@@ -693,7 +698,7 @@ static double smooth_picture(unsigned rate)
     s_due += gap;
     if (s_due < now)
         s_due = now + gap;
-    picture = Smooth_Picture(part < 0 ? 0.0f : part > 1 ? 1.0f : (float)part);
+    picture = Smooth_Picture((float)part);
     return picture ? draw_frame(picture) : -1;
 }
 
@@ -702,6 +707,7 @@ static DWORD WINAPI draw_thread(LPVOID unused)
     static double ms[SAMPLES];
     const char *asked = getenv("QPR2_LIVE_SCALE");
     unsigned scale, samples = 0, shown = 0, skipped = 0, output, title_shown = 0;
+    int smoothing;
     double since, showing = 0, title_since = now_ms();
 #ifdef _WIN32
     MSG message;
@@ -746,11 +752,17 @@ static DWORD WINAPI draw_thread(LPVOID unused)
     output = s_vulkan ? (unsigned)Rates_Output() : 0;
     if (output)
         fprintf(stderr, "[LIVE] smooth motion up to %u pictures a second\n", output);
+    Pace_Start(&s_pace);
     since = now_ms();
     for (;;) {
-        if (output && Rates_Output())
-            output = (unsigned)Rates_Output();     /* the options screen can change it */
-        if (output && (s_moving || frame_waiting()))
+        if (s_vulkan && Rates_Output() && output != (unsigned)Rates_Output()) {     /* the options screen can change it */
+            output = (unsigned)Rates_Output();
+            Smooth_Forget();
+            Pace_Start(&s_pace);
+            s_moving = 0;
+        }
+        smoothing = output > 60;            /* at 60 the game's own frames are shown as they come */
+        if (smoothing && (s_moving || frame_waiting()))
             wait_until(s_due);
 #ifdef _WIN32
         else
@@ -765,7 +777,7 @@ static DWORD WINAPI draw_thread(LPVOID unused)
 #endif
         for (;;) {
             double start = now_ms(), spent;
-            if (output) {
+            if (smoothing) {
                 if ((spent = smooth_picture(output)) < 0)
                     break;
             } else {
@@ -785,7 +797,7 @@ static DWORD WINAPI draw_thread(LPVOID unused)
 #else
             skipped += Renderer_Stats()->skipped;
 #endif
-            if (output)
+            if (smoothing)
                 break;                  /* one picture, then wait again */
             InterlockedExchange(&s_state[s_draw], EMPTY);
             s_draw = (s_draw + 1) % FRAMES;

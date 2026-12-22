@@ -8,6 +8,8 @@
 
 /* A new frame from the game. It is copied. */
 void Smooth_Take(const CaptureFrame *frame);
+/* Frames were shown without this: the next has nothing to be blended with. */
+void Smooth_Forget(void);
 /* From the in-game options screen: blend riders and quads between frames (1) or show them as drawn (0). */
 void Smooth_SetObjects(int on);
 

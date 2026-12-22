@@ -24,6 +24,11 @@ class Smooth(unittest.TestCase):
             done = subprocess.run([self.build(folder, "smooth_test", "smooth.c", "motion.c")], capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stdout)
 
+    def test_it_runs_evenly_on_any_screen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run([self.build(folder, "pace_test", "pace.c")], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
