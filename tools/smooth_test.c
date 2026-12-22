@@ -1,0 +1,360 @@
+/* smooth.c against a made-up race whose every position is known: draws the game's 60
+ * frames a second, asks for the pictures between them, and measures how far each part is
+ * from where it truly was at that moment. No game and no graphics card needed.
+ * Built and run by tools/test_smooth.py. */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../src/render/smooth.h"
+#include "../src/render/cameras.h"
+
+void qpr2_trace_frame(void) {}
+
+#define QUADS   6
+#define SCENERY 60
+#define PARTS   (1 + 4 + 1)         /* body, four tyres, rider */
+#define SKIN    24
+#define PICTURES 4
+#define POSTS   40
+
+typedef struct { double m[16]; } Mat;       /* rows */
+
+static double s_speed, s_origin, s_turning, s_side;
+static int s_views = 1, s_hiding, s_cut;
+
+static Mat mul(Mat a, Mat b)
+{
+    Mat o;
+    int i, j, k;
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 4; j++)
+            for (o.m[i * 4 + j] = 0, k = 0; k < 4; k++)
+                o.m[i * 4 + j] += a.m[i * 4 + k] * b.m[k * 4 + j];
+    return o;
+}
+
+static Mat model(double heading, double lean, double spin, const double *at, double size)
+{
+    double c = cos(heading), s = sin(heading), cl = cos(lean), sl = sin(lean), cs = cos(spin), ss = sin(spin);
+    Mat y = { { c, 0, s, at[0],  0, 1, 0, at[1],  -s, 0, c, at[2],  0, 0, 0, 1 } };
+    Mat z = { { cl, -sl, 0, 0,  sl, cl, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 } };
+    Mat x = { { size, 0, 0, 0,  0, cs * size, -ss * size, 0,  0, ss * size, cs * size, 0,  0, 0, 0, 1 } };
+    return mul(mul(y, z), x);
+}
+
+/* how far they have gone: picking up speed for three seconds */
+static double gone(double t)
+{
+    double v = 15, a = (s_speed - v) / 3;
+    if (s_speed <= v) return s_speed * t;
+    return t < 3 ? v * t + a * t * t / 2 : v * 3 + a * 4.5 + s_speed * (t - 3);
+}
+
+/* a course of bends, the quads nose to tail and side by side */
+static void quad_place(int q, double t, double *at, double *heading, double *lean)
+{
+    double along = gone(t) - (q / 2) * 2.1, r = 60.0 / (s_turning > 0 ? s_turning : 1e-6), a = along / r;
+    double side = (q & 1 ? s_side : 0) + 0.1 * sin(t * 2 + q);
+    at[0] = s_origin + (s_turning > 0 ? (r + side) * cos(a) : side);
+    at[2] = s_origin + (s_turning > 0 ? (r + side) * sin(a) : along);
+    at[1] = 1.0 + 0.4 * sin(t * 3 + q);
+    *heading = (s_turning > 0 ? a : 0) + 0.2 * sin(t * 1.7 + q);
+    *lean = 0.25 * sin(t * 2.3 + q * 2);
+}
+
+static Mat part_place(int q, int part, double t)
+{
+    static const double OFF[PARTS][3] = { { 0, 0, 0 }, { -.5, -.3, .65 }, { .5, -.3, .65 }, { -.5, -.3, -.65 }, { .5, -.3, -.65 }, { 0, .5, 0 } };
+    double at[3], heading, lean, none[3] = { 0, 0, 0 };
+    Mat body, off = model(0, 0, 0, OFF[part], 1);
+    quad_place(q, t, at, &heading, &lean);
+    body = mul(model(heading, lean, 0, at, 1), off);
+    return part >= 1 && part <= 4 ? mul(body, model(0, 0, gone(t) / .3, none, 0.9)) : body;
+}
+
+static void eye_of(int view, double t, double *eye)
+{
+    double at[3], heading, lean;
+    if (s_cut && t > 119.001 / 60) view = 5;
+    quad_place(view, t, at, &heading, &lean);
+    eye[0] = at[0] + 5 * sin(t * 1.3); eye[1] = at[1] + 2; eye[2] = at[2] - 5 * cos(t * 1.3);
+}
+
+static Mat camera(int view, double t)
+{
+    double at[3], heading, lean, eye[3], f[3], r[3], u[3], n;
+    int i;
+    Mat c;
+    if (s_cut && t > 119.001 / 60) view = 5;
+    quad_place(view, t, at, &heading, &lean);
+    eye_of(view, t, eye);       /* behind the quad's path, swinging out in the bends */
+    for (n = 0, i = 0; i < 3; i++) { f[i] = at[i] - eye[i]; n += f[i] * f[i]; }
+    for (i = 0; i < 3; i++) f[i] /= sqrt(n);
+    n = sqrt(f[0] * f[0] + f[2] * f[2]);
+    r[0] = f[2] / n; r[1] = 0; r[2] = -f[0] / n;
+    u[0] = f[1] * r[2] - f[2] * r[1]; u[1] = f[2] * r[0] - f[0] * r[2]; u[2] = f[0] * r[1] - f[1] * r[0];
+    memset(&c, 0, sizeof c);
+    for (i = 0; i < 3; i++) {
+        c.m[i] = 1.2 * r[i]; c.m[4 + i] = 1.6 * u[i]; c.m[8 + i] = 1.0002 * f[i]; c.m[12 + i] = f[i];
+        c.m[3] -= 1.2 * r[i] * eye[i]; c.m[7] -= 1.6 * u[i] * eye[i];
+        c.m[11] -= 1.0002 * f[i] * eye[i]; c.m[15] -= f[i] * eye[i];
+    }
+    c.m[11] -= 0.2;
+    return c;
+}
+
+/* ---- the frames ---- */
+
+static CaptureFrame s_frame;
+static uint32_t s_ids;
+
+static void put(uint32_t type, const void *a, size_t an, const void *b, size_t bn)
+{
+    CaptureRecord r = { type, (uint32_t)((an + bn + 3) & ~3u) };
+    size_t need = s_frame.used + sizeof r + r.bytes;
+    if (need > s_frame.room)
+        s_frame.data = realloc(s_frame.data, s_frame.room = need * 2);
+    memcpy(s_frame.data + s_frame.used, &r, sizeof r);
+    memcpy(s_frame.data + s_frame.used + sizeof r, a, an);
+    if (bn) memcpy(s_frame.data + s_frame.used + sizeof r + an, b, bn);
+    s_frame.used = need;
+}
+
+static uint32_t blob(const void *data, uint32_t bytes)
+{
+    CaptureBlob b = { BLOB_PASSING | s_ids++, BLOB_DATA };
+    put(CAPTURE_BLOB, &b, sizeof b, data, bytes);
+    return b.id;
+}
+
+typedef struct { int view, quad, part; Mat place; } What;     /* what each draw is */
+static What s_what[4096];
+static int s_draws;
+
+static void add(int view, int quad, int part, Mat cam, Mat place, uint32_t kept, const float *skin)
+{
+    static float constants[192][4];
+    CaptureDraw d;
+    Mat rows = quad < 0 && part < 0 ? cam : mul(cam, place);
+    int i;
+
+    memset(&d, 0, sizeof d);
+    for (i = 0; i < 16; i++) constants[96 + i / 4][i % 4] = (float)rows.m[i];
+    d.target.width = 640; d.target.height = 480;
+    d.viewport[1] = view * 240; d.viewport[2] = 640; d.viewport[3] = 480 / s_views;
+    d.vertex_shader = 1; d.primitive = 5; d.count = 3 * SKIN; d.vertices = SKIN;
+    d.depth_test = d.depth_write = 1; d.depth_func = 515;
+    d.constants_blob = blob(constants, sizeof constants);
+    d.stream_stride[0] = 16;
+    d.stream_blob[0] = skin ? blob(skin, SKIN * 16) : kept;
+    put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+    s_what[s_draws].view = view; s_what[s_draws].quad = quad; s_what[s_draws].part = part;
+    s_what[s_draws++].place = place;
+}
+
+/* The rider's skin, in the track's own space (as the game's shapes built on the
+ * processor may be) or in the model's. */
+static void skin_at(int q, double t, int in_world, float *out)
+{
+    Mat p = part_place(q, PARTS - 1, t);
+    int v, k;
+    for (v = 0; v < SKIN; v++) {
+        double a = v * 6.283 / SKIN, at[3] = { .3 * cos(a), .5 * sin(a) + .1 * sin(t * 9 + v), .2 * sin(a * 3) };
+        for (k = 0; k < 3; k++)
+            out[v * 4 + k] = (float)(in_world ? p.m[k * 4] * at[0] + p.m[k * 4 + 1] * at[1] + p.m[k * 4 + 2] * at[2] + p.m[k * 4 + 3] : at[k]);
+        out[v * 4 + 3] = 1;
+    }
+}
+
+static int s_world_skin;
+
+/* riders the game leaves out for a while */
+static int hidden(int q, int number)
+{
+    return s_hiding && q >= s_views && (number + q * 11) % 50 < 9;
+}
+
+static Mat post(int view, int i, double t)      /* a row of the same post, standing still beside the riders */
+{
+    double at[3], h, l;
+    quad_place(view, t, at, &h, &l);
+    at[2] = (floor(at[2] / 1.5) + i - POSTS / 2) * 1.5; at[1] = 0;
+    at[0] = s_origin + (s_turning > 0 ? 60 / s_turning + 4 : 2);
+    return model(0, 0, 0, at, 1);
+}
+
+static void make_frame(int number)
+{
+    double t = number / 60.0;
+    int i, q, p, v;
+    Mat unit = { { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 } };
+
+    s_frame.used = 0; s_ids = 1; s_draws = 0;
+    for (v = 0; v < s_views; v++) {
+        Mat cam = camera(v, t);
+        for (i = 0; i < SCENERY; i++)
+            add(v, -1, -1, cam, unit, 1000 + i, NULL);
+        {   /* the sky: a dome round the camera, drawn against no depth */
+            double eye[3];
+            CaptureDraw *d;
+            eye_of(v, t, eye);
+            add(v, 200, 0, cam, model(0.7, 0, 0, eye, 900), 11, NULL);
+            d = (CaptureDraw *)(s_frame.data + s_frame.used - sizeof *d);
+            d->vertices = 165; d->depth_write = 0; d->depth_func = 519;
+        }
+        for (i = 0; i < POSTS && s_hiding; i++)
+            add(v, 100, 0, cam, post(v, i, t), 9, NULL);
+        for (i = 0; i < QUADS; i++) {
+            q = (i + number * 5 / 3) % QUADS;           /* the order keeps changing */
+            if (hidden(q, number)) continue;
+            for (p = 0; p < PARTS; p++) {
+                float skin[SKIN * 4];
+                if (p == PARTS - 1) {
+                    skin_at(q, t, s_world_skin, skin);
+                    add(v, q, p, cam, s_world_skin ? unit : part_place(q, p, t), 0, skin);
+                } else
+                    add(v, q, p, cam, part_place(q, p, t), p ? 7 : 5, NULL);
+            }
+        }
+    }
+}
+
+/* ---- the measure ---- */
+
+typedef struct { double body, tyre, rider, ground, ripple, post, sky; } Worst;
+
+static const CaptureDraw *nth_draw(const CaptureFrame *f, int n)
+{
+    size_t at = 0;
+    while (at < f->used) {
+        const CaptureRecord *r = (const CaptureRecord *)(f->data + at);
+        if (r->type == CAPTURE_DRAW && !n--) return (const CaptureDraw *)(r + 1);
+        at += sizeof *r + r->bytes;
+    }
+    return NULL;
+}
+
+static const uint8_t *data_of(const CaptureFrame *f, uint32_t id)
+{
+    size_t at = 0;
+    while (at < f->used) {
+        const CaptureRecord *r = (const CaptureRecord *)(f->data + at);
+        if (r->type == CAPTURE_BLOB && ((const CaptureBlob *)(r + 1))->id == id) return (const uint8_t *)(r + 1) + sizeof(CaptureBlob);
+        at += sizeof *r + r->bytes;
+    }
+    return NULL;
+}
+
+static void project(const Mat *m, const double *p, double *out)
+{
+    int i;
+    for (i = 0; i < 4; i++)
+        out[i] = m->m[i * 4] * p[0] + m->m[i * 4 + 1] * p[1] + m->m[i * 4 + 2] * p[2] + m->m[i * 4 + 3];
+}
+
+static Worst run(const char *name, int frames)
+{
+    Worst w = { 0 };
+    int n, k, i, j, p;
+
+    for (n = 0; n < frames; n++) {
+        make_frame(n);
+        Smooth_Take(&s_frame);
+        for (k = 0; k <= PICTURES; k++) {
+            double part = k / (double)PICTURES, t = (n - 1 + part) / 60.0;
+            const CaptureFrame *f = Smooth_Picture((float)part);
+            if (n < 12) continue;                       /* the riders have just come into view */
+            for (i = 0; i < s_draws; i++) {
+                const What *what = &s_what[i];
+                const CaptureDraw *d;
+                Mat got, cam = camera(what->view, t);
+                const float *rows;
+                double far = 0;
+                if (what->quad < 0 && i % 60) continue;
+                if (s_cut && n == 120) continue;        /* shown as the game drew it: nothing to compare with */
+                if (what->quad >= 0 && what->quad < 100 && hidden(what->quad, n - 1)) continue;    /* just come into view */
+                d = nth_draw(f, i);
+                rows = (const float *)data_of(f, d->constants_blob) + 96 * 4;
+                for (j = 0; j < 16; j++) got.m[j] = rows[j];
+                for (p = 0; p < 8; p++) {
+                    double at[3] = { (p & 1) - .5, ((p >> 1) & 1) - .5, ((p >> 2) & 1) - .5 }, a[4], b[4], e;
+                    Mat truth;
+                    if (what->quad < 0) {       /* a point of the ground near the quads */
+                        double h, l, c[3];
+                        quad_place(what->view, t, c, &h, &l);
+                        for (j = 0; j < 3; j++) at[j] = at[j] * 20 + c[j];
+                        truth = cam;
+                    } else if (what->quad == 200) {
+                        double eye[3];
+                        eye_of(what->view, t, eye);
+                        truth = mul(cam, model(0.7, 0, 0, eye, 900));
+                    } else if (what->quad == 100) {
+                        truth = mul(cam, what->place);
+                    } else if (what->part == PARTS - 1) {
+                        const float *skin = (const float *)data_of(f, d->stream_blob[0]) + p * 12;
+                        float right[SKIN * 4];
+                        double r[3];
+                        skin_at(what->quad, t, s_world_skin, right);
+                        for (j = 0; j < 3; j++) { at[j] = skin[j]; r[j] = right[p * 12 + j]; }
+                        truth = s_world_skin ? cam : mul(cam, part_place(what->quad, what->part, t));
+                        project(&truth, r, b);
+                    } else
+                        truth = mul(cam, part_place(what->quad, what->part, t));
+                    project(&got, at, a);
+                    if (what->part != PARTS - 1) project(&truth, at, b);
+                    /* metres across the view at that depth */
+                    e = sqrt(pow((a[0] - b[0]) / 1.2, 2) + pow((a[1] - b[1]) / 1.6, 2) + pow(a[3] - b[3], 2));
+                    if (e > far) far = e;
+                }
+                if (what->quad < 0) { if (far > w.ground) w.ground = far; }
+                else if (what->quad == 200) { if (far / 900 > w.sky) w.sky = far / 900; }     /* in radians */
+                else if (what->quad == 100) { if (far > w.post) w.post = far; }
+                else if (!what->part) { if (far > w.body) w.body = far; if (what->quad == what->view && far > w.ripple) w.ripple = far; }
+                else if (what->part <= 4) { if (far > w.tyre) w.tyre = far; }
+                else if (far > w.rider) w.rider = far;
+            }
+        }
+    }
+    printf("%-46s ground %6.1f  own quad %6.1f  quads %7.1f  tyres %7.1f  riders %7.1f  posts %5.1f mm  sky %.2f mrad\n", name,
+           w.ground * 1e3, w.ripple * 1e3, w.body * 1e3, w.tyre * 1e3, w.rider * 1e3, w.post * 1e3, w.sky * 1e3);
+    return w;
+}
+
+static int s_failed;
+static void hold(const char *name, Worst w, double own, double body, double tyre, double rider)
+{
+    if (w.ground > .002 || w.post > .005 || w.sky > .0002 || w.ripple > own || w.body > body || w.tyre > tyre || w.rider > rider) {
+        printf("  TOO FAR: %s\n", name);
+        s_failed = 1;
+    }
+}
+
+int main(int argc, char **argv)
+{
+    static const struct { const char *name; double speed, turning, side, origin; int world, views, hiding, cut; } RIDE[] = {
+        { "slow, bends", 10, 1, 1.3, 0, 0, 1, 0, 0 },
+        { "60 mph, bends", 27, 1, 1.3, 0, 0, 1, 0, 0 },
+        { "100 mph, wide bends", 45, .3, 1.3, 0, 0, 1, 0, 0 },
+        { "150 mph, straight", 67, 0, 1.3, 0, 0, 1, 0, 0 },
+        { "150 mph, riders' skin on the track itself", 67, 0, 1.3, 0, 1, 1, 0, 0 },
+        { "100 mph, 4 km out on a large map", 45, .3, 1.3, 2800, 1, 1, 0, 0 },
+        { "100 mph, two players", 45, .3, 1.3, 0, 0, 2, 0, 0 },
+        { "120 mph, riders and posts come and go", 54, 0, 1.3, 0, 0, 1, 1, 0 },
+        { "100 mph, the same, on bends, two players", 45, .4, 1.3, 0, 1, 2, 1, 0 },
+        { "60 mph, the view cuts to another rider", 27, 1, 9, 0, 0, 1, 0, 1 },
+    };
+    int i, only = argc > 1 ? atoi(argv[1]) : -1;
+
+    for (i = 0; i < (int)(sizeof RIDE / sizeof *RIDE); i++) {
+        Worst w;
+        if (only >= 0 && only != i) continue;
+        s_speed = RIDE[i].speed; s_turning = RIDE[i].turning; s_side = RIDE[i].side; s_origin = RIDE[i].origin;
+        s_world_skin = RIDE[i].world; s_views = RIDE[i].views; s_hiding = RIDE[i].hiding; s_cut = RIDE[i].cut;
+        s_frame.used = 0; put(CAPTURE_RESET, "", 0, NULL, 0); Smooth_Take(&s_frame);
+        w = run(RIDE[i].name, RIDE[i].speed > 50 ? 260 : 220);
+        hold(RIDE[i].name, w, .002, .002, .01, .002);
+    }
+    printf(s_failed ? "FAILED\n" : "ok\n");
+    return s_failed;
+}

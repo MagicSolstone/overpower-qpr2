@@ -1,12 +1,16 @@
 /* Draws are paired with those of the frame before by what they draw (shaders,
- * textures, model data). Then what places them is blended: the vertex shader
- * constants, and the positions in vertex data the game rebuilds every frame.
+ * textures, model data) and by where they are. Then what places them is blended,
+ * and the positions in vertex data the game rebuilds every frame.
  *
- * Many things look alike (every quad has the same tyres), so the cameras are
- * found first: matrices that many draws share, those of the ground and scenery.
- * A view has one, or more where it has other passes (shadows).
- * They only need the camera blended. For anything else the camera gives where it
- * is on the track, and only something that was within a step of there is it.
+ * What places a draw is one matrix: the camera's times the model's own place on the
+ * track. The camera is found first: the matrix many draws share, that of the ground
+ * and scenery. Dividing it out leaves where the model is and which way it is turned.
+ * Those, and the camera's own place and turn, are blended separately (motion.h),
+ * as if the game had drawn a frame at that moment.
+ *
+ * Many things look alike (every quad has the same four tyres, a metre apart, and at
+ * speed they go further than that in a frame), so a draw is not paired with the
+ * nearest alike one but with the one that would be here had it kept its speed.
  *
  * Nothing is guessed forward, so the picture is up to one game frame late. */
 #include <math.h>
@@ -14,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cameras.h"
+#include "motion.h"
 #include "smooth.h"
 
 #define MOVE_REGISTER 96        /* four rows place a model on the screen */
@@ -29,12 +34,19 @@ typedef struct {
     uint32_t hash;
     int next;                   /* in the same bucket */
     int view;                   /* the camera of its pass, -1: none */
+    int tracked;                /* `at` is its middle on the track; it may move */
+    float at[3], step[3];       /* `step`: how far it went in the last frame, if `stepped` */
+    int stepped;
+    Turn turn;                  /* and how far it turned, if `turned` */
+    int turned;
 } Seen;
 
 typedef struct {
     uint32_t viewport[4], width;
     float rows[16];             /* the camera: ground and scenery use it */
     float solve[9];             /* from a model's place on screen to the track */
+    Lens lens;                  /* the camera's place, turn and field of view */
+    int has_lens;
 } View;
 
 typedef struct {
@@ -50,14 +62,16 @@ typedef struct {
     int quad_count;
 } Held;
 
-enum { WHOLE, SPINNING };       /* how a constants blob is blended */
+enum { WHOLE, SPINNING };       /* how a constants blob without a camera is blended */
 #define NOT_PAIRED 0xFFFFFFFFu  /* `from`: only the camera is blended */
 
-/* `rebase`: this draw is not blended. It stays where the game put it, but is seen
- * from the camera of the moment (`camera` is the pass's camera now, `was` the one
- * before). Without that, everything not blended is drawn as seen from the game's
- * own frame, and moves against the smoothly moving ground sixty times a second. */
-typedef struct { uint32_t at, from, how; const float *camera, *was; int rebase; } Constants;
+/* What is done with the four rows that place a draw. AS_NUMBERS: there is no camera to
+ * divide out (menus, small pictures). THE_CAMERA: it stands still on the track. MOVES: the
+ * model goes from `was` to `now`. STAYS: it could not be paired, so it stays where the game
+ * put it, but is seen from the camera of the moment; left alone, it would move
+ * against the smoothly moving ground sixty times a second. */
+enum { AS_NUMBERS, THE_CAMERA, MOVES, STAYS };
+typedef struct { uint32_t at, from, how; int place, view; Pose was, now; Turn turn; } Constants;
 typedef struct { uint32_t at, from, vertices, stride; } Positions;
 /* A see-through decal (a shadow on the ground) whose number of vertices changed since the last frame, so there is
  * nothing to blend it with: it is moved by how far its middle went. */
@@ -70,6 +84,8 @@ static Constants s_constants[MOST_DRAWS];
 static Positions s_positions[MOST_DRAWS];
 static Shifts s_shifts[256];
 static int s_constants_count, s_positions_count, s_shift_count;
+static int s_old_view[MOST_VIEWS];       /* the same view a frame before, -1: none, or it jumped */
+static double s_camera[MOST_VIEWS][16]; /* of the picture being made */
 static int s_blending;                  /* the last two frames go together */
 
 static int room_for(CaptureFrame *f, size_t bytes)
@@ -128,6 +144,7 @@ static uint32_t data_of(const Held *held, uint32_t id, uint32_t bytes)
 }
 
 static void find_cameras(Held *held);
+static void locate(Held *held);
 
 static void read_frame(Held *held)
 {
@@ -177,6 +194,7 @@ static void read_frame(Held *held)
         at += sizeof *r + r->bytes;
     }
     find_cameras(held);
+    locate(held);
 }
 
 static const float *rows_of(const Held *held, const CaptureDraw *d)
@@ -269,6 +287,7 @@ static void find_cameras(Held *held)
         memcpy(v->viewport, slot[i].d->viewport, sizeof v->viewport);
         v->width = slot[i].d->target.width;
         memcpy(v->rows, slot[i].rows, sizeof v->rows);
+        v->has_lens = Lens_Of(v->rows, &v->lens);
         if (make_solve(v))
             held->view_count++;
     }
@@ -456,6 +475,208 @@ static int partner(const Held *before, const Held *held, const Seen *now, int nt
     return best;
 }
 
+/* The sky: one large draw round the camera that nothing is tested against. */
+static int is_sky(const CaptureDraw *d)
+{
+    return !d->depth_write && d->depth_func == ALWAYS && d->vertices >= 100;
+}
+
+/* Where each draw that may move is on the track: the middle of its vertices when the
+ * game made them for this frame (they may be on the track already), else its own middle. */
+static void locate(Held *held)
+{
+    int i, k;
+
+    for (i = 0; i < held->count; i++) {
+        Seen *s = &held->draws[i];
+        const CaptureDraw *d = s->d;
+        const View *v = view_of(held, s);
+        const float *rows = rows_of(held, d);
+        uint32_t stride = d->stream_stride[0], at = 0, n;
+        double middle[3] = { 0, 0, 0 };
+        Pose pose;
+
+        s->tracked = s->stepped = s->turned = 0;
+        if (!v || !rows || is_sky(d))
+            continue;
+        if (stride >= 12 && !(stride & 3) && d->vertices)
+            at = data_of(held, d->stream_blob[0], d->vertices * stride);
+        if (!at && !memcmp(rows, v->rows, 64))
+            continue;                   /* stands still */
+        for (n = 0; at && n < d->vertices; n++)
+            for (k = 0; k < 3; k++)
+                middle[k] += ((const float *)(held->copy.data + at + n * stride))[k] / (double)d->vertices;
+        Pose_Of(v->rows, v->solve, rows, &pose);
+        for (k = 0; k < 3; k++)
+            s->at[k] = (float)(pose.m[k * 4] * middle[0] + pose.m[k * 4 + 1] * middle[1] + pose.m[k * 4 + 2] * middle[2]
+                               + pose.m[k * 4 + 3]);
+        s->tracked = isfinite(s->at[0]) && isfinite(s->at[1]) && isfinite(s->at[2]);
+    }
+}
+
+#define GROUP  128              /* alike draws told apart by their motion; more is dust and the like */
+#define STRAYS 1.0f             /* metres a thing may be from where its speed would have it (30 m/s of change is 0.5) */
+#define BESIDE 1.5f             /* parts this close go the same way */
+#define AGREES 0.2f
+
+static float gap(const float *a, const float *b, const float *step)     /* squared */
+{
+    float x = a[0] - b[0] - step[0], y = a[1] - b[1] - step[1], z = a[2] - b[2] - step[2];
+    return x * x + y * y + z * z;
+}
+
+static int alike(const Seen *a, const Seen *b)
+{
+    uint32_t mine[IDENTITY], theirs[IDENTITY];
+
+    if (a->hash != b->hash || a->tracked != b->tracked)
+        return 0;
+    identity(a->d, mine);
+    identity(b->d, theirs);
+    return !memcmp(mine, theirs, sizeof mine);
+}
+
+/* Whether something alike is still in just the place `b` was: then that is what `b` was. */
+static int still_there(const Held *held, const Seen *b, int which)
+{
+    static const float still[3];
+    int i;
+
+    for (i = held->first[b->hash & (BUCKETS - 1)]; i >= 0; i = held->draws[i].next)
+        if (i != which && held->draws[i].hash == b->hash && held->draws[i].tracked
+            && gap(held->draws[i].at, b->at, still) < 0.01f * 0.01f)
+            return 1;
+    return 0;
+}
+
+/* How far something that was not followed until now went in the last frame. Its alike
+ * draws of the frame before give the possible steps; the parts round it, which are on
+ * the same quad, have to agree with the right one (a step from the front tyre to the rear one
+ * does not fit the other tyres). Two whole quads can still be mistaken for each other: then the step
+ * nearest the camera's own wins, or none: it follows one of the racers. */
+static void first_step(const Held *held, const Held *before, int which, float *out)
+{
+    const Seen *s = &held->draws[which];
+    int round[12], count = 0, i, j, k, best = -1, view = s->view;
+    float eye[3] = { 0, 0, 0 }, still[3] = { 0, 0, 0 }, best_off = 0;
+
+    if (view >= 0 && s_old_view[view] >= 0)
+        for (k = 0; k < 3; k++)
+            eye[k] = (float)(held->views[view].lens.eye[k] - before->views[s_old_view[view]].lens.eye[k]);
+    for (i = which - 40 < 0 ? 0 : which - 40; i < held->count && i < which + 40 && count < 12; i++)
+        if (i != which && held->draws[i].tracked && held->draws[i].hash != s->hash && held->draws[i].view == view
+            && gap(held->draws[i].at, s->at, still) < BESIDE * BESIDE)
+            round[count++] = i;                 /* parts of one thing are drawn one after another */
+    for (i = which - 40 < 0 ? 0 : which - 40; i < held->count && i < which + 40 && count < 12; i++)
+        if (i != which && held->draws[i].tracked && held->draws[i].hash == s->hash && held->draws[i].view == view
+            && gap(held->draws[i].at, s->at, still) < BESIDE * BESIDE)
+            round[count++] = i;
+    memcpy(out, still, sizeof still);
+    for (i = before->first[s->hash & (BUCKETS - 1)]; i >= 0; i = before->draws[i].next) {
+        const Seen *b = &before->draws[i];
+        float step[3], off, from_eye;
+        int agree = 0;
+
+        if (!alike(s, b) || !b->tracked || gap(s->at, b->at, still) > STEP * STEP
+            || still_there(held, b, which))
+            continue;
+        for (k = 0; k < 3; k++)
+            step[k] = s->at[k] - b->at[k];
+        for (j = 0; j < count; j++) {
+            const Seen *n = &held->draws[round[j]];
+
+            for (k = before->first[n->hash & (BUCKETS - 1)]; k >= 0; k = before->draws[k].next)
+                if (before->draws[k].hash == n->hash && before->draws[k].tracked
+                    && gap(n->at, before->draws[k].at, step) < AGREES * AGREES) {
+                    agree++;
+                    break;
+                }
+        }
+        if (agree * 2 <= count)             /* a post beside passing riders is not one of them */
+            agree = 0;
+        off = gap(step, still, still);
+        from_eye = gap(step, eye, still);
+        if (from_eye < off)
+            off = from_eye;
+        if (agree > best || (agree == best && off < best_off)) {
+            best = agree;
+            best_off = off;
+            /* with nothing round it to agree, it is only taken to stand still or go along */
+            memcpy(out, agree ? step : from_eye == off ? eye : still, sizeof step);
+        }
+    }
+}
+
+typedef struct { float off; int now, was; } Match;
+
+static int by_off(const void *a, const void *b)
+{
+    float d = ((const Match *)a)->off - ((const Match *)b)->off;
+    return d < 0 ? -1 : d > 0;
+}
+
+/* Pairs everything that may move: found[i] is its draw of the frame before, -1 if none fits, -2 if none is even alike. */
+static void follow(Held *held, const Held *before, int *found)
+{
+    static uint8_t seen[MOST_DRAWS], taken[MOST_DRAWS];
+    static Match match[GROUP * GROUP];
+    int i, j, k, m;
+
+    memset(seen, 0, sizeof seen);
+    memset(taken, 0, sizeof taken);
+    for (i = 0; i < held->count; i++)
+        found[i] = -1;
+    for (i = 0; i < held->count; i++) {
+        int now[GROUP], was[GROUP], nows = 0, wases = 0, matches = 0, new_ones = 0;
+
+        if (seen[i] || !held->draws[i].tracked)
+            continue;
+        for (j = i; j >= 0; j = held->draws[j].next)
+            if (!seen[j] && alike(&held->draws[i], &held->draws[j])) {
+                seen[j] = 1;
+                if (nows < GROUP)
+                    now[nows++] = j;
+            }
+        for (j = before->first[held->draws[i].hash & (BUCKETS - 1)]; j >= 0; j = before->draws[j].next)
+            if (wases < GROUP && alike(&held->draws[i], &before->draws[j])) {
+                was[wases++] = j;
+                new_ones += !before->draws[j].stepped;
+            }
+        for (j = 0; j < nows; j++) {
+            const Seen *n = &held->draws[now[j]];
+            float guess[3] = { 0, 0, 0 };
+
+            if (new_ones && n->view >= 0)
+                first_step(held, before, now[j], guess);
+            for (k = 0; k < wases; k++) {
+                const Seen *w = &before->draws[was[k]];
+                float off = gap(n->at, w->at, w->stepped ? w->step : guess);
+
+                if (off < STRAYS * STRAYS && s_old_view[n->view] == w->view) {
+                    match[matches].off = off;
+                    match[matches].now = now[j];
+                    match[matches++].was = was[k];
+                }
+            }
+        }
+        for (j = 0; j < nows && !wases; j++)
+            found[now[j]] = -2;
+        qsort(match, matches, sizeof *match, by_off);
+        for (m = 0; m < matches; m++) {
+            Seen *n = &held->draws[match[m].now];
+            const Seen *w = &before->draws[match[m].was];
+
+            if (found[match[m].now] >= 0 || taken[match[m].was])
+                continue;
+            found[match[m].now] = match[m].was;
+            taken[match[m].was] = 1;
+            for (k = 0; k < 3; k++)
+                n->step[k] = n->at[k] - w->at[k];
+            n->stepped = 1;
+        }
+    }
+}
+
 /* Whether every vertex is close to where it was: otherwise it is not the same
  * piece of geometry, or it jumped. */
 /* Test aid (QPR2_SMOOTH_LOG=2): how far the vertices of a shape that moved too far went. */
@@ -532,7 +753,7 @@ static Note *note_for(Note *notes, const float *now, int reg)
     return NULL;
 }
 
-typedef struct { uint32_t at; const float *camera, *old_camera; } Alone;
+typedef struct { uint32_t at; int view; } Alone;
 
 static Note s_notes[NOTES];
 static Alone s_alone[MOST_DRAWS];
@@ -559,7 +780,7 @@ static const char *const KIND_NAME[KINDS] = { "paired", "jumped", "alone", "no-c
 static unsigned s_tally[8][KINDS], s_size[8][2], s_logged;
 static unsigned s_still, s_moving;      /* paired draws whose constants did not / did change */
 static unsigned s_spinning, s_whole;    /* paired draws blended by position only (turning fast) / fully */
-static unsigned s_same, s_far_list[4], s_each[4];   /* test aid, see QPR2_SMOOTH_LOG=2 */
+static unsigned s_same, s_each[4];   /* test aid, see QPR2_SMOOTH_LOG=2 */
 static unsigned s_shapes[3];     /* shapes blended, too far apart, no data */
 
 static int s_window;     /* inside a logged window of game frames (QPR2_SMOOTH_LOG=5) */
@@ -677,16 +898,24 @@ void Smooth_SetObjects(int on)
     s_steady_objects = on ? 1 : 0;
 }
 
-static void add_rebase(uint32_t at, uint32_t from, const float *camera, const float *was)
+/* Seen from the camera of the moment, but where the game put it. */
+static void stays(Constants *c, const Held *held, int view)
+{
+    const View *v = &held->views[view];
+
+    c->place = STAYS;
+    c->view = view;
+    Pose_Of(v->rows, v->solve, (const float *)(held->copy.data + c->at) + MOVE_REGISTER * 4, &c->now);
+}
+
+static void add_staying(uint32_t at, const Held *held, int view)
 {
     Constants *c = &s_constants[s_constants_count++];
 
     c->at = at;
-    c->from = from;
+    c->from = NOT_PAIRED;
     c->how = WHOLE;
-    c->camera = camera;
-    c->was = was;
-    c->rebase = 1;
+    stays(c, held, view);
 }
 
 /* QPR2_SMOOTH_LOG=3: how objects (not the camera's own ground) were handled, by how far from the
@@ -777,11 +1006,11 @@ static void try_shift(const Held *held, const Held *before, const CaptureDraw *d
     }
 }
 
-static void pair_up(const Held *held, const Held *before)
+static void pair_up(Held *held, const Held *before)
 {
     static uint8_t done[BLOB_IDS / 8];
     static int made[BLOB_IDS / 8];      /* 1 + where its constants went in s_constants */
-    static int nth[MOST_DRAWS];
+    static int nth[MOST_DRAWS], followed[MOST_DRAWS];
     int i, j, jumped = 0, alone = 0;
 
     s_constants_count = s_positions_count = s_shift_count = s_blending = 0;
@@ -796,12 +1025,18 @@ static void pair_up(const Held *held, const Held *before)
         for (j = held->first[s->hash & (BUCKETS - 1)]; j >= 0 && j != i; j = held->draws[j].next)
             nth[i] += held->draws[j].hash == s->hash;
     }
+    for (i = 0; i < held->view_count; i++) {
+        const View *v = &held->views[i], *old = old_view(before, v);
+
+        s_old_view[i] = old && v->has_lens && old->has_lens && Lens_Near(&old->lens, &v->lens) ? (int)(old - before->views) : -1;
+    }
+    follow(held, before, followed);
     for (i = 0; i < held->count; i++) {
         const CaptureDraw *d = held->draws[i].d, *was;
         int found;
         uint32_t at, from, how, blob = d->constants_blob & ~BLOB_PASSING;
         uint32_t stride = d->stream_stride[0];
-        const float *pass_now = NULL, *pass_was = NULL;     /* this pass's camera, now and before */
+        int seen_from = -1, still = 0;          /* the view it is seen from, if that is blended */
 
         /* The pictures our quads' shadows are made from stay as drawn: they take turns, so
          * the one before is another quad's, and all quads have the same parts. The shadow is
@@ -816,24 +1051,24 @@ static void pair_up(const Held *held, const Held *before)
             continue;
         }
         {
-            const View *mine = view_of(held, &held->draws[i]), *old = old_view(before, mine);
-            const float *rows = rows_of(held, d), *camera = NULL, *old_camera = NULL;
+            const View *mine = view_of(held, &held->draws[i]);
+            const float *rows = rows_of(held, d);
             Constants *c;
 
             if (!rows) {
                 tally(d, NO_CAMERA);
                 continue;
             }
-            if (mine && old && judge(mine->rows, old->rows, &how)) {
-                pass_now = mine->rows;
-                pass_was = old->rows;
-                if (!memcmp(rows, mine->rows, 64)) {
-                    camera = mine->rows;        /* stands still on the track */
-                    old_camera = old->rows;
-                }
+            if (mine && s_old_view[held->draws[i].view] >= 0) {
+                seen_from = held->draws[i].view;
+                still = !memcmp(rows, mine->rows, 64);
             }
-            found = partner(before, held, &held->draws[i], nth[i]);
-            if (!camera && !steady_objects())
+            if (held->draws[i].tracked) {
+                found = followed[i];
+                s_reason = found == -2 ? 1 : 2;
+            } else
+                found = partner(before, held, &held->draws[i], nth[i]);
+            if (!still && !steady_objects())
                 found = -1;             /* QPR2_SMOOTH_OBJECTS=0: things that move are left as drawn */
             at = data_of(held, d->constants_blob, CAPTURE_CONSTANTS);
             from = NOT_PAIRED;
@@ -842,14 +1077,14 @@ static void pair_up(const Held *held, const Held *before)
             if (found >= 0) {
                 was = before->draws[found].d;
                 from = data_of(before, was->constants_blob, CAPTURE_CONSTANTS);
-                if (!judge(rows, rows_of(before, was), &how)) {
+                if (mine ? seen_from < 0 : !judge(rows, rows_of(before, was), &how)) {
                     jumped++;
                     tally(d, JUMPED);
-                    if (!camera)
+                    if (!still)
                         depth_tally(held, at, 2);
-                    if (pass_now && !done[blob]) {
+                    if (seen_from >= 0 && !done[blob]) {
                         done[blob] = 1;
-                        add_rebase(at, NOT_PAIRED, pass_now, pass_was);
+                        add_staying(at, held, seen_from);
                     }
                     continue;
                 }
@@ -858,7 +1093,7 @@ static void pair_up(const Held *held, const Held *before)
                     s_spinning++;
                 else
                     s_whole++;
-                if (!camera) {
+                if (!still) {
                     depth_tally(held, at, 0);
                     if (!memcmp(held->copy.data + at + 96 * 16, before->copy.data + from + 96 * 16, 64))
                         depth_tally(held, at, 3);
@@ -869,21 +1104,20 @@ static void pair_up(const Held *held, const Held *before)
                 if (s_reason == 1 && d->blend && !d->depth_write && d->vertices >= 8 && d->vertices <= 64 &&
                     stride >= 12 && !(stride & 3) && s_shift_count < 256)
                     try_shift(held, before, d, stride);
-                if (!camera)
+                if (!still)
                     depth_tally(held, at, 1);
-                if (camera && !done[blob]) {    /* once the notes are all taken */
+                if (still && !done[blob]) {    /* once the notes are all taken */
                     Alone *a = &s_alone[alone++];
                     done[blob] = 1;
                     a->at = at;
-                    a->camera = camera;
-                    a->old_camera = old_camera;
-                } else if (!camera && pass_now && !done[blob]) {
+                    a->view = seen_from;
+                } else if (!still && seen_from >= 0 && !done[blob]) {
                     done[blob] = 1;
-                    add_rebase(at, NOT_PAIRED, pass_now, pass_was);
+                    add_staying(at, held, seen_from);
                 }
                 continue;
             }
-            if (camera)
+            if (still)
                 take_notes((const float *)(held->copy.data + at), (const float *)(before->copy.data + from));
             if (!done[blob]) {          /* draws in a row share their constants */
                 if (!memcmp(held->copy.data + at, before->copy.data + from, CAPTURE_CONSTANTS))
@@ -895,9 +1129,21 @@ static void pair_up(const Held *held, const Held *before)
                 c->at = at;
                 c->from = from;
                 c->how = how;
-                c->camera = camera;
-                c->was = old_camera;
-                c->rebase = 0;
+                c->place = AS_NUMBERS;
+                c->view = seen_from;
+                if (still)
+                    c->place = THE_CAMERA;
+                else if (seen_from >= 0) {
+                    const View *old = &before->views[s_old_view[seen_from]];
+                    const Seen *b = &before->draws[found];
+
+                    c->place = MOVES;
+                    Pose_Of(old->rows, old->solve, rows_of(before, was), &c->was);
+                    Pose_Of(mine->rows, mine->solve, rows, &c->now);
+                    Turn_Of(&c->was, &c->now, b->turned ? &b->turn : NULL, &c->turn);
+                    held->draws[i].turn = c->turn;
+                    held->draws[i].turned = c->turn.known;
+                }
                 made[blob] = s_constants_count;
             }
         }
@@ -906,9 +1152,9 @@ static void pair_up(const Held *held, const Held *before)
             from = data_of(before, was->stream_blob[0], d->vertices * stride);
             if (at && from && !memcmp(held->copy.data + at, before->copy.data + from, d->vertices * stride)) {
                 s_same++;
-                if (!pass_now || !pass_was || memcmp(rows_of(held, d), pass_now, 64))
+                if (!still)
                     depth_tally(held, data_of(held, d->constants_blob, CAPTURE_CONSTANTS), 4);
-            } else if (at && from && (!pass_now || memcmp(rows_of(held, d), pass_now, 64)))
+            } else if (at && from && !still)
                 depth_tally(held, data_of(held, d->constants_blob, CAPTURE_CONSTANTS), 5);
             if (at && from && near_by(held->copy.data + at, before->copy.data + from, d->vertices, stride)) {
                 Positions *p = &s_positions[s_positions_count++];
@@ -925,12 +1171,8 @@ static void pair_up(const Held *held, const Held *before)
                     far_report(held->copy.data + at, before->copy.data + from, d->vertices, stride);
                 /* The shape stays as the game drew it, so its placing must not
                  * move on without it. */
-                if (at && from && pass_now && made[blob] && !s_constants[made[blob] - 1].camera) {
-                    Constants *k = &s_constants[made[blob] - 1];
-                    k->rebase = 1;
-                    k->camera = pass_now;
-                    k->was = pass_was;
-                }
+                if (at && from && made[blob] && s_constants[made[blob] - 1].place == MOVES)
+                    stays(&s_constants[made[blob] - 1], held, seen_from);
             }
         }
     }
@@ -939,9 +1181,8 @@ static void pair_up(const Held *held, const Held *before)
         c->at = s_alone[i].at;
         c->from = NOT_PAIRED;
         c->how = WHOLE;
-        c->camera = s_alone[i].camera;
-        c->was = s_alone[i].old_camera;
-        c->rebase = 0;
+        c->place = THE_CAMERA;
+        c->view = s_alone[i].view;
     }
     if (jumped * 3 > held->count)       /* the view changed: blend nothing */
         s_constants_count = s_positions_count = s_shift_count = 0;
@@ -1084,77 +1325,6 @@ void Smooth_Take(const CaptureFrame *frame)
     s_first = 1;
 }
 
-/* The inverse of a 4x4 matrix (rows of four floats); 0 if there is none. */
-static int invert(const float *m, double *out)
-{
-    double a[4][8];
-    int i, j, k;
-
-    for (i = 0; i < 4; i++)
-        for (j = 0; j < 4; j++) {
-            a[i][j] = m[i * 4 + j];
-            a[i][j + 4] = i == j;
-        }
-    for (i = 0; i < 4; i++) {
-        int best = i;
-        double pivot;
-
-        for (k = i + 1; k < 4; k++)
-            if (fabs(a[k][i]) > fabs(a[best][i]))
-                best = k;
-        if (fabs(a[best][i]) < 1e-12)
-            return 0;
-        if (best != i)
-            for (j = 0; j < 8; j++) {
-                double t = a[i][j];
-                a[i][j] = a[best][j];
-                a[best][j] = t;
-            }
-        pivot = a[i][i];
-        for (j = 0; j < 8; j++)
-            a[i][j] /= pivot;
-        for (k = 0; k < 4; k++)
-            if (k != i) {
-                double f = a[k][i];
-                for (j = 0; j < 8; j++)
-                    a[k][j] -= f * a[i][j];
-            }
-    }
-    for (i = 0; i < 4; i++)
-        for (j = 0; j < 4; j++)
-            out[i * 4 + j] = a[i][j + 4];
-    return 1;
-}
-
-/* A model's place on the screen is its place on the track times the camera. This
- * keeps the first and swaps the camera the game used for the one of the moment:
- * camera(part) * inverse(camera) * rows. */
-static void rebase_rows(float *out, const float *rows, const float *camera, const float *was, float part)
-{
-    double inverse[16], now[16], step[16];
-    int i, j, k;
-
-    if (!invert(camera, inverse))
-        return;
-    for (i = 0; i < 16; i++)
-        now[i] = was[i] + (camera[i] - was[i]) * (double)part;
-    for (i = 0; i < 4; i++)
-        for (j = 0; j < 4; j++) {
-            step[i * 4 + j] = 0;
-            for (k = 0; k < 4; k++)
-                step[i * 4 + j] += now[i * 4 + k] * inverse[k * 4 + j];
-        }
-    for (i = 0; i < 4; i++)
-        for (j = 0; j < 4; j++) {
-            double sum = 0;
-
-            for (k = 0; k < 4; k++)
-                sum += step[i * 4 + k] * rows[k * 4 + j];
-            if (isfinite(sum))
-                out[i * 4 + j] = (float)sum;
-        }
-}
-
 /* The quads' places go the same part of the way as the quads themselves. */
 static void blend_quads(const Held *held, const Held *before, float part)
 {
@@ -1198,6 +1368,10 @@ const CaptureFrame *Smooth_Picture(float part)
     memcpy(s_picture.data, held->copy.data, held->copy.used);
     s_picture.used = held->copy.used;
     blend_quads(held, before, part);
+    for (i = 0; s_constants_count && i < held->view_count; i++)
+        if (s_old_view[i] >= 0)
+            Lens_Between(&before->views[s_old_view[i]].lens, before->views[s_old_view[i]].rows, &held->views[i].lens,
+                         held->views[i].rows, part, s_camera[i]);
 
     for (i = 0; i < s_constants_count; i++) {
         const Constants *c = &s_constants[i];
@@ -1205,14 +1379,14 @@ const CaptureFrame *Smooth_Picture(float part)
         const float *was = c->from == NOT_PAIRED ? now : (const float *)(before->copy.data + c->from);
         float *out = (float *)(s_picture.data + c->at);
 
-        if (c->rebase && c->from == NOT_PAIRED) {
-            rebase_rows(out + MOVE_REGISTER * 4, now + MOVE_REGISTER * 4, c->camera, c->was, part);
+        if (c->place == STAYS && c->from == NOT_PAIRED) {
+            Pose_Seen(s_camera[c->view], &c->now, &c->now, NULL, 1.0f, out + MOVE_REGISTER * 4);
             continue;
         }
         for (k = 0; k < CAPTURE_CONSTANTS / 4; k++) {
             if (memcmp(&now[k], &was[k], 4) == 0)
                 continue;
-            if (c->rebase && k >= MOVE_REGISTER * 4 && k < MOVE_REGISTER * 4 + 16)
+            if (c->place != AS_NUMBERS && k >= MOVE_REGISTER * 4 && k < MOVE_REGISTER * 4 + 16)
                 continue;
             if (c->how == SPINNING && k >= MOVE_REGISTER * 4 && k < MOVE_REGISTER * 4 + 16 && (k & 3) != 3)
                 continue;
@@ -1227,11 +1401,13 @@ const CaptureFrame *Smooth_Picture(float part)
                     for (j = 0; j < 4; j++)
                         out[k * 4 + j] = n->was[j] + (now[k * 4 + j] - n->was[j]) * part;
             }
-        if (c->rebase)
-            rebase_rows(out + MOVE_REGISTER * 4, now + MOVE_REGISTER * 4, c->camera, c->was, part);
-        else if (c->camera)             /* exactly the camera, whatever it was paired with */
+        if (c->place == THE_CAMERA)     /* exactly the camera, whatever it was paired with */
             for (k = 0; k < 16; k++)
-                out[MOVE_REGISTER * 4 + k] = c->was[k] + (c->camera[k] - c->was[k]) * part;
+                out[MOVE_REGISTER * 4 + k] = (float)s_camera[c->view][k];
+        else if (c->place == STAYS)
+            Pose_Seen(s_camera[c->view], &c->now, &c->now, NULL, 1.0f, out + MOVE_REGISTER * 4);
+        else if (c->place == MOVES)
+            Pose_Seen(s_camera[c->view], &c->was, &c->now, &c->turn, part, out + MOVE_REGISTER * 4);
     }
     for (i = 0; i < s_shift_count; i++) {
         const Shifts *p = &s_shifts[i];
