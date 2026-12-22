@@ -173,7 +173,7 @@ Editor
 - Better object spawning and creation, with many kinds and variations (trees, ramps, rocks done
   as a start).
 - Easy ways to start a level: default levels, and default values for lighting and level types.
-- Special items such as boost pads and low-gravity zones (decomp).
+- (Done: boost pads.) Low-gravity zones (decomp).
 - Layout overhaul for a streamlined project flow (agreed to follow texture blending).
 
 In the game
@@ -195,7 +195,7 @@ Things the editor layout depends on come before the layout overhaul, so the over
 2. Texture blending in the ground painter.
 3. Asset pipeline: import models from Blender (glTF or OBJ), texture replacement packs.
 4. Editor layout overhaul.
-5. Decompile vehicle physics and triggers (boost pads, gravity zones, mode toggles).
+5. Decompile vehicle physics and triggers (gravity zones, mode toggles).
 6. Scale: more computer riders, big maps. Then high-fps clean-up, lighting, new modes, new vehicles.
 
 Trees, rocks, ramps and jump shapes (v0.5.10) and per-track lighting are done.

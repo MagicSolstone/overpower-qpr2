@@ -44,6 +44,7 @@ import romwalk
 import terrain
 import tiled
 import track_data
+import water
 import track_view
 import vehicles
 import wavebank
@@ -67,6 +68,7 @@ SCRIPT = Path(__file__).with_name("editor3d.js")
 TILED_SCRIPT = Path(__file__).with_name("tiled.js")
 ROADS_SCRIPT = Path(__file__).with_name("roads.js")
 COURSE_SCRIPT = Path(__file__).with_name("course.js")
+WATER_SCRIPT = Path(__file__).with_name("water.js")
 SHAPE_SCRIPT = Path(__file__).with_name("shape.js")
 PROFILE_SCRIPT = Path(__file__).with_name("profile.js")
 PORT = int(os.environ.get("PORT") or 8137)
@@ -2998,6 +3000,39 @@ def set_lights(target, lamps):
     path.write_text(json.dumps(info, indent=1), "utf-8")
 
 
+def set_water(target, look):
+    """The look of a track's own water, kept in its track.json."""
+    path = target.folder.parent / "track.json"
+    info = json.loads(path.read_text("utf-8"))
+    info["water"] = water.look(look)
+    path.write_text(json.dumps(info, indent=1), "utf-8")
+
+
+def follow_water(target, ground_made=False, ground_back=False):
+    """What the game's renderer and ground must know of the map's water and boost pads, after any change. True if the
+    collision was written: ground under water drives as water (a large map's does by itself). ground_made: the
+    collision is new and has the water in it; ground_back: it is the original track's again, and dry."""
+    if not target.custom:
+        return False
+    row = target.find(row_path(target.base)).read_bytes()
+    look = json.loads((target.folder.parent / "track.json").read_text("utf-8")).get("water")
+    before = (target.folder / "water.txt").read_bytes() if (target.folder / "water.txt").is_file() else b""
+    water.write(target.folder, row, look)
+    after = (target.folder / "water.txt").read_bytes() if (target.folder / "water.txt").is_file() else b""
+    if ground_made or (before == after and not ground_back) or ground_file(target).exists():
+        return False
+    found = water.sheets(row)
+    if terrain_file(target).exists():
+        spec = json.loads(terrain_file(target).read_text("utf-8"))
+        target.write(kdt_path(target.base), terrain.collision(spec, terrain.texture_files(spec, DISC), found))
+        return True
+    kdt = bytearray(target.find(kdt_path(target.base)).read_bytes())
+    if not water.wet(kdt, (DISC / kdt_path(target.base)).read_bytes(), found):
+        return False
+    target.write(kdt_path(target.base), kdt)
+    return True
+
+
 def apply_terrain(target, wanted):
     """wanted: a terrain description, or None to go back to the original ground."""
     if not target.custom:
@@ -3056,7 +3091,7 @@ def apply_terrain(target, wanted):
               "size": [1, 1, 1], "rotation": [1, 0, 0, 0, 1, 0, 0, 0, 1]} for name, (x, z), _ in pieces]
     track_data.restructure(data, added, old)
     target.write(row_path(base), data)
-    target.write(kdt_path(base), terrain.collision(spec, textures[:spec_textures]))
+    target.write(kdt_path(base), terrain.collision(spec, textures[:spec_textures], water.sheets(data)))
     terrain_file(target).write_text(json.dumps(spec), "utf-8")
 
 
@@ -3260,6 +3295,18 @@ def save(key, changes):
             raise ValueError("make your own track first: only your own tracks can have lamps")
         set_lights(target, lamps)
         done.append("lamps")
+    if changes.get("water") is not None:
+        if not target.custom:
+            raise ValueError("make your own track first: only your own tracks can have water added")
+        set_water(target, changes["water"])
+        done.append("water")
+    for box in [*changes.get("boxes", []), *changes.get("added", [])]:
+        if box.get("kind") == "water":
+            if not water.is_own(box["name"]) or min(box["size"]) <= 0:
+                raise ValueError(f"not water: {box['name']!r}")
+            box["rotation"] = water.upright(box["rotation"])
+    if not target.custom and any(b.get("kind") == "water" for b in changes.get("added", [])):
+        raise ValueError("make your own track first: only your own tracks can have water added")
     if "roads" in changes:
         if not target.custom:
             raise ValueError("trails are for your own large maps")
@@ -3320,6 +3367,8 @@ def save(key, changes):
     if "terrain" in changes:
         apply_terrain(target, changes["terrain"])
         done.append("terrain")
+    if follow_water(target, bool(changes.get("terrain")), "terrain" in changes) and str(kdt_path(base)) not in done:
+        done.append(str(kdt_path(base)))
     if driving:
         target.write(aid_path(base), driving)
         done.append(str(aid_path(base)))
@@ -3378,7 +3427,7 @@ def new_track(name, mode, source):
 
     folder.mkdir(parents=True)
     info = {"name": name, "mode": mode, "base": origin.base}
-    for kept in ("lighting", "lights", "author", "about", "blank", "solid", "shadows"):         # what describes the map goes with its copy
+    for kept in ("lighting", "lights", "author", "about", "blank", "solid", "shadows", "water"):         # what describes the map goes with its copy
         if origin.custom and origin.custom.get(kept):
             info[kept] = origin.custom[kept]
     (folder / "track.json").write_text(json.dumps(info, indent=1) + "\n", "utf-8")
@@ -3405,6 +3454,7 @@ def new_track(name, mode, source):
                 shutil.copy2(origin.folder / beside, target.folder / beside)
     if mode == "freestyle":
         clear_race(key)
+    follow_water(target, True)          # its collision was copied, wet or dry
     supply_track(target)
     use_loose_files()
     return key          # no picture is copied: the editor makes the new track its own
@@ -3654,6 +3704,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(SHAPE_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/course.js":
             return self.reply(COURSE_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/water.js":
+            return self.reply(WATER_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/api/choices":
             return self.reply(setting_choices())
         if self.path == "/api/tracks":
@@ -3786,6 +3838,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"name": library_use(changes)})
             if self.path == "/api/library-delete":
                 return self.reply(library_delete(str(changes["name"])))
+            if self.path == "/api/pads":
+                return self.reply({"made": water.make_pads(DISC, MODELS)})
             if self.path == "/api/model":
                 return self.reply({"name": new_model(changes)})
             if self.path == "/api/prefab":

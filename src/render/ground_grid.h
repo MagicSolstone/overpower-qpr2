@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "roads.h"
+#include "water.h"
 
 #define OWN_TRIANGLE_BYTES 92   /* one record of the game's collision format */
 #define GROUND_HOLE (-32768)
@@ -46,6 +47,7 @@ typedef struct {
     unsigned loaded;            /* tiles read so far */
     size_t bytes;               /* of PC memory holding heights */
     Roads roads;                /* the trails over it, if any */
+    Water water;                /* and the water over both */
 } GroundGrid;
 
 /* 1 if the file holds a ground; else the grid is left empty. */

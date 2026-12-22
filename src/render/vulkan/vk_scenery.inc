@@ -621,7 +621,7 @@ static void bring_ground(const SceneryData *data, unsigned n)
  * tiles is good for both. */
 static void fade_from(const SceneryData *data, unsigned n)
 {
-    int near[2] = { extra.heights[n][extra.shown[n]].near_x, extra.heights[n][extra.shown[n]].near_z };
+    int tile_at[2] = { extra.heights[n][extra.shown[n]].near_x, extra.heights[n][extra.shown[n]].near_z };
     float corner[2] = { data->shadow_x0, data->shadow_z0 }, side = data->tile_side;
     double eye[3], went = 0;
     int over = 1;                       /* the camera is over that tile */
@@ -632,7 +632,7 @@ static void fade_from(const SceneryData *data, unsigned n)
     if (went > 20)                      /* the view cut to another place: nothing to make up, now or as its ground comes */
         extra.fade[n].cut = 1;
     for (int k = 0; k < 2; k++) {
-        float low = corner[k] + near[k] * side, at = fminf(fmaxf((float)eye[2 * k], low), low + side);
+        float low = corner[k] + tile_at[k] * side, at = fminf(fmaxf((float)eye[2 * k], low), low + side);
 
         if (extra.fade[n].cut)
             extra.fade[n].behind[k] = 0;
@@ -650,6 +650,7 @@ static void fade_from(const SceneryData *data, unsigned n)
 }
 
 #include "vk_lamps.inc"
+#include "vk_water.inc"
 #include "vk_hidden.inc"
 
 /* Draws ours into the current view, if it can by now. If no draw has brought
@@ -691,7 +692,7 @@ static void draw_scenery(void)
     have = scenery->data(&extra.camera, &data, 1);
     /* The matrix is there whether a draw brought it or, with no ground of ours to
      * draw, the question above had it worked out (ground_camera.h). */
-    if (!(w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 0.5f) || (!have && !frame_quad_count && !lamp_count))
+    if (!(w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 0.5f) || (!have && !frame_quad_count && !lamp_count && !track_water.count))
         return;
     if (have && !extra.pipeline)
         make_scenery_pipeline();
@@ -765,6 +766,8 @@ static void draw_scenery(void)
         extra.used_in = s_frame;
     }
     draw_lamps(extra.target, extra.camera.rows, &vp, &inside);
+    if (have || extra.camera.sky)       /* not over the menus' models */
+        draw_water(extra.target, &extra.camera, &vp, &inside);
     extra.drawn = 1;
     memset(&bound, 0, sizeof bound);    /* the game's draws bind theirs again */
 }

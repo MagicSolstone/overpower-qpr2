@@ -51,7 +51,7 @@ def build(folder, test):
     objects = []
     for source in (ROOT / "tools" / test, render / "vulkan" / "vk_shaders.c", render / "vulkan" / "vk_entry_point.cpp",
                    render / "scenery.c", render / "ground_camera.c", render / "ground_mesh.c", render / "ground_grid.c",
-                   render / "roads.c", render / "smooth.c", render / "motion.c", render / "draw_common.c", render / "texture_format.c", render / "vsh_hlsl.c", render / "psh_hlsl.c"):
+                   render / "roads.c", render / "water.c", render / "smooth.c", render / "motion.c", render / "draw_common.c", render / "texture_format.c", render / "vsh_hlsl.c", render / "psh_hlsl.c"):
         objects.append(str(Path(folder) / (source.name + ".o")))
         tool = [CXX] if source.suffix == ".cpp" else [CC, "-std=gnu11"]
         subprocess.run(tool + ["-O1", "-w", "-c", *include, str(source), "-o", objects[-1]], check=True)

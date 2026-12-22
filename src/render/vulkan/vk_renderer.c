@@ -22,6 +22,7 @@
 #include "../replacements.h"
 #include "../scenery.h"
 #include "../texture_format.h"
+#include "../water.h"
 #include "vk_renderer.h"
 #include "vk_shaders.h"
 #include "spans.h"

@@ -21,6 +21,7 @@ import struct
 
 import models
 import track_data
+import water
 
 CELLS = 128                 # a side; 8 x 8 tiles of 16, and leaves of 2 x 2
 TILE = 16
@@ -287,8 +288,9 @@ def _triangle(points, kind):
     return record + struct.pack("<6fI", *low, *high, kind), low, high
 
 
-def collision(spec, textures):
-    """A whole .kdt: the ground, and walls around the edge."""
+def collision(spec, textures, wet=()):
+    """A whole .kdt: the ground, and walls around the edge. wet: the map's water (water.sheets), under which it
+    drives as water."""
     leaves = [[] for _ in range(64 * 64)]
     step = spec["size"] / CELLS
     for k in range(CELLS):
@@ -297,7 +299,8 @@ def collision(spec, textures):
             leaf = leaves[(k // 2) * 64 + i // 2]
             faces = cell_faces(spec, i, k)
             for points, wall in faces:
-                leaf.append(_triangle(points, WALL_TYPE if wall else kind))
+                under = wet and water.covers(wet, *(sum(p[a] for p in points) / 3 for a in range(3)))
+                leaf.append(_triangle(points, water.SURFACE if under else WALL_TYPE if wall else kind))
             # a high wall along the outside, facing in, so nobody falls off
             top = max(spec["heights"]) + 60
             x0, z0 = spec["x"] + i * step, spec["z"] + k * step

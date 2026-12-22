@@ -43,7 +43,7 @@ class Tiles(unittest.TestCase):
             program = Path(folder) / "ground_test"
             render = ROOT / "src" / "render"
             subprocess.run([CC, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(render),
-                            str(ROOT / "tools" / "ground_test.c"), str(render / "ground_grid.c"), str(render / "roads.c"),
+                            str(ROOT / "tools" / "ground_test.c"), str(render / "ground_grid.c"), str(render / "roads.c"), str(render / "water.c"),
                             str(render / "ground_mesh.c"),
                             "-lm", "-o", str(program)], check=True)
             # hills of mixed surfaces, big enough for every level of detail

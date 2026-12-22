@@ -23,6 +23,9 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 - Studio: **Test in game** goes straight into your map, without the title and the menus, and **Test from here** (Shift + T)
   starts you at the spot you are looking at, facing that way. The first time for each mode you choose Race, Freestyle or
   Challenge once by hand; the game remembers the way. B brings the menus back. Pressing Test again closes the last test.
+- Studio: **water** on your own maps (+ Add object, Water): pools, lakes and rivers with waves, reflections and depth, in a
+  colour you choose. Riders splash through it and come off where it is deeper than 1 m. Seen with Vulkan only.
+- Studio: **boost pads**, an ordinary and a strong one. Riding over one boosts any rider without using up their own boost.
 - Studio: **Height view** of a trail (large maps; Road tool, then the button or H). The trail from the side, from start to
   end: drag the line up or down for hills, peaks, flat tops and kickers, or draw the height you want. Part (or Shift + drag)
   chooses a stretch to make one even slope, smooth, level or raise. It shows how high and how steep, and marks the place in 3D.

@@ -229,7 +229,7 @@ Effects, as proposed and what was done:
 |---|---|---|---|
 | 1 | Soft depth haze: starts at 0.2 of the reach, fades in with distance, thins upward, in the sky's colour; warmed toward the sun; a glow over the horizon sky | +0.08 ms of 0.18 | **Subtle** (haze 0.30) |
 | 2 | Light shafts: 24 steps toward the sun over bright sky pixels, so bright sky shows through gaps and over the ground | +0.18 ms in all with 1 | **Rich** (haze 0.50 and shafts) |
-| 3 | Water shading (sky reflection, depth tint) | not done | Nothing in a recorded draw tells water from other see-through surfaces. It needs the track's water plane, or a marker on the draws, found first. |
+| 3 | Water shading (sky reflection, depth tint) | done for water added in the Studio (`vk_water.inc`), not for the disc's | Nothing in a recorded draw tells water from other see-through surfaces. It needs the track's water plane, or a marker on the draws, found first. |
 
 The sun is found per view by a small pass that reads a 16x12 grid of the view's
 sky and takes the centroid of the bright part (luma over 0.55). No bright sky in

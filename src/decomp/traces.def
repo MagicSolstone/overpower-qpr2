@@ -25,3 +25,5 @@ TRACE(000EEC10, DrawList_Construct)
 TRACE(00071530, Grid_Construct)
 TRACE(00031480, Objects_Make)
 TRACE(000F9FF0, Object_MakeSolid)
+/* wrapped for the boost pads of custom maps (boost_pads.c) */
+TRACE(0001C150, Quad_Step)

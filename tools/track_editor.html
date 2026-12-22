@@ -470,14 +470,14 @@
 </div>
 <script>
 const COLOURS={checkpoint:"#ff4040","start line":"#ffffff",grid:"#40ff60",respawn:"#40d0ff",
-  "trick box":"#ff60ff",arch:"#e05050",object:"#ff9020",other:"#ffd040","AI line":"#40f0e0"};
+  "trick box":"#ff60ff",arch:"#e05050",object:"#ff9020",other:"#ffd040","AI line":"#40f0e0",water:"#40a0e0"};
 const $=s=>document.querySelector(s), cv=$("#map"), ctx=cv.getContext("2d");
 let track=null, paintedGround=null, view={x:0,z:0,scale:1}, picked=null, mapHeld=null, dirty=false;
 let prefabs=[];
 let list=null, past=[], future=[], library=new Map(), textureNames=[], tool="select", placing=null;
 let snapping=false, listed="";
 const brush={mode:"raise",radius:18,strength:8,texture:0};
-const shown=new Set(["checkpoint","start line","grid","respawn","trick box","arch","object","AI line"]);
+const shown=new Set(["checkpoint","start line","grid","respawn","trick box","arch","object","AI line","water"]);
 const IDENTITY=[1,0,0,0,1,0,0,0,1];
 
 function say(text){$("#status").textContent=text}
@@ -795,6 +795,7 @@ function showBox(){
     note.textContent=`A point of the computer riders' line. Drag its white handles to set the room (Shift: both sides). A rider beyond the dashed red line, ${RESET_MARGIN} m past the room, is put back after 5 seconds. Copy adds a point after it; Delete joins its neighbours.`;
     el.append(note); return;
   }
+  if(b.kind==="water") return waterFields(el,b,n);
   if(b.kind==="respawn"){const p=document.createElement("p"); p.textContent="A wall: whoever drives through it is put back on the track. Stand these along places riders must not go, never across the road."; el.append(p)}
   const object=b.kind==="object", arch=b.kind==="arch";
   const named=field(el,"Name",b.name,v=>b.name=v); named.maxLength=63; named.disabled=object||arch;
@@ -804,7 +805,7 @@ function showBox(){
     field(el,"Size",Math.round(b.size[0]*1000)/1000,v=>{const k=Math.max(0.002,+v)/b.size[0]; b.size=b.size.map(s=>s*k)},"number");
   else if(!arch) (object?["Stretch wide","Stretch tall","Stretch deep"]:["Width","Tall","Depth"]).forEach((t,i)=>
     field(el,t,object?Math.round(b.size[i]*1000)/1000:n(b.size[i]),v=>b.size[i]=Math.max(object?0.002:0,+v),"number"));
-  field(el,arch?"Turned by (degrees)":"Heading (degrees)",n(heading(b)),v=>turn(b,+v),"number");
+  field(el,arch?"Turned by (degrees)":"Heading (degrees)",n(heading(b)),v=>{turn(b,+v); if(isPad(b)) settlePad(b)},"number");
   if(object) showCollision(el,b);
 }
 // The panel's heading and the buttons that act on the selection. With nothing
@@ -853,13 +854,13 @@ function showCollision(el,b){
 
 // ---- undo -----------------------------------------------------------------
 // undo and redo keep whole copies of what can change
-const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked),track.terrain,!!track.terrainChanged,track.lighting||null,!!track.lightingChanged,track.solid,track.lights||[]]);
+const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked),track.terrain,!!track.terrainChanged,track.lighting||null,!!track.lightingChanged,track.solid,track.lights||[],track.water]);
 // (a large map's ground is not in them: a stroke keeps the tiles it changes, in .tiles)
 function remember(){past.push({state:snapshot()}); if(past.length>60) past.shift(); future=[]}
 function restore(state){
-  const [boxes,removed,settings,colours,at,terrain,terrainChanged,lighting,lightingChanged,solid,lights]=JSON.parse(state);
+  const [boxes,removed,settings,colours,at,terrain,terrainChanged,lighting,lightingChanged,solid,lights,water]=JSON.parse(state);
   const groundDiffers=JSON.stringify(terrain)!==JSON.stringify(track.terrain);
-  Object.assign(track,{boxes,removed,settings,colours,terrain,terrainChanged:terrainChanged||groundDiffers,lighting:lighting||undefined,lightingChanged:!!lightingChanged,solid,lights}); picked=boxes[at]||null; dirty=true;
+  Object.assign(track,{boxes,removed,settings,colours,terrain,terrainChanged:terrainChanged||groundDiffers,lighting:lighting||undefined,lightingChanged:!!lightingChanged,solid,lights,water}); picked=boxes[at]||null; dirty=true;
   showBox(); showSettings(); showGround(); showLighting(); View3D.groundChanged(); redraw();
 }
 function step(from,to){
@@ -875,6 +876,7 @@ function redo(){step(future,past)}
 function copyOf(b){
   const c=structuredClone(b);
   c.copy=b.copy??b.at; delete c.at;
+  if(c.kind==="water") c.name=waterName();
   c.position[0]+=4; c.position[2]+=4;
   track.boxes.push(c); return c;
 }
@@ -1144,7 +1146,9 @@ function dropPicked(){
   if(under.every(y=>y===null)) return say("No ground under it.");
   remember();
   // boxes and arches are measured from their middle, objects from their foot
-  chosen.forEach((b,i)=>{ if(under[i]!==null)
+  chosen.forEach((b,i)=>{ if(isPad(b)&&settlePad(b)) return;
+    if(b.kind==="water"){if(under[i]!==null) b.position[1]=under[i]+WATER_OVER-b.size[1]/2; return}
+    if(under[i]!==null)
     b.position[1]=under[i]+(b.kind==="AI line"?lineHeight():b.kind==="object"?0:b.kind==="arch"?b.size[1]/2:Math.min(b.size[1]/2,1.5))});
   dirty=true; showBox(); redraw();
 }
@@ -1158,6 +1162,14 @@ function setGizmo(kind){
   View3D.setGizmo(kind);
 }
 function placeObject(name,position,more){
+  if(name==="water:"){
+    if(!track.custom) return say("Water can only be added to your own maps. Copy this track in the Map library first.");
+    remember();
+    picked={kind:"water",name:waterName(),position:[position[0],position[1]+WATER_OVER-2,position[2]],size:[40,4,40],rotation:[...IDENTITY]};
+    track.boxes.push(picked); shown.add("water"); dirty=true; if(!more) setTool("select");
+    showBox(); redraw(); return say("Water placed. Set its level and size on the right, or pull its handles. It lies in whatever hollow you sculpt under it.");
+  }
+  if(isPad({name:name+".clm"})&&!track.custom) return say("Boost pads only work on your own maps. Copy this track in the Map library first.");
   remember();
   if(name.startsWith("prefab:")){
     const f=prefabs.find(f=>f.name===name.slice(7)); if(!f){past.pop(); return}
@@ -1169,8 +1181,24 @@ function placeObject(name,position,more){
   }
   picked={kind:"object",model:true,name:name+".clm",position:[...position],size:[...(library.get(name.toLowerCase())?.size||[1,1,1])],rotation:[...IDENTITY]};
   track.boxes.push(picked); dirty=true;
+  if(isPad(picked)){turn(picked,Math.atan2(View3D.heading()[0],View3D.heading()[1])*180/Math.PI); settlePad(picked)}
   if(!more) setTool("select");
   showBox(); redraw();
+}
+
+// ---- water and boost pads --------------------------------------------------
+// The things of the Add panel that do something: tools/water.py writes them out for the game.
+const SPECIAL="Water and boost pads";
+const SPECIALS=[["water:","Water","background:linear-gradient(#5aa9c0,#1d5a68)","A pool, lake or river. Dig a hollow, then place it: riders splash through, and come off where it is deeper than 1 m."],
+  ["mod_Boost_pad","Boost pad","background:repeating-linear-gradient(160deg,#ff9614 0 9px,#1c1e24 9px 18px)","Riding over it gives a push and a second and a half of boost, without using up the rider's own."],
+  ["mod_Strong_boost_pad","Strong boost pad","background:repeating-linear-gradient(160deg,#28beff 0 9px,#1c1e24 9px 18px)","As the boost pad, but pushing harder and to a higher speed."]];
+async function chooseSpecial([name,label]){
+  if(name!=="water:"&&!library.has(name.toLowerCase())){
+    try{say("Making the boost pads..."); await api("/api/pads",{}); await loadLibrary(); await View3D.load(true)}
+    catch(err){return say("Not made: "+err.message)}
+  }
+  placing=name; setTool("place"); showPalette();
+  say(name==="water:"?"Click the lowest ground the water is to cover.":`Click the ground to place the ${label.toLowerCase()}. It points away from you; its arrows show the way it is ridden.`);
 }
 
 // ---- the object list -------------------------------------------------------
@@ -1267,7 +1295,16 @@ function showPalette(){
     }
     return;
   }
+  if(tool!=="scatter"&&(group==="All"||group===SPECIAL)) for(const item of SPECIALS){
+    const [name,label,look,about]=item;
+    if(wanted&&!(label+" "+SPECIAL).toLowerCase().includes(wanted)) continue;
+    const b=document.createElement("button"), n=document.createElement("b"), s=document.createElement("span");
+    n.style.cssText="display:block;width:86px;height:56px;margin:4px auto;border-radius:4px;"+look; s.textContent=label; b.append(n,s);
+    b.title=about; b.className=placing===name?"on":""; b.onclick=()=>chooseSpecial(item); el.append(b);
+  }
+  if(group===SPECIAL) return;
   for(const [key,m] of library){
+    if(isPad({name:m.name+".clm"})) continue;
     if(group!=="All"&&kindOf(m)!==group&&!m.groups.includes(group)) continue;
     if(wanted&&!m.label.toLowerCase().includes(wanted)) continue;
     const b=document.createElement("button"), c=document.createElement("canvas"), s=document.createElement("span");
@@ -1289,6 +1326,7 @@ async function loadLibrary(){
   group.textContent="";
   const count=g=>j.models.filter(m=>kindOf(m)===g).length;
   for(const [g] of [["All"],...KINDS,["Other"]]) if(g==="All"||count(g)) group.add(new Option(g==="All"?g:`${g} (${count(g)})`,g));
+  group.add(new Option(SPECIAL,SPECIAL),1);
   group.add(new Option(`My groups (${prefabs.length})`,"My groups"));
   const sep=new Option("— by landscape —",""); sep.disabled=true; group.add(sep);
   for(const g of [...new Set(j.models.flatMap(m=>m.groups))].sort()) group.add(new Option(g,g));
@@ -2045,6 +2083,7 @@ async function openTrack(name,keepView){
   trailPick=null; track.roadsWas=JSON.stringify(trails()); track.lightWas=lightState();
   track.name=name; track.removed=[]; track.terrainChanged=false; track.lighting=newerLighting(track.custom&&track.custom.lighting); track.lightingChanged=!!track.custom&&track.lighting!==track.custom.lighting;
   track.lights=JSON.parse(JSON.stringify((track.custom&&track.custom.lights)||[])); track.lightsWas=JSON.stringify(track.lights);
+  track.water={...WATER_LOOK,...(track.custom&&track.custom.water)}; track.waterWas=JSON.stringify(track.water);
   track.boxes.push(...(track.line||[]).map((p,i)=>linePoint(i+1,p.slice(0,3),p[3].map(n=>n+1),p[4])));
   delete track.line;
   track.lineWas=lineState();
@@ -2251,6 +2290,7 @@ function checkWorld(out,add,of){
       else if(y!==null&&b.position[1]<y-3) add("warning",`${b.name} is ${Math.round(y-b.position[1])} m under the ground.`,[b]);
     }
   }
+  waterProblems(add,of);
   const edge=track.terrain&&track.terrain.tiled?track.terrain.size/2+500:3000;
   const far=track.boxes.filter(b=>b.kind==="object"&&(Math.abs(b.position[0])>edge||Math.abs(b.position[2])>edge||b.position[1]<-800||b.position[1]>2000));
   if(far.length) add("warning",`${far.length} objects are very far away or very deep.`,far);
@@ -2321,6 +2361,7 @@ async function save(){
   const changes={boxes,added,removed:track.removed,settings:track.settings,colours:track.colours};
   if(track.lightingChanged) changes.lighting=track.lighting;
   if(JSON.stringify(track.lights||[])!==track.lightsWas) changes.lights=track.lights||[];
+  if(JSON.stringify(track.water)!==track.waterWas) changes.water=track.water;
   if(JSON.stringify(track.solid)!==track.solidWas) changes.solid=track.solid;
   if(track.introChanged) changes.intro=track.intro;
   if(JSON.stringify(trails())!==track.roadsWas) changes.roads=trails();
@@ -2732,6 +2773,7 @@ $("#create").onclick=async()=>{
 <script src="/tiled.js"></script>
 <script src="/roads.js"></script>
 <script src="/course.js"></script>
+<script src="/water.js"></script>
 <script src="/shape.js"></script>
 <script src="/profile.js"></script>
 <script>Profile.init()</script>

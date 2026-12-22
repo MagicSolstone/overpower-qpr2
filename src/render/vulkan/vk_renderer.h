@@ -38,6 +38,8 @@ void VkRenderer_SetTrackLight(const float scene[3], const float sky[3]);   /* wh
 /* A custom track's lamps: x, y, z, radius, red, green, blue, 0 for each (the colour with its brightness in it). */
 #define TRACK_LAMPS 64
 void VkRenderer_SetTrackLamps(const float (*lamps)[8], int count);
+/* A custom track's water (water.h); NULL: none. */
+void VkRenderer_SetTrackWater(const void *water);
 void VkRenderer_SetLook(const char *what, int value);   /* atmosphere, bloom, grade, fxaa, sharpen or sky, at once */
 void VkRenderer_SetTitle(const char *title);       /* the window's title, from any thread */
 

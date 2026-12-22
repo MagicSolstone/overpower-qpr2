@@ -235,7 +235,7 @@ class Backups:
 
 
 KINDS = (("track.json", "details"), ("ground.tiles", "ground"), ("ground.shadow", "shadows"), ("ground.roads", "trails"),
-         (".kdt", "solid ground"), (".aid", "driving line"), (".row", "objects and gates"), ("tracks.xml", "settings"))
+         ("water.txt", "water"), ("boost.txt", "boost pads"), (".kdt", "solid ground"), (".aid", "driving line"), (".row", "objects and gates"), ("tracks.xml", "settings"))
 
 
 def beside(tracks):

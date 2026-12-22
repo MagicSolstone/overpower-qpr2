@@ -644,12 +644,13 @@ const View3D = (() => {
       for (const part of m.parts) paint(part, modelMatrix(b.position, b.rotation, drawnSize(b)), part.image ? tint : [0.7, 0.6, 0.45, 1]);
     }
     gl.uniform1i(loc.lamps, 0);
-    if (env) drawWater(env);
+    drawWater(env);
     if (plain) return;
     gl.uniform3fv(loc.light, [1, 1, 1]);                // the editor's own marks keep their colours
     if (tool === "place" && placing && held === null) {
       const at = groundHit(...mouse);
-      if (at) for (const part of mesh(placing).parts) paint(part, modelMatrix(at, UPRIGHT, ONE), [0.7, 1.3, 0.8, 1]);
+      if (at && placing === "water:") paint(unit, modelMatrix([at[0], at[1] + WATER_OVER / 2, at[2]], UPRIGHT, [40, WATER_OVER, 40]), [...rgb(COLOURS.water), 1], true);
+      else if (at) for (const part of mesh(placing).parts) paint(part, modelMatrix(at, UPRIGHT, ONE), [0.7, 1.3, 0.8, 1]);
     }
     // boxes as outlines
     for (const b of track.boxes) {
@@ -721,6 +722,7 @@ const View3D = (() => {
       for (const part of mesh(b.name.slice(0, -4)).parts)
         paint(part, modelMatrix(b.position, b.rotation, drawnSize(b)), part.image ? tint : [0.7, 0.6, 0.45, 1]);
     }
+    drawWater(null);                    // the map's own
     // a browser that has given up on 3D leaves the picture empty, not even cleared
     const corner = new Uint8Array(4);
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, corner);
@@ -779,15 +781,16 @@ const View3D = (() => {
   }
   // the game's "waterbox" volumes: a see-through sheet at their top
   function drawWater(env) {
-    const boxes = track.boxes.filter(b => /water/i.test(b.name) && b.kind !== "object");
+    const boxes = track.boxes.filter(b => b.kind === "water" || env && b.kind !== "object" && /water/i.test(b.name));
     if (!boxes.length) return;
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-    const colour = [...env.water, Math.min(0.75, Math.max(0.35, env.waterAlpha * 0.8))];
+    const theirs = env && [...env.water, Math.min(0.75, Math.max(0.35, env.waterAlpha * 0.8))];
+    const own = [...rgb(track.water.colour), 0.5 + 0.45 * track.water.murk];
     for (const b of boxes) {
       const top = b.position.map((v, i) => v + b.rotation[3 + i] * b.size[1] / 2);
       const m = modelMatrix(top, b.rotation, [b.size[0], 0.05, b.size[2]]);
       sheet = sheet || buffer([-.5, 0, -.5, 0, 0, .5, 0, -.5, 0, 0, .5, 0, .5, 0, 0, -.5, 0, -.5, 0, 0, .5, 0, .5, 0, 0, -.5, 0, .5, 0, 0]);
-      paint(sheet, m, colour, true);
+      paint(sheet, m, b.kind === "water" ? own : theirs, true);
     }
     gl.depthMask(true); gl.disable(gl.BLEND);
   }
@@ -1048,6 +1051,11 @@ const View3D = (() => {
   function end(keep) {
     if (!op) return;
     if (!keep && op.changed) { back(); past.pop(); dirty = op.wasDirty }
+    // a pad lies along the ground it was put on, unless it was lifted off it; water is always level
+    if (keep && op.changed) for (const {b} of op.items) {
+      if (isPad(b) && !(op.kind === "move" && op.axis === 1)) settlePad(b);
+      if (b.kind === "water") levelWater(b);
+    }
     op = null; showBox(); redraw();
   }
   // how far along an axis through the pivot the pointer is

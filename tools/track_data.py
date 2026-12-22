@@ -392,6 +392,9 @@ def restructure(data, added, removed):
         for item in new:
             if table == "object" and item.get("model"):
                 copies.append(new_object(item["name"][:-4]))
+            elif table == "box" and item.get("kind") == "water" and item.get("copy") not in present:
+                record = item["name"].encode("ascii").ljust(64, b"\0")
+                copies.append(record + struct.pack("<15f", *item["position"], *item["size"], *item["rotation"]))
             elif item.get("copy") in present:
                 copies.append(bytearray(data[item["copy"]:item["copy"] + size]))
             else:
@@ -434,6 +437,8 @@ def write_box(data, box):
 
 def kind(name):
     lower = name.lower()
+    if lower.startswith("waterbox own"):        # added in the Studio (water.py); the disc's are "waterbox"
+        return "water"
     for word, label in (("checkpoint", "checkpoint"), ("startpoint", "start line"), ("start", "grid"),
                         ("respot", "respawn"), ("tbox", "trick box")):
         if lower.startswith(word):

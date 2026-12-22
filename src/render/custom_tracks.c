@@ -20,6 +20,7 @@
 #include "recomp/gen/recomp_types.h"
 #include "recomp/gen/recomp_funcs.h"
 #include "custom_tracks.h"
+#include "water.h"
 #include "custom_records.h"
 #include "cameras.h"
 #include "quick_start.h"
@@ -34,6 +35,7 @@ void xbox_set_file_overlay(const HostPath *folder);
 void VkRenderer_SetTrackLight(const float scene[3], const float sky[3]);
 void VkRenderer_SetTrackLamps(const float (*lamps)[8], int count);
 #define TRACK_LAMPS 64
+void VkRenderer_SetTrackWater(const void *water);
 void usb_gamepad_set_filter(void (*filter)(int pad, uint8_t *report));
 
 /* The game's track settings: 19 records of 700 bytes after a 4-byte header. */
@@ -935,12 +937,21 @@ static void apply_choice(void)
         put_records(live, original);
         VkRenderer_SetTrackLight(NULL, NULL);
         VkRenderer_SetTrackLamps(NULL, 0);
+        VkRenderer_SetTrackWater(NULL);
         show_card(NONE);
         fprintf(stderr, "[CUSTOM] original tracks\n");
     } else {
         xbox_set_file_overlay(tracks[wanted].files);
         VkRenderer_SetTrackLight(tracks[wanted].light, tracks[wanted].sky);
         VkRenderer_SetTrackLamps((const float (*)[8])tracks[wanted].lamps, tracks[wanted].lamp_count);
+        {
+            static Water water;
+            char path[1100];
+
+            snprintf(path, sizeof path, "%s/water.txt", tracks[wanted].files_name);
+            Water_Open(&water, path);
+            VkRenderer_SetTrackWater(&water);
+        }
         if (!tracks[wanted].settings)
             tracks[wanted].settings = read_settings();
         if (tracks[wanted].settings)

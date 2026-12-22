@@ -45,6 +45,8 @@ the settings of what is selected:
 | Lamps (your own tracks) | **Map settings**, **Look**, **Lamps**: add one, set colour, reach, strength. Its dot in the 3D view can be dragged over the ground (Edit tool). See "Lamps" |
 | Track card picture | **Map settings**, **Pictures & flyover**: from the 3D view or a picture file |
 | Track Select icon (race maps) | Same page: drawn from the driving line, or a picture file (`track.json` `icon`, 64 by 64) |
+| Water (your own tracks) | **+ Add object**, **Water**: click the lowest ground it is to cover, then set its level, width and length on the right. See "Water and boost pads" |
+| Boost pads (your own tracks) | **+ Add object**, **Boost pad** or **Strong boost pad**: it lies along the ground and points away from you. See "Water and boost pads" |
 | How many objects | Up to **4000** on a whole map (game versions before 1.0.14: about 900, past which some are left out of the race). Solid objects may have 130,000 triangles between them; past that they are drawn, but quads go through them. The Scatter brush stops at both, and Save and **Check** warn and name the model that costs most |
 | Top-down view | **Map** (or **Tab**): the 3D renderer looking straight down, so ground and models stay sharp at any zoom; drag things to move them. Stadium roofs are cut away. Where 3D cannot draw, it shows the old flat painting |
 
@@ -52,8 +54,34 @@ the settings of what is selected:
 |---|
 | Reshape the original ground and scenery (replace it with new ground instead) |
 | Overhangs, tunnels or buildings as part of the ground (use shapes for these) |
-| Water or weather zones on new ground |
+| Weather zones on new ground |
 | Add or remove grid slots, the start line or the arch; edit cameras |
+
+## Water and boost pads
+
+Both are for your own tracks. The 3D and Map views show them; **Check** warns when the start is in water, when the
+driving line or a checkpoint is in water deeper than 1 m, and past 32 waters or 128 pads.
+
+**Water** is a level sheet that shows wherever the ground is below it, so sculpt a hollow first. In the map's `.row` it
+is a box named `WaterBox own <n>`, like the disc's own `waterbox`; the game takes from it the splashes, the drag, and the
+rider coming off where it is deeper than 1 m. It keeps only its heading: water does not slope. The disc's water
+surface is part of a track's scenery and cannot be made, so ours is drawn by the Vulkan renderer (waves, reflections,
+depth, foam at the shore); **with Direct3D the water works but is not seen**. All ground more than 0.1 m under it
+drives as surface 20 (Water): on large maps as the ground is read, else in the `.kdt` when the map is saved.
+
+**Boost pads** are two of your own shapes, made the first time one is chosen, and not solid. The game knows nothing of
+them: `src/decomp/boost_pads.c` holds the boost button for whoever rides over one, player or computer rider, for 1.6 s,
+without using up their own boost, and pushes for 0.7 s the way they are going. The push stops at 38 m/s (85 mph), for
+the strong one at 46 (103 mph); it is 1.7 times as hard. They work with either renderer.
+
+The Studio writes what the game needs beside the map's files (`tools/water.py`), and removes a file that has nothing in it:
+
+| File | One line each |
+|---|---|
+| `water.txt` | `x y z` of the middle of the surface, the direction of its width (`x z`), half width, half length, colour (red green blue, 0 to 1), murk |
+| `boost.txt` | `x y z`, the three axes of the pad (9 numbers), half width, half length, power |
+
+The colour and murk are the map's, for all its water: `track.json` `"water": {"colour": "#1d5a68", "murk": 0.35}`.
 
 ## Custom tracks
 
