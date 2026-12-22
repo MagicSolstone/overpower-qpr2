@@ -127,6 +127,7 @@ static uint32_t s_lock_total;
 typedef struct {
     uint64_t key;
     uint32_t id, check, frame, passing;
+    uint64_t whole;                     /* checksum of a locked one, while it is looked at */
 } Held;
 static Held s_held[TABLE];
 static uint32_t s_held_count;
@@ -141,6 +142,8 @@ static uint32_t s_texture_count;
 static uint32_t s_number;               /* of the frame being recorded */
 static uint32_t s_kept_ids, s_passing_ids, s_vertex_kept, s_vertex_passing,
                 s_index_kept, s_index_passing;
+static uint32_t s_vertex_wanted, s_vertex_before;   /* passing vertices asked for in this frame, and in the last */
+static unsigned s_lost, s_crowded;      /* draws left out for want of room; blocks kept as passing room was out */
 static int s_full;                      /* start over at the next frame */
 static size_t s_constants_at, s_stages_at;      /* last sent in this frame */
 static uint32_t s_constants_id, s_stages_id;
@@ -222,9 +225,18 @@ static uint32_t new_id(uint32_t kind, uint32_t bytes, int passing)
     return passing ? BLOB_PASSING | ++s_passing_ids : ++s_kept_ids;
 }
 
+/* With no passing room left a block takes some of the other: until test 13 its draw was left out, and as what is made
+ * anew each frame is mostly drawn last, a map with much in it lost leaves, riders put back on the track and all text. */
 static uint32_t send_passing(uint32_t kind, const void *data, uint32_t bytes)
 {
     uint32_t id = new_id(kind, bytes, 1);
+
+    if (kind == BLOB_VERTICES)
+        s_vertex_wanted += (bytes + 15) & ~15u;
+    if (!id) {
+        id = new_id(kind, bytes, 0);
+        s_crowded += id != 0;
+    }
     if (id)
         send(id, kind, data, bytes);
     return id;
@@ -311,8 +323,32 @@ static uint32_t locks_of(uint32_t resource, int add)
     return s_locks[at].count;
 }
 
-/* Model data. Buffers the game has ever locked are sent every frame, the rest
- * once, and again if a sample of them changes. */
+/* A buffer the game has ever locked: it may write into it at any time, so it is sent every frame. Many it only locked
+ * to fill them, and in a map full of objects those took all the passing room. So once a frame wants much of that, each
+ * is compared as a whole with the frame before, and one that has not changed is kept like the rest until it does. */
+#define CROWDED (VERTEX_PASSING / 4)
+
+static uint32_t locked_id(Held *h, const uint8_t *data, uint32_t bytes)
+{
+    uint64_t whole;
+
+    if (h->frame == s_number)
+        return h->passing;
+    if (h->id || s_vertex_before > CROWDED) {
+        whole = hash_all(data, bytes) | 1;      /* 0: not looked at yet */
+        if (h->whole != whole)
+            h->id = 0;
+        else if (!h->id && (h->id = new_id(BLOB_VERTICES, bytes, 0)))
+            send(h->id, BLOB_VERTICES, data, bytes);
+        h->whole = whole;
+    } else
+        h->whole = 0;
+    h->frame = s_number;
+    h->passing = h->id ? h->id : send_passing(BLOB_VERTICES, data, bytes);
+    return h->passing;
+}
+
+/* Model data: once, and again if a sample of it changes; but for what the game locks. */
 static uint32_t vertices_id(uint32_t address, uint32_t bytes, uint32_t buffer)
 {
     const uint8_t *data = (const uint8_t *)XBOX_PTR(address);
@@ -322,11 +358,9 @@ static uint32_t vertices_id(uint32_t address, uint32_t bytes, uint32_t buffer)
     if (!h)
         return 0;
     if (locks_of(buffer, 0)) {
-        if (h->frame != s_number) {
-            h->passing = send_passing(BLOB_VERTICES, data, bytes);
-            h->frame = s_number;
-        }
-        return h->passing;
+        if (h->id && !h->whole)
+            h->id = 0, h->frame = s_number - 1;     /* from before it was first locked */
+        return locked_id(h, data, bytes);
     }
     if (h->id && (h->frame == s_number || ((s_number + h->id) & 15)))
         return h->id;
@@ -684,8 +718,10 @@ static void draw(int indexed)
     d.count = count;
     d.index_blob = 0;
     send_shaders(shader, d.pixel_shader);
-    if (indices && !(d.index_blob = indices_id(indices, count)))
+    if (indices && !(d.index_blob = indices_id(indices, count))) {
+        s_lost++;
         return;
+    }
     mask = streams_of(s_shaders[shader].declaration);
     for (i = 0; i < CAPTURE_STREAMS; i++) {
         uint32_t stride = MEM32(LIB_STREAMS + 12 * i);
@@ -696,8 +732,10 @@ static void draw(int indexed)
         d.stream_stride[i] = stride;
         d.stream_blob[i] = vertices_id(CARD_MEMORY(MEM32(buffer + 4)) + (base + low) * stride,
                                        d.vertices * stride, buffer);
-        if (!d.stream_blob[i])
+        if (!d.stream_blob[i]) {
+            s_lost++;
             return;
+        }
     }
 
     finish_draw(&d);
@@ -752,8 +790,11 @@ static uint32_t made_up_shader(int shader)
     for (i = 0; i < s_made_count; i++)
         if (s_made[i] == handle)
             return handle;
-    if (s_made_count == 64)
+    if (s_made_count == 64) {
+        s_full = 1;                     /* the list begins anew with the next frame */
+        s_lost++;
         return 0;
+    }
     s_made[s_made_count++] = handle;
     memcpy(data, s_shaders[shader].program, 4 * words);
     n = words;
@@ -837,6 +878,8 @@ static void begin_frame(CaptureFrame *frame)
         return;
     s_number++;
     s_passing_ids = s_vertex_passing = s_index_passing = 0;
+    s_vertex_before = s_vertex_wanted;
+    s_vertex_wanted = 0;
     s_constants_id = s_stages_id = 0;
     memset(s_view, 0, sizeof s_view);
 }
@@ -956,6 +999,10 @@ static void report(void)
                 s_asked ? s_theirs / s_asked : 0, s_asked ? s_ours / s_asked : 0);
     s_asked = s_early = 0;
     s_theirs = s_ours = 0;
+    if (s_lost || s_crowded)
+        fprintf(stderr, "[LIVE] %u draws left out for want of room, %u blocks of models put elsewhere; %.1f MB of models "
+                "sent in the last frame\n", s_lost, s_crowded, s_vertex_before / 1048576.0);
+    s_lost = s_crowded = 0;
     s_sample_count = s_frames_sent = s_frames_seen = s_resets = s_missed_immediate = 0;
     since = now;
 }

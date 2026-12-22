@@ -388,6 +388,7 @@ const View3D = (() => {
   // a press on a point takes it in hand; on one of several chosen, it may be the start of a drag of them all
   function pressNode(on, stretch) {
     const one = trailPick && trailPick.road === on.road && trailNodes().length > 1 && trailNodes().includes(on.point);
+    showTab("tool");
     if (!one || stretch) pickTrail(on.road, on.point, stretch);
     if (!stretch) held = {trail: true, moved: false, on, one};
   }
@@ -571,7 +572,7 @@ const View3D = (() => {
     gl.uniform1i(loc.lamps, at.length / 4);
   }
   // the lamps' places: a dot in the colour, a line down to the ground, and how far it reaches while the Look page is open
-  const lampSpot = l => litOn && track.custom ? project([l.x, l.y, l.z]) : null;
+  const lampSpot = l => shown.has("lamp") && track.custom ? project([l.x, l.y, l.z]) : null;
   function lampAtPointer() {
     return (track.lights || []).find(l => { const s = lampSpot(l); return s && Math.hypot(s[0] - mouse[0], s[1] - mouse[1]) < 11 });
   }
@@ -737,7 +738,7 @@ const View3D = (() => {
 
   // a large map is looked at from far off: the track's fog would hide it. While the
   // Look page is open the fog is what is being set, so it is drawn as the game has it
-  const settingFog = () => document.querySelector("#mapset").style.display === "flex" &&
+  const settingFog = () => tab === "map" &&
     document.querySelector('.page[data-name="looks"]').classList.contains("on");
   const fogNow = env => env && settingFog() ? [env.fog[0], env.fog[1], 1]
     : large() ? [1500, 14000, 0.7] : env ? env.fog : [250, 1650, 0.75];
@@ -1324,7 +1325,7 @@ const View3D = (() => {
     else if (b) {
       const chosen = selection();
       choose(chosen.includes(b) ? [b, ...chosen.filter(c => c !== b)] : [b]);
-      held = {box: b, from: [...mouse]};
+      held = {box: b, from: [...mouse]}; showTab("tool");
       showBox();
     } else held = {pan: true, x: e.clientX, y: e.clientY, deselect: true};
     redraw();

@@ -5,7 +5,7 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 
 ## New in 1.0.14
 
-- Studio: **earlier versions** of your maps. Every Save is kept: Map settings, Earlier versions lists them, goes back to
+- Studio: **earlier versions** of your maps. Every Save is kept: the Map tab, Versions, lists them, goes back to
   any of them (what you had is kept too) and names the ones to keep for good. A deleted map can be got back at the end
   of the Map library.
 - **Smoother above 60 fps** (experimental, Vulkan). Every quad, rider, wheel and the camera is now moved by its real place and
@@ -23,11 +23,16 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 - Studio: **Test in game** goes straight into your map, without the title and the menus, and **Test from here** (Shift + T)
   starts you at the spot you are looking at, facing that way. The first time for each mode you choose Race, Freestyle or
   Challenge once by hand; the game remembers the way. B brings the menus back. Pressing Test again closes the last test.
-- Studio: **water** on your own maps (+ Add object, Water): pools, lakes and rivers with waves, reflections and depth, in a
+- Studio: **water** on your own maps (Add, Water): pools, lakes and rivers with waves, reflections and depth, in a
   colour you choose. Riders splash through it and come off where it is deeper than 1 m. Seen with Vulkan only.
 - Studio: **boost pads**, an ordinary and a strong one. Riding over one boosts any rider without using up their own boost.
+- Studio: **one panel for every setting**, on the right, with three tabs: Tool, Layers (**L**) and Map (**M**). The bar along
+  the top and the windows over the view are gone, so there is more to see of the map. Add is with the tools on the left, and
+  deleting a map is done in the Map library alone.
+- Fixed: on a map with much in it, palm leaves, all text of the race display and the pause menu, and riders put back on the
+  track could be missing: more model data was sent for each picture than there was room for.
 - Studio: **trail points** can be picked with the Edit tool too, singly, a stretch at a time (Shift+click) or all, and moved,
-  widened or deleted together. All a trail's settings, Shape the ground included, are in the panel on the right. Layers & list
+  widened or deleted together. All a trail's settings, Shape the ground included, are in the panel on the right. The Layers tab
   shows, hides and lists them. **Q, W, E** switch between moving, turning and scaling.
 - Studio: **Height view** of a trail (large maps; Road tool, then the button or H). The trail from the side, from start to
   end: drag the line up or down for hills, peaks, flat tops and kickers, or draw the height you want. Part (or Shift + drag)

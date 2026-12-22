@@ -279,6 +279,12 @@ tracks, frame rate above 60 with four views. The recomp's own renderer
   blend operation at `001A5220`. The game writes some of these directly, so they
   are read at each draw. The scene's ground shadow is a subtracting blend.
 
+- Vertex buffers the game has ever locked may change at any time, so they go with every frame, in 16 MB of room
+  (`VERTEX_PASSING`). On maps with many objects, those it only locked to fill them took all of it, and what is made anew
+  each frame and drawn last (leaves, text, the cards of riders put back) was left out without a word. Now, once a frame
+  asks for more than 4 MB, buffers that did not change are kept on the card, and a block that finds no room goes to the
+  kept part. The log says `draws left out for want of room` if any still are (`tools\test_capture_room.py`).
+
 ## What this should give, and what it will not
 
 Estimates until stage 5 measures them:

@@ -4,26 +4,33 @@
 <title>QPR2 Studio: tracks</title>
 <style>
   html,body{margin:0;height:100%;background:#0d0f12;color:#ddd;font:13px system-ui,sans-serif;overflow:hidden}
-  body{display:grid;grid-template-columns:78px 58px 1fr 320px;grid-template-rows:46px auto 1fr}
-  /* left to right: sections (shell.js), tools, the view, what is selected; the tool's settings run along the top */
-  #sections{grid-row:2/-1}
-  #options{grid-column:2/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;min-height:46px;box-sizing:border-box;padding:6px 12px;background:#13161a;border-bottom:1px solid #22272d}
-  #toolname{width:72px;color:#f08020}
-  .opt{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
-  #options label{display:flex;gap:6px;margin:0;align-items:center}
-  #options input[type=range]{width:110px}
-  #options input[type=number]{width:64px}
-  #options label>span,#options label>b{min-width:24px}
-  #options .row{margin:0}
-  #scatterbox input[type=range]{width:76px}
-  #scatterchosen{max-width:260px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#8d96a0}
-  #help{flex:1;min-width:120px;text-align:right;color:#8d96a0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  body{display:grid;grid-template-columns:78px 58px 1fr 344px;grid-template-rows:46px 1fr}
+  /* left to right: sections (shell.js), tools, the view, and one panel with every setting (layers.js) */
+  /* the header's right side stays where it is when "unsaved" comes and goes */
+  #head>*{order:2} #head #brand{order:0} #head .left{order:0} #head #status,#head #unsaved{order:1}
+  #tabs{display:flex;padding:4px 10px 0;border-bottom:1px solid #22272d}
+  #tabs button{flex:1;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:10px 4px 8px;color:#8d96a0;font-size:14px}
+  #tabs button:hover{color:#ddd}
+  #tabs button.on{color:#f08020;border-color:#f08020;background:none}
+  #tooltab{display:flex;flex-direction:column;flex:1;min-height:0}
+  #tooloptions .opt{padding:2px 0 8px}
+  #tooloptions label{grid-template-columns:140px 1fr minmax(26px,auto)}
+  #tooloptions label input[type=checkbox]{justify-self:start}
+  #tooloptions label b,#tooloptions label>span:last-child{font-weight:600}
+  #help.under{display:none}                /* a panel lies along the bottom */
+  .modes{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:4px 0 10px}
+  .modes button{padding:9px 2px}
+  #scatterchosen{display:block;color:#8d96a0;margin-top:6px}
+  #help{position:absolute;left:50%;transform:translateX(-50%);bottom:10px;z-index:2;width:max-content;max-width:calc(100% - 40px);box-sizing:border-box;text-align:center;background:#000b;border:1px solid #2b3037;border-radius:6px;padding:6px 14px;color:#b8c0c9;pointer-events:none}
   details.pop{position:relative}
   details.pop>summary{list-style:none;cursor:pointer;background:#0a0c0e;border:1px solid #2b3037;border-radius:3px;padding:5px 9px}
   details.pop>summary:hover{border-color:#f08020}
   details.pop>summary::-webkit-details-marker{display:none}
   details.pop>summary::after{content:" \25BE";color:#8d96a0}
   details.pop>div{position:absolute;left:0;top:calc(100% + 6px);z-index:20;width:300px;max-height:70vh;overflow:auto;background:#101215;border:1px solid #2b3037;border-radius:8px;padding:10px;box-shadow:0 8px 24px #000a}
+  details.pop.right>div{left:auto;right:0;width:230px}
+  details.pop.right>summary::after{content:"\25BE"}
+  #testmenu{margin-left:-10px}
   details.pop label{justify-content:space-between}
   main{position:relative;min-height:0;overflow:hidden}
   #head{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:0 12px;background:#0a0c0e;border-bottom:1px solid #22272d;min-width:0}
@@ -37,7 +44,7 @@
   #rail button kbd{position:absolute;top:2px;right:3px;font:9px ui-monospace,monospace;color:#7b8590}
   #rail button.on{background:#f08020;border-color:#f08020;color:#1a0d00}
   #rail button.on kbd{color:#ffd9b0}
-  .grp kbd,#options button kbd,#nodebox kbd{margin-left:4px;font-size:10px}
+  .grp kbd,#tooloptions button kbd,#nodebox kbd,#head .pop kbd{margin-left:4px;font-size:10px}
   .grp button.on kbd{color:#ffd9b0}
   #nodebox input[type=checkbox]{justify-self:start}
   #nodebox .slide{display:flex;gap:6px;align-items:center}
@@ -72,8 +79,15 @@
   .seg{display:flex;gap:2px;background:#0a0c0e;border:1px solid #2b3037;border-radius:6px;padding:2px;margin:4px 0 8px}
   .seg button{flex:1;border:0;background:none}
   .seg button.on{background:#f08020;color:#111}
-  #layers{position:absolute;left:8px;top:52px;bottom:60px;z-index:4;width:250px;overflow:auto;background:#101215f2;border:1px solid #2b3037;border-radius:8px;padding:10px}
-  #profile{position:absolute;left:8px;right:8px;bottom:52px;z-index:4;height:min(270px,45%);display:none;flex-direction:column;background:#101215f7;border:1px solid #2b3037;border-radius:8px;padding:6px 8px;box-sizing:border-box}
+  #layers{overflow:auto;flex:1;min-height:0;padding:12px 14px}
+  #findthing{width:100%;box-sizing:border-box;padding:6px 8px;margin-bottom:8px}
+  .layer{display:flex;align-items:center;gap:8px;border-bottom:1px solid #1d2229}
+  .layer i{width:9px;height:9px;border-radius:2px;flex:none}
+  .layer .opens{flex:1;display:flex;justify-content:space-between;border:0;background:none;text-align:left;padding:7px 0}
+  .layer .opens:not(:disabled):hover{color:#f08020}
+  .layer.none .opens,.layer small,.more{color:#7b8590}
+  .more{padding:4px 34px}
+  #profile{position:absolute;left:8px;right:8px;bottom:8px;z-index:4;height:min(270px,45%);display:none;flex-direction:column;background:#101215f7;border:1px solid #2b3037;border-radius:8px;padding:6px 8px;box-sizing:border-box}
   #profile .tools{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
   #profile .tools label{display:flex;grid-template-columns:none;gap:6px;margin:0;align-items:center}
   #profile .tools button.on{background:#f08020;color:#1a0d00;border-color:#f08020}
@@ -81,8 +95,7 @@
   #profile .tools input[type=number]{width:56px}
   #profile .gap{flex:1}
   #pfcanvas{flex:1;min-height:0;width:100%;touch-action:none;margin-top:4px}
-  #addbtn{position:absolute;left:8px;bottom:8px;z-index:3;padding:9px 14px}
-  #add{position:absolute;left:8px;right:8px;bottom:52px;z-index:5;max-height:min(330px,70%);display:flex;flex-direction:column;background:#101215f5;border:1px solid #2b3037;border-radius:8px;padding:8px 10px}
+  #add{position:absolute;left:8px;right:8px;bottom:8px;z-index:5;max-height:min(330px,70%);display:flex;flex-direction:column;background:#101215f5;border:1px solid #2b3037;border-radius:8px;padding:8px 10px}
   #addhead{display:flex;gap:6px;align-items:center;margin-bottom:6px}
   #addhead .gap{flex:1}
   #addbody{overflow:auto;min-height:0}
@@ -90,10 +103,10 @@
   #add.making{max-height:80%}
   #add.making #shapes{display:grid}
   #add.making #palette,#add.making .picking{display:none}
-  #mapset{position:absolute;top:8px;right:8px;bottom:8px;z-index:6;width:min(460px,92%);display:none;flex-direction:column;background:#101215f7;border:1px solid #2b3037;border-radius:8px}
-  #mapset .head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #22272d}
-  #pages{display:flex;flex-wrap:wrap;gap:4px;padding:8px 12px 0}
-  .page{display:none;overflow:auto;padding:4px 12px 16px;min-height:0}
+  #mapset{flex-direction:column;flex:1;min-height:0}
+  #pages{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:10px 14px 0}
+  #pages button{padding:7px 2px}
+  .page{display:none;overflow:auto;padding:4px 14px 16px;min-height:0}
   .page.on{display:block}
   h2{font-size:13px;margin:14px 0 6px;color:#8ab4e8}
   p{margin:6px 0}
@@ -101,7 +114,7 @@
   input,select,button{background:#0a0c0e;color:#eee;border:1px solid #2b3037;border-radius:3px;padding:3px 5px;font:inherit;min-width:0}
   button{cursor:pointer;padding:5px 9px}
   button.on{background:#f08020;color:#111;border-color:#f08020}
-  #kinds label,.tick{display:inline-flex;gap:3px;margin-right:8px}
+  .tick{display:inline-flex;gap:3px;margin-right:8px}
   #status{margin:6px 0 0;color:#fd8;min-height:1.3em}
   #palette{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:4px}
   #palette button{display:flex;flex-direction:column;align-items:center;padding:3px;font-size:11px;overflow:hidden}
@@ -117,10 +130,9 @@
   .want{border-left:3px solid #e05050;background:#1b1f25;border-radius:3px;padding:4px 6px;margin:3px 0;display:flex;gap:6px;align-items:center;justify-content:space-between}
   .want.ok{border-color:#40c060}
   .row{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0}
-  #things{max-height:180px;overflow:auto;border:1px solid #22272d;border-radius:3px}
-  #things div{padding:2px 6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #things div:hover{background:#1d2229}
-  #things div.on{background:#f08020;color:#111}
+  .thing{padding:3px 6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .thing:hover{background:#1d2229}
+  .thing.on{background:#f08020;color:#111}
   .version{display:flex;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid #fff2}
   .version>div{flex:1;min-width:0} .version small{display:block;opacity:.7} .version button{flex:none}
   #library{position:fixed;inset:0;background:#000c;z-index:50;display:flex;align-items:center;justify-content:center}
@@ -142,90 +154,21 @@
 </style>
 <div id="keys"><div class="panel"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="font-size:16px">Shortcuts</h2><button id="keysclose">Close</button></div><div class="cols"></div></div></div>
 <header id="head">
-  <label>Track <select id="track"></select></label>
-  <button id="maps" title="All your maps and the originals: open, copy to another mode, rename, delete">Map library</button>
-  <button id="mapsetbtn" title="Look, weather, ground, pictures, flyover and checks">Map settings</button>
-  <span class="sep"></span>
-  <button id="save" class="primary" title="Ctrl+S">Save</button>
-  <button id="testgame" title="Saves, then starts the game straight in this map">Test in game</button><button id="testhere" title="Saves, then starts the game with you at the middle of the view, facing the way you look. The map's own start stays where it is. (Shift + T)">Test from here</button>
-  <span class="sep"></span>
+  <label class="left">Track <select id="track"></select></label>
+  <button id="maps" class="left" title="All your maps and the originals: open, copy to another mode, rename, delete">Map library</button>
   <button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y or Ctrl+Shift+Z">Redo</button>
-  <button id="revert">Remove my changes</button>
   <div id="status"></div>
+  <button id="save" class="primary" title="Ctrl+S">Save</button>
+  <button id="testgame" title="Saves, then starts the game straight in this map">&#9654; Test in game</button>
+  <details class="pop right" id="testmenu"><summary aria-label="Other ways to test" title="Other ways to test"></summary><div><button id="testhere" title="Saves, then starts the game with you at the middle of the view, facing the way you look. The map's own start stays where it is. (Shift + T)">Test from here <kbd>Shift + T</kbd></button><div>Starts you at the middle of the view, facing the way you look.</div></div></details>
   <button id="keysbtn" title="Every shortcut (F1 or ?)">Keys <kbd>?</kbd></button>
 </header>
 <script src="/shell.js"></script>
-<div id="options">
-  <b id="toolname">Edit</b>
-  <div class="opt" data-for="select place">
-    <span class="grp"><button data-gizmo="move" class="on" title="Handles for moving. G moves straight away, following the pointer">Move<kbd>Q</kbd></button><button data-gizmo="rotate" title="Handles for turning. R turns straight away">Turn<kbd>W</kbd></button><button data-gizmo="scale" title="Handles for size. S scales straight away">Scale<kbd>E</kbd></button></span>
-  </div>
-  <div class="opt" data-for="line route">
-    <button id="linefromcp" title="A computer riders' line through the checkpoints">AI line from checkpoints</button>
-  </div>
-  <div class="opt" data-for="line"><button id="lineclear">Draw a new line</button></div>
-
-  <div class="opt" data-for="sculpt paint road" id="noground">
-    <span>This map uses its original ground.</span><button id="toground">Make new ground&hellip;</button>
-  </div>
-  <div class="opt has-ground" data-for="sculpt" id="sculptbox">
-    <div class="row" id="brushes" title="Flatten levels to the height where you press; hold it until the middle of the brush is exactly flat. Cliff lifts a plateau that many metres above where you press."><button data-brush="raise" class="on">Raise</button><button data-brush="lower">Lower</button><button data-brush="smooth">Smooth</button><button data-brush="flatten">Flatten</button><button data-brush="cliff">Cliff</button><button data-brush="slope">Slope</button><button data-brush="jump">Jump</button></div>
-    <div id="jumpbox" class="opt" style="display:none" title="Press where the jump should start, drag the way it is ridden, and let go. A click alone points it away from you. It adds onto the ground, so it follows slopes and banks.">
-      <div class="row" id="jumpkinds"></div>
-      <label>Height (m) <input type="range" id="jheight" min="0.5" max="8" step="0.5"> <span></span></label>
-      <label>Length (m) <input type="range" id="jlength" min="8" max="90"> <span></span></label>
-      <label>Width (m) <input type="range" id="jwidth" min="4" max="40"> <span></span></label>
-    </div>
-    <div id="slopebox" class="opt" style="display:none" title="Click where it starts, then where it ends. Each height starts as the ground's: raise the end for a climb.">
-      <label>Start height (m) <input type="number" id="slfrom" step="0.5"></label>
-      <label>End height (m) <input type="number" id="slto" step="0.5"></label>
-      <label>Width (m) <input type="range" id="slwidth" min="6" max="120"> <span></span></label>
-      <label>Soft edge (m) <input type="range" id="slsoft" min="2" max="60"> <span></span></label>
-      <span id="slinfo"></span><button id="slmake">Make the slope (Enter)</button>
-    </div>
-  </div>
-
-  <div class="opt has-ground" data-for="paint" id="paintbox">
-    <details class="pop"><summary id="paintname">Texture</summary><div>
-      <div class="swatches" id="swatches"></div>
-      <div id="largenote" style="display:none">A large map: paint sets how the ground looks and drives. Changes are
-        kept in 128 m tiles; Save writes the ones you touched. It is drawn by the Vulkan renderer.</div>
-      <div class="small-only">
-        <h2>Add a game texture</h2>
-        <div class="row"><select id="texworld"></select><input id="texfind" placeholder="search" size="14"></div>
-        <div class="swatches" id="texgrid"></div>
-        <label>Add colour <input type="color" id="addcolour" value="#d04818"></label>
-        <label>Add picture <input type="file" id="addimage" accept="image/*"></label>
-      </div>
-    </div></details>
-    <label class="small-only" title="How the selected texture drives. Auto drives like the original tracks that use it; grip and dust follow the surface.">Drives as <select id="surface"></select></label>
-  </div>
-
-  <div class="opt has-ground" id="brushsliders">
-    <label title="Over the view: Ctrl+wheel"><span>Brush size <b id="bradiusn">18</b> m</span> <input type="range" id="bradius" min="3" max="80" value="18"></label>
-    <label id="bstrengthrow" title="Over the view: Alt+wheel"><span>Strength <b id="bstrengthn">8</b></span> <input type="range" id="bstrength" min="1" max="30" value="8"></label>
-  </div>
-
-  <div class="opt has-ground" data-for="road" id="roadbox">
-    <button id="rnew">New trail <kbd>Enter</kbd></button>
-  </div>
-
-  <div class="opt" data-for="scatter" id="scatterbox">
-    <label>Brush size (m) <input type="range" id="sradius" min="3" max="80"> <span></span></label>
-    <label>Room between (m) <input type="range" id="sspacing" min="1" max="40"> <span></span></label>
-    <label>Smallest (%) <input type="range" id="ssmall" min="20" max="300"> <span></span></label>
-    <label>Largest (%) <input type="range" id="slarge" min="20" max="300"> <span></span></label>
-    <label>Keep trails clear <input type="checkbox" id="sclear"></label>
-    <label title="Takes away only the models chosen. Holding Shift does the same">Erase <input type="checkbox" id="serase"></label>
-    <button id="scattermodels">Choose models</button>
-    <span id="scatterchosen"></span>
-  </div>
-  <div id="help"></div>
-</div>
 <nav id="rail">
   <button data-tool="select" class="on" title="Pick, move and edit things (1)"><b>&#8598;</b>Edit<kbd>1</kbd></button>
   <button data-tool="route" title="Add race checkpoints (2)"><b>&#9873;</b>Route<kbd>2</kbd></button>
   <button data-tool="line" title="Where computer riders drive (3)"><b>&#12336;</b>AI line<kbd>3</kbd></button>
+  <button id="addbtn" title="Objects, ramps, water, boost pads (A)"><b>+</b>Add<kbd>A</kbd></button>
   <hr>
   <button data-tool="sculpt" title="Raise, lower, smooth the ground (4)"><b>&#9650;</b>Sculpt<kbd>4</kbd></button>
   <button data-tool="paint" title="Paint textures on the ground (5)"><b>&#9680;</b>Paint<kbd>5</kbd></button>
@@ -236,17 +179,9 @@
   <canvas id="view"></canvas><canvas id="over"></canvas><canvas id="map" style="display:none"></canvas>
   <div id="bar">
     <span class="grp"><button id="to3d" class="on" title="Tab switches">3D</button><button id="to2d">Map</button></span>
+    <span id="gizmos"><span class="grp"><button data-gizmo="move" class="on" title="Handles for moving. G moves straight away, following the pointer">Move<kbd>Q</kbd></button><button data-gizmo="rotate" title="Handles for turning. R turns straight away">Turn<kbd>W</kbd></button><button data-gizmo="scale" title="Handles for size. S scales straight away">Scale<kbd>E</kbd></button></span></span>
     <button id="snap" title="Half metres, 15 degrees, tenths. Holding Ctrl does the same">Snap</button>
-    <button id="layersbtn" title="What is shown, and everything in this map by name">Layers &amp; list</button>
   </div>
-  <div id="layers" style="display:none">
-    <input id="findthing" placeholder="search this map" size="24">
-    <div id="things"></div>
-    <h2>Show</h2><div id="kinds"></div>
-    <label class="tick"><input type="checkbox" id="atmo" checked> Sky, fog and water as the game draws them</label>
-    <label class="tick"><input type="checkbox" id="litview" checked> Shadows and lamps as the game draws them</label>
-  </div>
-  <button id="addbtn" class="primary" title="A">+ Add object</button>
   <div id="add" style="display:none">
     <div id="addhead">
       <select id="group" class="picking"></select><input id="find" class="picking" placeholder="search" size="14">
@@ -303,9 +238,127 @@
     </div>
     <canvas id="pfcanvas"></canvas>
   </div>
+  <div id="help"></div>
+  <div id="info"></div>
+</main>
+<aside>
+  <div id="tabs" role="tablist"><button data-tab="tool" role="tab" class="on" title="The tool in hand, and what is selected">Tool</button><button data-tab="layers" role="tab" title="Show, hide and find everything on the map (L)">Layers</button><button data-tab="map" role="tab" title="Look, weather, ground, pictures, checks, earlier versions (M)">Map</button></div>
+  <div id="tooltab">
+  <div id="ihead">
+    <div id="ikind"></div><div id="ititle"></div>
+    <div id="selactions">
+      <button id="drop" class="primary" title="End">Put on ground</button>
+      <button id="copy" title="Ctrl+D">Duplicate</button><button id="dupmove" title="Shift+D: copies it and lets you move the copy">Duplicate + move</button>
+      <button id="remove" title="Delete or X">Delete</button>
+      <button id="lower" title="Page Down">Lower</button><button id="raise" title="Page Up">Raise</button>
+    </div>
+  </div>
+  <div id="ibody">
+<div id="tooloptions">
+  <div class="opt" data-for="line route">
+    <button id="linefromcp" title="A computer riders' line through the checkpoints">AI line from checkpoints</button>
+  </div>
+  <div class="opt" data-for="line"><button id="lineclear">Draw a new line</button></div>
+
+  <div class="opt" data-for="sculpt paint road" id="noground">
+    <span>This map uses its original ground.</span><button id="toground">Make new ground&hellip;</button>
+  </div>
+  <div class="opt has-ground" data-for="sculpt" id="sculptbox">
+    <div class="modes" id="brushes" title="Flatten levels to the height where you press; hold it until the middle of the brush is exactly flat. Cliff lifts a plateau that many metres above where you press."><button data-brush="raise" class="on">Raise</button><button data-brush="lower">Lower</button><button data-brush="smooth">Smooth</button><button data-brush="flatten">Flatten</button><button data-brush="cliff">Cliff</button><button data-brush="slope">Slope</button><button data-brush="jump">Jump</button></div>
+    <div id="jumpbox" class="opt" style="display:none" title="Press where the jump should start, drag the way it is ridden, and let go. A click alone points it away from you. It adds onto the ground, so it follows slopes and banks.">
+      <div class="row" id="jumpkinds"></div>
+      <label>Height (m) <input type="range" id="jheight" min="0.5" max="8" step="0.5"> <span></span></label>
+      <label>Length (m) <input type="range" id="jlength" min="8" max="90"> <span></span></label>
+      <label>Width (m) <input type="range" id="jwidth" min="4" max="40"> <span></span></label>
+    </div>
+    <div id="slopebox" class="opt" style="display:none" title="Click where it starts, then where it ends. Each height starts as the ground's: raise the end for a climb.">
+      <label>Start height (m) <input type="number" id="slfrom" step="0.5"></label>
+      <label>End height (m) <input type="number" id="slto" step="0.5"></label>
+      <label>Width (m) <input type="range" id="slwidth" min="6" max="120"> <span></span></label>
+      <label>Soft edge (m) <input type="range" id="slsoft" min="2" max="60"> <span></span></label>
+      <span id="slinfo"></span><button id="slmake">Make the slope (Enter)</button>
+    </div>
+  </div>
+
+  <div class="opt has-ground" id="brushsliders">
+    <label title="Over the view: Ctrl+wheel"><span>Brush size <b id="bradiusn">18</b> m</span> <input type="range" id="bradius" min="3" max="80" value="18"></label>
+    <label id="bstrengthrow" title="Over the view: Alt+wheel"><span>Strength <b id="bstrengthn">8</b></span> <input type="range" id="bstrength" min="1" max="30" value="8"></label>
+  </div>
+  <div class="opt has-ground" data-for="paint" id="paintbox">
+    <h2 id="paintname">Texture</h2>
+      <div class="swatches" id="swatches"></div>
+      <div id="largenote" style="display:none">A large map: paint sets how the ground looks and drives. Changes are
+        kept in 128 m tiles; Save writes the ones you touched. It is drawn by the Vulkan renderer.</div>
+      <div class="small-only">
+        <h2>Add a game texture</h2>
+        <div class="row"><select id="texworld"></select><input id="texfind" placeholder="search" size="14"></div>
+        <div class="swatches" id="texgrid"></div>
+        <label>Add colour <input type="color" id="addcolour" value="#d04818"></label>
+        <label>Add picture <input type="file" id="addimage" accept="image/*"></label>
+      </div>
+    <label class="small-only" title="How the selected texture drives. Auto drives like the original tracks that use it; grip and dust follow the surface.">Drives as <select id="surface"></select></label>
+  </div>
+
+
+  <div class="opt has-ground" data-for="road" id="roadbox">
+    <button id="rnew">New trail <kbd>Enter</kbd></button>
+  </div>
+
+  <div class="opt" data-for="scatter" id="scatterbox">
+    <label>Brush size (m) <input type="range" id="sradius" min="3" max="80"> <span></span></label>
+    <label>Room between (m) <input type="range" id="sspacing" min="1" max="40"> <span></span></label>
+    <label>Smallest (%) <input type="range" id="ssmall" min="20" max="300"> <span></span></label>
+    <label>Largest (%) <input type="range" id="slarge" min="20" max="300"> <span></span></label>
+    <label>Keep trails clear <input type="checkbox" id="sclear"></label>
+    <label title="Takes away only the models chosen. Holding Shift does the same">Erase <input type="checkbox" id="serase"></label>
+    <button id="scattermodels">Choose models</button>
+    <span id="scatterchosen"></span>
+  </div>
+</div>
+    <div id="nodebox" style="display:none">
+      <div id="trailhand">
+        <div class="seg" id="tscope" title="What the settings below, dragging and Delete work on. It is shown in orange"><button data-scope="point">This point</button><button data-scope="stretch">Stretch</button><button data-scope="all">Whole trail</button></div>
+        <div id="tspart"></div>
+        <div class="row" id="trailacts"><button id="rheights" title="The trail from the side: pull or draw its line to make climbs, dips and jumps">Height view <kbd>H</kbd></button>
+          <button id="rpoint" title="Del">Delete point</button><button id="rdelete">Delete trail</button></div>
+      </div>
+      <label style="margin-top:10px"><span id="rwidthname">Width (m)</span> <span class="slide"><input type="range" id="rwidth" min="3" max="30" value="8"> <b id="rwidthn">8</b></span></label>
+      <div class="row"><button id="nsame">Same width as the trail</button></div>
+      <div id="trailshape"><h2>Shape the ground</h2>
+        <div>Levels the trail side to side and takes out its bumps; hills stay. Only the orange part is changed.</div>
+        <label>Raise or dig (m) <input type="number" id="tsraise" title="Below 0 digs" value="0" step="0.5" min="-20" max="20"></label>
+        <label>Bank the corners (&deg;) <input type="number" id="tsbank" value="10" min="0" max="30"></label>
+        <label>Corner berms (m) <input type="number" id="tsberm" value="0" step="0.5" min="0" max="6"></label>
+        <label>Soft edge (m) <input type="number" id="tssoft" value="8" min="2" max="60"></label>
+        <label id="tsendsrow" title="How far the shaping takes to come in and go out at the two ends of the part">Blend the ends (m) <input type="number" id="tsends" value="12" min="0" max="80"></label>
+        <label title="Adds Raise, bank and berms to the ground as it is, so jumps, whoops and what you sculpted stay">Keep jumps, bumps <input type="checkbox" id="tsbumps"></label>
+        <label title="Pressing again takes back the last try on this same part first, so you can change the numbers until it is right">Replace my last try <input type="checkbox" id="tsagain" checked></label>
+        <button id="tsmake" class="primary">Shape the ground</button>
+      </div>
+      <h2>Surface</h2>
+      <div class="swatches" id="roadkinds" title="The whole trail has one kind"></div>
+      <div id="routebox" style="display:none"><h2>Race</h2>
+        <label title="The checkpoints, start and computer riders' line are laid along this trail, and again when you change it. Respawn walls across it are removed">This is the race route <input type="checkbox" id="rroute"></label>
+        <div class="row"><button id="rlay">Lay out the race again</button></div></div>
+    </div>
+    <div id="box"></div>
+    <p><button id="addcp">Add checkpoint after</button></p>
+    <div class="row" id="arrayrow"><button id="toprefab" title="P: keeps the chosen objects together as a group of your own, for any map">Save as a group</button>
+      <button id="arrayit" title="Copies in a row along its own length: fences, tyre walls, trees">Repeat in a row</button>
+      <label title="How many there will be in the row, counting the one you have">Copies <input type="number" id="arrayn" value="5" min="2" max="60" style="width:52px"></label>
+      <label title="Space left between one copy and the next, in metres">Gap (m) <input type="number" id="arraygap" value="0" step="0.5" style="width:58px"></label></div>
+    <div id="racebox"></div>
+  </div>
+  </div>
+  <div id="layers" style="display:none">
+    <input id="findthing" placeholder="Search this map">
+    <div id="things"></div>
+    <h2>View</h2>
+    <label class="tick"><input type="checkbox" id="atmo" checked> Sky, fog and water as the game draws them</label>
+    <label class="tick"><input type="checkbox" id="litview" checked> Shadows and lamps as the game draws them</label>
+  </div>
   <div id="mapset">
-    <div class="head"><h2 style="margin:0">Map settings</h2><button id="mapsetclose">Close</button></div>
-    <div id="pages"><button data-page="looks" class="on">Look</button><button data-page="ground">Ground</button><button data-page="camera">Pictures &amp; flyover</button><button data-page="checks">Check</button><button data-page="versions">Earlier versions</button><button data-page="all">All settings</button></div>
+    <div id="pages"><button data-page="looks" class="on">Look</button><button data-page="ground">Ground</button><button data-page="camera">Pictures</button><button data-page="checks">Check</button><button data-page="versions">Versions</button><button data-page="all">All settings</button></div>
     <div class="page on" data-name="looks">
       <div id="lookbox">
         <h2>Look of the track</h2>
@@ -408,56 +461,10 @@
         <p><button id="verkeep" title="Gives the map as last saved a name, so it is never thinned out">Name the saved map</button></p>
         <div id="verlist"></div>
       </div>
-      <div id="vernone">Only your own maps have versions. Copy this track in the Map library to make it yours.</div>
+      <div id="vernone">Only your own maps have versions. Copy this track in the Map library to make it yours.
+        <p><button id="revert">Remove my changes to this track</button></p></div>
     </div>
     <div class="page" data-name="all"><h2>Track settings</h2><div id="trackfields"></div></div>
-  </div>
-  <div id="info"></div>
-</main>
-<aside>
-  <div id="ihead">
-    <div id="ikind"></div><div id="ititle"></div>
-    <div id="selactions">
-      <button id="drop" class="primary" title="End">Put on ground</button>
-      <button id="copy" title="Ctrl+D">Duplicate</button><button id="dupmove" title="Shift+D: copies it and lets you move the copy">Duplicate + move</button>
-      <button id="remove" title="Delete or X">Delete</button>
-      <button id="lower" title="Page Down">Lower</button><button id="raise" title="Page Up">Raise</button>
-    </div>
-  </div>
-  <div id="ibody">
-    <div id="nodebox" style="display:none">
-      <div id="trailhand">
-        <div class="seg" id="tscope" title="What the settings below, dragging and Delete work on. It is shown in orange"><button data-scope="point">This point</button><button data-scope="stretch">Stretch</button><button data-scope="all">Whole trail</button></div>
-        <div id="tspart"></div>
-        <div class="row" id="trailacts"><button id="rheights" title="The trail from the side: pull or draw its line to make climbs, dips and jumps">Height view <kbd>H</kbd></button>
-          <button id="rpoint" title="Del">Delete point</button><button id="rdelete">Delete trail</button></div>
-      </div>
-      <label style="margin-top:10px"><span id="rwidthname">Width (m)</span> <span class="slide"><input type="range" id="rwidth" min="3" max="30" value="8"> <b id="rwidthn">8</b></span></label>
-      <div class="row"><button id="nsame">Same width as the trail</button></div>
-      <div id="trailshape"><h2>Shape the ground</h2>
-        <div>Levels the trail side to side and takes out its bumps; hills stay. Only the orange part is changed.</div>
-        <label>Raise or dig (m) <input type="number" id="tsraise" title="Below 0 digs" value="0" step="0.5" min="-20" max="20"></label>
-        <label>Bank the corners (&deg;) <input type="number" id="tsbank" value="10" min="0" max="30"></label>
-        <label>Corner berms (m) <input type="number" id="tsberm" value="0" step="0.5" min="0" max="6"></label>
-        <label>Soft edge (m) <input type="number" id="tssoft" value="8" min="2" max="60"></label>
-        <label id="tsendsrow" title="How far the shaping takes to come in and go out at the two ends of the part">Blend the ends (m) <input type="number" id="tsends" value="12" min="0" max="80"></label>
-        <label title="Adds Raise, bank and berms to the ground as it is, so jumps, whoops and what you sculpted stay">Keep jumps, bumps <input type="checkbox" id="tsbumps"></label>
-        <label title="Pressing again takes back the last try on this same part first, so you can change the numbers until it is right">Replace my last try <input type="checkbox" id="tsagain" checked></label>
-        <button id="tsmake" class="primary">Shape the ground</button>
-      </div>
-      <h2>Surface</h2>
-      <div class="swatches" id="roadkinds" title="The whole trail has one kind"></div>
-      <div id="routebox" style="display:none"><h2>Race</h2>
-        <label title="The checkpoints, start and computer riders' line are laid along this trail, and again when you change it. Respawn walls across it are removed">This is the race route <input type="checkbox" id="rroute"></label>
-        <div class="row"><button id="rlay">Lay out the race again</button></div></div>
-    </div>
-    <div id="box"></div>
-    <p><button id="addcp">Add checkpoint after</button></p>
-    <div class="row" id="arrayrow"><button id="toprefab" title="P: keeps the chosen objects together as a group of your own, for any map">Save as a group</button>
-      <button id="arrayit" title="Copies in a row along its own length: fences, tyre walls, trees">Repeat in a row</button>
-      <label title="How many there will be in the row, counting the one you have">Copies <input type="number" id="arrayn" value="5" min="2" max="60" style="width:52px"></label>
-      <label title="Space left between one copy and the next, in metres">Gap (m) <input type="number" id="arraygap" value="0" step="0.5" style="width:58px"></label></div>
-    <div id="racebox"></div>
   </div>
 </aside>
 <div id="newmap">
@@ -485,15 +492,14 @@
 </div>
 <script>
 const COLOURS={checkpoint:"#ff4040","start line":"#ffffff",grid:"#40ff60",respawn:"#40d0ff",
-  "trick box":"#ff60ff",arch:"#e05050",object:"#ff9020",other:"#ffd040","AI line":"#40f0e0",water:"#40a0e0",trail:"#ffe040"};
-const KIND_NAMES={grid:"start positions",trail:"trail points"};
+  "trick box":"#ff60ff",arch:"#e05050",object:"#ff9020",other:"#ffd040","AI line":"#40f0e0",water:"#40a0e0",trail:"#ffe040",lamp:"#ffb060"};
 const $=s=>document.querySelector(s), cv=$("#map"), ctx=cv.getContext("2d");
 let track=null, paintedGround=null, view={x:0,z:0,scale:1}, picked=null, mapHeld=null, dirty=false;
 let prefabs=[];
 let list=null, past=[], future=[], library=new Map(), textureNames=[], tool="select", placing=null;
 let snapping=false, listed="";
 const brush={mode:"raise",radius:18,strength:8,texture:0};
-const shown=new Set(["checkpoint","start line","grid","respawn","trick box","arch","object","AI line","water","trail"]);
+const shown=new Set(["checkpoint","start line","grid","respawn","trick box","arch","object","AI line","water","trail","lamp"]);
 const IDENTITY=[1,0,0,0,1,0,0,0,1];
 
 function say(text){$("#status").textContent=text}
@@ -696,7 +702,7 @@ cv.onpointerdown=e=>{
     const chosen=View3D.selection();
     View3D.choose(chosen.includes(best)?chosen.filter(q=>q!==best):[best,...chosen]); showBox(); drawMap(); return;
   }
-  if(best){if(!View3D.selection().includes(best)) View3D.choose([best]); picked=best; showBox()}
+  if(best){showTab("tool"); if(!View3D.selection().includes(best)) View3D.choose([best]); picked=best; showBox()}
   mapHeld={x,y,box:best,start:best&&[...best.position],moved:false}; drawMap();
 };
 cv.onpointermove=e=>{
@@ -749,28 +755,6 @@ const heading=b=>Math.atan2(b.rotation[6],b.rotation[8])*180/Math.PI;
 function turn(b,degrees){
   const d=(degrees-heading(b))*Math.PI/180, c=Math.cos(d), s=Math.sin(d), r=b.rotation;
   for(let i=0;i<9;i+=3){const x=r[i], z=r[i+2]; r[i]=x*c+z*s; r[i+2]=-x*s+z*c}
-}
-// everything on the track by name, to find and select things that are hard to see
-function showThings(){
-  const wanted=$("#findthing").value.trim().toLowerCase(), chosen=new Set(View3D.selection());
-  const state=[track.name,track.boxes.length,wanted,trailPick&&[trailPick.road,...trailNodes()].join("+"),trails().map(t=>t.kind+t.points.length+!!t.route).join(),...[...chosen].map(b=>track.boxes.indexOf(b)),picked&&picked.name].join();
-  if(state===listed) return;
-  listed=state;
-  const el=$("#things"); el.textContent="";
-  const sorted=track.boxes.filter(b=>b.kind!=="AI line").sort((a,b)=>a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name,undefined,{numeric:true}));
-  listTrails(el,wanted);
-  for(const b of sorted){
-    const text=b.name.replace(/\.clm$/i,"");
-    if(wanted&&!(text+" "+b.kind).toLowerCase().includes(wanted)) continue;
-    const row=document.createElement("div"); row.textContent=text; row.title=b.kind;
-    row.style.borderLeft="3px solid "+COLOURS[b.kind]; if(chosen.has(b)) row.className="on";
-    row.onclick=e=>{
-      const now=View3D.selection();
-      View3D.choose(e.shiftKey?(now.includes(b)?now.filter(c=>c!==b):[b,...now]):[b]);
-      shown.add(b.kind); showBox(); if(!e.shiftKey) View3D.frame(); redraw();
-    };
-    el.append(row);
-  }
 }
 function showBox(){
   if(picked&&tool==="select") trailPick=null;            // one or the other is in hand
@@ -831,16 +815,17 @@ function showBox(){
 function showHead(){
   if(!track) return;                    // the first tool is chosen before a map is open
   const trail=trailHand(), laying=tool==="road"&&!!track.terrain?.tiled, chosen=View3D.selection();
-  const b=trail||laying?null:picked;
+  const brushing=["sculpt","paint","scatter"].includes(tool), b=trail||laying||brushing?null:picked;     // a brush has nothing to do with the selection
   $("#nodebox").style.display=trail||laying?"":"none"; $("#trailhand").style.display=trail?"":"none";
-  $("#box").style.display=trail||laying?"none":"";
+  $("#box").style.display=trail||laying||brushing?"none":"";
   $("#selactions").style.display=b?"flex":"none";
   $("#addcp").parentElement.style.display=b&&/^checkpoint \d+/i.test(b.name)?"":"none";
   $("#arrayrow").style.display=b&&b.kind==="object"?"":"none";     // groups and rows are for objects
-  $("#racebox").style.display=b||trail||laying?"none":"";
+  $("#racebox").style.display=b||trail||laying||brushing?"none":"";
   let kind="Nothing selected", title=track.custom?track.custom.name:track.name;
   if(trail){const n=trailNodes().length; kind=`Trail ${trailPick.road+1}`;
     title=trailScope==="all"?"Whole trail":n>1?`${n} of ${trail.points.length} points`:`Point ${trailPick.point+1} of ${trail.points.length}`}
+  else if(brushing){kind="Tool"; title=TOOL_NAMES[tool]}
   else if(laying){kind="New trail"; title="Click the ground to start"}
   else if(b){
     const points=b.kind==="AI line"?chosenPoints(b).length:0;
@@ -1024,7 +1009,7 @@ function addLinePoint(at){
     else{added=linePoint(lineId(),position,[],[-6,6,0]); track.boxes.push(added)}
   }
   forkFrom=null;
-  picked=added; dirty=true; shown.add("AI line"); showBox(); redraw();
+  picked=added; dirty=true; reveal("AI line"); showBox(); redraw();
   const count=linePoints().length;
   say(branching?"Keep clicking along the other way, then click an orange point to join it up."
     :count<3?`${count} of at least 3 points. Keep clicking along the track.`:`${count} points. The line closes into a loop by itself.`);
@@ -1067,7 +1052,7 @@ function lineFromCheckpoints(){
   }
   track.boxes=track.boxes.filter(b=>b.kind!=="AI line");
   spots.forEach((p,i)=>track.boxes.push(linePoint(i+1,p,[(i+1)%spots.length+1],[-6,6,0])));
-  View3D.choose([]); dirty=true; shown.add("AI line"); showBox(); redraw();
+  View3D.choose([]); dirty=true; reveal("AI line"); showBox(); redraw();
   say(`${spots.length} points through the checkpoints. It cuts straight across: move points onto the road, then Save.`);
 }
 // as the file wants it: numbered in driving order from the start
@@ -1156,7 +1141,7 @@ function addCheckpoint(at){
   }
   now.splice(where<0?now.length:where+1,0,next);
   track.settings.Checkpoints=now.join(",");
-  picked=added; dirty=true; shown.add("checkpoint"); showBox(); showSettings(); redraw();
+  picked=added; dirty=true; reveal("checkpoint"); showBox(); showSettings(); redraw();
   say(`Added checkpoint ${next} after ${after}.`);
 }
 function dropPicked(){
@@ -1186,7 +1171,7 @@ function placeObject(name,position,more){
     if(!track.custom) return say("Water can only be added to your own maps. Copy this track in the Map library first.");
     remember();
     picked={kind:"water",name:waterName(),position:[position[0],position[1]+WATER_OVER-2,position[2]],size:[40,4,40],rotation:[...IDENTITY]};
-    track.boxes.push(picked); shown.add("water"); dirty=true; if(!more) setTool("select");
+    track.boxes.push(picked); reveal("water"); dirty=true; if(!more) setTool("select");
     showBox(); redraw(); return say("Water placed. Set its level and size on the right, or pull its handles. It lies in whatever hollow you sculpt under it.");
   }
   if(isPad({name:name+".clm"})&&!track.custom) return say("Boost pads only work on your own maps. Copy this track in the Map library first.");
@@ -1362,12 +1347,12 @@ async function loadLibrary(){
 
 // ---- tools -------------------------------------------------------------------
 const HELP={scatter:"Drag over the ground to scatter the chosen models; hold Shift to take them away.",road:"Click the ground to lay trail points; drag one to move it. Shift+click a second one to choose everything between.",
-  select:"Click a thing or a trail point. Q, W, E change the handles; Shift selects more; F looks at it. Right drag turns the view (+WASD flies), wheel zooms.",
+  select:"Click a thing or a trail point; Shift takes more. Right drag turns the view, with WASD it flies.",
   line:"Where computer riders drive. Click the ground to add a point. Drag an orange point to move it, or its white handles to set the room. Past the red dashes, riders are put back. Delete removes, Esc stops.",
   route:"Click the ground to add the next checkpoint there. Select a checkpoint first to add after that one. Esc stops.",
   place:"Click the ground to place it. Shift keeps placing. Esc stops.",
   sculpt:"Hold the left button on the ground. Right drag turns the view.",
-  paint:"Hold the left button to paint. Pick the texture in the bar above."};
+  paint:"Hold the left button to paint. Pick the texture on the right."};
 // ---- trails on a large map (roads.js, editor3d.js) --------------------------------
 let trailPick=null, trailKind="dirt", trailWidth=8;          // the trail and point in hand, and what a new trail gets
 const trails=()=>track.terrain&&track.terrain.tiled?track.terrain.roads||(track.terrain.roads=[]):[];
@@ -1395,17 +1380,16 @@ function lookAtTrail(){
   const at=trailNodes().map(i=>t.points[i]), x=at.reduce((s,p)=>s+p[0],0)/at.length, z=at.reduce((s,p)=>s+p[1],0)/at.length;
   View3D.focus([x,Tiled.height(x,z)||0,z],Math.max(60,...at.map(p=>Math.hypot(p[0]-x,p[1]-z)*2.2)));
 }
-// the trails in Layers & list; the one in hand with its points
-function listTrails(el,wanted){
+// the trails in the Layers tab; the one in hand with its points
+function trailRows(){
+  const rows=[], hand=()=>{if(tool!=="road"&&tool!=="select") setTool("select")};
   trails().forEach((t,n)=>{
-    const mine=trailPick&&trailPick.road===n, kind=Roads.kindOf(t.kind).name, chosen=mine?new Set(trailNodes()):new Set();
-    const text=`Trail ${n+1}: ${kind.toLowerCase()}, ${t.points.length} points${t.route?", race route":""}`;
-    if(wanted&&!text.toLowerCase().includes(wanted)) return;
-    const row=(text,on,indent,act)=>{const d=document.createElement("div"); d.textContent=text; d.className=on?"on":"";
-      d.style.borderLeft="3px solid "+COLOURS.trail; d.style.paddingLeft=indent+"px"; d.onclick=e=>{if(tool!=="road"&&tool!=="select") setTool("select"); act(e); if(!e.shiftKey) lookAtTrail()}; el.append(d)};
-    row(text,mine&&trailScope==="all",6,()=>{pickTrail(n,0); trailScope="all"; showTrails(); showBox()});
-    if(mine) t.points.forEach((_,i)=>row(`Point ${i+1}`,chosen.has(i),20,e=>pickTrail(n,i,e.shiftKey)));
+    const mine=trailPick&&trailPick.road===n, chosen=mine?new Set(trailNodes()):new Set();
+    const text=`Trail ${n+1}: ${Roads.kindOf(t.kind).name.toLowerCase()}, ${t.points.length} points${t.route?", race route":""}`;
+    rows.push({text,find:text,on:mine&&trailScope==="all",click(){hand(); pickTrail(n,0); trailScope="all"; showTrails(); showBox(); lookAtTrail()}});
+    if(mine) t.points.forEach((_,i)=>rows.push({text:`Point ${i+1}`,find:text,indent:14,on:chosen.has(i),click(e){hand(); pickTrail(n,i,e.shiftKey); if(!e.shiftKey) lookAtTrail()}}));
   });
+  return rows;
 }
 function showTrails(){
   let t=trailPick&&trails()[trailPick.road];
@@ -1440,7 +1424,7 @@ function showSpan(t,nodes){
 }
 for(const b of document.querySelectorAll("#tscope button")) b.onclick=()=>{
   const t=trailHand(); if(!t) return;
-  if(b.dataset.scope==="stretch"&&!trailStretch(t)) return say("Shift+click a second point, in the view or in Layers & list: the stretch runs to it from this one.");
+  if(b.dataset.scope==="stretch"&&!trailStretch(t)) return say("Shift+click a second point, in the view or in Layers: the stretch runs to it from this one.");
   trailScope=b.dataset.scope; showTrails(); View3D.redraw();
 };
 function changeTrail(what){
@@ -1524,28 +1508,27 @@ function setTool(name){
     name==="sculpt"&&brush.mode==="jump"?"Press where the jump starts, drag the way it is ridden, let go.":HELP[name];
   $("#help").textContent=$("#help").title=help;
   if(name!=="road"&&name!=="select") trailPick=null;
-  showOptions(); showHead();
+  showOptions(); showHead(); showTab("tool");
   if(name==="scatter"){openAdd(true); showScatter()}
   showPalette();
-  if(name==="line"){shown.add("AI line"); const box=$("#kinds input[data-kind='AI line']"); if(box) box.checked=true}
+  if(name==="line"){reveal("AI line")}
   redraw();
 }
 const TOOL_NAMES={select:"Edit",place:"Place",route:"Route",line:"AI line",sculpt:"Sculpt",paint:"Paint",road:"Road",scatter:"Scatter"};
-// only the settings of the tool in hand are on the bar
+// only the settings of the tool in hand are in the panel
 function showOptions(){
-  $("#toolname").textContent=TOOL_NAMES[tool]||tool;
   const ground=!!track?.terrain;
-  for(const el of document.querySelectorAll("#options [data-for]")){
+  for(const el of document.querySelectorAll("#tooloptions [data-for]")){
     let on=el.dataset.for.split(" ").includes(tool);
     if(el.classList.contains("has-ground")) on=on&&ground;
     if(el.id==="noground") on=on&&!!track&&!ground;
     el.style.display=on?"":"none";
   }
-  for(const d of document.querySelectorAll("#options details")) d.open=false;
+  $("#gizmos").style.display=tool==="select"||tool==="place"?"":"none";
   showBrush();
 }
 function openAdd(on){
-  $("#add").style.display=on?"":"none";
+  $("#add").style.display=on?"":"none"; $("#addbtn").classList.toggle("on",on); $("#help").classList.toggle("under",on);
   if(!on) $("#add").classList.remove("making");
 }
 function openSettings(page){
@@ -1553,9 +1536,7 @@ function openSettings(page){
     for(const b of document.querySelectorAll("[data-page]")) b.classList.toggle("on",b.dataset.page===page);
     for(const s of document.querySelectorAll(".page")) s.classList.toggle("on",s.dataset.name===page);
   }
-  $("#mapset").style.display="flex";
-  showVersions();
-  if(track) View3D.redraw();
+  showTab("map");
 }
 function setView(flat){
   cv.style.display=flat?"block":"none"; $("#view").style.display=$("#over").style.display=flat?"none":"block";
@@ -2158,7 +2139,7 @@ async function openTrack(name,keepView){
   showBox(); showSettings(); showGround(); showCard(); showLighting(); showLooks(); fillNewLooks(); showWeather(); showIntro();
   $("#track").value=name;
   showVersions();
-  $("#revert").textContent=track.custom?"Delete this track":"Remove my changes";
+  $("#revert").style.display=track.modded?"":"none";
   say(track.custom?`Custom ${track.custom.mode} track, built on ${track.base}.`:track.modded?"Showing your changed version.":"An original track. Copy it in the Map library to change it freely.");
   redraw();
   await View3D.load(keepView);
@@ -2376,13 +2357,13 @@ function showProblems(list){
     el.append(d);
   }
 }
-$("#check").onclick=()=>{const list=checkTrack(); showProblems(list); say(list.length?`${list.length} thing(s) to look at in Map settings, Check.`:"No problems found.")};
+$("#check").onclick=()=>{const list=checkTrack(); showProblems(list); say(list.length?`${list.length} thing(s) to look at in the list.`:"No problems found.")};
 // ---- earlier versions ---------------------------------------------------------
 const megabytes=n=>n<1e6?Math.max(1,Math.round(n/1e3))+" KB":(n/1e6).toFixed(n<1e7?1:0)+" MB";
 async function showVersions(){
   const own=!!(track&&track.custom);
   $("#verown").style.display=own?"":"none"; $("#vernone").style.display=own?"none":"";
-  if(!own||$("#mapset").style.display!=="flex"||!document.querySelector('[data-page="versions"]').classList.contains("on")) return;
+  if(!own||tab!=="map"||!document.querySelector('[data-page="versions"]').classList.contains("on")) return;
   const key=track.name, box=$("#verlist");
   let found;
   try{found=(await api("/api/versions/"+key)).versions}catch(err){return say("Versions not listed: "+err.message)}
@@ -2528,7 +2509,7 @@ function updateInfo(){
 {const was=showBox; showBox=function(){was(); updateInfo()}}
 // ---- every shortcut, in one place ----------------------------------------------
 const KEYS=[
-  ["Tools",[["1 to 5","Edit, Route, AI line, Sculpt, Paint"],["Tab","3D view or flat map"],["Esc","Stop what you are doing, back to Edit"],["F","Look at the selection"],["Right mouse + drag","Turn the view (W A S D fly, Q E down and up)"],["Wheel","Zoom"],["Middle mouse + drag","Slide the view"]]],
+  ["Tools",[["1 to 5","Edit, Route, AI line, Sculpt, Paint"],["Tab","3D view or flat map"],["L","Layers: show, hide, find"],["M","The map's settings"],["Esc","Stop what you are doing, back to Edit"],["F","Look at the selection"],["Right mouse + drag","Turn the view (W A S D fly, Q E down and up)"],["Wheel","Zoom"],["Middle mouse + drag","Slide the view"]]],
   ["Moving things",[["Q   W   E","Handles to move, turn, scale"],["G","Move at once (then X, Y or Z, or type a number)"],["R","Turn at once"],["S","Scale at once"],["Click, then drag","Move over the ground"],["Alt + arrows","Slide the selection along the view (Shift: 10 times as far)"],["Page Up / Down","Raise or lower by a quarter metre"],["End","Put on the ground"],["[   ]","Turn 15 degrees (Shift: 90)"],["-   =","Smaller, bigger by a tenth"],["Ctrl while moving","Snap to the grid"]]],
   ["Copying and keeping",[["Ctrl + D","Duplicate"],["Shift + D","Duplicate and move the copy"],["Ctrl + C, Ctrl + V","Copy and paste, also into another map"],["A","Add an object"],["P","Save the selection to your library, for every map"],["Delete or X","Remove"],["Ctrl + A","Select every object"],["Shift + click or drag","Add to the selection"],["Right click on a library item","Remove it from the library"]]],
   ["Trails",[["6","Trail tool"],["Click a point","Take it in hand, also with the Edit tool"],["Shift + click another","Take everything between"],["Enter","Start a new trail"],["Delete","Remove the chosen points"],["H","Height view of the chosen trail"],["In it: drag, Shift + drag","Pull the line; choose a part"],["Wheel, right drag","Zoom, move along"],["Ctrl + wheel","Reach of a pull"],["Double click","Look there in the 3D view"]]],
@@ -2553,7 +2534,7 @@ onkeydown=e=>{
   if(View3D.modal()){e.preventDefault(); return View3D.opKey(e)}
   if(e.key==="Enter"&&tool==="sculpt"&&brush.mode==="slope") return $("#slmake").click();
   if($("#newmap").style.display==="flex"){if(key==="escape") closeNew(); return}   // no shortcuts behind it
-  if(key==="escape"){if($("#keys").style.display==="flex") $("#keys").style.display="none"; else{trailPick=null; setTool("select"); openAdd(false); closeSettings(); $("#layers").style.display="none"} return}
+  if(key==="escape"){if($("#keys").style.display==="flex") $("#keys").style.display="none"; else{trailPick=null; setTool("select"); openAdd(false)} return}
   // letters and numbers go to a field being typed in, but not to a slider or a tick used last
   const at=document.activeElement;
   if(/SELECT|TEXTAREA/.test(at.tagName)||(at.tagName==="INPUT"&&!/^(range|checkbox|color|file)$/.test(at.type))) return;
@@ -2590,6 +2571,7 @@ onkeydown=e=>{
   if(e.shiftKey&&key==="t"&&!e.ctrlKey) return testGame(true);
   if(key==="h"&&trailHand()&&!e.ctrlKey) return Profile.toggle();
   if(key==="f") return trailHand()?lookAtTrail():View3D.frame();
+  if(!e.altKey&&(key==="l"||key==="m")){const to=key==="l"?"layers":"map"; return showTab(tab===to?"tool":to)}
   if(key==="a") return openAdd($("#add").style.display==="none");
   if(key==="p"&&!e.ctrlKey) return keepPicked();
   if(e.key==="["||e.key==="]") return turnPicked((e.key==="]"?-1:1)*(e.shiftKey?90:15));
@@ -2602,17 +2584,14 @@ onbeforeunload=e=>{if(window.studioUnsaved())e.preventDefault()};
 
 for(const b of document.querySelectorAll("[data-tool]")) b.onclick=()=>setTool(b.dataset.tool);
 for(const b of document.querySelectorAll("[data-page]")) b.onclick=()=>openSettings(b.dataset.page);
-$("#mapsetbtn").onclick=()=>{$("#mapset").style.display==="flex"?closeSettings():openSettings()};
-const closeSettings=()=>{$("#mapset").style.display="none"; View3D.redraw()};
-$("#mapsetclose").onclick=closeSettings;
+for(const b of document.querySelectorAll("[data-tab]")) b.onclick=()=>showTab(b.dataset.tab);
 $("#toground").onclick=()=>openSettings("ground");
 $("#addbtn").onclick=()=>openAdd($("#add").style.display==="none");
 $("#addclose").onclick=()=>openAdd(false);
 $("#makebtn").onclick=()=>$("#add").classList.toggle("making");
 $("#scattermodels").onclick=()=>openAdd(true);
-$("#layersbtn").onclick=()=>{$("#layers").style.display=$("#layers").style.display==="none"?"":"none"};
-// a popup on the bar closes when anything outside it is pressed
-addEventListener("pointerdown",e=>{for(const d of document.querySelectorAll("#options details[open]")) if(!d.contains(e.target)) d.open=false},true);
+// a popup closes when anything outside it is pressed
+addEventListener("pointerdown",e=>{for(const d of document.querySelectorAll("details.pop[open]")) if(!d.contains(e.target)) d.open=false},true);
 for(const b of document.querySelectorAll("[data-brush]")) b.onclick=()=>{
   brush.mode=b.dataset.brush; for(const o of document.querySelectorAll("[data-brush]")) o.classList.toggle("on",o===b); setTool("sculpt");
   $("#slopebox").style.display=brush.mode==="slope"?"":"none"; $("#jumpbox").style.display=brush.mode==="jump"?"":"none";
@@ -2660,11 +2639,11 @@ async function testGame(here){
     say(`Starting the game ${here?"here":"in this map"}. The first time, choose ${mode} yourself when the menu shows; after that it goes straight in.`+note);
   }catch(err){say("Not started: "+err.message)}
 }
-$("#testgame").onclick=()=>testGame(false); $("#testhere").onclick=()=>testGame(true);
+$("#testgame").onclick=()=>testGame(false); $("#testhere").onclick=()=>{$("#testmenu").open=false; testGame(true)};
 $("#copy").onclick=copyPicked; $("#remove").onclick=removePicked;
 $("#drop").onclick=dropPicked; $("#addcp").onclick=()=>addCheckpoint();
 $("#lower").onclick=()=>nudge(-0.25); $("#raise").onclick=()=>nudge(0.25);
-$("#findthing").oninput=showThings;
+$("#findthing").oninput=()=>showThings();
 $("#linefromcp").onclick=lineFromCheckpoints; $("#lineclear").onclick=clearLine;
 $("#snap").onclick=e=>{snapping=!snapping; e.target.classList.toggle("on",snapping)};
 for(const b of document.querySelectorAll("[data-gizmo]")) b.onclick=()=>{setTool("select"); setGizmo(b.dataset.gizmo)};
@@ -2745,13 +2724,8 @@ $("#sdelete").onclick=async()=>{
   catch(err){say("Not deleted: "+err.message)}
 };
 $("#revert").onclick=async()=>{
-  if(track.custom){
-    if(!confirm(`Delete your track "${track.custom.name}"? You can get it back under Deleted tracks in the Map library.`)) return;
-    await api("/api/delete/"+track.name,{}); await refreshList(); await openTrack($("#track").value); say("Deleted.");
-  }else{
-    if(!confirm("Remove all your changes to "+track.name+"?")) return;
-    await api("/api/revert/"+track.name,{}); await openTrack(track.name); say("Back to the original.");
-  }
+  if(!confirm("Remove all your changes to "+track.name+"?")) return;
+  await api("/api/revert/"+track.name,{}); await openTrack(track.name); say("Back to the original.");
 };
 // ---- the map library -----------------------------------------------------------
 const MODE_WORDS={race:"Race",freestyle:"Freestyle",challenge:"Challenge"};
@@ -2840,6 +2814,7 @@ $("#create").onclick=async()=>{
 <script src="/roads.js"></script>
 <script src="/course.js"></script>
 <script src="/water.js"></script>
+<script src="/layers.js"></script>
 <script src="/shape.js"></script>
 <script src="/profile.js"></script>
 <script>Profile.init()</script>
@@ -2848,11 +2823,6 @@ $("#create").onclick=async()=>{
 (async()=>{
   if(!View3D.init($("#view"),$("#over"))) setView(true);
   $("#track").onchange=e=>{if(!dirty||confirm("Discard unsaved changes?")) openTrack(e.target.value); else e.target.value=track.name};
-  for(const kind of Object.keys(COLOURS)){
-    const l=document.createElement("label"), i=document.createElement("input");
-    i.type="checkbox"; i.checked=shown.has(kind); i.dataset.kind=kind; l.style.color=COLOURS[kind]; l.append(i,KIND_NAMES[kind]||kind); if(kind==="trail") l.className="large-only";
-    i.onchange=()=>{i.checked?shown.add(kind):shown.delete(kind);redraw()}; $("#kinds").append(l);
-  }
   setTool("select");
   await refreshList();
   await loadLibrary();

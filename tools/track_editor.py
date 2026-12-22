@@ -69,6 +69,7 @@ TILED_SCRIPT = Path(__file__).with_name("tiled.js")
 ROADS_SCRIPT = Path(__file__).with_name("roads.js")
 COURSE_SCRIPT = Path(__file__).with_name("course.js")
 WATER_SCRIPT = Path(__file__).with_name("water.js")
+LAYERS_SCRIPT = Path(__file__).with_name("layers.js")
 SHAPE_SCRIPT = Path(__file__).with_name("shape.js")
 PROFILE_SCRIPT = Path(__file__).with_name("profile.js")
 PORT = int(os.environ.get("PORT") or 8137)
@@ -3706,6 +3707,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(COURSE_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/water.js":
             return self.reply(WATER_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/layers.js":
+            return self.reply(LAYERS_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/api/choices":
             return self.reply(setting_choices())
         if self.path == "/api/tracks":

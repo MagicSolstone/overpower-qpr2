@@ -16,11 +16,11 @@ the settings of what is selected:
 
 | Place | Holds |
 |---|---|
-| Bar along the top | The settings of the tool in hand |
-| Right panel | What is selected: Put on ground, duplicate, delete, its values. With nothing selected, what the map still needs |
-| **+ Add object** (**A**) | Object pictures, your shapes and saved groups, making a shape |
-| **Layers & list** | What is shown, and finding things by name |
-| **Map settings** | What is set once per map: look, weather, ground, pictures, flyover, checks, all settings |
+| Left | The tools (keys 1 to 7), and **Add** (**A**): object pictures, your shapes and saved groups, making a shape |
+| Right panel, **Tool** | The settings of the tool in hand, or of what is selected: Put on ground, duplicate, delete, its values. With nothing selected, what the map still needs |
+| Right panel, **Layers** (**L**) | Everything on the map by kind, with how many: the box shows or hides a kind, its name opens the list, a click selects and goes there |
+| Right panel, **Map** (**M**) | What is set once per map: look, weather, ground, pictures, flyover, checks, earlier versions, all settings |
+| Along the top | Save, undo, **Test in game**; the arrow beside it has **Test from here** |
 | **Map library** | All maps: open, copy to another mode, rename, delete, and **New track** (its own popup) |
 
 | To do this | Use |
@@ -28,26 +28,26 @@ the settings of what is selected:
 | Look around | Right drag turns, wheel zooms, dragging the ground moves. **Map** gives the flat view |
 | Move, turn, scale | **Q**, **W**, **E** choose the handles to drag. Or **G**, **R**, **S** do it at once, following the pointer: then **X**, **Y** or **Z** and a number if wanted; click or Enter keeps, Esc cancels. Or drag the coloured handles, or the thing itself. **Snap** (or Ctrl) steps by 0.5 m, 15 degrees, 0.1. Your own shapes stretch wide, tall and deep separately; the game's models only have one size (see Placed objects) |
 | Lower or raise | Page Down / Page Up, End puts it on the ground |
-| Select several | Shift+click, or Shift+drag a box. **Layers & list** finds things by name |
+| Select several | Shift+click, or Shift+drag a box. **Layers** finds things by name |
 | Look at the selection | **F**. Arrow keys move the view; WASD, Q and E fly while the right button is held |
 | Copy, delete, undo | Shift+D (copy and move) or Ctrl+D, Delete or X, Ctrl+Z / Ctrl+Y |
-| Add an object | **+ Add object**: pick from the pictured list, click the ground. Any object from any level. It comes in at the size the game's own tracks use (the models are built at very different scales) |
+| Add an object | **Add**: pick from the pictured list, click the ground. Any object from any level. It comes in at the size the game's own tracks use (the models are built at very different scales) |
 | See what a map still needs | The right panel with nothing selected. A race needs a start line, 8 start positions, checkpoints and an AI line; **Move the start to the middle of the view** takes the start line and positions together. Freestyle needs start positions only |
 | Draw the race route | **Route**: each click adds the next checkpoint. The dashed yellow line shows the order |
 | Change where computer riders drive | **AI line**: click the ground to add a point after the selected one; drag or delete the orange points. Teal lines show the room on each side (drag a selected point's white handles; Shift sets both); past the dashed red line riders are put back. To fork it, select a point, **Start a fork here**, click out the other way and click a point further along to join it; **Remove this side of the fork** takes one away. **Make it from the checkpoints** gives a rough start, **Draw a new one** starts empty |
-| Change a trail (large maps) | Click one of its points, with Edit or Road; Shift+click another takes everything between. The right panel then holds all its settings, for this point, the stretch or the whole trail: width, Shape the ground, surface, race route. Dragging and Delete work on all that is chosen. **Layers & list** has every trail and its points, and hides them |
-| Make your own ramp or shape | **+ Add object**, **Make a shape or bring a model**: ready-made shapes or an `.obj` file, textured with a colour, picture or game texture; solid or not |
+| Change a trail (large maps) | Click one of its points, with Edit or Road; Shift+click another takes everything between. The right panel then holds all its settings, for this point, the stretch or the whole trail: width, Shape the ground, surface, race route. Dragging and Delete work on all that is chosen. **Layers** has every trail and its points, and hides them |
+| Make your own ramp or shape | **Add**, **Make a shape or bring a model**: ready-made shapes or an `.obj` file, textured with a colour, picture or game texture; solid or not |
 | An empty map | **Map library**, **New track**, Start from **Blank map**: size and sky; flat ground (256 to 1024 m) or rolling country (2, 4, 8 km, drawn only by Vulkan), start, checkpoints and driving line, nothing else |
-| New ground (your own tracks only) | **Map settings**, **Ground**: hills, flat, volcano or canyon, 256 to 1024 m. Then Raise, Lower, Smooth, Flatten, Cliff, and Paint. Blocky style and distant mountains are options |
+| New ground (your own tracks only) | The **Map** tab, **Ground**: hills, flat, volcano or canyon, 256 to 1024 m. Then Raise, Lower, Smooth, Flatten, Cliff, and Paint. Blocky style and distant mountains are options |
 | Change the brush without leaving the view | **Ctrl+wheel**: size (sculpt, paint, scatter). **Alt+wheel**: strength (sculpt). The ring goes from green (gentle) to red (strongest). Strength sets how fast Raise, Lower, Smooth and Flatten work, and how high Cliff lifts |
-| Fog | **Map settings**, **Look**: colour, where it starts, where it is solid, draw distance. While that page is open the 3D view draws it as the game does |
+| Fog | The **Map** tab, **Look**: colour, where it starts, where it is solid, draw distance. While that page is open the 3D view draws it as the game does |
 | Light (your own tracks) | Same page: a look sets the track's ambient, sun and fog colours, which light the ground, objects and quads, and a tint for the sky alone. A tint and brightness of the whole scene can go on top (Vulkan). Neither touches the menus or the race display. See "The track's light" |
 | Shadows | On your own ground, hills and placed objects cast them (Look page, on unless unticked). The view shows them as you edit; **Show**, **Shadows and lamps** hides them there. See "Cast shadows" |
-| Lamps (your own tracks) | **Map settings**, **Look**, **Lamps**: add one, set colour, reach, strength. Its dot in the 3D view can be dragged over the ground (Edit tool). See "Lamps" |
-| Track card picture | **Map settings**, **Pictures & flyover**: from the 3D view or a picture file |
+| Lamps (your own tracks) | The **Map** tab, **Look**, **Lamps**: add one, set colour, reach, strength. Its dot in the 3D view can be dragged over the ground (Edit tool). See "Lamps" |
+| Track card picture | The **Map** tab, **Pictures**: from the 3D view or a picture file |
 | Track Select icon (race maps) | Same page: drawn from the driving line, or a picture file (`track.json` `icon`, 64 by 64) |
-| Water (your own tracks) | **+ Add object**, **Water**: click the lowest ground it is to cover, then set its level, width and length on the right. See "Water and boost pads" |
-| Boost pads (your own tracks) | **+ Add object**, **Boost pad** or **Strong boost pad**: it lies along the ground and points away from you. See "Water and boost pads" |
+| Water (your own tracks) | **Add**, **Water**: click the lowest ground it is to cover, then set its level, width and length on the right. See "Water and boost pads" |
+| Boost pads (your own tracks) | **Add**, **Boost pad** or **Strong boost pad**: it lies along the ground and points away from you. See "Water and boost pads" |
 | How many objects | Up to **4000** on a whole map (game versions before 1.0.14: about 900, past which some are left out of the race). Solid objects may have 130,000 triangles between them; past that they are drawn, but quads go through them. The Scatter brush stops at both, and Save and **Check** warn and name the model that costs most |
 | Top-down view | **Map** (or **Tab**): the 3D renderer looking straight down, so ground and models stay sharp at any zoom; drag things to move them. Stadium roofs are cut away. Where 3D cannot draw, it shows the old flat painting |
 
@@ -668,6 +668,6 @@ camera moves to) and the Camera Focus Point whose `mIndex` equals its `FocusInde
 Every position is three float32 values stored once in the binary, so they are patched in place.
 Tested: a track's own `Levels\Dunes1\World\Dunes1BIN.xml` in its overlay changes both shots.
 `track_editor.py intro_shots` finds them (most tracks have two; where a value occurs more than
-once in the binary the shot is skipped). The editor's **Pictures & flyover** page edits them and stores
+once in the binary the shot is skipped). The editor's **Pictures** page edits them and stores
 them in `track.json` as `intro`.
 The track card picture is the "small menu picture" list (`FrontEnd\Track_<name>_SMALL`, 15 entries), so the originals have no separate selector picture; the Track Select strip uses its own sheet of outlines (see above).
