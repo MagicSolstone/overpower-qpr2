@@ -34,7 +34,9 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 - New shadows for quads and riders on your own maps (Vulkan renderer), made anew for every picture from the very parts
   being drawn: limbs, wheels and lean included, right in the air, on slopes and in split screen, at any frame rate.
   The shadow stays steady while a rider blinks after a crash, and is no longer a long smear under riders far ahead or just
-  put back on the track.
+  put back on the track. All eight riders have one at the start line too.
+- Above 60 fps on the game's own tracks a quad's shadow no longer grows or twists for a moment when the quad pitches
+  steeply or is knocked about.
 - Light on your own maps matches: a shadow now takes away the sun and leaves the sky's light, the same for quads,
   objects and hills. The ground of large maps gets darker and brighter with the map's light, as the quads do, so maps
   with dusk or night colours look darker than before.

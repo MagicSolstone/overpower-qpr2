@@ -35,7 +35,7 @@
 #define MAX_SETS      4096                 /* a power of two */
 #define QUERIES       64
 #define MAX_IMAGES    8                    /* of the window's swapchain */
-#define UNIFORM_ROOM  (32u << 20)
+#define UNIFORM_ROOM  (64u << 20)
 #define STAGING_ROOM  (64u << 20)
 
 #define CHECK(call) do { VkResult r_ = (call); if (r_ != VK_SUCCESS) { \
@@ -119,6 +119,7 @@ typedef struct {
     int overwritten;                        /* its memory holds a texture now */
     unsigned sampled;                       /* the last frame it was shown as a texture */
 } Target;
+static int drawing_a_rider;                 /* a picture of one for a card: CAPTURE_VIEW */
 static double clock_ms(void);
 static double frame_ms;                     /* when this frame was begun */
 static Target targets[MAX_TARGETS], *in_pass;
@@ -1674,7 +1675,7 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
         if (depth_on && vs->world)
             depth_log(d, (const float (*)[4])constants->data);
     }
-    if (!over) {
+    if (!over && !drawing_a_rider) {
         scenery_before(d, target, (const float (*)[4])constants->data, vs->world, vs->lit);
         atmo_note(d, target, (const float (*)[4])constants->data, vs->world);
     }
@@ -2135,6 +2136,7 @@ void VkRenderer_BeginFrame(void)
     atmo_begin();
     s_frame++;
     frame_ms = clock_ms();
+    drawing_a_rider = 0;
     memset(&s_stats, 0, sizeof s_stats);
     vertex_passing = index_passing = 0;
 }
@@ -2213,6 +2215,9 @@ void VkRenderer_Record(uint32_t type, const void *body, uint32_t bytes)
         break;
     case CAPTURE_DRAW:
         draw_one(body, NULL);
+        break;
+    case CAPTURE_VIEW:
+        drawing_a_rider = CAPTURE_IS_SEEN((const float *)body);
         break;
     case CAPTURE_CLEAR:
         clear(body, bytes >= sizeof(CaptureClear));

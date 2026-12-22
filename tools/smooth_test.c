@@ -287,6 +287,7 @@ static void laid(int q, double t, float *rows)
 {
     double at[3], h, l;
     quad_place(q, t, at, &h, &l);
+    if (((int)(t * 60 + .5) + q * 7) % 50 > 25) h += 2.9;       /* the quad stands on its nose: its picture turns half round at once */
     rows[0] = (float)(cos(h) / 5); rows[1] = 0; rows[2] = (float)(-sin(h) / 5); rows[3] = (float)(.5 - rows[0] * at[0] - rows[2] * at[2]);
     rows[4] = (float)(sin(h) / 5); rows[5] = 0; rows[6] = (float)(cos(h) / 5); rows[7] = (float)(.5 - rows[4] * at[0] - rows[6] * at[2]);
 }
@@ -406,8 +407,8 @@ static int extras(double speed)
     double wrong[8] = { 0 };
     int n, k, i, j, x, bad = 0, looked = 0;
     static const char *const NAME[8] = { "sun on a wheel", "way to the eye", "mud off its tyre", "shadows on the ground (m)", "the sun (rad)",
-                                         "spots on the lens", "the display moved", "" };
-    static const double MOST[8] = { .01, .03, 0, .02, .003, .004, 0, 0 };
+                                         "spots on the lens", "the display moved", "a shadow's size" };
+    static const double MOST[8] = { .01, .03, 0, .02, .003, .004, 0, .01 };
 
     s_speed = speed; s_turning = 1; s_side = 1.3; s_origin = 0; s_hiding = s_cut = s_world_skin = s_restyled = 0;
     Smooth_Forget();
@@ -447,6 +448,10 @@ static int extras(double speed)
                 r = shown(f, s_at[GROUND_SHADOWS], 122 + 2 * i);
                 e = 5 * hypot(r[0] * at[0] + r[1] * at[1] + r[2] * at[2] + r[3] - .5, r[4] * at[0] + r[5] * at[1] + r[6] * at[2] + r[7] - .5);
                 if (e > wrong[3]) wrong[3] = e;
+                for (j = 0; j < 8; j += 4) {            /* laid 5 m wide, both ways, and square */
+                    double size = fabs(5 * sqrt(r[j] * r[j] + r[j + 1] * r[j + 1] + r[j + 2] * r[j + 2]) - 1);
+                    if (size > wrong[7]) wrong[7] = size;
+                }
             }
             if (memcmp(data_of(f, nth_draw(f, s_at[DISPLAY_CARD])->stream_blob[0]),
                        data_of(&s_frame, nth_draw(&s_frame, s_at[DISPLAY_CARD])->stream_blob[0]), 8 * 16)) wrong[6]++;
@@ -472,7 +477,7 @@ static int extras(double speed)
         }
     }
     printf("at %.0f m/s:", speed);
-    for (i = 0; i < 7; i++) {
+    for (i = 0; i < 8; i++) {
         printf(" %s %.4f%s;", NAME[i], wrong[i], wrong[i] > MOST[i] ? " TOO FAR" : "");
         bad |= wrong[i] > MOST[i];
     }

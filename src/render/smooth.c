@@ -341,13 +341,13 @@ static void read_frame(Held *held)
 
             s->d = (const CaptureDraw *)body;
             s->flat = on_the_screen(s->d->vertex_shader) || is_a_net(held, s->d);
-            s->whole_picture = seen && CAPTURE_IS_SMALL(s->d->target);
-            if (is_quad_picture(s->d) && !s->whole_picture)
+            s->whole_picture = seen;
+            if (is_quad_picture(s->d))
                 note_quad_picture(s->d->target.color);
             identity(s->d, words);
             for (i = 0; i < IDENTITY; i++)
                 hash = (hash ^ words[i]) * 16777619u;
-            s->hash = hash;
+            s->hash = hash ^= (uint32_t)seen;   /* never the partner of the rider's own parts */
             s->next = -1;
             bucket = hash & (BUCKETS - 1);
             if (held->first[bucket] < 0)
@@ -412,7 +412,7 @@ static void find_cameras(Held *held)
         const float *rows = rows_of(held, d);
         uint32_t hash = 2166136261u, at, tries;
 
-        if (!rows || held->draws[i].flat)
+        if (!rows || held->draws[i].flat || held->draws[i].whole_picture)
             continue;
         for (k = 0; k < 16; k++)
             hash = (hash ^ ((const uint32_t *)rows)[k]) * 16777619u;
@@ -477,7 +477,7 @@ static void find_cameras(Held *held)
 
             for (j = 0; j < held->view_count && !same_view(&held->views[j], s->d); j++)
                 ;                       /* the first entry of this view */
-            if (j == held->view_count)
+            if (j == held->view_count || s->whole_picture)
                 continue;
             if (s->view >= 0)
                 last[j] = s->view;
@@ -1642,6 +1642,27 @@ static float shadow_off(const float *a, const float *b, const float *p)
     return off;
 }
 
+/* Whether two ways to lay a picture turn and size it nearly alike. The game lines each picture up with the way its quad
+ * points, square to the sun (000A6880). When a quad goes over nose down, or is knocked about, that turns half round from one
+ * frame to the next, picture and rows together. Halfway between two such ways there is none that lays a picture whole: for a
+ * moment the shadow grew, or was squashed and twisted. */
+static int laid_alike(const float *a, const float *b)
+{
+    int j, n;
+
+    for (j = 0; j < 2; j++, a += 4, b += 4) {
+        float gap = 0, size = 0;
+
+        for (n = 0; n < 3; n++) {
+            gap += (a[n] - b[n]) * (a[n] - b[n]);
+            size += a[n] * a[n];
+        }
+        if (!(gap < .12f * .12f * size))
+            return 0;
+    }
+    return 1;
+}
+
 /* The shadows of quads on the track: each one's rows a frame before, by its picture. */
 static void lay_shadows(const Held *held, const Held *before)
 {
@@ -1710,8 +1731,17 @@ static void lay_shadows(const Held *held, const Held *before)
                 for (j = 0; j < 2; j++)
                     for (n = 0; n < 3; n++)
                         made[j * 4 + 3] += now[j * 4 + n] * s_rides[ride].step[n];
-                if (was == now || !(shadow_off(was, made, p) < 0.1f))
+                if (was == now || !laid_alike(now, was) || !(shadow_off(was, made, p) < 0.1f))
                     was = made;
+            } else if (!laid_alike(now, was)) {         /* from where it was, but turned and sized as it is */
+                float *made = s_laid_was[s_relaid_count], q[3];
+
+                shadow_middle(was, held->views[s->view].lens.eye, q);
+                memcpy(made, now, 32);
+                for (j = 0; j < 2; j++)
+                    for (n = 0; n < 3; n++)
+                        made[j * 4 + 3] += now[j * 4 + n] * (p[n] - q[n]);
+                was = made;
             }
             if (!(shadow_off(now, was, p) < 1.0f))      /* the quad was put back on the track */
                 was = now;
@@ -1924,9 +1954,9 @@ static void pair_up(Held *held, const Held *before)
          * laid down where its quad is at the moment (blend_quads, lay_shadows). */
         if (is_quad_picture(d))
             continue;
-        /* A rider shown on a card is drawn into a picture of 256 x 256, not in every frame. It is used as it is; the card
+        /* A rider shown on a card is drawn into a picture first, not in every frame. It is used as it is; the card
          * moves. */
-        if (held->draws[i].whole_picture && held->rider_count)
+        if (held->draws[i].whole_picture)
             continue;
         /* What has its points on the screen already is not moved by any camera, and has no place on the track: taken
          * to have one, from rows it does not use, its pieces were paired by where some other draw had last been. */

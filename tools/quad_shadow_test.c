@@ -218,38 +218,30 @@ static void put_quad(const View *v, const uint32_t area[4], const Quad *q, int b
     put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
 }
 
-typedef struct { int quads_last, ground_of_the_games, prop, bones, sign, unseen, posts, carded; } How;
+typedef struct { int quads_last, ground_of_the_games, prop, bones, sign, unseen, posts, carded, pieces; } How;
 static double between[3];                /* how far the quads have gone on from where the game drew them */
 
-/* A rider the game shows on a card: the quad is drawn into a picture of its own (`carded` 1; 2: not in this frame), and the
+/* A rider the game shows on a card: the quad is drawn close up on the screen's own target, as wide as the view, which is
+ * cleared again before the frame (`carded` 1; 2: not in this frame), and the
  * card, solid, faces the camera in its place, `between` farther on. */
 static void put_carded(const View *v, const uint32_t area[4], const Quad *q, int bones, int drawn)
 {
-    static const uint32_t inside[4] = { 1, 1, 254, 254 };
+    static const float none[16] = { 0 };
     double keep_zoom = zoom;
     float card[12];
-    size_t from = used;
     CaptureDraw d;
     View close;
     int c;
 
     if (drawn) {
-        CaptureClear clear = { { 0x700, 0x800, 256, 256 }, 0xF1, 0, { 0, 0, 256, 256 } };
-        put(CAPTURE_CLEAR, &clear, sizeof clear, NULL, 0);
+        CaptureClear clear = { { 0x100, 0x200, WIDE, HIGH }, 0xF1, 0xFF204060u, { 0, 0, WIDE, HIGH } };
         zoom = 5;
         close = look_at(v->eye[0], v->eye[1], v->eye[2], q->at[0], q->at[1] + 0.3, q->at[2], 1);
         zoom = keep_zoom;
         put(CAPTURE_VIEW, close.rows, sizeof close.rows, NULL, 0);
-        from = used;
-        put_quad(&close, inside, q, bones);
-        while (from < used) {           /* these go into the picture */
-            CaptureRecord *r = (CaptureRecord *)(records + from);
-            if (r->type == CAPTURE_DRAW) {
-                CaptureTarget small = { 0x700, 0x800, 256, 256 };
-                ((CaptureDraw *)(r + 1))->target = small;
-            }
-            from += sizeof *r + r->bytes;
-        }
+        put_quad(&close, area, q, bones);
+        put(CAPTURE_VIEW, none, sizeof none, NULL, 0);
+        put(CAPTURE_CLEAR, &clear, sizeof clear, NULL, 0);
     }
     for (c = 0; c < 12; c++) {
         double x = c / 3 == 1 || c / 3 == 2 ? 1.2 : -1.2, y = c / 3 > 1 ? 1.2 : -1.2;
@@ -272,8 +264,21 @@ static void put_view(const View *v, const uint32_t area[4], const Quad *q, int q
     if (how.unseen || how.carded)
         quads = 0;
     if (!how.quads_last)
-        for (i = 0; i < quads; i++)
+        for (i = 0; i < quads; i++) {
+            Place body = part_place(&q[i], 0);
+            int k, n;
+
+            for (n = 0; n < how.pieces; n++) {          /* within it, all of them drawn before what is seen of it */
+                Place p = body;
+                for (k = 0; k < 3; k++) {
+                    p.m[k * 4 + 3] += p.m[k * 4 + n % 3] * (n * 0.002 - 0.2);
+                    p.m[k * 4] *= 0.1; p.m[k * 4 + 1] *= 0.1; p.m[k * 4 + 2] *= 0.1;
+                }
+                d = put_draw(v, area, LIT, BOX, 36, &p, red);
+                put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+            }
             put_quad(v, area, &q[i], how.bones);
+        }
     d = put_draw(v, area, PLACED, BOX, 3, &sky, green);
     d.depth_write = 0;
     d.count = 0;
@@ -771,7 +776,7 @@ int main(int argc, char **argv)
     int i;
 
     (void)argc;
-    records = malloc(8 << 20);
+    records = malloc(32 << 20);
     picture_back = malloc(54 + WIDE * HIGH * 4);
     plain_back = malloc(54 + WIDE * HIGH * 4);
     smooth_test();
@@ -806,6 +811,16 @@ int main(int argc, char **argv)
     q[1] = (Quad){ { 503, 0.62, -298 }, 2.2, 0.1 };
     q[2] = (Quad){ { 501.4, 0.62, -300.4 }, 0.7, 0 };           /* shadow upon shadow */
     one("three together", look_at(499, 5, -294, 501, 0.2, -299.5, 640.0 / 480), q, 3, 0, usual, 1);
+    {   /* the start line: eight riders side by side, each of many parts */
+        Quad line[8];
+        How many = usual;
+        many.pieces = 180;
+        for (i = 0; i < 8; i++)
+            line[i] = (Quad){ { 492 + 2.4 * i, 0.62, -300 + (i & 1) }, 0.1 * i, 0 };
+        one("at the start line", look_at(504, 7, -287, 501, 0.2, -298.5, 640.0 / 480), line, 8, 0, many, 1);
+        printf("at the start line: %d shadows (8)%s\n", room_squares, room_squares == 8 ? "" : "  WRONG");
+        bad += room_squares != 8;
+    }
     zoom = 60;                          /* through a long lens: far enough for half of it to be fog */
     one("three from afar in the fog", look_at(420, 160, 70, 501, 0.2, -299.5, 640.0 / 480), q, 3, 0, usual, 1);
     one("the same on a small map", look_at(420, 160, 70, 501, 0.2, -299.5, 640.0 / 480), q, 3, 0, games, 1);

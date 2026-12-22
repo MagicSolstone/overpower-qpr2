@@ -243,3 +243,14 @@ frame (`00117210`). With made-up frames of the same kind (`boost` in `tools/smoo
   read those rows (`note_program`) is shown as the game drew it.
 - **The nets trembled in 60 steps a second** over a track that moved in 144. Halfway between two random pulls would be a
   weaker one, so it would throb; the one is turned into the other instead (`warp`), as strong at every moment.
+
+## A quad's shadow that grew or twisted for a moment (2026-12-22)
+
+Reported on the game's own tracks above 60 fps, every five seconds or so. The game lines each shadow's picture up with the way
+its quad points, square to the sun (`000A6880`: that way crossed with the sun's, made one long; `00103EE0` makes the two
+rows). When the quad pitches steeply the result can turn half round from one frame to the next. Picture and rows turn together, so
+the game's own frames are right. The smoothing blended the rows: halfway between two opposite ways a row is almost nothing, which
+lays the picture enormously large. In a made-up ride rows came out at 12 % of their length.
+
+`lay_shadows` now blends the rows only if they turn and size the picture nearly alike (`laid_alike`, within 12 %). Otherwise
+they are the later frame's, moved by the quad's step. `tools/smooth_test.c` measures "a shadow's size".

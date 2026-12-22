@@ -579,24 +579,24 @@ static uint32_t as_triangles(uint16_t *out, const uint16_t *in, uint32_t primiti
     return n;
 }
 
-/* The camera of the picture being drawn (000E80F0 sets it), its rows as columns. */
-#define GAME_VIEW 0x001DE768u
-static float s_view[16];
-static int s_view_sent;                 /* in this frame */
+/* The camera things are drawn for (000E4EB0 sets it), its rows as columns. The word is 0 while 000FD150 draws a rider close
+ * up, on the screen's target, for the card they are shown by, and at no other time. */
+#define GAME_VIEW     0x001DE768u
+#define GAME_NO_RIDER 0x001CF194u
+static float s_view[16];                /* the last sent in this frame, all 0 at its start */
 
 /* Textures, shader constants and render settings, then the draw itself. */
 static void finish_draw(CaptureDraw *d)
 {
     uint32_t i;
 
-    if (CAPTURE_IS_SMALL(d->target)) {
-        float view[16];
+    {
+        float view[16] = { 0 };
 
-        for (i = 0; i < 16; i++)
+        for (i = 0; i < 16 && !MEM32(GAME_NO_RIDER); i++)
             memcpy(&view[i], (const void *)XBOX_PTR(GAME_VIEW + (i % 4 * 4 + i / 4) * 4), 4);
-        if (!s_view_sent || memcmp(view, s_view, sizeof view)) {
+        if (memcmp(view, s_view, sizeof view)) {
             memcpy(s_view, view, sizeof view);
-            s_view_sent = 1;
             record(CAPTURE_VIEW, view, sizeof view, NULL, 0);
         }
     }
@@ -838,7 +838,7 @@ static void begin_frame(CaptureFrame *frame)
     s_number++;
     s_passing_ids = s_vertex_passing = s_index_passing = 0;
     s_constants_id = s_stages_id = 0;
-    s_view_sent = 0;
+    memset(s_view, 0, sizeof s_view);
 }
 
 /* The next time in QPR2_CAPTURE_AT, or 0 when there are none left. */

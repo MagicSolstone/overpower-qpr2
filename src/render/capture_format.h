@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CAPTURE_MAGIC     0x41505251u     /* "QRPA" */
+#define CAPTURE_MAGIC     0x42505251u     /* "QRPB" */
 #define CAPTURE_STREAMS   8
 #define CAPTURE_CONSTANTS (192 * 16)      /* bytes */
 
@@ -30,9 +30,8 @@ enum { CAPTURE_SHADER = 1, CAPTURE_BLOB, CAPTURE_DRAW, CAPTURE_CLEAR, CAPTURE_TE
        CAPTURE_QUADS,                     /* QuadPlace[] (cameras.h): where the quads were in this
                                              frame, at its end; only on ground of our own */
        CAPTURE_RIDERS,                    /* the same on the game's own tracks, for smooth.c alone */
-       CAPTURE_VIEW };                    /* 16 floats, four rows as in constants 96 to 99: the camera of the
-                                             draws that follow into a picture of 256 x 256. Such a picture
-                                             has too few draws to tell it from them */
+       CAPTURE_VIEW };                    /* 16 floats, four rows as in constants 96 to 99: the draws that follow
+                                             make a picture of one rider, seen by this camera. All 0: no more. */
 
 typedef struct {
     uint32_t type, bytes;                 /* bytes of what follows */
@@ -102,10 +101,8 @@ typedef struct {
     uint32_t stage_state_blob;            /* 4 stages of 32 words (gfx.h) */
 } CaptureDraw;
 
-/* A picture some draws of which had a CAPTURE_VIEW. */
-#define CAPTURE_IS_SMALL(t) ((t).width == 256 && (t).height == 256)
-/* Whether its camera sees as an eye does. The game draws a rider so, to show them on a flat card (docs\scene-drawing.md);
- * the pictures quads' shadows are made from are seen from the sun, without perspective. */
+/* Whether a CAPTURE_VIEW begins such a picture. The game draws a rider so to show them on a flat card, on the screen's own
+ * target and close up, clears it afterwards and starts on the frame (docs\scene-drawing.md). */
 #define CAPTURE_IS_SEEN(rows) ((rows)[12] * (rows)[12] + (rows)[13] * (rows)[13] + (rows)[14] * (rows)[14] > 0.5f)
 
 typedef struct {

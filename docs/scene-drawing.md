@@ -131,8 +131,15 @@ up to seven frames old. Two faults came of it:
   sun, so its shadow was a long smear that turned with the camera. Cards of six corners or fewer now cast nothing.
 - A card has no shape to cast a shadow with. So mode 2 becomes 0 (`whole_riders` in `trace.c`): riders are models at any distance.
   Mode 1 stays, as it is how a rider is see-through. For those, the parts drawn into the picture cast the shadow: the
-  recorder sends the camera of each picture of 256 x 256 (`CAPTURE_VIEW`, from `001DE768`), which gives where each part is on the track.
+  recorder sends that picture's camera (`CAPTURE_VIEW`, from `001DE768`), which gives where each part is on the track.
   While the picture is not drawn anew the last cast is kept.
 
-The pictures quads' own shadows are made from are 256 x 256 too, but seen without perspective, which tells them apart.
+The rider is not drawn into the small texture itself. `000FD150` draws them close up on **the screen's own target** (`001DE580`), with
+the view's own viewport, copies that into the texture, and the frame's clear wipes it. Test 7 looked for these draws in a target of
+256 x 256, found none, and took them for parts seen by the race's camera: the shadow came out some four times too wide. What
+marks them is the word at `001CF194`: 0 while `000FD150` draws, 1 at all other times (`000E4EB0` reads it to leave out the
+widescreen correction). Our own ground and light are kept out of these draws, and the smoothing leaves them alone.
+
+With all riders whole, a view at the start line has over a thousand draws of quads. The cast held 1024, so the riders drawn last had
+no shadow (`CASTERS_MOST`, now 4096). A part drawn again for its mud or shine is cast once (`cast_already`).
 Checked with made-up frames (`tools/quad_shadow_test.c`, "on a card"); in a real race only by the reports of players.

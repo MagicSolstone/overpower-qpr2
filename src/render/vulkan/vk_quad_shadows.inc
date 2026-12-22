@@ -23,15 +23,15 @@
 #define CAST_SIDE    1024               /* the cast, before scaling: 4 x 4 squares */
 #define CAST_SQUARE  256
 #define CAST_REACH   24.0f              /* metres down the sun's rays that a shadow is followed */
-#define CASTERS_MOST 1024               /* parts in one view */
-#define FRAME_DRAWS  4096
+#define CASTERS_MOST 4096               /* parts in one view: eight whole riders at the start line are over a thousand draws */
+#define FRAME_DRAWS  16384
 #define SLOT_CAST    (SLOT_TEXTURES + 25)   /* as SHADE_STRUCTS has them: clear of the ground's pictures */
 #define SLOT_NEARER  (SLOT_SAMPLERS + 22)
 
 static QuadPlace frame_quads[GAME_QUADS];           /* this frame's: shadow_look */
 static int frame_quad_count;
 static const CaptureDraw *solid_draws[FRAME_DRAWS]; /* and what may be part of one */
-static const float *solid_views[FRAME_DRAWS];        /* for those in a small picture: its camera's rows, else NULL */
+static const float *solid_views[FRAME_DRAWS];        /* for those in the picture of a rider: its camera's rows, else NULL */
 static int solid_draw_count;
 
 /* Towards the sun. The game's lit draws and its own shadow pictures have the same on every
@@ -242,13 +242,13 @@ static int is_card(const CaptureDraw *d)
 
 /* The draws of a frame that may be parts of quads: solid, on the screen, placed by a matrix. A quad just put
  * back on the track may be see-through for a while: what is known to be a part of one is taken all the same.
- * `view`: the camera of the small picture being drawn, if the game has told of one. */
+ * `view`: the camera of the picture of a rider being drawn, all 0 or NULL if none is. */
 static void shadow_look(const CaptureDraw *d, const float *view)
 {
     uint32_t blob = d->stream_blob[0];
     int known = blob && !(blob & BLOB_PASSING) && blob < BLOB_IDS && pieces[blob].rides > pieces[blob].stands + 3;
 
-    if (CAPTURE_IS_SMALL(d->target) && view && CAPTURE_IS_SEEN(view)) {
+    if (view && CAPTURE_IS_SEEN(view)) {
         if ((d->depth_write || known) && !is_card(d) && blob && d->vertices && solid_draw_count < FRAME_DRAWS) {
             solid_views[solid_draw_count] = view;
             solid_draws[solid_draw_count++] = d;
@@ -705,6 +705,29 @@ static void clear_depth(Target *t)
 /* The parts of quads the game draws in the view `area` of this frame, and in the pictures of riders it shows there on
  * cards. Those are not drawn in every frame, nor again for a picture between two: their parts are where the quad was as the
  * game drew them, and go where it is now. */
+/* The game draws many parts more than once: the paint, then the mud and the shine over it. One of them is enough. */
+static uint16_t caster_at[8192];        /* 1 + which; found by what it is */
+
+static int cast_already(const Caster *c, int bends, uint32_t *free_at)
+{
+    const CaptureDraw *d = c->d;
+    uint32_t h = d->stream_blob[0] * 2654435761u ^ d->index_blob * 40503u ^ d->count, k;
+    const uint32_t *place = (const uint32_t *)c->constants[96];
+
+    for (k = 0; k < 16; k++)
+        h = (h ^ place[k]) * 16777619u;
+    for (h ^= h >> 15; caster_at[h &= 8191]; h++) {
+        const Caster *o = &casters[caster_at[h] - 1];
+
+        if (o->d->stream_blob[0] == d->stream_blob[0] && o->d->index_blob == d->index_blob && o->d->count == d->count
+            && o->d->alpha_test == d->alpha_test && o->d->cull == d->cull && !memcmp(o->constants[96], place, 64)
+            && (!bends || !memcmp(o->constants, c->constants, 96 * 16)))
+            return 1;
+    }
+    *free_at = h;
+    return 0;
+}
+
 static void from_eye(const float rows[16], const double eye[3], double *out)
 {
     int i, k;
@@ -720,10 +743,12 @@ static void find_casters(const float rows[16], const double eye[3], const uint32
 {
     double camera[16], small[16];       /* from the eye */
     const float *view = NULL;
-    int whole[GAME_QUADS] = { 0 }, i, j, k;
+    int whole[GAME_QUADS] = { 0 }, pictured[GAME_QUADS] = { 0 }, i, j, k;
+    uint32_t slot = 0;
 
     from_eye(rows, eye, camera);
     caster_count = 0;
+    memset(caster_at, 0, sizeof caster_at);
     for (i = 0; i < solid_draw_count && caster_count < CASTERS_MOST; i++) {
         const CaptureDraw *d = solid_draws[i];
         const Blob *constants = blob_of(d->constants_blob);
@@ -739,6 +764,8 @@ static void find_casters(const float rows[16], const double eye[3], const uint32
             continue;
         c->d = d;
         c->constants = (const float (*)[4])constants->data;
+        if (cast_already(c, shaders[vs].bends, &slot))
+            continue;
         c->kind = solid_views[i] ? PICTURED : is_card(d) ? CARD : PART;
         if (solid_views[i] && solid_views[i] != view)
             from_eye(view = solid_views[i], eye, small);
@@ -752,10 +779,12 @@ static void find_casters(const float rows[16], const double eye[3], const uint32
             c->place[k * 4 + 3] += gone;
         }
         whole[c->quad] += c->kind == PART;
+        pictured[c->quad] += c->kind == PICTURED;
+        caster_at[slot] = (uint16_t)(1 + caster_count);
         caster_count++;
     }
     for (i = j = 0; i < caster_count; i++)      /* a quad that is there as it is needs no picture */
-        if (casters[i].kind != PICTURED || !whole[casters[i].quad])
+        if (casters[i].kind != PICTURED || whole[casters[i].quad] < pictured[casters[i].quad])
             casters[j++] = casters[i];
     caster_count = j;
 }
@@ -823,6 +852,8 @@ static void make_cast(const float rows[16], const double eye[3], const uint32_t 
     y[2] = sun_way[0] * x[1] - sun_way[1] * x[0];
     *shown = room_squares = 0;
     find_casters(rows, eye, area);
+    if (now->uniform_used + (size_t)caster_count * 2 * (CAPTURE_CONSTANTS + 512) + (4u << 20) > UNIFORM_ROOM)
+        return;                         /* the frame's own draws first */
 
     /* each quad's square is as wide as its parts need: a rider thrown off is still on it */
     for (i = 0; i < caster_count; i++) {
@@ -997,7 +1028,7 @@ static uint32_t light_view(Target *t, const SceneryCamera *camera, const uint32_
     make_under();
     memset(&room, 0, sizeof room);
     GroundCamera_Eye(camera->rows, eye);
-    if (frame_quad_count && now->uniform_used + CASTERS_MOST * 2 * (CAPTURE_CONSTANTS + 512) < UNIFORM_ROOM)
+    if (frame_quad_count)
         make_cast(camera->rows, eye, area, &room, &shown);
     memcpy(room.rows, camera->rows, sizeof room.rows);
     for (i = 0; i < 4; i++) {
