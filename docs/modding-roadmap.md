@@ -128,6 +128,19 @@ running. Checked on Linux headless (request consumed, game started, track chosen
 the editor's side with a request file; the Windows build of the game change has not
 been compiled yet.
 
+## Editor: height view of a trail (2026-12-22)
+
+`tools/profile.js`, a panel along the bottom while the Road tool has a trail (large maps, like trails themselves). It
+measures the ground every 2 m along the trail's middle, and every edit is a list of metres to add at those places:
+`pulled` (Hill, Peak, Flat top, Kicker, with a reach; or a whole chosen part), `drawn`, `straightened` (even slope,
+smooth, level). `shape` hands the changed stretches to `shapeAlong` (`shape.js`), so other trails, the rest of this one
+and what stands on the ground behave as with Shape the ground, and one Ctrl+Z takes an edit back. Heights are added, so
+banks stay; "Flatten side to side" replaces them instead. A kicker faces the way the trail runs. A race route goes on
+past its first point. The colours of the line are the grade: over 20% yellow, over 45% red.
+
+Checked by `tools/test_trail_profile.js` (run by `test_trail_shape.py`) and in the Studio page on a made-up large map:
+pull, draw, choose a part, even slope, undo, Esc. Not ridden in the game yet.
+
 ## Editor: straight into the map, and Test from here (2026-12-22)
 
 Both Test buttons now also set `QPR2_TRACK_GO=1`: `src/render/quick_start.c` gets through the title and the menus by

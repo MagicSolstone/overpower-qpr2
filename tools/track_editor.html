@@ -64,6 +64,14 @@
   .seg button{flex:1;border:0;background:none}
   .seg button.on{background:#f08020;color:#111}
   #layers{position:absolute;left:8px;top:52px;bottom:60px;z-index:4;width:250px;overflow:auto;background:#101215f2;border:1px solid #2b3037;border-radius:8px;padding:10px}
+  #profile{position:absolute;left:8px;right:8px;bottom:52px;z-index:4;height:min(270px,45%);display:none;flex-direction:column;background:#101215f7;border:1px solid #2b3037;border-radius:8px;padding:6px 8px;box-sizing:border-box}
+  #profile .tools{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
+  #profile .tools label{display:flex;grid-template-columns:none;gap:6px;margin:0;align-items:center}
+  #profile .tools button.on{background:#f08020;color:#1a0d00;border-color:#f08020}
+  #profile .tools input[type=range]{width:90px}
+  #profile .tools input[type=number]{width:56px}
+  #profile .gap{flex:1}
+  #pfcanvas{flex:1;min-height:0;width:100%;touch-action:none;margin-top:4px}
   #addbtn{position:absolute;left:8px;bottom:8px;z-index:3;padding:9px 14px}
   #add{position:absolute;left:8px;right:8px;bottom:52px;z-index:5;max-height:min(330px,70%);display:flex;flex-direction:column;background:#101215f5;border:1px solid #2b3037;border-radius:8px;padding:8px 10px}
   #addhead{display:flex;gap:6px;align-items:center;margin-bottom:6px}
@@ -207,6 +215,7 @@
       <div class="row"><button id="tsmake">Shape the ground</button></div>
       <div>Levels the trail side to side and takes out its bumps; hills stay. Ground outside the part is not touched.</div>
     </div></details>
+    <button id="rheights" title="The trail from the side: pull or draw its line to make climbs, dips and jumps (H)">Height view</button>
     <button id="rnew">New trail (Enter)</button><button id="rpoint">Delete point (Del)</button><button id="rdelete">Delete trail</button>
   </div>
 
@@ -284,6 +293,23 @@
         </div>
       </div>
     </div>
+  </div>
+  <div id="profile">
+    <div class="tools">
+      <span class="grp"><button data-mode="pull" title="Drag the line up or down">Pull</button><button data-mode="draw" title="Draw the height you want over the line">Draw</button><button data-mode="part" title="Drag from one end to the other (or Shift + drag at any time)">Part</button></span>
+      <span class="grp" id="pfkinds"></span>
+      <label title="How far to each side a pull takes the ground along (Ctrl + wheel)">Reach <input type="range" id="pfreach" min="4" max="300"> <span><b id="pfreachn"></b> m</span></label>
+      <label title="How far beyond the trail's edges the ground blends back">Soft edge <input type="range" id="pfsoft" min="2" max="60" value="8"> <span><b id="pfsoftn">8</b> m</span></label>
+      <span class="gap"></span>
+      <button id="pffit" title="Show the whole trail. Wheel zooms, right drag moves along, double click looks there in 3D">Fit</button><button id="pfclose" title="Close (H)" aria-label="Close">✕</button>
+    </div>
+    <div class="tools" style="margin-top:4px">
+      <span id="pfpart"></span>
+      <button data-part="even" title="One steady climb or drop from one end to the other">Even slope</button><button data-part="smooth" title="Takes the bumps out, keeps the hills">Smooth</button><button data-part="level" title="All at one height, with ramps at the ends">Level</button>
+      <label>Raise by <input type="number" id="pfby" value="2" step="0.5"> m</label><button data-part="raise">Raise</button><button data-part="clear">Let go</button>
+      <label title="Even slope, Smooth, Level and Draw also make the road level from side to side. Without it banked corners stay banked">Flatten side to side <input type="checkbox" id="pfflat"></label>
+    </div>
+    <canvas id="pfcanvas"></canvas>
   </div>
   <div id="mapset">
     <div class="head"><h2 style="margin:0">Map settings</h2><button id="mapsetclose">Close</button></div>
@@ -2393,6 +2419,7 @@ const KEYS=[
   ["Tools",[["1 to 5","Edit, Route, AI line, Sculpt, Paint"],["Tab","3D view or flat map"],["Esc","Stop what you are doing, back to Edit"],["F","Look at the selection"],["Right mouse + drag","Turn the view (W A S D fly, Q E down and up)"],["Wheel","Zoom"],["Middle mouse + drag","Slide the view"]]],
   ["Moving things",[["G","Move (then X, Y or Z, or type a number)"],["R","Turn"],["S","Scale"],["Click, then drag","Move over the ground"],["Alt + arrows","Slide the selection along the view (Shift: 10 times as far)"],["Page Up / Down","Raise or lower by a quarter metre"],["End","Put on the ground"],["[   ]","Turn 15 degrees (Shift: 90)"],["-   =","Smaller, bigger by a tenth"],["Ctrl while moving","Snap to the grid"]]],
   ["Copying and keeping",[["Ctrl + D","Duplicate"],["Shift + D","Duplicate and move the copy"],["Ctrl + C, Ctrl + V","Copy and paste, also into another map"],["A","Add an object"],["P","Save the selection to your library, for every map"],["Delete or X","Remove"],["Ctrl + A","Select every object"],["Shift + click or drag","Add to the selection"],["Right click on a library item","Remove it from the library"]]],
+  ["Trails",[["6","Trail tool"],["H","Height view of the chosen trail"],["In it: drag, Shift + drag","Pull the line; choose a part"],["Wheel, right drag","Zoom, move along"],["Ctrl + wheel","Reach of a pull"],["Double click","Look there in the 3D view"]]],
   ["The file",[["Ctrl + S","Save"],["Shift + T","Test from here: the game starts at the middle of the view"],["Ctrl + Z","Undo"],["Ctrl + Y, Ctrl + Shift + Z","Redo"],["F1 or ?","This list"]]],
 ];
 function showKeys(){
@@ -2446,6 +2473,7 @@ onkeydown=e=>{
     setTool("select"); setGizmo(kind); View3D.start(kind); return;
   }
   if(e.shiftKey&&key==="t"&&!e.ctrlKey) return testGame(true);
+  if(key==="h"&&tool==="road"&&!e.ctrlKey) return Profile.toggle();
   if(key==="f") return View3D.frame();
   if(key==="a") return openAdd($("#add").style.display==="none");
   if(key==="p"&&!e.ctrlKey) return keepPicked();
@@ -2697,6 +2725,8 @@ $("#create").onclick=async()=>{
 <script src="/roads.js"></script>
 <script src="/course.js"></script>
 <script src="/shape.js"></script>
+<script src="/profile.js"></script>
+<script>Profile.init()</script>
 <script src="/editor3d.js"></script>
 <script>
 (async()=>{

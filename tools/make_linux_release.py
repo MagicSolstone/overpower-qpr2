@@ -5,15 +5,18 @@
 
 The second argument is a copy of this project in which tools/setup_from_iso.py
 has built the game on Linux (x86-64). Run this on Linux; the result goes into
-dist/ as qpr2-<version>-linux-x86_64.tar.gz, and as an AppImage as well when
-`appimagetool` is on the PATH. No art, sound or tracks go in: the player unpacks
-their own disc with `qpr2 setup disc.iso`.
+dist/ as overpower-<version>-linux-x86_64.tar.gz, and as an AppImage as well when
+`appimagetool` is on the PATH or, with --appimage, can be downloaded (into
+external/). No art, sound or tracks go in: the player unpacks their own disc with
+`qpr2 setup disc.iso`.
 """
+import hashlib
 import os
 import shutil
 import subprocess
 import sys
 import tarfile
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -78,10 +81,49 @@ def bundle_libraries(program, folder):
             shutil.copy2(os.path.realpath(path), os.path.join(folder, name))
 
 
+# What makes the AppImage, and the small program that goes at its front.
+APPIMAGE_TOOLS = (
+    ("appimagetool", "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage",
+     "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"),
+    ("runtime-x86_64", "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64",
+     "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"),
+)
+
+
+def get_appimagetool():
+    """The command that makes an AppImage, downloaded once; None when it cannot be had."""
+    folder, paths = os.path.join(ROOT, "external", "appimage"), []
+    os.makedirs(folder, exist_ok=True)
+    for name, address, wanted in APPIMAGE_TOOLS:
+        path = os.path.join(folder, name)
+        data = b""
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                data = f.read()
+        if hashlib.sha256(data).hexdigest() != wanted:
+            print("getting", address, flush=True)
+            try:
+                with urllib.request.urlopen(address, timeout=60) as answer:
+                    data = answer.read()
+            except OSError as error:
+                print("could not get it:", error)
+                return None
+            if hashlib.sha256(data).hexdigest() != wanted:
+                print("it is not the file expected, so it is not used")
+                return None
+            with open(path, "wb") as f:
+                f.write(data)
+        os.chmod(path, 0o755)
+        paths.append(path)
+    # unpacks itself instead of needing FUSE
+    return [paths[0], "--appimage-extract-and-run", "--runtime-file", paths[1]]
+
+
 def main():
-    if len(sys.argv) != 3:
+    args = [a for a in sys.argv[1:] if a != "--appimage"]
+    if len(args) != 2:
         sys.exit(__doc__)
-    version, built = sys.argv[1], os.path.abspath(sys.argv[2])
+    version, built = args[0], os.path.abspath(args[1])
     program = os.path.join(built, "recomp", "build-clean-v1-posix", "qpr2_recomp")
     profile = os.path.join(built, "recomp", "tools", "qpr2_runtime.psd1")
     for path in (program, profile):
@@ -108,7 +150,7 @@ def main():
     vendor = os.path.join(built, "recomp", "tools", "vendor")    # its unpacker, MIT licensed
     shutil.copy2(os.path.join(vendor, "bahhhd_extract.py"), os.path.join(stage, "tools", "bahhhd_extract.py"))
     shutil.copy2(os.path.join(vendor, "BAHHHD_LICENSE"), os.path.join(stage, "tools", "BAHHHD_LICENSE"))
-    for tool in ("track_editor.py", "music_pack.py", "track_editor.html", "shell.js", "libpick.js", "library.py", "library.html", "editor3d.js", "models.py", "terrain.py", "blank_map.py", "tiled.py", "backups.py", "tiled.js", "roads.py", "roads.js", "course.js", "shape.js",
+    for tool in ("track_editor.py", "music_pack.py", "track_editor.html", "shell.js", "libpick.js", "library.py", "library.html", "editor3d.js", "models.py", "terrain.py", "blank_map.py", "tiled.py", "backups.py", "tiled.js", "roads.py", "roads.js", "course.js", "shape.js", "profile.js",
                  "track_data.py", "track_view.py", "vehicles.py", "vehicle_editor.html", "meshio.py", "anim.py", "romwalk.py",
                  "rider_mesh.py", "wavebank.py"):
         shutil.copy2(os.path.join(ROOT, "tools", tool), os.path.join(stage, "tools", tool))
@@ -131,6 +173,7 @@ def main():
     print("made", archive, round(os.path.getsize(archive) / 1e6), "MB")
 
     tool = shutil.which("appimagetool")
+    tool = [tool] if tool else get_appimagetool() if "--appimage" in sys.argv else None
     if tool:
         appdir = os.path.join(dist, name + ".AppDir")
         shutil.rmtree(appdir, ignore_errors=True)
@@ -145,7 +188,9 @@ def main():
         with open(os.path.join(appdir, "qpr2.png"), "wb") as made:
             made.write(qpr2_icon.png(256))
         image = os.path.join(dist, name + ".AppImage")
-        subprocess.check_call([tool, appdir, image], env=dict(os.environ, ARCH="x86_64"))
+        subprocess.check_call(tool + [appdir, image], env=dict(os.environ, ARCH="x86_64"))
+        os.chmod(image, 0o755)
+        shutil.rmtree(appdir)
         print("made", image)
     shutil.rmtree(stage)
 

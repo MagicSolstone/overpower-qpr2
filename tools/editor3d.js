@@ -339,6 +339,7 @@ const View3D = (() => {
         ctx.lineWidth = 2; ctx.strokeStyle = "#000"; ctx.stroke();
       });
     });
+    Profile.mark(ctx, project);
   }
   // a press with the road tool: a point, the middle of a trail, the next point, or a new trail
   function pressTrail(stretch) {

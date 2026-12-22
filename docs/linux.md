@@ -25,7 +25,7 @@ Without Tk, `./qpr2 setup` and `./qpr2` still work from a terminal.
 python3 tools/setup_from_iso.py /path/to/your-game.iso   # then: sh play-linux.sh
 ```
 
-Or in one go, which also fetches Capstone and makes the same folder as the download, with the launcher and Studio:
+Or in one go, which also fetches Capstone and appimagetool and makes the same AppImage and folder as the download, with the launcher and Studio:
 
 ```sh
 sh build-linux.sh /path/to/your-game.iso
@@ -39,13 +39,12 @@ script's message.)
 On Linux, in a built copy of the project:
 
 ```sh
-python3 tools/make_linux_release.py v0.5.0 /path/to/built-copy
+python3 tools/make_linux_release.py --appimage v0.5.0 /path/to/built-copy
 ```
 
-It writes `dist/qpr2-<version>-linux-x86_64.tar.gz` and, when `appimagetool` is on
-the PATH, the AppImage too (get it from
-https://github.com/AppImage/appimagetool/releases; where FUSE is missing, wrap it
-with `--appimage-extract-and-run`). SDL2 and its image libraries are copied from
+It writes `dist/overpower-<version>-linux-x86_64.tar.gz` and the AppImage. For that
+it uses the `appimagetool` on the PATH, or with `--appimage` downloads it into
+`external/appimage` and checks that it is the version expected; FUSE is not needed. SDL2 and its image libraries are copied from
 the build machine into `lib/`.
 
 ## Why the game once hung at start on PulseAudio/PipeWire

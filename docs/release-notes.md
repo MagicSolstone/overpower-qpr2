@@ -15,6 +15,10 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 - Studio: **Test in game** goes straight into your map, without the title and the menus, and **Test from here** (Shift + T)
   starts you at the spot you are looking at, facing that way. The first time for each mode you choose Race, Freestyle or
   Challenge once by hand; the game remembers the way. B brings the menus back. Pressing Test again closes the last test.
+- Studio: **Height view** of a trail (large maps; Road tool, then the button or H). The trail from the side, from start to
+  end: drag the line up or down for hills, peaks, flat tops and kickers, or draw the height you want. Part (or Shift + drag)
+  chooses a stretch to make one even slope, smooth, level or raise. It shows how high and how steep, and marks the place in 3D.
+- `build-linux.sh` now also makes the **AppImage** from your disc image.
 - Studio: shape the ground under **part of a trail**. Pick a point for one corner, or Shift+click a second point for a
   stretch; the part is shown in orange and the rest of the track keeps its ground.
 - Studio: "Keep jumps and bumps" raises, banks and adds berms without levelling what is there; "Replace my last try"

@@ -12,6 +12,10 @@ class TrailShape(unittest.TestCase):
         ran = subprocess.run(["node", str(Path(__file__).with_name("test_trail_shape.js"))], capture_output=True, text=True, timeout=60)
         self.assertEqual(ran.returncode, 0, ran.stderr)
 
+    def test_the_height_view(self):
+        ran = subprocess.run(["node", str(Path(__file__).with_name("test_trail_profile.js"))], capture_output=True, text=True, timeout=60)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

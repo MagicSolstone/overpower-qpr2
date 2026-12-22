@@ -68,6 +68,7 @@ TILED_SCRIPT = Path(__file__).with_name("tiled.js")
 ROADS_SCRIPT = Path(__file__).with_name("roads.js")
 COURSE_SCRIPT = Path(__file__).with_name("course.js")
 SHAPE_SCRIPT = Path(__file__).with_name("shape.js")
+PROFILE_SCRIPT = Path(__file__).with_name("profile.js")
 PORT = int(os.environ.get("PORT") or 8137)
 SETTINGS = Path("Setup/Tracks.xml")
 
@@ -3640,6 +3641,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(TILED_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/roads.js":
             return self.reply(ROADS_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/profile.js":
+            return self.reply(PROFILE_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/shape.js":
             return self.reply(SHAPE_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/course.js":
