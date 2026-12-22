@@ -25,6 +25,7 @@ typedef struct {
     int player;                         /* a camera follows it; they come first */
     uint32_t picture;                   /* where the game keeps its shadow's picture; 0 if unknown */
     uint32_t body;                      /* the game's object: the same quad from frame to frame */
+    float drawn[3];                     /* `at` as the game's frame has it, also in pictures between two frames */
 } QuadPlace;
 
 /* Fills up to GAME_QUADS, the quads the game is shadowing; returns how many. On the game's

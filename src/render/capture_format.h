@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CAPTURE_MAGIC     0x39505251u     /* "QRP9" */
+#define CAPTURE_MAGIC     0x41505251u     /* "QRPA" */
 #define CAPTURE_STREAMS   8
 #define CAPTURE_CONSTANTS (192 * 16)      /* bytes */
 
@@ -29,7 +29,10 @@ enum { CAPTURE_SHADER = 1, CAPTURE_BLOB, CAPTURE_DRAW, CAPTURE_CLEAR, CAPTURE_TE
        CAPTURE_VISIBILITY,                /* a visibility test starts or ends */
        CAPTURE_QUADS,                     /* QuadPlace[] (cameras.h): where the quads were in this
                                              frame, at its end; only on ground of our own */
-       CAPTURE_RIDERS };                  /* the same on the game's own tracks, for smooth.c alone */
+       CAPTURE_RIDERS,                    /* the same on the game's own tracks, for smooth.c alone */
+       CAPTURE_VIEW };                    /* 16 floats, four rows as in constants 96 to 99: the camera of the
+                                             draws that follow into a picture of 256 x 256. Such a picture
+                                             has too few draws to tell it from them */
 
 typedef struct {
     uint32_t type, bytes;                 /* bytes of what follows */
@@ -98,6 +101,12 @@ typedef struct {
     uint32_t fog_color;                   /* ARGB */
     uint32_t stage_state_blob;            /* 4 stages of 32 words (gfx.h) */
 } CaptureDraw;
+
+/* A picture some draws of which had a CAPTURE_VIEW. */
+#define CAPTURE_IS_SMALL(t) ((t).width == 256 && (t).height == 256)
+/* Whether its camera sees as an eye does. The game draws a rider so, to show them on a flat card (docs\scene-drawing.md);
+ * the pictures quads' shadows are made from are seen from the sun, without perspective. */
+#define CAPTURE_IS_SEEN(rows) ((rows)[12] * (rows)[12] + (rows)[13] * (rows)[13] + (rows)[14] * (rows)[14] > 0.5f)
 
 typedef struct {
     CaptureTarget target;

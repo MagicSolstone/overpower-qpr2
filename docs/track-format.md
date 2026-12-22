@@ -369,6 +369,9 @@ move and the sky choice does not turn it.
   - The sign with a rider's number (`000AB0F0`, P1 to P8) floats over everyone but the
     camera's own rider: a card up to 3 m wide that writes depth like a solid thing. It is
     left out; until test 5 it cast a long shadow that came and went.
+  - A rider who is see-through after a crash is shown by the game as a picture on a flat card. The card casts nothing;
+    the parts drawn into its picture do (`CAPTURE_VIEW`). Far riders were such cards too and are real models now
+    (`docs/scene-drawing.md`, "Riders far away were flat cards").
   - A thing of the track's within reach of a quad is told from a part by whether it comes
     along when the quad has gone a metre (`comes_along`).
   - A quad put back on the track blinks: the game leaves it out of some frames. Its

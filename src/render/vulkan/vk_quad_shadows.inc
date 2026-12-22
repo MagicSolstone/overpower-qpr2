@@ -31,6 +31,7 @@
 static QuadPlace frame_quads[GAME_QUADS];           /* this frame's: shadow_look */
 static int frame_quad_count;
 static const CaptureDraw *solid_draws[FRAME_DRAWS]; /* and what may be part of one */
+static const float *solid_views[FRAME_DRAWS];        /* for those in a small picture: its camera's rows, else NULL */
 static int solid_draw_count;
 
 /* Towards the sun. The game's lit draws and its own shadow pictures have the same on every
@@ -230,24 +231,34 @@ static int is_picture_draw(const CaptureDraw *d)
 
 /* The sign with a rider's number over the others' heads: a card the game makes anew each frame, up to 3 m
  * wide, turned to the camera. It is drawn as solid as the quads are, so it had a shadow like theirs: a long
- * one, that came and went with the sign. Sparks and dust are such cards too. */
+ * one, that came and went with the sign. Sparks and dust are such cards too.
+ * So is a whole rider, when the game shows a picture of them and their quad instead (an impostor: docs\scene-drawing.md): one
+ * who has just been put back on the track is see-through that way. That card is drawn solid, without blending, and as it faces
+ * the camera and not the sun, its shadow was a long smear. The parts in the picture have the right one (`view` below). */
 static int is_card(const CaptureDraw *d)
 {
-    return d->blend && d->stream_blob[0] & BLOB_PASSING && d->vertices <= 6;
+    return d->stream_blob[0] & BLOB_PASSING && d->vertices <= 6;
 }
 
 /* The draws of a frame that may be parts of quads: solid, on the screen, placed by a matrix. A quad just put
- * back on the track may be see-through for a while: what is known to be a part of one is taken all the same. */
-static void shadow_look(const CaptureDraw *d)
+ * back on the track may be see-through for a while: what is known to be a part of one is taken all the same.
+ * `view`: the camera of the small picture being drawn, if the game has told of one. */
+static void shadow_look(const CaptureDraw *d, const float *view)
 {
     uint32_t blob = d->stream_blob[0];
     int known = blob && !(blob & BLOB_PASSING) && blob < BLOB_IDS && pieces[blob].rides > pieces[blob].stands + 3;
 
-    if (is_picture_draw(d)) {
+    if (CAPTURE_IS_SMALL(d->target) && view && CAPTURE_IS_SEEN(view)) {
+        if ((d->depth_write || known) && !is_card(d) && blob && d->vertices && solid_draw_count < FRAME_DRAWS) {
+            solid_views[solid_draw_count] = view;
+            solid_draws[solid_draw_count++] = d;
+        }
+    } else if (is_picture_draw(d)) {
         if (blob && !(blob & BLOB_PASSING) && blob < BLOB_IDS)
             pieces[blob].part = 1;
     } else if (d->target.width == 640 && d->target.height == 480 && d->depth_test && (d->depth_write || known)
-               && !is_card(d) && blob && d->vertices && solid_draw_count < FRAME_DRAWS) {
+               && !(is_card(d) && d->blend) && blob && d->vertices && solid_draw_count < FRAME_DRAWS) {
+        solid_views[solid_draw_count] = NULL;
         solid_draws[solid_draw_count++] = d;
     }
 }
@@ -258,6 +269,7 @@ typedef struct {
     double place[12];                   /* its points to metres from the eye */
     float at[3], radius;                /* the ball it is in, from the eye */
     int quad;
+    enum { PART, CARD, PICTURED } kind; /* a card casts nothing; what is in a picture is not seen in the view */
 } Caster;
 static Caster casters[CASTERS_MOST];
 static int caster_count;
@@ -409,6 +421,8 @@ static int belongs(const CaptureDraw *d, const Shader *vs, const float (*constan
         out->radius += 0.4f;            /* its limbs reach out of the pose it was measured in */
         return nearest < 16 ? best : bones_on_a_quad(constants, eye, out);
     }
+    if (out->kind == PICTURED)          /* nothing else is in the picture */
+        return nearest < 16 ? best : -1;
     if (kept_piece) {
         float moved = 0;
         for (k = 0; k < 3; k++)
@@ -688,17 +702,27 @@ static void clear_depth(Target *t)
     vkCmdClearAttachments(now->cb, 1, &what, 1, &where);
 }
 
-/* The parts of quads the game draws in the view `area` of this frame. */
-static void find_casters(const float rows[16], const double eye[3], const uint32_t area[4])
+/* The parts of quads the game draws in the view `area` of this frame, and in the pictures of riders it shows there on
+ * cards. Those are not drawn in every frame, nor again for a picture between two: their parts are where the quad was as the
+ * game drew them, and go where it is now. */
+static void from_eye(const float rows[16], const double eye[3], double *out)
 {
-    double camera[16];                  /* from the eye */
     int i, k;
 
     for (i = 0; i < 16; i++)
-        camera[i] = rows[i];
+        out[i] = rows[i];
     for (i = 0; i < 4; i++)
         for (k = 0; k < 3; k++)
-            camera[i * 4 + 3] += camera[i * 4 + k] * eye[k];
+            out[i * 4 + 3] += out[i * 4 + k] * eye[k];
+}
+
+static void find_casters(const float rows[16], const double eye[3], const uint32_t area[4])
+{
+    double camera[16], small[16];       /* from the eye */
+    const float *view = NULL;
+    int whole[GAME_QUADS] = { 0 }, i, j, k;
+
+    from_eye(rows, eye, camera);
     caster_count = 0;
     for (i = 0; i < solid_draw_count && caster_count < CASTERS_MOST; i++) {
         const CaptureDraw *d = solid_draws[i];
@@ -708,16 +732,32 @@ static void find_casters(const float rows[16], const double eye[3], const uint32
         int vs;
 
         Draw_Area(&d->target, d->viewport, mine);
-        if (memcmp(mine, area, sizeof mine) || !constants->data || constants->bytes < CAPTURE_CONSTANTS)
+        if ((!solid_views[i] && memcmp(mine, area, sizeof mine)) || !constants->data || constants->bytes < CAPTURE_CONSTANTS)
             continue;
         vs = find_shader(d->vertex_shader);
         if (vs < 0 || !build_vertex_shader(&shaders[vs]) || !shaders[vs].world)
             continue;
         c->d = d;
         c->constants = (const float (*)[4])constants->data;
-        c->quad = belongs(d, &shaders[vs], c->constants, camera, eye, c);
-        caster_count += c->quad >= 0;
+        c->kind = solid_views[i] ? PICTURED : is_card(d) ? CARD : PART;
+        if (solid_views[i] && solid_views[i] != view)
+            from_eye(view = solid_views[i], eye, small);
+        c->quad = belongs(d, &shaders[vs], c->constants, solid_views[i] ? small : camera, eye, c);
+        if (c->quad < 0)
+            continue;
+        for (k = 0; k < 3 && c->kind == PICTURED; k++) {
+            float gone = frame_quads[c->quad].at[k] - frame_quads[c->quad].drawn[k];
+
+            c->at[k] += gone;
+            c->place[k * 4 + 3] += gone;
+        }
+        whole[c->quad] += c->kind == PART;
+        caster_count++;
     }
+    for (i = j = 0; i < caster_count; i++)      /* a quad that is there as it is needs no picture */
+        if (casters[i].kind != PICTURED || !whole[casters[i].quad])
+            casters[j++] = casters[i];
+    caster_count = j;
 }
 
 /* A quad keeps its square in the cast. Put back on the track, it blinks: the game leaves it out of some frames,
@@ -766,7 +806,7 @@ static void make_cast(const float rows[16], const double eye[3], const uint32_t 
 {
     static float turned[CAPTURE_CONSTANTS / 16][4];
     float reach[GAME_QUADS] = { 0 }, deep[GAME_QUADS] = { 0 };
-    int square_of[GAME_QUADS], fresh[GAME_QUADS] = { 0 }, parts[GAME_QUADS] = { 0 }, squares = 0, i, j, k, tests = test_open;
+    int square_of[GAME_QUADS], fresh[GAME_QUADS] = { 0 }, parts[GAME_QUADS] = { 0 }, cards[GAME_QUADS] = { 0 }, squares = 0, i, j, k, tests = test_open;
     double when = clock_ms();
     float *x = room->across, *y = room->along;
     Target *t, *own;
@@ -788,6 +828,11 @@ static void make_cast(const float rows[16], const double eye[3], const uint32_t 
     for (i = 0; i < caster_count; i++) {
         const Caster *c = &casters[i];
         float d[3], u = 0, v = 0, w = 0;
+
+        if (c->kind == CARD) {
+            cards[c->quad]++;
+            continue;
+        }
         for (k = 0; k < 3; k++) {
             d[k] = (float)(c->at[k] + eye[k] - frame_quads[c->quad].at[k]);
             u += d[k] * x[k];
@@ -803,8 +848,8 @@ static void make_cast(const float rows[16], const double eye[3], const uint32_t 
         int s = square_of[i] = square_for(frame_quads[i].body, area, when);
         int held = when - squares_of[s].when < HELD_MS && when >= squares_of[s].when;
 
-        if (!parts[i] && !held)
-            continue;
+        if (!parts[i] && !held && !(cards[i] && squares_of[s].parts))
+            continue;       /* shown on a card, it keeps the last one until its picture is drawn again */
         fresh[i] = parts[i] && !(held && parts[i] * 5 < squares_of[s].parts * 3);
         if (fresh[i]) {
             squares_of[s].half = half < 1.5f ? 1.5f : ceilf(half * 2) / 2;      /* in steps, so that its grain does not crawl */
@@ -841,7 +886,7 @@ static void make_cast(const float rows[16], const double eye[3], const uint32_t 
         CaptureDraw copy = *c->d;
         float at[4], deep_to = squares_of[square_of[c->quad]].deep;
 
-        if (!fresh[c->quad])
+        if (!fresh[c->quad] || c->kind == CARD)
             continue;
         for (k = 0; k < 3; k++)
             at[k] = (float)(frame_quads[c->quad].at[k] - eye[k]);
@@ -879,6 +924,9 @@ static void make_cast(const float rows[16], const double eye[3], const uint32_t 
     clear_depth(own);
     for (i = 0; i < caster_count; i++) {
         CaptureDraw copy = *casters[i].d;
+
+        if (casters[i].kind == PICTURED)
+            continue;
         copy.target = own_target;
         copy.depth_func = 0x203;
         copy.blend = 0;

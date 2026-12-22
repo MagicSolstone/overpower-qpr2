@@ -6,6 +6,7 @@
 #include "smooth.h"
 #include "own_ground.h"
 #include "custom_tracks.h"
+#include <unistd.h>
 
 /* ---- the game, as far as the renderer asks it ---- */
 
@@ -217,14 +218,58 @@ static void put_quad(const View *v, const uint32_t area[4], const Quad *q, int b
     put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
 }
 
-typedef struct { int quads_last, ground_of_the_games, prop, bones, sign, unseen, posts; } How;
+typedef struct { int quads_last, ground_of_the_games, prop, bones, sign, unseen, posts, carded; } How;
+static double between[3];                /* how far the quads have gone on from where the game drew them */
+
+/* A rider the game shows on a card: the quad is drawn into a picture of its own (`carded` 1; 2: not in this frame), and the
+ * card, solid, faces the camera in its place, `between` farther on. */
+static void put_carded(const View *v, const uint32_t area[4], const Quad *q, int bones, int drawn)
+{
+    static const uint32_t inside[4] = { 1, 1, 254, 254 };
+    double keep_zoom = zoom;
+    float card[12];
+    size_t from = used;
+    CaptureDraw d;
+    View close;
+    int c;
+
+    if (drawn) {
+        CaptureClear clear = { { 0x700, 0x800, 256, 256 }, 0xF1, 0, { 0, 0, 256, 256 } };
+        put(CAPTURE_CLEAR, &clear, sizeof clear, NULL, 0);
+        zoom = 5;
+        close = look_at(v->eye[0], v->eye[1], v->eye[2], q->at[0], q->at[1] + 0.3, q->at[2], 1);
+        zoom = keep_zoom;
+        put(CAPTURE_VIEW, close.rows, sizeof close.rows, NULL, 0);
+        from = used;
+        put_quad(&close, inside, q, bones);
+        while (from < used) {           /* these go into the picture */
+            CaptureRecord *r = (CaptureRecord *)(records + from);
+            if (r->type == CAPTURE_DRAW) {
+                CaptureTarget small = { 0x700, 0x800, 256, 256 };
+                ((CaptureDraw *)(r + 1))->target = small;
+            }
+            from += sizeof *r + r->bytes;
+        }
+    }
+    for (c = 0; c < 12; c++) {
+        double x = c / 3 == 1 || c / 3 == 2 ? 1.2 : -1.2, y = c / 3 > 1 ? 1.2 : -1.2;
+        card[c] = (float)(q->at[c % 3] + between[c % 3] + (c % 3 == 1 ? 0.3 : 0) + x * v->right[c % 3] + y * v->up[c % 3]);
+    }
+    d = put_draw(v, area, PLACED, put_blob(0, BLOB_VERTICES, card, sizeof card), 4, &no_place, red);
+    d.primitive = 6;
+    put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+}
+
 static void put_view(const View *v, const uint32_t area[4], const Quad *q, int quads, How how)
 {
     Place sky = { { 20, 0, 0, v->eye[0], 0, 20, 0, v->eye[1], 0, 0, 20, v->eye[2] } };
     CaptureDraw d;
     int i;
 
-    if (how.unseen)
+    if (how.carded)
+        for (i = 0; i < quads; i++)
+            put_carded(v, area, &q[i], how.bones, how.carded == 1);
+    if (how.unseen || how.carded)
         quads = 0;
     if (!how.quads_last)
         for (i = 0; i < quads; i++)
@@ -293,6 +338,10 @@ static void play(const Quad *q, int quads)
             Place p = place_at(q[i].at[0], q[i].at[1], q[i].at[2], q[i].heading, q[i].pitch, 1);
             QuadPlace one = { { (float)p.m[3], (float)p.m[7], (float)p.m[11] }, { (float)p.m[2], (float)p.m[6], (float)p.m[10] },
                               { (float)p.m[1], (float)p.m[5], (float)p.m[9] }, !i, 0, 0x5000u + 0x100u * i };
+            for (int k = 0; k < 3; k++) {       /* a picture between two frames: all the game drew was there */
+                one.drawn[k] = one.at[k];
+                one.at[k] += (float)between[k];
+            }
             places[i] = one;
         }
         put(CAPTURE_QUADS, places, quads * sizeof *places, NULL, 0);
@@ -446,6 +495,51 @@ static void one(const char *what, View v, const Quad *q, int quads, double groun
         ;
     {   char name[80]; snprintf(name, sizeof name, "%.*s", i, what); keep(name); }
     check(what, &v, whole, q, quads, ground, fades);
+}
+
+/* A rider on a card: the shadow on the ground is that of the quad where it is now, of its own shape, and the card has none.
+ * What the card covers is left out, as the quad itself is drawn smaller than it. */
+static void carded(const char *what, View v, const Quad *q, int bones, int later, double farther)
+{
+    long shaded = 0, lit = 0, wrong_shaded = 0, wrong_lit = 0;
+    Quad now_at = *q;
+    int turn, x, y, k;
+
+    between[0] = farther;
+    between[2] = -farther / 2;
+    now_at.at[0] += between[0];
+    now_at.at[2] += between[2];
+    memcpy(eye_now, v.eye, sizeof eye_now);
+    for (turn = 0; turn < 3 + later; turn++) {
+        How how = { 0, 1, 0, bones };
+        how.carded = turn > 2 ? 2 : 1;
+        if (turn > 2)
+            usleep(300000);             /* longer than a quad that blinks keeps its shadow */
+        begin_records(0);
+        put_view(&v, whole, q, 1, how);
+        play(q, turn ? 1 : 0);
+        if (turn < 1) read_back(plain_back);
+    }
+    read_back(picture_back);
+    keep(what);
+    for (y = 0; y < HIGH; y++)
+        for (x = 0; x < WIDE; x++) {
+            const uint8_t *c = picture_back + 54 + 4 * (y * WIDE + x), *b = plain_back + 54 + 4 * (y * WIDE + x);
+            double away, off = 0;
+            int is = truth(&v, whole, x, y, &now_at, 1, 0, &away);
+
+            if (b[2] > 250 && b[1] < 5)
+                continue;
+            for (k = 0; k < 3; k++)
+                off = fmax(off, fabs(c[k] - (is == 2 ? b[k] * dim[2 - k] / (dim[2 - k] + bright[2 - k] * sun_way[1]) : b[k])));
+            if (is == 2) { shaded++; wrong_shaded += off > 6; }
+            if (is == 3) { lit++; wrong_lit += off > 3; }
+        }
+    k = shaded < 150 || lit < 5000 || wrong_shaded > shaded / 50 || wrong_lit > 20;
+    printf("%s: %ld pixels in the shadow, %ld of them wrong; %ld in the light, %ld wrong%s\n", what, shaded, wrong_shaded, lit, wrong_lit,
+           k ? "  WRONG" : "");
+    bad += k;
+    between[0] = between[2] = 0;
 }
 
 /* The game's vertex shaders are programs of its own; these two do what matters of them. */
@@ -696,6 +790,10 @@ int main(int argc, char **argv)
     light_of_the_ground(q);
     one("a sign over its head", look_at(503, 3.4, -306, 500, 0.2, -300, 640.0 / 480), q, 1, 0, sign, 1);
     one("quads drawn last", look_at(495, 2.4, -303, 500, 0.2, -300, 640.0 / 480), q, 1, 0, last, 1);
+    carded("shown on a card", look_at(499, 5, -294, 500, 0.2, -299.5, 640.0 / 480), q, 0, 0, 0);
+    carded("on a card, between two frames", look_at(499, 5, -294, 500, 0.2, -299.5, 640.0 / 480), q, 0, 0, 0.4);
+    carded("on a card, a rider of bones", look_at(499, 5, -294, 500, 0.2, -299.5, 640.0 / 480), q, 1, 0, 0.4);
+    carded("on a card, its picture an old one", look_at(499, 5, -294, 500, 0.2, -299.5, 640.0 / 480), q, 0, 4, 0);
     one("a rider of bones", look_at(499, 5, -294, 500, 0.2, -299.5, 640.0 / 480), q, 1, 0, bones, 1);
     q[0].at[1] = 7;
     q[0].pitch = 0.7;

@@ -227,3 +227,19 @@ nothing else changed.
 from the first frame on Linux (60 fps setting): 60 steps a second throughout, including the start (the first,
 partial second is the loading frame). So the simulation is not sped up at the start of a race; a fast feel there is
 the game's own (countdown, boost, camera).
+
+## Boosting above 60 (2026-12-22)
+
+Reported: an odd flicker of the display at times above 60 fps, at its worst in a boost, when "an overlay" distorts the picture.
+In a boost the game copies the screen into a small texture (`001173E0`) and lays it over the far part of the picture on three
+nets, half see-through (`001175D0`); each point's place in the picture is pulled aside by up to 0.005 at random, anew each
+frame (`00117210`). With made-up frames of the same kind (`boost` in `tools/smooth_test.c`) the old smoothing showed three faults:
+
+- **The flame ran away from the quad**, by up to 0.7 m at 100 mph. Its texture and size change each frame, so it had no
+  partner and stayed where the game drew it, while quad and camera were in between. A see-through shape on a quad that nothing
+  in the frame before looks like now goes with the quad. Dust does not: it is there in numbers, and was there before.
+- **Pieces of the display changed places.** What is drawn straight onto the screen does not use the four rows that place a
+  model; they hold what the last draw left. The smoothing took them for its place on the track. Now a draw whose vertex program does not
+  read those rows (`note_program`) is shown as the game drew it.
+- **The nets trembled in 60 steps a second** over a track that moved in 144. Halfway between two random pulls would be a
+  weaker one, so it would throb; the one is turned into the other instead (`warp`), as strong at every moment.

@@ -110,3 +110,29 @@ with its own camera (the sky among them) take the camera of the next one in the 
 to frame, so the sky and the riders were placed against the wrong camera. Fix: in one picture (same size and
 viewport) only the matrix shared by most draws counts as the camera (`find_cameras`). The frame-pacing log's
 `[SKY] 120 frames` line counts the sky's unblended frames with and without riders in view.
+
+### Riders far away were flat cards (2026-12-22)
+
+Every racer (constructor `0001F260`) owns an **impostor** at `+1008` (`000FDCC0`): a texture of 256 x 256 at `+120` with
+the picture of rider and quad as seen from the camera, and a card of four corners that shows it in the world, facing the camera
+(`000FDB80`, `000E63F0`: blending off, alpha tested, depth written). `000FD000` chooses for one impostor and one view:
+
+| Mode, `[impostor+74][view]`, set each frame in `0001DC70` | Shown |
+| --- | --- |
+| 0 | the real models |
+| 1 | the card, always (a rider who is see-through: put back on the track, a ghost) |
+| 2 | the card from 16 m (`+88`) on, and for all but the nearest few |
+| 3 | nothing |
+
+`000F0DC0` lets **one** impostor per view have its picture made anew in a frame (`000FD150`), so with seven riders ahead each was
+up to seven frames old. Two faults came of it:
+
+- On maps of our own, the card passed for a solid part of the quad and was cast as one. It faces the camera and not the
+  sun, so its shadow was a long smear that turned with the camera. Cards of six corners or fewer now cast nothing.
+- A card has no shape to cast a shadow with. So mode 2 becomes 0 (`whole_riders` in `trace.c`): riders are models at any distance.
+  Mode 1 stays, as it is how a rider is see-through. For those, the parts drawn into the picture cast the shadow: the
+  recorder sends the camera of each picture of 256 x 256 (`CAPTURE_VIEW`, from `001DE768`), which gives where each part is on the track.
+  While the picture is not drawn anew the last cast is kept.
+
+The pictures quads' own shadows are made from are 256 x 256 too, but seen without perspective, which tells them apart.
+Checked with made-up frames (`tools/quad_shadow_test.c`, "on a card"); in a real race only by the reports of players.

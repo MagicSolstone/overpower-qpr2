@@ -41,6 +41,8 @@ typedef struct {
     Turn turn;                  /* and how far it turned, if `turned` */
     int turned;
     float off;                  /* how well it fits its partner, less is better (keep_together) */
+    int flat;                   /* its points are on the screen already: no camera moves it */
+    int whole_picture;          /* part of the picture of a rider that is shown on a card */
 } Seen;
 
 typedef struct {
@@ -80,6 +82,8 @@ typedef struct { uint32_t at, from, vertices, stride; } Positions;
 /* A see-through decal (a shadow on the ground) whose number of vertices changed since the last frame, so there is
  * nothing to blend it with: it is moved by how far its middle went. */
 typedef struct { uint32_t at, vertices, stride; float delta[3]; } Shifts;
+/* A net over the whole screen that shows the screen again, each point pulled a little aside (warp_the_screen). */
+typedef struct { uint32_t at, from, vertices, stride; float now[2], was[2]; } Warp;     /* the means of both pulls */
 
 /* A quad's shadow is a picture of it, 256 x 256, laid on the track by two rows of numbers (across and down the picture)
  * as the ground under it is drawn again, for up to four quads at once. Which of the four a quad is changes as they near
@@ -100,6 +104,8 @@ static CaptureFrame s_picture;
 static Constants s_constants[MOST_DRAWS];
 static Positions s_positions[MOST_DRAWS];
 static Shifts s_shifts[256];
+static Warp s_warps[16];
+static int s_warp_count;
 static int s_constants_count, s_positions_count, s_shift_count;
 static int s_old_view[MOST_VIEWS];       /* the same view a frame before, -1: none, or it jumped */
 static double s_camera[MOST_VIEWS][16]; /* of the picture being made */
@@ -107,7 +113,7 @@ static double s_camera[MOST_VIEWS][16]; /* of the picture being made */
  * even when its parts cannot be told apart, or are drawn quite differently from one frame to the next: a lamp or another rider's
  * flame near by, or another level of detail, changes the shaders or the shapes of a whole quad and its rider at once. */
 #define ON_A_QUAD 1.8f          /* metres from its middle */
-typedef struct { float at[3], step[3]; double move[12]; } Ride;
+typedef struct { float at[3], step[3]; double move[12]; uint32_t picture; } Ride;
 static Ride s_rides[GAME_QUADS];
 static int s_ride_count;
 static int s_loose[MOST_DRAWS];         /* a draw of the frame before of the same shape, drawn another way; -1: none */
@@ -203,11 +209,94 @@ static uint32_t laid_picture(const CaptureDraw *d, int k)
     return 0;
 }
 
+/* The game's vertex programs, by handle: whether they place their points with the four rows, as all that is on the
+ * track does. The others (the display, what goes over the whole screen) take points that are on the screen already, and
+ * the rows are then whatever the draw before left there. */
+static struct { uint32_t handle; int places; } s_programs[1024];
+static int s_program_count;
+
+static void note_program(const CaptureShader *r)
+{
+    const uint32_t *ins = (const uint32_t *)(r + 1);
+    uint32_t i, first = 0, last = 0;
+    int at;
+
+    for (i = 0; i + 4 <= r->program_words; i += 4) {
+        uint32_t constant = ins[i + 1] >> 13 & 255;     /* as vsh_hlsl.c reads them */
+        int reads = (ins[i + 2] >> 26 & 3) == 3 || (ins[i + 2] >> 11 & 3) == 3 || (ins[i + 3] >> 28 & 3) == 3;
+
+        first |= reads && constant == MOVE_REGISTER;
+        last |= reads && constant == MOVE_REGISTER + 3;
+    }
+    for (at = 0; at < s_program_count && s_programs[at].handle != r->handle; at++)
+        ;
+    if (at == s_program_count && s_program_count < (int)(sizeof s_programs / sizeof *s_programs))
+        s_program_count++;
+    if (at < s_program_count) {
+        s_programs[at].handle = r->handle;
+        s_programs[at].places = first && last;
+    }
+}
+
+static int on_the_screen(uint32_t shader)
+{
+    static int last;
+    int i;
+
+    if (last < s_program_count && s_programs[last].handle == shader)
+        return !s_programs[last].places;
+    for (i = 0; i < s_program_count; i++)
+        if (s_programs[i].handle == shader) {
+            last = i;
+            return !s_programs[i].places;
+        }
+    return 0;                           /* not known: taken to be on the track */
+}
+
+/* The nets that shake the screen in a boost: see warp_the_screen. */
+#define SCREEN_STRIDE 0x34      /* the game's vertex: a place, ..., and at 1C the place in the picture */
+#define SCREEN_UV     0x1C
+#define MOST_PULL     0.03f
+
+static int pulls(const uint8_t *points, uint32_t vertices, uint32_t stride, float mean[2])
+{
+    double sum[2] = { 0, 0 };
+    uint32_t v;
+    int k;
+
+    for (v = 0; v < vertices; v++) {
+        const float *p = (const float *)(points + v * stride), *uv = (const float *)(points + v * stride + SCREEN_UV);
+
+        for (k = 0; k < 2; k++) {
+            float pull = uv[k] - (k ? 0.5f - 0.5f * p[1] : 0.5f + 0.5f * p[0]);
+
+            if (!(fabsf(pull) < MOST_PULL))
+                return 0;
+            sum[k] += pull;
+        }
+    }
+    for (k = 0; k < 2; k++)
+        mean[k] = (float)(sum[k] / vertices);
+    return 1;
+}
+
+static uint32_t data_of(const Held *held, uint32_t id, uint32_t bytes);
+
+/* Whether a draw is such a net. Known by its points, whatever its program is. */
+static int is_a_net(const Held *held, const CaptureDraw *d)
+{
+    uint32_t at, bytes = d->vertices * d->stream_stride[0];
+    float mean[2];
+
+    return d->stream_stride[0] == SCREEN_STRIDE && d->vertices >= 16 && d->blend && !d->depth_write
+           && (at = data_of(held, d->stream_blob[0], bytes)) && pulls(held->copy.data + at, d->vertices, SCREEN_STRIDE, mean);
+}
+
 static void read_frame(Held *held)
 {
     const CaptureFrame *f = &held->copy;
     size_t at = 0;
-    int i;
+    int i, seen = 0;                    /* the picture being drawn is one a rider is shown by */
 
     held->count = 0;
     held->reset = 0;
@@ -223,6 +312,11 @@ static void read_frame(Held *held)
             held->reset = 1;
             memset(s_texture_data, 0, sizeof s_texture_data);
             s_shadow_picture_count = 0;
+        } else if (r->type == CAPTURE_SHADER) {
+            note_program((const CaptureShader *)body);
+        } else if (r->type == CAPTURE_VIEW) {
+            const float *rows = (const float *)body;
+            seen = CAPTURE_IS_SEEN(rows);
         } else if (r->type == CAPTURE_TEXTURE) {
             const CaptureTexture *t = (const CaptureTexture *)body;
             if (t->id < TEXTURE_IDS)
@@ -246,7 +340,9 @@ static void read_frame(Held *held)
             uint32_t words[IDENTITY], hash = 2166136261u, bucket;
 
             s->d = (const CaptureDraw *)body;
-            if (is_quad_picture(s->d))
+            s->flat = on_the_screen(s->d->vertex_shader) || is_a_net(held, s->d);
+            s->whole_picture = seen && CAPTURE_IS_SMALL(s->d->target);
+            if (is_quad_picture(s->d) && !s->whole_picture)
                 note_quad_picture(s->d->target.color);
             identity(s->d, words);
             for (i = 0; i < IDENTITY; i++)
@@ -316,7 +412,7 @@ static void find_cameras(Held *held)
         const float *rows = rows_of(held, d);
         uint32_t hash = 2166136261u, at, tries;
 
-        if (!rows)
+        if (!rows || held->draws[i].flat)
             continue;
         for (k = 0; k < 16; k++)
             hash = (hash ^ ((const uint32_t *)rows)[k]) * 16777619u;
@@ -566,7 +662,7 @@ static void locate(Held *held)
         Pose pose;
 
         s->tracked = s->stepped = s->turned = 0;
-        if (!v || !rows || is_sky(d))
+        if (!v || !rows || s->flat || is_sky(d))
             continue;
         if (stride >= 12 && !(stride & 3) && d->vertices)
             at = data_of(held, d->stream_blob[0], d->vertices * stride);
@@ -731,6 +827,7 @@ static void find_rides(const Held *held, const Held *before)
 
             if (old[j].body != now[i].body)
                 continue;
+            r->picture = now[i].picture;
             for (k = 0; k < 3; k++) {
                 r->at[k] = now[i].at[k];
                 r->step[k] = now[i].at[k] - old[j].at[k];
@@ -806,6 +903,30 @@ static int same_shape(const CaptureDraw *a, const CaptureDraw *b)
            && a->stream_stride[0] == b->stream_stride[0];
 }
 
+/* A see-through shape on a quad, made for this frame, that nothing of the frame before looks like. The flame of an exhaust
+ * is another picture and size each frame: left where it was drawn, it ran half a metre ahead of a boosting quad and
+ * back, sixty times a second. Dust stays behind instead, where it was. It comes in numbers, and most of it was there before. */
+static int is_a_flame(const Held *held, const Held *before, int which)
+{
+    static const float still[3];
+    const Seen *s = &held->draws[which];
+    int i, others = 0;
+
+    if (!s->d->blend || !s->d->depth_test || !of_its_own_shape(s) || s->d->vertices > 64)
+        return 0;
+    for (i = held->first[s->hash & (BUCKETS - 1)]; i >= 0; i = held->draws[i].next)
+        others += held->draws[i].hash == s->hash;
+    if (others > 8)
+        return 0;
+    for (i = 0; i < before->count; i++) {
+        const Seen *w = &before->draws[i];
+
+        if (w->tracked && !w->d->depth_write && of_its_own_shape(w) && gap(w->at, s->at, still) < 0.05f * 0.05f)
+            return 0;
+    }
+    return 1;
+}
+
 /* What has no partner drawn just the same: the same shape drawn another way, or else the quad it is on. */
 static void follow_loosely(Held *held, const Held *before, const int *found, uint8_t *taken)
 {
@@ -835,9 +956,22 @@ static void follow_loosely(Held *held, const Held *before, const int *found, uin
             taken[s_loose[i]] = 1;
             memcpy(there, before->draws[s_loose[i]].at, sizeof there);
             n->off = best;
-        } else {
-            if (!n->d->depth_write)     /* dust and the like stays behind */
+        } else if (!n->d->depth_write) {
+            if (!is_a_flame(held, before, i))
                 continue;
+            for (j = 0; j < s_ride_count; j++) {
+                float far = gap(n->at, s_rides[j].at, still);
+
+                if (far < nearest) {
+                    nearest = far;
+                    s_ride_of[i] = j;
+                }
+            }
+            if (s_ride_of[i] < 0)
+                continue;
+            ride_along(&s_rides[s_ride_of[i]], n->at, 1, there);
+            n->off = 1;
+        } else {
             for (j = 0; j < s_ride_count; j++) {
                 float far = gap(n->at, s_rides[j].at, still);
                 int others = 0;
@@ -1563,6 +1697,12 @@ static void lay_shadows(const Held *held, const Held *before)
                     ride = j;
                 }
             }
+            for (j = 0; j < s_ride_count; j++) {        /* or the game says so: side by side, the next one may be nearer */
+                float x = p[0] - s_rides[j].at[0], z = p[2] - s_rides[j].at[2];
+
+                if (s_rides[j].picture == picture && x * x + z * z < 6.0f * 6.0f)
+                    ride = j;
+            }
             if (ride >= 0) {
                 float *made = s_laid_was[s_relaid_count];
 
@@ -1688,6 +1828,64 @@ static void shape_along(const Held *held, const Held *before, int which, int sti
     }
 }
 
+/* While a racer boosts, the game lays the screen over itself three times, half see-through, on nets that cover it all. Each
+ * point's place in the picture is pulled aside by up to 0.005 at random, anew in each frame (00117210). Shown as it is, the
+ * trembling is that of 60 pictures a second over a track that moves at 144; halfway between two frames the pulls would
+ * be smaller, and it would throb. So the one pull is turned into the other: as strong at every moment. */
+static void warp_the_screen(const Held *held, const Held *before, const CaptureDraw *d)
+{
+    uint32_t stride = d->stream_stride[0], bytes = d->vertices * stride, at, from, v;
+    Warp *w = &s_warps[s_warp_count];
+    int i;
+
+    if (s_warp_count == (int)(sizeof s_warps / sizeof *s_warps) || stride != SCREEN_STRIDE || d->vertices < 16
+        || !(at = data_of(held, d->stream_blob[0], bytes)) || !pulls(held->copy.data + at, d->vertices, stride, w->now))
+        return;
+    for (i = 0; i < before->count; i++) {
+        const CaptureDraw *o = before->draws[i].d;
+
+        if (!before->draws[i].flat || o->vertices != d->vertices || o->stream_stride[0] != stride || o->count != d->count
+            || memcmp(o->viewport, d->viewport, sizeof o->viewport) || !(from = data_of(before, o->stream_blob[0], bytes)))
+            continue;
+        for (v = 0; v < d->vertices; v++)       /* the three lie at three depths */
+            if (memcmp(held->copy.data + at + v * stride, before->copy.data + from + v * stride, 12))
+                break;
+        if (v < d->vertices || !pulls(before->copy.data + from, d->vertices, stride, w->was))
+            continue;
+        w->at = at;
+        w->from = from;
+        w->vertices = d->vertices;
+        w->stride = stride;
+        s_warp_count++;
+        return;
+    }
+}
+
+static void warp(const Held *held, const Held *before, float part)
+{
+    float first = cosf(part * 1.5707963f), last = sinf(part * 1.5707963f);
+    uint32_t v;
+    int i, k;
+
+    for (i = 0; i < s_warp_count && part < 1; i++) {
+        const Warp *w = &s_warps[i];
+
+        for (v = 0; v < w->vertices; v++) {
+            const float *p = (const float *)(held->copy.data + w->at + v * w->stride);
+            const float *now = (const float *)(held->copy.data + w->at + v * w->stride + SCREEN_UV);
+            const float *was = (const float *)(before->copy.data + w->from + v * w->stride + SCREEN_UV);
+            float *out = (float *)(s_picture.data + w->at + v * w->stride + SCREEN_UV);
+
+            for (k = 0; k < 2; k++) {
+                float rest = k ? 0.5f - 0.5f * p[1] : 0.5f + 0.5f * p[0];
+
+                out[k] = rest + w->was[k] + (w->now[k] - w->was[k]) * part + (was[k] - rest - w->was[k]) * first
+                         + (now[k] - rest - w->now[k]) * last;
+            }
+        }
+    }
+}
+
 static void pair_up(Held *held, const Held *before)
 {
     static uint8_t done[BLOB_IDS / 8];
@@ -1695,7 +1893,7 @@ static void pair_up(Held *held, const Held *before)
     static int nth[MOST_DRAWS], followed[MOST_DRAWS];
     int i, j, jumped = 0, alone = 0;
 
-    s_constants_count = s_positions_count = s_shift_count = s_blending = s_relaid_count = 0;
+    s_constants_count = s_positions_count = s_shift_count = s_blending = s_relaid_count = s_warp_count = 0;
     if (before->reset || held->reset)
         return;                         /* model data ids mean other things now */
     memset(done, 0, sizeof done);
@@ -1726,6 +1924,17 @@ static void pair_up(Held *held, const Held *before)
          * laid down where its quad is at the moment (blend_quads, lay_shadows). */
         if (is_quad_picture(d))
             continue;
+        /* A rider shown on a card is drawn into a picture of 256 x 256, not in every frame. It is used as it is; the card
+         * moves. */
+        if (held->draws[i].whole_picture && held->rider_count)
+            continue;
+        /* What has its points on the screen already is not moved by any camera, and has no place on the track: taken
+         * to have one, from rows it does not use, its pieces were paired by where some other draw had last been. */
+        if (held->draws[i].flat) {
+            tally(d, DISPLAY);
+            warp_the_screen(held, before, d);
+            continue;
+        }
         /* The display over the race is left as the game drew it: its pieces look alike, and a wrong
          * pair stretches them. What hangs in the world (the sun, seen by the camera of the race) is not of it. */
         if (d->depth_func == ALWAYS && d->blend && !d->depth_write &&
@@ -1892,7 +2101,7 @@ static void pair_up(Held *held, const Held *before)
         c->view = s_alone[i].view;
     }
     if (jumped * 3 > held->count)       /* the view changed: blend nothing */
-        s_constants_count = s_positions_count = s_shift_count = s_relaid_count = 0;
+        s_constants_count = s_positions_count = s_shift_count = s_relaid_count = s_warp_count = 0;
     else
         s_blending = 1;
     tally_report();
@@ -2064,7 +2273,7 @@ static void blend_quads(const Held *held, const Held *before, float part)
 void Smooth_Forget(void)
 {
     s_now = -1;
-    s_constants_count = s_positions_count = s_shift_count = s_blending = s_relaid_count = 0;
+    s_constants_count = s_positions_count = s_shift_count = s_blending = s_relaid_count = s_warp_count = 0;
 }
 
 /* What the game works out in the model's own axes for each draw (001001C0): the way the camera looks (100), the sun's way
@@ -2107,6 +2316,7 @@ const CaptureFrame *Smooth_Picture(float part)
     memcpy(s_picture.data, held->copy.data, held->copy.used);
     s_picture.used = held->copy.used;
     blend_quads(held, before, part);
+    warp(held, before, part);
     for (i = 0; s_constants_count && i < held->view_count; i++)
         if (s_old_view[i] >= 0)
             Lens_Between(&before->views[s_old_view[i]].lens, before->views[s_old_view[i]].rows, &held->views[i].lens,

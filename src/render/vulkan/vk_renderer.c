@@ -115,9 +115,12 @@ typedef struct {
     uint32_t width, height, data;           /* scaled size */
     uint32_t base_width, base_height;       /* the game's */
     uint32_t frame, order;
+    double used_ms;                         /* when it was last drawn into or shown (frame_ms) */
     int overwritten;                        /* its memory holds a texture now */
     unsigned sampled;                       /* the last frame it was shown as a texture */
 } Target;
+static double clock_ms(void);
+static double frame_ms;                     /* when this frame was begun */
 static Target targets[MAX_TARGETS], *in_pass;
 static int target_count;
 
@@ -862,6 +865,7 @@ static Target *use_target(const CaptureTarget *t)
         return NULL;
     target = target_of(t);
     target->frame = s_frame;
+    target->used_ms = frame_ms;
     target->overwritten = 0;
     target->order = ++s_order;
     return target;
@@ -1072,10 +1076,12 @@ static void take_texture(const CaptureTexture *r)
         && t->format_word == r->format_word && t->size_word == r->size_word)
         return;
     /* The game has put something else where a picture it drew earlier was (a
-     * race's TV screen, then a menu's picture): show the new contents. */
+     * race's TV screen, then a menu's picture): show the new contents. The time is looked at too:
+     * at 144 pictures a second, eight are not four of the game's frames, and a quad's shadow whose
+     * turn to be drawn was yet to come showed what its memory had held before. */
     for (need = 0; need < (size_t)target_count; need++)
         if (targets[need].data == r->data && s_frame - targets[need].frame > 8
-            && s_frame - targets[need].sampled > 8) {
+            && s_frame - targets[need].sampled > 8 && frame_ms - targets[need].used_ms > 130) {
             /* A texture of nothing but zeros is where the card drew a picture for
              * the game to use (a loading screen's panels): that picture stays. */
             const Blob *b = blob_of(r->pixel_blob);
@@ -1155,6 +1161,7 @@ static void texture_of(uint32_t id, const Target *drawing_into, float *uv, VkIma
             last = &targets[i];
     if (last) {
         last->sampled = s_frame;
+        last->used_ms = frame_ms;
         *view = last->color.view;
         *layout = VK_IMAGE_LAYOUT_GENERAL;
         return;
@@ -2127,6 +2134,7 @@ void VkRenderer_BeginFrame(void)
     keep_screen();
     atmo_begin();
     s_frame++;
+    frame_ms = clock_ms();
     memset(&s_stats, 0, sizeof s_stats);
     vertex_passing = index_passing = 0;
 }
@@ -2162,6 +2170,7 @@ static void forget_textures(void)
  * of the frame's own draws are. A frame of the game's own tracks has none, and is left be. */
 void VkRenderer_TakeQuads(const uint8_t *records, size_t used)
 {
+    const float *view = NULL;
     size_t at;
 
     frame_quad_count = solid_draw_count = 0;
@@ -2188,7 +2197,9 @@ void VkRenderer_TakeQuads(const uint8_t *records, size_t used)
         else if (r->type == CAPTURE_SHADER && find_shader(((const CaptureShader *)(r + 1))->handle) < 0)
             take_shader((const CaptureShader *)(r + 1));
         else if (r->type == CAPTURE_DRAW)
-            shadow_look((const CaptureDraw *)(r + 1));
+            shadow_look((const CaptureDraw *)(r + 1), view);
+        else if (r->type == CAPTURE_VIEW)
+            view = (const float *)(r + 1);
         at += sizeof *r + r->bytes;
     }
 }

@@ -480,6 +480,128 @@ static int extras(double speed)
     return bad || looked < 100;
 }
 
+/* ---- a boost ---- */
+
+/* The screen laid over itself on three nets whose points are pulled aside at random, a flame that is another picture and
+ * another size in each frame, and a piece of the display that is tested against depth; the rows left in the constants of the
+ * nets and the display are those of whatever was drawn before them. */
+#define ACROSS 9
+static double some(int a, int b) { double x = sin(a * 12.9898 + b * 78.233) * 43758.5453; return x - floor(x); }
+
+static void net(int number, int layer, float *out)
+{
+    int i, k;
+    memset(out, 0, ACROSS * ACROSS * 0x34);
+    for (i = 0; i < ACROSS * ACROSS; i++, out += 13) {
+        double u = i / ACROSS / (ACROSS - 1.0), v = i % ACROSS / (ACROSS - 1.0);
+        out[0] = (float)(2 * u - 1); out[1] = (float)(1 - 2 * v); out[2] = (float)(.975 + layer * .00833);
+        for (k = 0; k < 2; k++)
+            out[7 + k] = (float)((k ? v : u) + .005 * some(number * 7 + layer, i * 2 + k));
+    }
+}
+
+static const double FLAME[3] = { 0, .1, -1.1 };
+
+static void flame_at(double t, double *out)
+{
+    Mat body = part_place(0, 0, t);
+    int i, k;
+    for (i = 0; i < 3; i++)
+        for (out[i] = body.m[i * 4 + 3], k = 0; k < 3; k++) out[i] += body.m[i * 4 + k] * FLAME[k];
+}
+
+static int boost(void)
+{
+    static const Mat unit = { { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 } };
+    static float points[ACROSS * ACROSS * 13];
+    double wrong_flame = 0, thin = 1e9, thick = 0, jump = 0, aside = 0;
+    int n, k, i, layer, moved = 0, bad, flame_draw = 0, net_draw = 0, needle = 0;
+    static float last[3][ACROSS * ACROSS][2];
+
+    s_speed = 45; s_turning = .3; s_side = 1.3; s_origin = 0; s_hiding = s_cut = s_world_skin = s_restyled = 0; s_views = 1;
+    Smooth_Forget();
+    for (n = 0; n < 160; n++) {
+        double t = n / 60.0, at[3];
+        Mat cam = camera(0, t), left = mul(cam, part_place(n % 3, n % 5, t));
+        float card[SKIN * 4];
+        CaptureDraw *d;
+
+        s_frame.used = 0; s_ids = 1; s_draws = 0; s_time = t;
+        if (!n) put(CAPTURE_RESET, "", 0, NULL, 0);
+        put_riders(t);
+        for (i = 0; i < SCENERY; i++) add(0, -1, -1, cam, unit, 1000 + i, NULL);
+        for (i = 0; i < QUADS * PARTS - QUADS; i++)
+            add(0, i / (PARTS - 1), i % (PARTS - 1), cam, part_place(i / (PARTS - 1), i % (PARTS - 1), t), i % (PARTS - 1) ? 7 : 5, NULL);
+        flame_at(t, at);
+        memset(card, 0, sizeof card);
+        for (i = 0; i < 4 + n % 3 * 2; i++) {
+            card[i * 4] = (float)(at[0] + (i & 1 ? .1 : -.1) * (1 + n % 4));
+            card[i * 4 + 1] = (float)at[1];
+            card[i * 4 + 2] = (float)(at[2]);
+        }
+        flame_draw = s_draws;
+        add(0, -1, -1, cam, unit, 0, card);
+        d = last_draw();
+        d->blend = 1; d->depth_write = 0; d->texture[0] = 60 + n % 4; d->vertices = 4 + n % 3 * 2;
+        needle = s_draws;
+        for (i = 0; i < 2; i++) {               /* two alike pieces, that change places */
+            memset(card, 0, sizeof card);
+            for (k = 0; k < 8; k++) { card[k * 4] = (float)(.6 + .1 * (k & 1) + .15 * ((i + n) & 1)); card[k * 4 + 1] = (float)(.1 * (k >> 1)); }
+            add(0, 0, 0, left, unit, 0, card);
+            d = last_draw();
+            d->blend = 1; d->depth_write = 0; d->vertices = 8; d->vertex_shader = 9;
+        }
+        net_draw = s_draws;
+        for (layer = 0; layer < 3; layer++) {
+            net(n, layer, points);
+            i = blob(points, sizeof points);
+            add(0, 0, 0, left, unit, i, NULL);
+            d = last_draw();
+            d->stream_stride[0] = 0x34; d->vertices = ACROSS * ACROSS; d->blend = 1; d->depth_write = 0; d->vertex_shader = 9;
+            d->texture[0] = 70 + n % 2;         /* its memory is another every frame */
+        }
+        {   /* a program that takes its points as they are: one instruction, no constants */
+            struct { CaptureShader head; uint32_t words[4]; } s = { { 9, 4, 0 }, { 0, 0x0020001B, 0x0836106C, 0x2070F800 } };
+            if (!n) put(CAPTURE_SHADER, &s, sizeof s, NULL, 0);
+        }
+        Smooth_Take(&s_frame);
+        for (k = 0; k <= 8; k++) {
+            double part = k / 8.0, m[3] = { 0 }, want[3], sum = 0;
+            const CaptureFrame *f = Smooth_Picture((float)part);
+            const float *v;
+
+            if (n < 12) continue;
+            flame_at((n - 1 + part) / 60.0, want);
+            v = (const float *)data_of(f, nth_draw(f, flame_draw)->stream_blob[0]);
+            for (i = 0; i < 3 * (4 + n % 3 * 2); i++) m[i % 3] += v[i / 3 * 4 + i % 3] / (4.0 + n % 3 * 2);
+            for (i = 0; i < 3; i++) sum += (m[i] - want[i]) * (m[i] - want[i]);
+            if (sqrt(sum) > wrong_flame) wrong_flame = sqrt(sum);
+            for (i = 0; i < 2; i++)
+                moved += memcmp(data_of(f, nth_draw(f, needle + i)->stream_blob[0]),
+                                data_of(&s_frame, nth_draw(&s_frame, needle + i)->stream_blob[0]), 8 * 16) != 0;
+            for (layer = 0; layer < 3; layer++) {
+                double mean = 0, spread = 0;
+                v = (const float *)data_of(f, nth_draw(f, net_draw + layer)->stream_blob[0]);
+                for (i = 0; i < ACROSS * ACROSS; i++) mean += (v[i * 13 + 7] - .5 - .5 * v[i * 13]) / (ACROSS * ACROSS);
+                for (i = 0; i < ACROSS * ACROSS; i++) {
+                    double pull = v[i * 13 + 7] - .5 - .5 * v[i * 13], step = fabs(v[i * 13 + 7] - last[layer][i][0]);
+                    spread += (pull - mean) * (pull - mean) / (ACROSS * ACROSS);
+                    if (fabs(pull) > aside) aside = fabs(pull);
+                    if (n > 12 && step > jump) jump = step;
+                    last[layer][i][0] = v[i * 13 + 7];
+                }
+                spread = sqrt(spread);
+                if (spread < thin) thin = spread;
+                if (spread > thick) thick = spread;
+            }
+        }
+    }
+    bad = wrong_flame > .08 || moved || thin < .0008 || jump > .0013 || aside > .008;
+    printf("a boost: its flame %.3f m off; the display moved %d times; the screen trembles by %.5f to %.5f, in steps of up to %.5f, never past %.4f%s\n",
+           wrong_flame, moved, thin, thick, jump, aside, bad ? "  TOO FAR" : "");
+    return bad;
+}
+
 /* ---- the measure ---- */
 
 typedef struct { double body, tyre, rider, ground, ripple, post, sky; } Worst;
@@ -627,6 +749,7 @@ int main(int argc, char **argv)
         s_failed |= extras(10);
         s_failed |= extras(27);
         s_failed |= extras(45);
+        s_failed |= boost();
     }
     printf(s_failed ? "FAILED\n" : "ok\n");
     return s_failed;

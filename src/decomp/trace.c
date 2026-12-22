@@ -199,7 +199,7 @@ static int quad_at(QuadPlace *out, uint32_t body, uint32_t effects, int player)
     if (place < 0x10000u || place > 0x03F00000u)
         return 0;
     for (k = 0; k < 3; k++) {
-        out->at[k] = GFLOAT(place + 8 + 4 * k);
+        out->at[k] = out->drawn[k] = GFLOAT(place + 8 + 4 * k);
         out->up[k] = GFLOAT(body + 0x94 + 4 * k);
         out->ahead[k] = GFLOAT(body + 0xA0 + 4 * k);
     }
@@ -238,8 +238,31 @@ int Quads_Read(QuadPlace *out)
     return count;
 }
 
+/* Each racer owns an impostor: a picture of 256 x 256 of rider and quad, shown on a flat card in place of the real models
+ * from 16 m on. The console needed that; one picture is made anew per frame, so the riders ahead moved in steps, and a card
+ * has no shape to cast a shadow. FD000 decides for one impostor and one view (its argument), by the mode at +74: 0 the
+ * models, 1 the card, 2 by distance, 3 hidden. A mode of 2 becomes 0; the others, set for riders who are
+ * see-through or not there, stay. QPR2_RIDER_CARDS=1 leaves it all as it was. */
+static void whole_riders(void)
+{
+    static int cards = -1;
+    uint32_t modes, view = G32(g_esp + 8);
+
+    if (cards < 0)
+        cards = getenv("QPR2_RIDER_CARDS") && *getenv("QPR2_RIDER_CARDS") == '1';
+    if (cards || g_ecx < 0x10000u || g_ecx > 0x03F00000u || view > 3)
+        return;
+    modes = G32(g_ecx + 0x74);
+    if (modes >= 0x10000u && modes < 0x03F00000u && G32(modes + 4 * view) == 2)
+        G32(modes + 4 * view) = 0;
+}
+
 void qpr2_trace_enter(uint32_t va)
 {
+    if (va == 0x000FD000u) {
+        whole_riders();
+        return;                 /* called for every racer and view: not for the log */
+    }
     if (va == 0x0007EC80u)
         note_camera(g_ecx);
     if (va == 0x0001C5A0u && g_ecx >= 0x10000u && g_ecx < 0x03F00000u)

@@ -18,3 +18,5 @@ TRACE(00039300, Riders_TrickBookFigure)
 TRACE(00062180, Riders_TrickBookPage)
 /* wrapped to note which quads there are, for their shadows on our own ground (Quads_Read) */
 TRACE(0001C5A0, Riders_ReadyForView)
+/* wrapped so that riders far away are drawn whole, not as flat cards (whole_riders) */
+TRACE(000FD000, Impostor_Choose)

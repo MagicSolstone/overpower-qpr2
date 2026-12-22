@@ -13,7 +13,10 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
   stopped in turns. Wheels now turn smoothly too. The game still runs at 60, so it plays the same.
 - Above 60 fps the mud on tyres covers the whole tyre, the light on wheels and riders is steady, and so are the
   shadows under quads and the sun on the game's own tracks. Riders no longer shudder, and their shadows no longer
-  flicker, when other riders are close.
+  flicker, when other riders are close. In a boost the exhaust flame stays on the quad and the shaking of the screen
+  runs as smoothly as the rest; pieces of the race display no longer change places.
+- **Riders far ahead are real models** at any distance, on every track. The game showed them as flat pictures from 16 m
+  on, one of which was renewed per frame. `QPR2_RIDER_CARDS=1` brings the pictures back.
 - Fixed: on large maps the ground grew brighter and darker with what was in view, and the sun could shine through
   hills in some frames and not in others. Also at 60 fps.
 - New frame rate **Match my screen**: as many pictures as your screen can show, also when that varies; and 240.
@@ -30,7 +33,8 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
   lets you change the numbers and press again without stacking.
 - New shadows for quads and riders on your own maps (Vulkan renderer), made anew for every picture from the very parts
   being drawn: limbs, wheels and lean included, right in the air, on slopes and in split screen, at any frame rate.
-  The shadow stays steady while a rider blinks after a crash.
+  The shadow stays steady while a rider blinks after a crash, and is no longer a long smear under riders far ahead or just
+  put back on the track.
 - Light on your own maps matches: a shadow now takes away the sun and leaves the sky's light, the same for quads,
   objects and hills. The ground of large maps gets darker and brighter with the map's light, as the quads do, so maps
   with dusk or night colours look darker than before.
