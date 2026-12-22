@@ -41,7 +41,9 @@ kilometre) and only draw what is within 450 to 700 m.
 | Limit | Value | Where | What happens past it |
 |---|---|---|---|
 | Guest heap | 48 MB of the console's 64 MB | runtime, `xbox_memory_layout.c` | `xbox_HeapAlloc: out of memory`, black screen |
-| Objects in the world grid | 1024 | grid made at `0x000A0FAE` (`push 0x400`), taken at `0x00071900` | the free list is popped without a check: memory corruption (read, not run into) |
+| Objects in the world grid | 1024; **4400 since 1.0.14 test 11** | grid made at `0x000A0FAE` (`push 0x400`), taken at `0x00071900` | the free list is popped without a check: the game goes on with address 0 (seen in its own code, run by itself) |
+| Things to draw | 1000; **4200 since test 11** | list made by `0x000EEC10`, called at `0x0001588A` | objects left out of the race: the "about 900" of older versions |
+| Triangles of solid objects | **130,000, our own limit** | counted at `0x000F9FF0` | about 110 bytes of the guest heap each; past it an object is drawn but not solid |
 | Occupied grid cells | the smaller of the cell count and 1024 | `0x00071530` | the same, by reading (`0x00071380`) |
 | Box search | 128 tree leaves | `0x001DAF08`, `0x000D2C80` | ground left out of the answer (now logged; not seen) |
 
@@ -49,8 +51,8 @@ The **world grid** (`0x001DA004`) was not known before. It is built from the col
 file's root box, with cells of about 30 x 30 m (120 x 60 in one game mode), and the
 physics step uses it to pair objects (`0x000709B0`). Dunes1 has a 36 x 29 grid with 626
 objects in it, so a bigger map with proportionally more trees meets 1024 quickly. A
-4 km map is 136 x 136 cells, an 8 km one 273 x 273; both ran. Both limits are one
-constant and one comparison in one function, so they are cheap to raise with a hook.
+4 km map is 136 x 136 cells, an 8 km one 273 x 273; both ran. Both limits are raised by
+`src/decomp/object_room.c`; see "4000 objects" below.
 
 **More guest memory is not a switch.** `xbox_SetTotalRam(128 MB)` (tried in a private
 build) logs `contiguous window at 0x80000000 ... failed` at boot and the game exits.
@@ -297,10 +299,9 @@ ground is mostly drawn with its light already in the vertex colours.
   original Dunes sand; a darker or brighter track light darkens or brightens it as it
   does the quads. A shadow, baked or a quad's, takes away the sun's part of it.
 - Fog: the game's own start, end and colour for the view.
-- Levels of detail: every height within one tile of the camera's, every 4th to three
-  tiles, every 8th to six. Where two levels meet, the finer side's edge is laid on the
-  coarser side's line, so there is no gap. The change can still be seen as a small
-  step when a tile changes level.
+- Levels of detail: every height within two tiles of the camera's, every 4th to four,
+  every 8th to six, every 16th to sixteen, every 32nd beyond. They go over into each other
+  without a step; see "Levels without steps" below.
 
 Beyond the fog's end the ground is one dark grey, as the game's own would be: on open
 country it shows as a dull band under the sky if ground reaches that far.
@@ -328,7 +329,7 @@ flat ground).
 | 3 | Renderer: textures, light, fog, joined levels of detail | done for Vulkan; see below |
 | 4 | Studio: create a tiled map, edit it tile by tile, paint, place objects on it | done |
 | 5 | Races across it: draw a long route, driving line and checkpoints following the hills; respawns; lap times | not started |
-| 6 | Objects at scale: the 1024 limits of the world grid (above), objects kept per tile | not started |
+| 6 | Objects at scale: the limits of the world grid and the draw list (above) | done, to 4000; objects are not kept per tile |
 
 ### Renderer work remaining
 
@@ -395,7 +396,7 @@ what was on screen. A minute of flat-out driving on the same map with the standa
 log now records it: `[WORLD] the ground's camera jumped ...` (where from, and how far from the game's camera),
 `[WORLD] ground not placed ...`, and every 600 views how many came from a draw, the game's camera, or were held.
 One known weak point, not shown to be the cause: a draw is not compared with the game's camera before it is believed
-(only the sky's direction, and in some cases the last place).
+(only the sky's direction, and in some cases the last place). Fixed since: see "The second map" below.
 
 **The speedometer vanishing: found and fixed (2026-12-16, beta14).** The game draws its display depth-tested,
 see-through, so ours took it for an effect and, in a view where no draw had brought the camera (in the air), waited
@@ -432,7 +433,7 @@ width carry its surface type (src/render/roads.c).
 new `ground.roads` form ("QRD2", a width at each end of a piece) and still the old one. One trail of a race map can be
 its route: a closed loop from which the Studio places the start line and grid, checkpoints about every 100 m, respawns
 and the computer riders' line (tools/course.js), again after each change to the trail. The Scatter brush places chosen
-models at random with a minimum spacing, turn and size, keeping trails clear; at most 900 objects a map (see track-format.md).
+models at random with a minimum spacing, turn and size, keeping trails clear; at most 4000 objects a map since 1.0.14 test 11, 900 before (see track-format.md).
 
 **Shaping tools (2026-12-16).** Sculpt, then Slope: two clicks and two heights give an even grade with a width and
 a soft edge. Road, with a trail point chosen: the ground under the trail is levelled side to side, bumps shorter than
@@ -457,3 +458,33 @@ coarser levels: every 16th height past 768 m, every 32nd past 2 km. Split screen
 **Split screen (2026-12-16).** One ground was kept for the whole screen. In a two-player race with the players
 apart, the second view was drawn with none (reproduced in the Linux harness), and each frame rebuilt it. Each part
 of the screen now has its own, rebuilt only when its own camera changes tile.
+
+**The second map (2026-12-22, test 11).** Found by reading, and made to happen in a test, not in a race. The ground takes
+its camera from the first draws of a view. An object that is not turned or resized, drawn first after the sky, has just
+the camera's directions, but its matrix also holds its place on the map: the ground was then drawn moved by that much, for
+as long as such an object came first. That is a second map beside the first, or no ground at all. What is in view, and so
+what comes first, changes most at speed and in jumps. Every draw is now held against where the game's own camera is
+(`GroundCamera_Accepts`), which is recorded with each frame and moved between frames like everything else
+(`CAPTURE_CAMERAS`, `blend_cameras`). Before, the stand-in camera used without a good draw was read while the game was
+moving it, in steps of 60 a second. A camera we do not know is believed once it has moved 3 m against the known ones.
+Tests: `ground_camera_test.c` (things come first at 150 mph, cuts, an unknown camera), `smooth_test.c` (cameras between
+frames within 1 mm). The log still says `[WORLD] ground not placed ...`, now with the distance from the game's camera.
+
+**Levels without steps (2026-12-22, test 11).** Each corner of the ground also holds its height, light and surfaces on the
+next coarser level, and goes over to them with its distance from the camera, along x or z, whichever is more. A tile has
+gone over wholly before it can change level, and has not begun where it touches a finer one, so nothing steps and nothing
+parts (`FADE` in `ground_mesh.c`, `ground_code` in `vk_scenery.inc`). The full detail reaches two tiles instead of one.
+Corners are shared between triangles now: with 16 tiles drawn, 246,000 triangles in 11 MB, where it was 111,000 in 27 MB,
+and a new mesh takes 7 to 12 ms instead of 15 to 29 (this container's processor). `ground_test.c` checks for gaps at nine
+places in a tile and that crossing a tile's edge moves nothing by 2 mm; `hidden_test.c` compares pictures from 1 cm to
+each side of an edge: at most 0.03 % of values change by more than 8 of 255, against up to 1.1 % before. The graphics
+card draws about twice the triangles for it; not measured on a real one. The older renderer (`world_layer.c`) shows the
+levels without going over; it was not run.
+
+**4000 objects (2026-12-22, test 11).** `src/decomp/object_room.c` gives the game a draw list of 4200 and a world grid of
+4400. Tried with the game's own code run by itself, without a race: 4200 things taken and given back, 4300 objects put in an
+8 km map's grid and all found again; with the old size the game went on with address 0 at the 1024th. Solid objects also
+cost the game's memory, about 110 bytes a triangle, so they stop at 130,000 triangles in all: past it an object is still
+drawn, but quads go through it. The Studio counts both, stops the Scatter brush there and says which model costs most.
+The log says at the start of a race `[WORLD] ... things to draw ... solid triangles`. Smoothing above 60 fps grows with what
+is in view: 991 draws take 0.9 ms a picture, 4091 take 5.5. Not tried: a race with this many.

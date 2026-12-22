@@ -1,0 +1,85 @@
+/* How many objects a map may have.
+ *
+ * The game keeps everything it draws (objects, gates, quads, riders) in one list, made as it starts with room for
+ * 1000; what comes after that is never drawn, and nothing says so. Everything placed is also in the world's grid of
+ * squares, which has 1024 places and does not look whether one is left: past them it writes over other memory. Both
+ * sizes are arguments, so both are made larger here on the way in (traces.def wraps the functions).
+ *
+ * What then runs out is memory. Each object with a solid shape gets a copy of all its triangles, turned and moved to
+ * where it stands: 92 bytes each, and some 20 more for finding them. The game has 48 MB for everything and does not look
+ * whether it got what it asked for. So the copies are counted, and past SOLID_ROOM an object is made without: it is
+ * drawn, and you drive through it. The Studio warns before that. */
+#include <stdio.h>
+#define RECOMP_GENERATED_CODE
+#include "recomp/gen/recomp_types.h"
+#include "guest.h"
+#include "object_room.h"
+
+#define DRAWN_LIST 0x001D3EA4u              /* where the game keeps the list */
+#define FROM_BOOT  0x0001588Fu              /* the call that makes it; other lists are made by the same function */
+
+static uint32_t s_solid, s_left_out;        /* on this map */
+static uint32_t s_model, s_count;           /* the model whose count is hidden for the moment */
+
+static int guest_object(uint32_t at)
+{
+    return at >= 0x10000u && at < 0x03F00000u;
+}
+
+int ObjectRoom_Enter(uint32_t va)
+{
+    switch (va) {
+    case 0x000EEC10u:                       /* DrawList(room) */
+        if (G32(g_esp) == FROM_BOOT && G32(g_esp + 4) < DRAWN_ROOM)
+            G32(g_esp + 4) = DRAWN_ROOM;
+        return 1;
+    case 0x00071530u:                       /* Grid(square, smallest, places, collision) */
+        if (G32(g_esp + 12) < GRID_ROOM)
+            G32(g_esp + 12) = GRID_ROOM;
+        return 1;
+    case 0x00031480u:                       /* a map's objects are made, all in this one call */
+        s_solid = s_left_out = 0;
+        return 1;
+    case 0x000F9FF0u: {                     /* one object's solid shape, from its model's */
+        uint32_t model = guest_object(g_ecx) ? G32(g_ecx + 0x54) : 0;
+        uint32_t count = guest_object(model) ? G32(model + 0x90) : 0;
+
+        s_model = 0;
+        if (!count)
+            return 1;
+        if (count > SOLID_ROOM - s_solid) {
+            s_left_out++;
+            s_model = model;
+            s_count = count;
+            G32(model + 0x90) = 0;
+        } else
+            s_solid += count;
+        return 1;
+    }
+    }
+    return 0;
+}
+
+int ObjectRoom_Leave(uint32_t va)
+{
+    switch (va) {
+    case 0x000F9FF0u:
+        if (s_model)
+            G32(s_model + 0x90) = s_count;
+        s_model = 0;
+        return 1;
+    case 0x00031480u: {
+        uint32_t list = G32(DRAWN_LIST);
+
+        fprintf(stderr, "[WORLD] %u things to draw once the map's objects are made (room for %u), %u solid triangles "
+                "(room for %u)\n", guest_object(list) ? G32(list + 0x18) : 0, DRAWN_ROOM, s_solid, SOLID_ROOM);
+        if (s_left_out)
+            fprintf(stderr, "[WORLD] too many solid triangles on this map: %u objects can be driven through\n", s_left_out);
+        return 1;
+    }
+    case 0x000EEC10u:
+    case 0x00071530u:
+        return 1;
+    }
+    return 0;
+}

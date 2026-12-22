@@ -7,7 +7,7 @@
  * about the vertical by an angle of its own: once that angle has been learnt it
  * says exactly which way the camera looks, but not where the camera is. That
  * comes from the game's camera object (cameras.h). So a draw is checked against
- * the sky, and a view with no good draw is placed from the sky's directions and
+ * the sky and that object, and a view with no good draw is placed from the sky's directions and
  * from how far the game's camera has moved since the last good one.
  * Nothing here touches the game or a graphics interface
  * (tools\\ground_camera_test.c). */
@@ -27,14 +27,18 @@ typedef struct {
     int have, missed;           /* missed: views since a draw gave the camera */
     double turn;                /* the sky's angle about the vertical, against the camera */
     int agreed;                 /* how often running a draw has shown that angle */
+    int placed;                 /* and that the draws' camera is where the game's is */
+    double off[3], first[3];    /* how far off a draw from elsewhere was: the last, and the first of a row of them */
+    int odd, others;            /* there was one in this view; there is a row of them */
 } GroundCamera;
 
 /* Where the camera of `rows` (c96..c99) is. */
 void GroundCamera_Eye(const float *rows, double eye[3]);
 
 /* Whether `rows`, from a draw after the sky `sky` (its c96..c99), can be the
- * camera. `world`: the draw's own shader places points with them. */
-int GroundCamera_Accepts(GroundCamera *memory, const float *sky, const float *rows, int world);
+ * camera. `world`: the draw's own shader places points with them. `cameras`: the game's own, in this frame. */
+int GroundCamera_Accepts(GroundCamera *memory, const float *sky, const float *rows, int world,
+                         const GameCamera *cameras, int count);
 
 /* A draw gave this view's camera. `cameras`: the game's own, as they are now. */
 void GroundCamera_Note(GroundCamera *memory, const SceneryCamera *camera, const GameCamera *cameras, int count);

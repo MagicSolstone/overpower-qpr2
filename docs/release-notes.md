@@ -39,6 +39,12 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
   steeply or is knocked about.
 - **Faster with many objects**. On your own maps, what stands behind a hill or outside the view is no longer drawn. Above
   60 fps a wood of the same tree no longer costs far more than one of several kinds.
+- **Up to 4000 objects on a map** (900 before). Solid objects share 130,000 triangles; past that they are drawn but not
+  solid. The Studio warns before either limit.
+- Large maps: the ground no longer changes its detail in steps as you ride; it goes over smoothly, and full detail
+  reaches twice as far.
+- Large maps: fixed a way the ground could be drawn in the wrong place, as a second map, or vanish for a while, when the
+  view changed quickly. Above 60 fps it no longer shakes in the air.
 - Light on your own maps matches: a shadow now takes away the sun and leaves the sky's light, the same for quads,
   objects and hills. The ground of large maps gets darker and brighter with the map's light, as the quads do, so maps
   with dusk or night colours look darker than before.

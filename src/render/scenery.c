@@ -38,8 +38,8 @@ static unsigned s_count, s_vertices;
  * players apart need different tiles, and rebuilding it for every view left all
  * but the first with none and cost each frame several rebuilds. */
 static struct View {
-    SceneryVertex *ground;
-    unsigned vertices, own, stamp;      /* built from this ground; changed at */
+    void *ground;                       /* as SceneryData has it */
+    unsigned vertices, indices, own, stamp;     /* built from this ground; changed at */
     int near_x, near_z, far;            /* the camera's tile, tiles drawn out */
     GroundMeshCache cache;
 } s_view[4];
@@ -47,6 +47,24 @@ static unsigned s_stamp, s_shared, s_shared_own;    /* one count of changes */
 static uint8_t *s_shadow;
 static unsigned s_shadow_side, s_shadow_version;
 static OwnGround s_own;             /* the renderer's copy of the ground */
+static GameCamera s_frame_cameras[GAME_CAMERAS];
+static int s_frame_camera_count;
+
+void Scenery_FrameCameras(const GameCamera *cameras, int count)
+{
+    s_frame_camera_count = count > GAME_CAMERAS ? GAME_CAMERAS : count;
+    if (count > 0)
+        memcpy(s_frame_cameras, cameras, (size_t)s_frame_camera_count * sizeof *cameras);
+}
+
+static int cameras_now(GameCamera *out)
+{
+    if (!s_frame_camera_count)
+        return Cameras_Read(out);
+    memcpy(out, s_frame_cameras, sizeof s_frame_cameras);
+    return s_frame_camera_count;
+}
+
 static GroundCamera s_memory[4];    /* one for each part of the screen */
 static unsigned s_refused;
 
@@ -174,20 +192,12 @@ static struct {
     int busy;                           /* from being asked until its work is taken */
     struct View *view;
     int near_x, near_z, far;
-    unsigned vertices;
-    SceneryVertex *ground;
+    GroundMesh mesh;
 } s_maker;
 
 static void make_now(void)
 {
-    GroundGrid *g = &s_own.grid;
-    size_t most = GroundMesh_Most(g, s_maker.near_x, s_maker.near_z, s_maker.far);
-
-    s_maker.vertices = 0;
-    s_maker.ground = most ? malloc(most * sizeof *s_maker.ground) : NULL;
-    if (s_maker.ground)
-        s_maker.vertices = (unsigned)GroundMesh_Build(g, s_maker.near_x, s_maker.near_z, s_maker.far,
-                                                      &s_maker.view->cache, s_maker.ground);
+    GroundMesh_Build(&s_own.grid, s_maker.near_x, s_maker.near_z, s_maker.far, &s_maker.view->cache, &s_maker.mesh);
 }
 
 static DWORD WINAPI maker(LPVOID unused)
@@ -206,8 +216,9 @@ static void take_made(void)
     static unsigned told;
 
     free(view->ground);
-    view->ground = s_maker.ground;
-    view->vertices = s_maker.vertices;
+    view->ground = s_maker.mesh.vertex;
+    view->vertices = (unsigned)s_maker.mesh.vertices;
+    view->indices = (unsigned)s_maker.mesh.indices;
     view->near_x = s_maker.near_x;
     view->near_z = s_maker.near_z;
     view->far = s_maker.far;
@@ -216,7 +227,7 @@ static void take_made(void)
     s_maker.busy = 0;
     if (told++ < 40)
         fprintf(stderr, "[WORLD] view %d ground built %d tiles out: %u triangles\n", (int)(view - s_view), view->far,
-                view->vertices / 3);
+                view->indices / 3);
 }
 
 /* Takes what the maker has finished; `wait`: whatever it is doing, to the end. */
@@ -272,7 +283,7 @@ static void make_ground(struct View *view)
     unsigned count = 0;
 
     view->own = s_own.version;
-    view->vertices = 0;
+    view->vertices = view->indices = 0;
     free(view->ground);
     view->ground = NULL;
     view->stamp = ++s_stamp;
@@ -306,7 +317,7 @@ static int s_had_eye[4];
 static double game_camera_distance(const double *eye)
 {
     GameCamera cameras[GAME_CAMERAS];
-    int count = Cameras_Read(cameras);
+    int count = cameras_now(cameras);
     double nearest = -1;
 
     for (int i = 0; i < count; i++) {
@@ -363,11 +374,18 @@ static void look(SceneryCamera *camera, const float (*constants)[4], int world, 
          * its shader reads c96: out there, facing away from the course, only
          * see-through effects are left, and the game holds the camera in c96
          * for those too. Some hold a model's matrix left from before, so
-         * each is checked against the sky. */
-        if (!GroundCamera_Accepts(&s_memory[camera->place], camera->sky_rows, &constants[96][0], world)) {
-            if (s_refused++ % 600 == 0)
-                fprintf(stderr, "[WORLD] a draw that does not look the way the sky does: not the camera (%u so far)\n",
-                        s_refused);
+         * each is checked against the sky. A thing that stands unturned looks
+         * the camera's way all the same, from as far off as it stands from the
+         * middle of the map: hence where the game's camera is, too. */
+        GameCamera cameras[GAME_CAMERAS];
+        int count = cameras_now(cameras);
+        if (!GroundCamera_Accepts(&s_memory[camera->place], camera->sky_rows, &constants[96][0], world, cameras, count)) {
+            if (s_refused++ % 600 == 0) {
+                double eye[3];
+                GroundCamera_Eye(&constants[96][0], eye);
+                fprintf(stderr, "[WORLD] a draw that does not look the way the sky does, or not from the camera's place: "
+                        "not the camera (%u so far; %.0f m from the game's)\n", s_refused, game_camera_distance(eye));
+            }
             return;
         }
         memcpy(camera->rows, constants[96], sizeof camera->rows);
@@ -382,10 +400,7 @@ static void look(SceneryCamera *camera, const float (*constants)[4], int world, 
             camera->fog_colour[2] = (*fog & 255) / 255.0f;
         }
         camera->known = 1;
-        {
-            GameCamera cameras[GAME_CAMERAS];
-            GroundCamera_Note(&s_memory[camera->place], camera, cameras, Cameras_Read(cameras));
-        }
+        GroundCamera_Note(&s_memory[camera->place], camera, cameras, count);
     }
 }
 
@@ -543,7 +558,7 @@ static int low_ground(const SceneryCamera *camera, LowGround *out)
     /* A camera taken from some model's own matrix (above) would hide the wrong things: it must be where one of the game's
      * is, give or take the frames that one is ahead. */
     GroundCamera_Eye(camera->rows, eye);
-    count = Cameras_Read(cameras);
+    count = cameras_now(cameras);
     for (i = 0; i < count; i++) {
         double far = 0;
         for (int k = 0; k < 3; k++)
@@ -597,7 +612,7 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
         return 0;
     if (!camera->known) {
         GameCamera cameras[GAME_CAMERAS];
-        source = GroundCamera_Guess(&s_memory[camera->place], camera, cameras, Cameras_Read(cameras));
+        source = GroundCamera_Guess(&s_memory[camera->place], camera, cameras, cameras_now(cameras));
         if (!source) {
             if (s_none++ % 300 == 0)
                 fprintf(stderr, "[WORLD] ground not placed: no camera for it (%u tries so far)\n", s_none);
@@ -639,6 +654,8 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
     out->shape_vertices = s_vertices;
     out->ground = view->ground;
     out->ground_vertices = view->vertices;
+    out->ground_indices = view->indices;
+    out->tile_side = s_own.grid.tile ? s_own.grid.n * s_own.grid.spacing : 0;
     out->identity = &identity;
     out->shadow = s_shadow;
     out->shadow_side = s_shadow ? s_shadow_side : 0;

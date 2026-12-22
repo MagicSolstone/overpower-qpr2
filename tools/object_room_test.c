@@ -1,0 +1,71 @@
+/* object_room.c against made-up game memory. Built and run by test_object_room.py. */
+#include <stdio.h>
+#include <string.h>
+#include "recomp/gen/recomp_types.h"
+#include "guest.h"
+#include "object_room.h"
+
+static uint32_t memory[0x200000 / 4];       /* the game's first 2 MB */
+ptrdiff_t g_xbox_mem_offset;
+uint32_t g_ecx, g_esp;
+static int failed;
+#define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); failed = 1; } } while (0)
+
+/* A call with these arguments, `from` being where it returns to; then argument n as the game would read it. */
+static uint32_t call(uint32_t va, uint32_t from, uint32_t a, uint32_t b, uint32_t c, int n)
+{
+    uint32_t seen;
+    g_esp = 0x20000;
+    G32(g_esp) = from; G32(g_esp + 4) = a; G32(g_esp + 8) = b; G32(g_esp + 12) = c; G32(g_esp + 16) = 77;
+    CHECK(ObjectRoom_Enter(va));
+    seen = G32(g_esp + 4 * n);
+    CHECK(G32(g_esp) == from && G32(g_esp + 16) == 77 && g_esp == 0x20000);
+    CHECK(ObjectRoom_Leave(va));
+    return seen;
+}
+
+/* An object of a model with `count` triangles is made solid; how many the game then sees. */
+static uint32_t solid(uint32_t object, uint32_t model, uint32_t count)
+{
+    uint32_t seen;
+    G32(object + 0x54) = model;
+    G32(model + 0x90) = count;
+    g_ecx = object;
+    CHECK(ObjectRoom_Enter(0x000F9FF0));
+    seen = G32(model + 0x90);
+    CHECK(ObjectRoom_Leave(0x000F9FF0));
+    CHECK(G32(model + 0x90) == count);      /* the next object of this model must find it */
+    return seen;
+}
+
+int main(void)
+{
+    unsigned i, made = 0;
+
+    g_xbox_mem_offset = (ptrdiff_t)memory;
+    /* the list of what is drawn, not the other lists the same function makes; never smaller */
+    CHECK(call(0x000EEC10, 0x0001588F, 1000, 5, 6, 1) == DRAWN_ROOM);
+    CHECK(call(0x000EEC10, 0x000FC521, 64, 5, 6, 1) == 64);
+    CHECK(call(0x000EEC10, 0x0001588F, 9000, 5, 6, 1) == 9000);
+    CHECK(call(0x00071530, 0x000A0FB3, 1, 2, 0x400, 3) == GRID_ROOM);
+    CHECK(call(0x00071530, 0x000A0FB3, 1, 2, 9000, 3) == 9000);
+    CHECK(GRID_ROOM > DRAWN_ROOM);          /* the one that does not look must not be the first to run out */
+
+    for (int map = 0; map < 2; map++) {     /* counted anew for each map */
+        CHECK(ObjectRoom_Enter(0x00031480));
+        for (i = made = 0; i < 40; i++)
+            made += solid(0x30000, 0x40000, SOLID_ROOM / 20) != 0;
+        CHECK(made == 20);
+        CHECK(solid(0x30000, 0x40000, 0) == 0);
+        CHECK(solid(0x30000, 0x40000, 0xFFFFFFF0u) == 0);
+        CHECK(ObjectRoom_Leave(0x00031480));
+    }
+    CHECK(ObjectRoom_Enter(0x00031480));
+    CHECK(solid(0x30000, 0x40000, SOLID_ROOM - 5) != 0);
+    CHECK(solid(0x30000, 0x50000, 6) == 0);
+    CHECK(solid(0x30000, 0x50000, 5) == 5); /* a small one after it still fits */
+    g_ecx = 0;
+    CHECK(ObjectRoom_Enter(0x000F9FF0) && ObjectRoom_Leave(0x000F9FF0));
+    CHECK(!ObjectRoom_Enter(0x0007EC80) && !ObjectRoom_Leave(0x0007EC80));
+    return failed;
+}

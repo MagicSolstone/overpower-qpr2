@@ -182,12 +182,19 @@ def library():
         groups = sorted(entry["envs"])
         source = entry["envs"][groups[0]]
         low, high = models.bounds(source.read_bytes())
-        beside = {p.suffix.lower() for path in entry["envs"].values() for p in models.companions(path)}
+        others = [p for path in entry["envs"].values() for p in models.companions(path)]
+        beside = {p.suffix.lower() for p in others}
+        inks = [models.ink_triangles(p) for p in others if p.suffix.lower() == ".ink"]
         found.append({"name": entry["name"], "label": entry["name"], "groups": groups,
-                      "size": placed_size(entry["name"], low, high), "low": low, "high": high, "solid": bool(beside & {".ink", ".hsc"})})
+                      "size": placed_size(entry["name"], low, high), "low": low, "high": high, "solid": bool(beside & {".ink", ".hsc"}),
+                      # triangles of its solid shape, and of the one it gets if a map makes it solid
+                      "triangles": max(inks, default=0),
+                      "made": 0 if beside & {".ink", ".hsc"} else models.most_solid(source.read_bytes())})
     for entry in models.custom_models(MODELS).values():
         low, high = models.bounds(entry["rom"].read_bytes())
+        ink = entry["rom"].with_suffix(".ink")
         found.append({"name": entry["name"], "label": entry["label"], "groups": ["My shapes"],
+                      "triangles": models.ink_triangles(ink) if ink.is_file() else 0, "made": 0,
                       "low": low, "high": high, "solid": entry["about"].get("solid", True),
                       "about": entry["about"]})
     return found

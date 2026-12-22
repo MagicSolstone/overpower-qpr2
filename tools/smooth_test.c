@@ -223,6 +223,16 @@ static void make_frame(int number)
     s_frame.used = 0; s_ids = 1; s_draws = 0;
     s_time = t;
     if (s_restyled) put_riders(t);
+    {   /* where the game's cameras are; their order changes too */
+        GameCamera cameras[GAME_CAMERAS];
+        memset(cameras, 0, sizeof cameras);
+        for (v = 0; v < s_views; v++) {
+            GameCamera *c = &cameras[(v + number) % s_views];
+            c->object = 0x2000 + v;
+            eye_of(v, t, c->at);
+        }
+        put(CAPTURE_CAMERAS, cameras, s_views * sizeof *cameras, NULL, 0);
+    }
     for (v = 0; v < s_views; v++) {
         Mat cam = camera(v, t);
         for (i = 0; i < SCENERY; i++)
@@ -609,7 +619,7 @@ static int boost(void)
 
 /* ---- the measure ---- */
 
-typedef struct { double body, tyre, rider, ground, ripple, post, sky; } Worst;
+typedef struct { double body, tyre, rider, ground, ripple, post, sky, camera; } Worst;
 
 static const CaptureDraw *nth_draw(const CaptureFrame *f, int n)
 {
@@ -648,7 +658,7 @@ static const float *shown(const CaptureFrame *f, int what, int row)
 static Worst run(const char *name, int frames)
 {
     Worst w = { 0 };
-    int n, k, i, j, p;
+    int n, k, i, j, p, cameras = 0;
 
     for (n = 0; n < frames; n++) {
         make_frame(n);
@@ -657,6 +667,19 @@ static Worst run(const char *name, int frames)
             double part = k / (double)PICTURES, t = (n - 1 + part) / 60.0;
             const CaptureFrame *f = Smooth_Picture((float)part);
             if (n < 12) continue;                       /* the riders have just come into view */
+            for (size_t at = 0; at < f->used && !(s_cut && n == 120);) {    /* the cameras the ground goes by */
+                const CaptureRecord *r = (const CaptureRecord *)(f->data + at);
+                for (i = 0; r->type == CAPTURE_CAMERAS && i < s_views; i++) {
+                    GameCamera c;
+                    double eye[3], e = 0;
+                    memcpy(&c, (const char *)(r + 1) + i * sizeof c, sizeof c);
+                    eye_of((int)c.object - 0x2000, t, eye);
+                    for (j = 0; j < 3; j++) e += (c.at[j] - eye[j]) * (c.at[j] - eye[j]);
+                    w.camera = fmax(w.camera, sqrt(e));
+                    cameras++;
+                }
+                at += sizeof *r + r->bytes;
+            }
             for (i = 0; i < s_draws; i++) {
                 const What *what = &s_what[i];
                 const CaptureDraw *d;
@@ -708,15 +731,16 @@ static Worst run(const char *name, int frames)
             }
         }
     }
-    printf("%-46s ground %6.1f  own quad %6.1f  quads %7.1f  tyres %7.1f  riders %7.1f  posts %5.1f mm  sky %.2f mrad\n", name,
-           w.ground * 1e3, w.ripple * 1e3, w.body * 1e3, w.tyre * 1e3, w.rider * 1e3, w.post * 1e3, w.sky * 1e3);
+    printf("%-46s ground %6.1f  own quad %6.1f  quads %7.1f  tyres %7.1f  riders %7.1f  posts %5.1f mm  sky %.2f mrad  camera %.1f mm\n", name,
+           w.ground * 1e3, w.ripple * 1e3, w.body * 1e3, w.tyre * 1e3, w.rider * 1e3, w.post * 1e3, w.sky * 1e3, w.camera * 1e3);
+    if (!cameras) w.camera = 1;
     return w;
 }
 
 static int s_failed;
 static void hold(const char *name, Worst w, double own, double body, double tyre, double rider)
 {
-    if (w.ground > .002 || w.post > .005 || w.sky > .0002 || w.ripple > own || w.body > body || w.tyre > tyre || w.rider > rider) {
+    if (w.camera > .002 || w.ground > .002 || w.post > .005 || w.sky > .0002 || w.ripple > own || w.body > body || w.tyre > tyre || w.rider > rider) {
         printf("  TOO FAR: %s\n", name);
         s_failed = 1;
     }

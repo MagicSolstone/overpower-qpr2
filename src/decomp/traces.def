@@ -20,3 +20,8 @@ TRACE(00062180, Riders_TrickBookPage)
 TRACE(0001C5A0, Riders_ReadyForView)
 /* wrapped so that riders far away are drawn whole, not as flat cards (whole_riders) */
 TRACE(000FD000, Impostor_Choose)
+/* wrapped for room for more objects on a map (object_room.c) */
+TRACE(000EEC10, DrawList_Construct)
+TRACE(00071530, Grid_Construct)
+TRACE(00031480, Objects_Make)
+TRACE(000F9FF0, Object_MakeSolid)

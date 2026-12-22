@@ -22,7 +22,7 @@
 #include "smooth.h"
 
 #define MOVE_REGISTER 96        /* four rows place a model on the screen */
-#define MOST_DRAWS    8192
+#define MOST_DRAWS    16384
 #define BUCKETS       4096      /* a power of two */
 #define MOST_VIEWS    32
 #define CAMERA_SHARED 30        /* draws that must share it to be the camera */
@@ -66,6 +66,8 @@ typedef struct {
     int view_count;
     uint32_t quads_at;                  /* where the quads' places are */
     int quad_count;
+    uint32_t cameras_at;                /* where the game's cameras' places are */
+    int camera_count;
     uint32_t riders_at;                 /* the same on any track, also where the game draws the shadows */
     int rider_count;
 } Held;
@@ -300,7 +302,7 @@ static void read_frame(Held *held)
 
     held->count = 0;
     held->reset = 0;
-    held->quad_count = held->rider_count = 0;
+    held->quad_count = held->rider_count = held->camera_count = 0;
     memset(held->size, 0, sizeof held->size);
     for (i = 0; i < BUCKETS; i++)
         held->first[i] = held->last[i] = -1;
@@ -328,6 +330,9 @@ static void read_frame(Held *held)
                 held->quads_at = held->riders_at;
                 held->quad_count = held->rider_count;
             }
+        } else if (r->type == CAPTURE_CAMERAS && r->bytes / sizeof(GameCamera) <= GAME_CAMERAS) {
+            held->cameras_at = (uint32_t)(body - f->data);
+            held->camera_count = (int)(r->bytes / sizeof(GameCamera));
         } else if (r->type == CAPTURE_BLOB) {
             const CaptureBlob *b = (const CaptureBlob *)body;
             uint32_t n = b->id & ~BLOB_PASSING;
@@ -2362,6 +2367,33 @@ static void blend_quads(const Held *held, const Held *before, float part)
         }
 }
 
+/* And the game's cameras: what is placed by them goes along with the picture's. */
+static void blend_cameras(const Held *held, const Held *before, float part)
+{
+    int i, j, k;
+
+    if (!s_blending)
+        return;
+    for (i = 0; i < held->camera_count; i++)
+        for (j = 0; j < before->camera_count; j++) {
+            GameCamera now, old;            /* the records are not laid out for doubles */
+            double far = 0;
+
+            memcpy(&now, held->copy.data + held->cameras_at + i * sizeof now, sizeof now);
+            memcpy(&old, before->copy.data + before->cameras_at + j * sizeof old, sizeof old);
+            if (old.object != now.object)
+                continue;
+            for (k = 0; k < 3; k++)
+                far += (now.at[k] - old.at[k]) * (now.at[k] - old.at[k]);
+            if (far < STEP * STEP) {        /* else it cut to another place */
+                for (k = 0; k < 3; k++)
+                    now.at[k] = old.at[k] + (now.at[k] - old.at[k]) * part;
+                memcpy(s_picture.data + held->cameras_at + i * sizeof now, &now, sizeof now);
+            }
+            break;
+        }
+}
+
 void Smooth_Forget(void)
 {
     s_now = -1;
@@ -2408,6 +2440,7 @@ const CaptureFrame *Smooth_Picture(float part)
     memcpy(s_picture.data, held->copy.data, held->copy.used);
     s_picture.used = held->copy.used;
     blend_quads(held, before, part);
+    blend_cameras(held, before, part);
     warp(held, before, part);
     for (i = 0; s_constants_count && i < held->view_count; i++)
         if (s_old_view[i] >= 0)

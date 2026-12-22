@@ -975,6 +975,18 @@ static void record_quads(void)
         record(type, quads, (size_t)count * sizeof *quads, NULL, 0);
 }
 
+/* And the game's cameras, for the same reason: our ground is placed by them (ground_camera.h). */
+static void record_cameras(void)
+{
+    GameCamera cameras[GAME_CAMERAS];
+    int count;
+
+    memset(cameras, 0, sizeof cameras);
+    count = Cameras_Read(cameras);
+    if (count > 0)
+        record(CAPTURE_CAMERAS, cameras, (size_t)count * sizeof *cameras, NULL, 0);
+}
+
 /* The game has finished a frame. */
 static void swap(void)
 {
@@ -991,6 +1003,7 @@ static void swap(void)
         s_frames_seen++;
         if (s_frame) {
             record_quads();
+            record_cameras();
             if (due) {
                 char path[512];
                 file_name(path, sizeof path, "bmp");
@@ -1014,6 +1027,7 @@ static void swap(void)
         }
     } else if (s_frame) {                       /* the file's frame is done */
         record_quads();
+        record_cameras();
         write_file();
         s_frame = NULL;
         s_time = next_time();

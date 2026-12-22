@@ -45,14 +45,13 @@ the settings of what is selected:
 | Lamps (your own tracks) | **Map settings**, **Look**, **Lamps**: add one, set colour, reach, strength. Its dot in the 3D view can be dragged over the ground (Edit tool). See "Lamps" |
 | Track card picture | **Map settings**, **Pictures & flyover**: from the 3D view or a picture file |
 | Track Select icon (race maps) | Same page: drawn from the driving line, or a picture file (`track.json` `icon`, 64 by 64) |
-| How many objects | About **900** on a whole map. Past that the game leaves some out of the race, however far apart they are (tested on Windows with palm trees; the originals hold up to 663). The Scatter brush stops there, and Save and **Check** warn |
+| How many objects | Up to **4000** on a whole map (game versions before 1.0.14: about 900, past which some are left out of the race). Solid objects may have 130,000 triangles between them; past that they are drawn, but quads go through them. The Scatter brush stops at both, and Save and **Check** warn and name the model that costs most |
 | Top-down view | **Map** (or **Tab**): the 3D renderer looking straight down, so ground and models stay sharp at any zoom; drag things to move them. Stadium roofs are cut away. Where 3D cannot draw, it shows the old flat painting |
 
 | Cannot yet |
 |---|
 | Reshape the original ground and scenery (replace it with new ground instead) |
 | Overhangs, tunnels or buildings as part of the ground (use shapes for these) |
-| Maps over 1024 m |
 | Water or weather zones on new ground |
 | Add or remove grid slots, the start line or the arch; edit cameras |
 

@@ -6,6 +6,8 @@
 #define TRUSTED 30          /* agreements before the sky may overrule a draw */
 #define GUESSES 300         /* views in a row to carry on without a draw or a game camera: 5 s */
 #define NEAR 30.0           /* metres: the game may be a frame or two ahead of the draws */
+#define SLACK 1.5           /* metres a draw may be from the game's camera, and how far that went in the last view on top */
+#define ANOTHER 3.0         /* metres a draw from elsewhere must move, against the game's camera, to be one of its own */
 
 static double dot(const float *a, const float *b)
 {
@@ -62,11 +64,79 @@ static int alike(const float *sky, double turn, const float *rows)
     return 1;
 }
 
-int GroundCamera_Accepts(GroundCamera *memory, const float *sky, const float *rows, int world)
+/* How far `eye` is from the nearest of the game's cameras, as far as those are off the draws' own (`off`: the way there
+ * from the nearest). -1: there are none. */
+static double from_game(const GroundCamera *memory, const double *eye, const GameCamera *cameras, int count, double *off,
+                        double *slack)
+{
+    double nearest = -1;
+
+    for (int i = 0; i < count; i++) {
+        int mine = memory->have && cameras[i].object == memory->object;
+        double way[3], far = 0, moved = 0;
+        for (int k = 0; k < 3; k++) {
+            double went = mine ? cameras[i].at[k] - memory->game[k] : 0;
+            way[k] = eye[k] - cameras[i].at[k];
+            far += way[k] * way[k];
+            moved += went * went;
+        }
+        if (nearest < 0 || far < nearest) {
+            nearest = far;
+            memcpy(off, way, sizeof way);
+            moved = sqrt(moved) / (memory->missed + 1);
+            *slack = SLACK + 2 * (moved < 3 ? moved : 3);
+        }
+    }
+    return nearest < 0 ? -1 : sqrt(nearest);
+}
+
+/* Whether the place of `rows` is where the game has a camera. A thing the game draws where it stands without turning it
+ * has the camera's own directions, moved by its place on the map: taken for the camera, the whole ground is drawn that
+ * far off, a second map. Once the two have agreed often enough, a draw from elsewhere is not believed, unless the view
+ * is through a camera we do not know of: that one moves against the game's, where a thing's place stays. */
+static int in_place(GroundCamera *memory, const float *rows, const GameCamera *cameras, int count)
+{
+    double eye[3], off[3], slack = 0, far;
+
+    GroundCamera_Eye(rows, eye);
+    far = from_game(memory, eye, cameras, count, off, &slack);
+    if (far < 0)
+        return 1;
+    if (far <= slack) {
+        memory->placed++;
+        memory->others = memory->odd = 0;
+        return 1;
+    }
+    if (memory->placed < TRUSTED) {
+        memory->placed = 0;
+        return 1;
+    }
+    if (!memory->odd) {                             /* the first such of this view */
+        double step = 0, gone = 0;
+        for (int k = 0; k < 3; k++) {
+            step += (off[k] - memory->off[k]) * (off[k] - memory->off[k]);
+            gone += (off[k] - memory->first[k]) * (off[k] - memory->first[k]);
+        }
+        memcpy(memory->off, off, sizeof memory->off);
+        if (!memory->others || step > ANOTHER * ANOTHER)            /* another thing, or a cut */
+            memcpy(memory->first, off, sizeof memory->first);
+        else if (gone > ANOTHER * ANOTHER) {
+            memory->placed = memory->others = 0;
+            return 1;
+        }
+        memory->others = memory->odd = 1;
+    }
+    return 0;
+}
+
+int GroundCamera_Accepts(GroundCamera *memory, const float *sky, const float *rows, int world,
+                         const GameCamera *cameras, int count)
 {
     double turn = turned(sky, rows);
     int fits = alike(sky, turn, rows);              /* the same tilt, whatever the angle */
 
+    if (fits && !in_place(memory, rows, cameras, count))
+        return 0;
     if (memory->agreed < TRUSTED) {                 /* still learning: any draw, as before */
         if (world && fits) {
             memory->agreed = apart(turn, memory->turn) < 0.01 ? memory->agreed + 1 : 0;
@@ -112,7 +182,7 @@ void GroundCamera_Note(GroundCamera *memory, const SceneryCamera *camera, const 
     memory->depth_b = z[3] - memory->depth_a * w[3];
     memory->last = *camera;
     memory->have = 1;
-    memory->missed = 0;
+    memory->missed = memory->odd = 0;
 }
 
 int GroundCamera_Guess(GroundCamera *memory, SceneryCamera *camera, const GameCamera *cameras, int count)
@@ -131,6 +201,7 @@ int GroundCamera_Guess(GroundCamera *memory, SceneryCamera *camera, const GameCa
         return 0;
     }
     memory->missed++;
+    memory->odd = 0;
     for (int k = 0; k < 3; k++)
         eye[k] = memory->eye[k] + (game ? game->at[k] - memory->game[k] : 0);
     for (int i = 0; i < 3; i++) {

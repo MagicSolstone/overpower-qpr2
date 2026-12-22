@@ -11,6 +11,7 @@
 #include "recomp/gen/recomp_types.h"
 #include "guest.h"
 #include "../render/cameras.h"
+#include "object_room.h"
 
 static int s_on = -1;
 static unsigned s_seq, s_frame;
@@ -259,6 +260,8 @@ static void whole_riders(void)
 
 void qpr2_trace_enter(uint32_t va)
 {
+    if (ObjectRoom_Enter(va))
+        return;
     if (va == 0x000FD000u) {
         whole_riders();
         return;                 /* called for every racer and view: not for the log */
@@ -289,6 +292,8 @@ void qpr2_trace_leave(uint32_t va)
 {
     unsigned i;
 
+    if (ObjectRoom_Leave(va))
+        return;
     Riders_ReturnSlot(va);
     if (!tracing() || va != 0x0007EC80u || s_object < 0x10000u || s_object > 0x03F00000u)
         return;

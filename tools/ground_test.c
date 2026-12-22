@@ -39,68 +39,132 @@ static float slow_ray(GroundGrid *g, const float *start, const float *delta)
     return best;
 }
 
-/* The mesh round a camera on a 16 x 16 tile ground of 8 cells a tile: every
- * corner that lies on another triangle's straight edge is at its height (else
- * there is a crack between them), and every level of detail is there. */
+/* The height of the ground as drawn for a camera over x, z, at every grid point; -1e9 where there is none. Two triangles
+ * that disagree on a point (on their shared edge, say) are a crack: they are counted. */
+static size_t surface(const GroundGrid *g, const GroundMesh *mesh, float x, float z, float *out, size_t *twice)
+{
+    size_t cracks = 0;
+
+    for (size_t i = 0; i < (size_t)g->columns * g->rows; i++)
+        out[i] = -1e9f;
+    for (size_t t = 0; t < mesh->indices; t += 3) {
+        float at[3][3], low[2] = { 1e9f, 1e9f }, high[2] = { -1e9f, -1e9f }, area;
+        for (int i = 0; i < 3; i++) {
+            const GroundVertex *v = &mesh->vertex[mesh->index[t + i]];
+            float part = GroundMesh_Fade(v, x, z);
+            at[i][0] = (v->position[0] - g->x0) / g->spacing;
+            at[i][1] = v->position[1] + (v->later - v->position[1]) * part;
+            at[i][2] = (v->position[2] - g->z0) / g->spacing;
+            for (int k = 0; k < 2; k++) {
+                low[k] = fminf(low[k], at[i][2 * k]);
+                high[k] = fmaxf(high[k], at[i][2 * k]);
+            }
+        }
+        area = (at[1][0] - at[0][0]) * (at[2][2] - at[0][2]) - (at[2][0] - at[0][0]) * (at[1][2] - at[0][2]);
+        CHECK(area != 0);
+        for (int r = (int)low[1]; r <= (int)high[1]; r++)
+            for (int c = (int)low[0]; c <= (int)high[0]; c++) {
+                float a = ((c - at[0][0]) * (at[2][2] - at[0][2]) - (at[2][0] - at[0][0]) * (r - at[0][2])) / area;
+                float b = ((at[1][0] - at[0][0]) * (r - at[0][2]) - (c - at[0][0]) * (at[1][2] - at[0][2])) / area;
+                float y = at[0][1] + a * (at[1][1] - at[0][1]) + b * (at[2][1] - at[0][1]), *had = &out[(size_t)r * g->columns + c];
+                if (a < -1e-4f || b < -1e-4f || a + b > 1.0001f)
+                    continue;
+                if (*had > -1e8f) {
+                    ++*twice;
+                    cracks += fabsf(*had - y) > 2e-3f;
+                }
+                *had = y;
+            }
+    }
+    return cracks;
+}
+
+/* The mesh round a camera on a square of tiles: no gaps wherever in its tile the camera is; the same ground, to the eye,
+ * from both sides of every tile's edge it may cross; and every level of detail is there. */
 static void check_mesh(const char *path, int at, int far, float narrow, float middle)
 {
     GroundGrid g;
-    SceneryVertex *mesh;
-    size_t most, count, cracks = 0, met = 0, wide[3] = { 0, 0, 0 };
+    GroundMesh mesh, other;
+    GroundMeshCache cache = { 0 }, cache2 = { 0 };
+    size_t twice = 0, wide[3] = { 0, 0, 0 }, fading = 0;
+    float *one, *two, side, worst = 0, most_apart = 0;
 
     if (!Ground_Open(&g, path)) {
         CHECK(!"the big ground opens");
         return;
     }
-    most = GroundMesh_Most(&g, at, at, far);
-    mesh = malloc(most * sizeof *mesh);
-    count = GroundMesh_Build(&g, at, at, far, NULL, mesh);
-    {   /* with tiles kept from views a few tiles away, the mesh is the same */
-        GroundMeshCache cache = { 0 };
-        SceneryVertex *other = malloc(GroundMesh_Most(&g, at, at, far) * 4 * sizeof *other);
-        for (int move = -2; move <= 0; move++)
-            CHECK(GroundMesh_Build(&g, at + move, at - move, far, &cache, other) > 0);
-        CHECK(GroundMesh_Build(&g, at, at, far, &cache, other) == count && !memcmp(other, mesh, count * sizeof *mesh));
-        free(other);
-        GroundMesh_Forget(&cache);
+    side = g.n * g.spacing;
+    one = malloc((size_t)g.columns * g.rows * sizeof *one);
+    two = malloc((size_t)g.columns * g.rows * sizeof *two);
+    CHECK(GroundMesh_Build(&g, at, at, far, &cache, &mesh));
+    /* with tiles kept from views a few tiles away, the mesh is the same */
+    for (int move = -2; move <= 0; move++) {
+        CHECK(GroundMesh_Build(&g, at + move, at - move, far, &cache2, &other));
+        if (move)
+            free(other.vertex);
     }
-    CHECK(count > 0 && count <= most && count % 3 == 0);
-    for (size_t t = 0; t < count; t += 3) {
+    CHECK(other.vertices == mesh.vertices && other.indices == mesh.indices
+          && !memcmp(other.vertex, mesh.vertex, mesh.vertices * sizeof *mesh.vertex + mesh.indices * sizeof *mesh.index));
+    free(other.vertex);
+    CHECK(mesh.indices > 0 && mesh.indices % 3 == 0);
+    for (size_t t = 0; t < mesh.indices; t += 3) {
         /* the first edge of each triangle runs along z: its length is the step */
-        float side = fabsf(mesh[t + 1].position[2] - mesh[t].position[2]);
-        wide[side > middle ? 2 : side > narrow ? 1 : 0]++;
+        const GroundVertex *a = &mesh.vertex[mesh.index[t]], *b = &mesh.vertex[mesh.index[t + 1]];
+        float step = fabsf(b->position[2] - a->position[2]);
+        wide[step > middle ? 2 : step > narrow ? 1 : 0]++;
     }
     CHECK((wide[0] || narrow == 0) && wide[1] && wide[2]);
-    for (size_t i = 0; i < count; i++) {
-        const SceneryVertex *v = &mesh[i];
-        float sum = v->colour[0] + v->colour[1] + v->colour[2] + v->pad0 + v->pad1 + v->tinted - SCENERY_TEXTURED;
-        for (int k = 0; k < 8; k++)
-            sum += v->extra[k];
-        float length = v->normal[0] * v->normal[0] + v->normal[1] * v->normal[1] + v->normal[2] * v->normal[2];
-        CHECK(v->tinted >= SCENERY_TEXTURED && v->tinted <= SCENERY_TEXTURED + 1 && sum > -1e-4f && sum < 1.0001f);
-        CHECK(fabsf(length - 1) < 1e-3f && v->normal[1] > 0);
-    }
-    for (size_t t = 0; t < count; t += 3)
-        for (int e = 0; e < 3; e++) {
-            const float *a = mesh[t + e].position, *b = mesh[t + (e + 1) % 3].position;
-            int axis = a[0] == b[0] ? 2 : a[2] == b[2] ? 0 : -1;    /* the way it runs */
-            if (axis < 0)
-                continue;
-            for (size_t i = 0; i < count; i++) {
-                const float *p = mesh[i].position;
-                float along;
-                if (p[2 - axis] != a[2 - axis])
-                    continue;
-                along = (p[axis] - a[axis]) / (b[axis] - a[axis]);
-                if (along <= 0 || along >= 1)
-                    continue;
-                met++;
-                cracks += fabsf(a[1] + (b[1] - a[1]) * along - p[1]) > 1e-3f;
-            }
+    {   /* the older renderer's: whole normals, shares that add up */
+        SceneryVertex *plain = malloc(mesh.indices * sizeof *plain);
+        GroundMesh_Expand(&mesh, plain);
+        for (size_t i = 0; i < mesh.indices; i++) {
+            const SceneryVertex *v = &plain[i];
+            float sum = v->colour[0] + v->colour[1] + v->colour[2] + v->pad0 + v->pad1 + v->tinted - SCENERY_TEXTURED;
+            for (int k = 0; k < 8; k++)
+                sum += v->extra[k];
+            float length = v->normal[0] * v->normal[0] + v->normal[1] * v->normal[1] + v->normal[2] * v->normal[2];
+            CHECK(v->tinted >= SCENERY_TEXTURED && v->tinted <= SCENERY_TEXTURED + 1 && sum > -1e-4f && sum < 1.02f);
+            CHECK(fabsf(length - 1) < 1e-3f && v->normal[1] > 0);
+            CHECK(!memcmp(v->position, mesh.vertex[mesh.index[i]].position, 12));
         }
-    CHECK(met > 20 && !cracks);
-    printf("%zu triangles, %zu corners on longer edges, %zu off them\n", count / 3, met, cracks);
-    free(mesh);
+        free(plain);
+    }
+    for (int k = 0; k < 9; k++) {
+        float x = g.x0 + (at + k % 3 * 0.5f) * side, z = g.z0 + (at + k / 3 * 0.5f) * side;
+        size_t cracks = surface(&g, &mesh, x, z, one, &twice);
+        CHECK(!cracks);
+        for (size_t i = 0; i < mesh.vertices; i++) {
+            float part = GroundMesh_Fade(&mesh.vertex[i], x, z);
+            fading += part > 0 && part < 1;
+        }
+    }
+    for (int way = 0; way < 4; way++) {     /* the camera on an edge or a corner: made round this tile, or the next */
+        int dx = way == 1 ? -1 : way != 2, dz = way == 2 ? 1 : way == 3 ? -1 : 0;
+        float x = g.x0 + (at + 0.3f) * side, z = g.z0 + (at + 0.7f) * side;
+        if (dx) x = g.x0 + (at + (dx > 0)) * side;
+        if (dz) z = g.z0 + (at + (dz > 0)) * side;
+        surface(&g, &mesh, x, z, one, &twice);
+        CHECK(GroundMesh_Build(&g, at + dx, at + dz, far, &cache2, &other));
+        surface(&g, &other, x, z, two, &twice);
+        for (size_t i = 0; i < (size_t)g.columns * g.rows; i++)
+            if (one[i] > -1e8f && two[i] > -1e8f)
+                worst = fmaxf(worst, fabsf(one[i] - two[i]));
+        /* and the check itself sees something: from the middle of the tile they are not the same */
+        surface(&g, &other, x + 0.5f * side, z, two, &twice);
+        for (size_t i = 0; i < (size_t)g.columns * g.rows; i++)
+            if (one[i] > -1e8f && two[i] > -1e8f)
+                most_apart = fmaxf(most_apart, fabsf(one[i] - two[i]));
+        free(other.vertex);
+    }
+    CHECK(worst < 2e-3f);
+    CHECK(most_apart > 0.05f && fading > 100 && twice > 1000);
+    printf("%zu triangles, %zu corners; %zu points on more than one, none apart; %.2g m off across an edge, %.2g m within\n",
+           mesh.indices / 3, mesh.vertices, twice, worst, most_apart);
+    free(mesh.vertex);
+    free(one);
+    free(two);
+    GroundMesh_Forget(&cache);
+    GroundMesh_Forget(&cache2);
     Ground_Close(&g);
 }
 

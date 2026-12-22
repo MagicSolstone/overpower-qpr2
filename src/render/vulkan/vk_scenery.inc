@@ -45,6 +45,38 @@ SCENERY_STRUCTS
 "  return o;\n"
 "}\n";
 
+/* A tiled ground's corner (GroundVertex): on its way to the next coarser level, by how far it is from the camera
+ * (ground_mesh.h: GroundMesh_Fade is this). The camera's place is what is left of the constants. */
+static const char ground_code[] =
+"struct Vertex { float x; float y; float z; float later; uint normal; uint later_normal;\n"
+"    uint fade; uint unused; uint4 share; uint4 later_share; };\n"
+"StructuredBuffer<Vertex> mesh : register(t1);\n"
+SCENERY_STRUCTS
+"float3 upward(uint n) {\n"
+"  float2 a = float2((int2)uint2(n << 16, n) >> 16) / 32767.0;\n"
+"  return float3(a.x, sqrt(max(0, 1 - dot(a, a))), a.y);\n"
+"}\n"
+"float4 four(uint u) { return float4(u & 255, u >> 8 & 255, u >> 16 & 255, u >> 24) / 255.0; }\n"
+"Out main(uint v : SV_VertexID) {\n"
+"  Vertex m = mesh[v];\n"
+"  float2 off = abs(float2(m.x - fog_colour.w, m.z - sun.w));\n"
+"  float from = m.fade & 0xFFFF, to = m.fade >> 16;\n"
+"  float part = from >= to ? 0 : saturate((4 * max(off.x, off.y) - from) / (to - from));\n"
+"  float4 q = float4(m.x, lerp(m.y, m.later, part), m.z, 1);\n"
+"  float4 s0 = lerp(four(m.share.x), four(m.later_share.x), part), s1 = lerp(four(m.share.y), four(m.later_share.y), part);\n"
+"  float4 s2 = lerp(four(m.share.z), four(m.later_share.z), part), s3 = lerp(four(m.share.w), four(m.later_share.w), part);\n"
+"  Out o;\n"
+"  o.position = float4(dot(row0, q), dot(row1, q), dot(row2, q), dot(row3, q));\n"
+"  o.world = q.xyz;\n"
+"  o.normal = lerp(upward(m.normal), upward(m.later_normal), part);\n"
+"  o.depth = o.position.w;\n"
+"  o.ground = 1;\n"
+"  o.colour = s0.xyz;\n"
+"  o.more = float3(s0.w, s1.x, s1.y);\n"
+"  o.e0 = float4(s1.zw, s2.xy); o.e1 = float4(s2.zw, s3.xy);\n"
+"  return o;\n"
+"}\n";
+
 static const char scenery_pixels[] =
 SCENERY_STRUCTS
 SHADE_STRUCTS
@@ -228,7 +260,7 @@ static struct {
     uint32_t area[4];
     VkDescriptorSetLayout slots;
     VkPipelineLayout layout;
-    VkPipeline pipeline;
+    VkPipeline pipeline, tiles;         /* what is made of SceneryVertex, and of GroundVertex */
     VkDescriptorPool pool;
     /* For each frame in flight: one being drawn cannot have its sets changed. The
      * objects', then a ground for each view. */
@@ -236,10 +268,12 @@ static struct {
     char stale[IN_FLIGHT][5];
     Buffer instances, shape, identity, pieces, squares;
     /* Each view's ground, and the one that is to take its place: a large one is some
-     * 25 MB, put there a part each picture so that none of them waits for it. */
-    struct { Buffer buffer; size_t room; uint32_t vertices, version, retired, map; int near_x, near_z; } heights[4][2];
+     * 15 MB, put there a part each picture so that none of them waits for it. */
+    struct { Buffer buffer; size_t room; uint32_t vertices, indices, version, retired, map; int near_x, near_z; } heights[4][2];
     int shown[4];                       /* which of the two is drawn */
     size_t copied[4];                   /* and how far the other has got */
+    struct { float middle[2], behind[2]; double eye[2]; uint32_t made; int cut; } fade[4];   /* what distances on the ground
+                                         * are counted from (fade_from) */
     Texture pictures[GROUND_PICTURES];  /* sand, grass, dirt, rock, snow, mud, tarmac; the trails' six; the eight of SceneryVertex's extra */
     Texture shadow;                     /* one dark pixel short of the ground's shadows until it has them */
     uint32_t shadow_version;
@@ -486,6 +520,10 @@ static void make_scenery_pipeline(void)
     info.layout = extra.layout;
     info.renderPass = render_pass;
     CHECK(vkCreateGraphicsPipelines(device, pipeline_cache, 1, &info, NULL, &extra.pipeline));
+    if ((stages[0].module = make_module(ground_code, 0)))
+        CHECK(vkCreateGraphicsPipelines(device, pipeline_cache, 1, &info, NULL, &extra.tiles));
+    else
+        fprintf(stderr, "[WORLD] a shader would not build: no large map's ground is drawn\n");
 }
 
 static void share_buffer(const Buffer *b, VkDescriptorSet set, int binding)
@@ -536,7 +574,8 @@ static void refresh_set(int n)
 static void bring_ground(const SceneryData *data, unsigned n)
 {
     int away, old = extra.shown[n], next = !old;
-    size_t bytes = (size_t)data->ground_vertices * sizeof *data->ground, part;
+    size_t bytes = data->ground_indices ? data->ground_vertices * sizeof(GroundVertex) + data->ground_indices * sizeof(uint32_t)
+                                        : data->ground_vertices * sizeof(SceneryVertex), part;
 
     if (data->ground_version == extra.heights[n][old].version || extra.ground_used_in[n] == s_frame)
         return;
@@ -545,6 +584,7 @@ static void bring_ground(const SceneryData *data, unsigned n)
     if (extra.heights[n][next].version != data->ground_version) {      /* another one: from its start */
         extra.heights[n][next].version = data->ground_version;
         extra.heights[n][next].vertices = data->ground_vertices;
+        extra.heights[n][next].indices = data->ground_indices;
         extra.heights[n][next].near_x = data->near_x;
         extra.heights[n][next].near_z = data->near_z;
         extra.heights[n][next].map = data->map;
@@ -553,8 +593,9 @@ static void bring_ground(const SceneryData *data, unsigned n)
     if (bytes > extra.heights[n][next].room || (away && s_frame - extra.heights[n][next].retired < IN_FLIGHT)) {
         if (extra.heights[n][next].buffer.buffer)
             discard_buffer(&extra.heights[n][next].buffer);
-        extra.heights[n][next].room = bytes + bytes / 4 + sizeof *data->ground;
-        make_buffer(&extra.heights[n][next].buffer, extra.heights[n][next].room, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        extra.heights[n][next].room = bytes + bytes / 4 + sizeof(SceneryVertex);
+        make_buffer(&extra.heights[n][next].buffer, extra.heights[n][next].room,
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         extra.copied[n] = 0;
     } else if (s_frame - extra.heights[n][next].retired < IN_FLIGHT) {
@@ -572,6 +613,40 @@ static void bring_ground(const SceneryData *data, unsigned n)
     extra.shown[n] = next;
     for (int slot = 0; slot < IN_FLIGHT; slot++)
         extra.stale[slot][n + 1] = 1;
+}
+
+/* What the ground's levels are told apart from: the camera, but never off the tile the ground that is drawn was made
+ * round, as a new one comes some pictures after the camera is over another tile. When it does, the camera is some way
+ * into that tile already; the difference is made up over the next pictures, so that nothing jumps. The edge between two
+ * tiles is good for both. */
+static void fade_from(const SceneryData *data, unsigned n)
+{
+    int near[2] = { extra.heights[n][extra.shown[n]].near_x, extra.heights[n][extra.shown[n]].near_z };
+    float corner[2] = { data->shadow_x0, data->shadow_z0 }, side = data->tile_side;
+    double eye[3], went = 0;
+    int over = 1;                       /* the camera is over that tile */
+
+    GroundCamera_Eye(extra.camera.rows, eye);
+    for (int k = 0; k < 2; k++)
+        went = fmax(went, fabs(eye[2 * k] - extra.fade[n].eye[k]));
+    if (went > 20)                      /* the view cut to another place: nothing to make up, now or as its ground comes */
+        extra.fade[n].cut = 1;
+    for (int k = 0; k < 2; k++) {
+        float low = corner[k] + near[k] * side, at = fminf(fmaxf((float)eye[2 * k], low), low + side);
+
+        if (extra.fade[n].cut)
+            extra.fade[n].behind[k] = 0;
+        else if (extra.fade[n].made != extra.heights[n][extra.shown[n]].version)
+            extra.fade[n].behind[k] = extra.fade[n].middle[k] - at;
+        else
+            extra.fade[n].behind[k] *= 0.85f;
+        over &= at == (float)eye[2 * k];
+        extra.fade[n].middle[k] = fminf(fmaxf(at + extra.fade[n].behind[k], low), low + side);
+        extra.fade[n].eye[k] = eye[2 * k];
+    }
+    if (over)
+        extra.fade[n].cut = 0;
+    extra.fade[n].made = extra.heights[n][extra.shown[n]].version;
 }
 
 #include "vk_lamps.inc"
@@ -672,7 +747,19 @@ static void draw_scenery(void)
             refresh_set((int)n + 1);
             vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, extra.layout, 0, 1,
                                     &extra.sets[slot][n + 1], 1, &shade);
-            vkCmdDraw(now->cb, extra.heights[n][extra.shown[n]].vertices, 1, 0, 0);
+            if (!extra.heights[n][extra.shown[n]].indices)
+                vkCmdDraw(now->cb, extra.heights[n][extra.shown[n]].vertices, 1, 0, 0);
+            else if (extra.tiles) {
+                fade_from(&data, n);
+                frame[23] = extra.fade[n].middle[0];
+                frame[31] = extra.fade[n].middle[1];
+                vkCmdBindPipeline(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, extra.tiles);
+                vkCmdPushConstants(now->cb, extra.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                   0, sizeof frame, frame);
+                vkCmdBindIndexBuffer(now->cb, extra.heights[n][extra.shown[n]].buffer.buffer,
+                                     extra.heights[n][extra.shown[n]].vertices * sizeof(GroundVertex), VK_INDEX_TYPE_UINT32);
+                vkCmdDrawIndexed(now->cb, extra.heights[n][extra.shown[n]].indices, 1, 0, 0, 0);
+            }
             extra.ground_used_in[n] = s_frame;
         }
         extra.used_in = s_frame;

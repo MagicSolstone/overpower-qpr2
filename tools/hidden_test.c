@@ -180,7 +180,7 @@ int main(int argc, char **argv)
 
         memcpy(eye_now, v.eye, sizeof eye_now);
         for (off = 1; off >= 0; off--) {
-            for (i = 0; i < 2; i++) {               /* the ground comes in the first of a place */
+            for (i = 0; i < (off ? 8 : 2); i++) {   /* the ground made round a place comes some pictures late */
                 put_wood(&v, wood, WOOD, 0);
                 hills.off = off;
                 play(NULL, 0);
@@ -203,6 +203,33 @@ int main(int argc, char **argv)
     small = 0;
     map_file = argv[2];
     map_folder = NULL;
+
+    /* a centimetre to each side of a tile's edge the ground is made round another tile, and looks the same */
+    for (turn = 0; turn < 3; turn++) {
+        long seen = 0;
+        int most = 0;
+
+        for (off = 1; off >= 0; off--) {
+            double x = (turn == 1 ? 256 : 128) + (off ? -0.01 : 0.01), z = turn == 2 ? -384 + (off ? -0.01 : 0.01) : -420;
+            View v = look_at(x, hill(x, z) + 12, z, 0, 60, 0, 640.0 / 480);
+
+            memcpy(eye_now, v.eye, sizeof eye_now);
+            for (i = 0; i < 10; i++) {
+                put_wood(&v, wood, 0, 0);
+                play(NULL, 0);
+            }
+            read_back(off ? plain_back : picture_back);
+            { char name[40]; snprintf(name, sizeof name, "edge %d %d", turn, off); keep(name); }
+        }
+        for (i = 54; i < 54 + WIDE * HIGH * 4; i++) {
+            int apart = abs(picture_back[i] - plain_back[i]);
+            if (i % 4 == 1) continue;                   /* the fourth of each: no colour */
+            most = apart > most ? apart : most;
+            seen += apart > 8;
+        }
+        printf("over a tile's edge: %ld of %d values differ by more than 8, the most by %d\n", seen, WIDE * HIGH * 3, most);
+        if (seen > WIDE * HIGH * 3 / 2000) { printf("the ground is seen to change  WRONG\n"); wrong_places++; }
+    }
 
     /* what it costs: the mountain between the eye and most of them */
     {

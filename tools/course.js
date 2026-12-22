@@ -85,10 +85,17 @@ async function layCourse() {
 
 // ---- the scatter brush ------------------------------------------------------
 const scatter = {models: new Set(), spacing: 6, small: 80, large: 130, clear: true, erase: false};
-// The game handles about this many objects on a whole map, however far apart:
-// past it some are simply missing in the race. Tested with palm trees: 900 plus
-// the ground's own 64 models all showed, 955 did not. The originals stop at 663.
-const MOST_OBJECTS = 900;
+// The game is given room for 4200 things to draw on a whole map, however far apart
+// (src/decomp/object_room.c); this leaves some for riders, gates and the ground.
+const MOST_OBJECTS = 4000;
+// And for this many triangles of solid shape in all (SOLID_ROOM there): every object
+// standing on the map has its own copy. What comes after can be driven through.
+const MOST_SOLID = 130000;
+const solidTriangles = b => {
+  const key = b.name.slice(0, -4).toLowerCase(), m = library.get(key);
+  return !m ? 0 : (track.solid || []).includes(key) ? m.made || m.triangles || 0 : m.triangles || 0;
+};
+const solidInAll = () => track.boxes.reduce((sum, b) => b.kind === "object" ? sum + solidTriangles(b) : sum, 0);
 
 // how far (x, z) is inside a trail: more than 0 on it
 function onTrail(x, z) {
@@ -111,7 +118,7 @@ function scatterAt(at, erase) {
   }
   const names = [...scatter.models];
   if (!names.length) return say("Choose what to scatter first: click models in the list.");
-  let count = track.boxes.filter(b => b.kind === "object").length;
+  let count = track.boxes.filter(b => b.kind === "object").length, solid = solidInAll();
   // a few tries for each place the circle has room for
   const tries = Math.min(60, Math.ceil(3 * R * R / (scatter.spacing * scatter.spacing)));
   for (let i = 0; i < tries; i++) {
@@ -122,13 +129,14 @@ function scatterAt(at, erase) {
     const y = track.terrain ? groundAt(x, z) : heightAt(x, z, at[1]);
     if (y === null || y === undefined) continue;
     if (count >= MOST_OBJECTS) return say(`That is ${MOST_OBJECTS} objects: the game would not show more.`);
+    if (solid >= MOST_SOLID) return say("The solid objects on this map are as detailed as the game has memory for. More of them could be driven through.");
     const name = names[Math.random() * names.length | 0];
     const part = (scatter.small + Math.random() * Math.max(0, scatter.large - scatter.small)) / 100;
     const turned = Math.random() * 2 * Math.PI, c = Math.cos(turned), s = Math.sin(turned);
     const object = {kind: "object", model: true, name: name + ".clm", position: [x, y, z],
       size: (library.get(name.toLowerCase())?.size || [1, 1, 1]).map(v => v * part),
       rotation: [c, 0, -s, 0, 1, 0, s, 0, c]};
-    track.boxes.push(object); near.push(object); count++; dirty = true;
+    track.boxes.push(object); near.push(object); count++; solid += solidTriangles(object); dirty = true;
   }
 }
 

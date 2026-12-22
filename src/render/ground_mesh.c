@@ -1,44 +1,42 @@
 /* See ground_mesh.h.
  *
- * A vertex is a function of the grid point and of how widely it looks round it
- * (its step), so two tiles that look as widely make the same vertex. A point on
- * a tile's edge takes the widest step of the tiles that touch it, and the points
- * of a fine edge that the coarse side does not have are laid on the line between
- * the two it does: the sides then meet exactly. */
+ * A tile is drawn at one of five levels, by how many tiles it is from the camera's. Each of its vertices also says where
+ * it would be on the next coarser level (`later`), and between which distances from the camera it goes there. A tile
+ * changes level when the camera enters another tile, so all of it must have gone over by the nearest it can be then, and
+ * must not have begun to where it touches a finer one: that one lies on its lines there. FADE has the distances that do
+ * both. So the ground never steps from one level to another, and no two levels part. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ground_mesh.h"
 
-/* How coarsely a tile is drawn: every `step`th height; 0 if not at all. */
-static unsigned step_of(const GroundGrid *g, int tx, int tz, int near_x, int near_z, int far)
-{
-    int dx = tx > near_x ? tx - near_x : near_x - tx, dz = tz > near_z ? tz - near_z : near_z - tz;
-    int away = dx > dz ? dx : dz;
-    unsigned step;
+#define LEVELS 5
+static const unsigned STEP[LEVELS] = { 1, 4, 8, 16, 32 };       /* every so many heights */
+static const int UNTIL[LEVELS] = { GROUND_NEAR_TILES, GROUND_MIDDLE_TILES, GROUND_FAR_TILES, GROUND_WIDE_TILES, 1 << 20 };
+/* In tiles. The end: UNTIL. The start: at least a tile past the UNTIL of the level before. */
+static const float FADE[LEVELS] = { GROUND_NEAR_TILES * 0.7f, GROUND_NEAR_TILES + 1, GROUND_MIDDLE_TILES + 1, GROUND_FAR_TILES + 5, 0 };
 
-    if (tx < 0 || tz < 0 || tx >= (int)g->tiles_x || tz >= (int)g->tiles_z)
-        return 0;
-    step = away <= GROUND_NEAR_TILES ? 1 : away <= GROUND_MIDDLE_TILES ? 4 : away <= GROUND_FAR_TILES ? 8 :
-           away > far ? 0 : away <= GROUND_WIDE_TILES ? 16 : 32;
+static unsigned step_at(const GroundGrid *g, int level)
+{
+    unsigned step = STEP[level];
+
     while (step > 1 && g->n % step)
         step /= 2;
     return step;
 }
 
-/* The widest step of the tiles touching a grid point. */
-static unsigned widest(const GroundGrid *g, unsigned c, unsigned r, int near_x, int near_z, int far)
+/* The level a tile is drawn at; -1 if not at all. */
+static int level_of(const GroundGrid *g, int tx, int tz, int near_x, int near_z, int far)
 {
-    unsigned most = 0;
+    int dx = tx > near_x ? tx - near_x : near_x - tx, dz = tz > near_z ? tz - near_z : near_z - tz;
+    int away = dx > dz ? dx : dz, level = 0;
 
-    for (int i = 0; i < 4; i++) {
-        int tx = ((int)c - (i & 1)) / (int)g->n, tz = ((int)r - (i >> 1)) / (int)g->n;
-        unsigned step = (int)c - (i & 1) < 0 || (int)r - (i >> 1) < 0 ? 0 : step_of(g, tx, tz, near_x, near_z, far);
-        if (step > most)
-            most = step;
-    }
-    return most;
+    if (tx < 0 || tz < 0 || tx >= (int)g->tiles_x || tz >= (int)g->tiles_z || away > far)
+        return -1;
+    while (away > UNTIL[level])
+        level++;
+    return level;
 }
 
 /* Which picture a surface type is drawn with: 0 sand, 1 grass, 2 dirt, 3 snow,
@@ -88,16 +86,18 @@ static void shares(GroundGrid *g, unsigned c, unsigned r, unsigned step, float s
         share[k] = counted ? (float)of[k] / counted : 0;
 }
 
-/* The vertex of a grid point looked at `step` wide; 0 where there is no ground. */
-static int sample(GroundGrid *g, unsigned c, unsigned r, unsigned step, SceneryVertex *v)
+/* The ground at a grid point, looked at `step` wide. */
+typedef struct { float y, normal[3], share[PICTURES]; char there; } Point;
+
+static void sample(GroundGrid *g, unsigned c, unsigned r, unsigned step, Point *p)
 {
     float y, side[4], slope_x, slope_z, length;
     unsigned west = c >= step ? c - step : c, east = c + step < g->columns ? c + step : c;
     unsigned north = r >= step ? r - step : r, south = r + step < g->rows ? r + step : r;
 
-    memset(v, 0, sizeof *v);
+    p->there = 0;
     if (!Ground_Point(g, c, r, &y))
-        return 0;
+        return;
     if (!Ground_Point(g, west, r, &side[0])) { side[0] = y; west = c; }
     if (!Ground_Point(g, east, r, &side[1])) { side[1] = y; east = c; }
     if (!Ground_Point(g, c, north, &side[2])) { side[2] = y; north = r; }
@@ -105,66 +105,145 @@ static int sample(GroundGrid *g, unsigned c, unsigned r, unsigned step, SceneryV
     slope_x = east > west ? (side[1] - side[0]) / ((east - west) * g->spacing) : 0;
     slope_z = south > north ? (side[3] - side[2]) / ((south - north) * g->spacing) : 0;
     length = sqrtf(slope_x * slope_x + 1 + slope_z * slope_z);
-    v->position[0] = g->x0 + c * g->spacing;
-    v->position[1] = y;
-    v->position[2] = g->z0 + r * g->spacing;
-    v->normal[0] = -slope_x / length;
-    v->normal[1] = 1 / length;
-    v->normal[2] = -slope_z / length;
-    float share[PICTURES];
-    shares(g, c, r, step, share);
-    memcpy(v->colour, share, sizeof v->colour);
-    v->pad0 = share[3];
-    v->pad1 = share[4];
-    v->tinted = SCENERY_TEXTURED + share[5];
-    memcpy(v->extra, share + 6, sizeof v->extra);
-    return 1;
+    p->y = y;
+    p->normal[0] = -slope_x / length;
+    p->normal[1] = 1 / length;
+    p->normal[2] = -slope_z / length;
+    shares(g, c, r, step, p->share);
+    p->there = 1;
 }
 
-static void between(const SceneryVertex *a, const SceneryVertex *b, float t, SceneryVertex *v)
+/* The point `u`, `v` (0 to 1 along x and z) of a square cut the way the collision's are: along the line from u 1 to v 1.
+ * Its corners: x along, then z. 0 if one it needs is not there. */
+static int in_square(const Point *a, const Point *x, const Point *z, const Point *xz, float u, float v, Point *out)
 {
-    float length;
+    int upper = u + v <= 1;
+    const Point *of[3] = { upper ? a : xz, upper ? x : z, upper ? z : x };
+    float w[3] = { upper ? 1 - u - v : u + v - 1, upper ? u : 1 - u, upper ? v : 1 - v }, length = 0;
 
-    *v = *a;
-    v->pad0 += (b->pad0 - a->pad0) * t;
-    v->pad1 += (b->pad1 - a->pad1) * t;
-    v->tinted += (b->tinted - a->tinted) * t;
-    for (int k = 0; k < 8; k++)
-        v->extra[k] += (b->extra[k] - a->extra[k]) * t;
-    for (int k = 0; k < 3; k++) {
-        v->position[k] += (b->position[k] - a->position[k]) * t;
-        v->normal[k] += (b->normal[k] - a->normal[k]) * t;
-        v->colour[k] += (b->colour[k] - a->colour[k]) * t;
+    memset(out, 0, sizeof *out);
+    for (int i = 0; i < 3; i++) {
+        if (w[i] <= 0)
+            continue;
+        if (!of[i]->there)
+            return 0;
+        out->y += w[i] * of[i]->y;
+        for (int k = 0; k < 3; k++)
+            out->normal[k] += w[i] * of[i]->normal[k];
+        for (int k = 0; k < PICTURES; k++)
+            out->share[k] += w[i] * of[i]->share[k];
     }
-    length = sqrtf(v->normal[0] * v->normal[0] + v->normal[1] * v->normal[1] + v->normal[2] * v->normal[2]);
     for (int k = 0; k < 3; k++)
-        v->normal[k] /= length;
+        length += out->normal[k] * out->normal[k];
+    for (int k = 0; k < 3; k++)
+        out->normal[k] /= sqrtf(length);
+    out->there = 1;
+    return 1;
 }
 
-/* The vertex a tile drawn `step` wide uses at a grid point. */
-static int vertex(GroundGrid *g, unsigned c, unsigned r, unsigned step, int near_x, int near_z, int far,
-                  SceneryVertex *v)
+static uint32_t pack_normal(const float *n)
 {
-    int on_column = c % g->n == 0, on_row = r % g->n == 0;
-    unsigned wide, along, from;
-    SceneryVertex a, b;
+    int x = (int)lrintf(n[0] * 32767), z = (int)lrintf(n[2] * 32767);
+    return ((uint32_t)x & 0xFFFFu) | (uint32_t)z << 16;
+}
 
-    if (!on_column && !on_row)
-        return sample(g, c, r, step, v);
-    wide = widest(g, c, r, near_x, near_z, far);
-    if (on_column && on_row)
-        return sample(g, c, r, wide, v);
-    along = on_column ? r : c;
-    from = along - along % wide;
-    if (from == along)
-        return sample(g, c, r, wide, v);
-    if (on_column ? !vertex(g, c, from, wide, near_x, near_z, far, &a) ||
-                        !vertex(g, c, from + wide, wide, near_x, near_z, far, &b)
-                  : !vertex(g, from, r, wide, near_x, near_z, far, &a) ||
-                        !vertex(g, from + wide, r, wide, near_x, near_z, far, &b))
-        return sample(g, c, r, step, v);    /* a hole beside: nothing to meet */
-    between(&a, &b, (float)(along - from) / wide, v);
-    return 1;
+static void pack_shares(const float *share, uint32_t out[4])
+{
+    memset(out, 0, 16);
+    for (int k = 0; k < PICTURES; k++)
+        out[k / 4] |= (uint32_t)(share[k] * 255 + 0.5f) << 8 * (k % 4);
+}
+
+/* A tile's vertices and triangles, numbered from 0. Nothing depends on the tiles round it. */
+static void make_tile(GroundGrid *g, int tx, int tz, int level, GroundMeshTile *tile)
+{
+    static Point coarse[129 * 129], line[257];      /* one thread makes them (scenery.c) */
+    static uint32_t number[2][257];
+    unsigned step = step_at(g, level), next = level + 1 < LEVELS ? step_at(g, level + 1) : step;
+    unsigned across = g->n / step, wide = g->n / next, times = next / step;
+    double side = (double)g->n * g->spacing;
+    uint32_t fade = (uint32_t)ceil(FADE[level] * side * 4) | (uint32_t)floor((double)(level + 1 < LEVELS ? UNTIL[level] : 0) * side * 4) << 16;
+
+    if (times == 1)
+        fade = 0xFFFFFFFFu;                         /* the last level: never */
+    for (unsigned j = 0; times > 1 && j <= wide; j++)
+        for (unsigned i = 0; i <= wide; i++)
+            sample(g, tx * g->n + i * next, tz * g->n + j * next, next, &coarse[j * (wide + 1) + i]);
+    tile->vertex = malloc((size_t)(across + 1) * (across + 1) * sizeof *tile->vertex);
+    tile->index = malloc((size_t)across * across * 6 * sizeof *tile->index + 1);
+    tile->vertices = tile->indices = 0;
+    if (!tile->vertex || !tile->index)
+        return;
+    for (unsigned j = 0; j <= across; j++) {
+        uint32_t *now = number[j & 1], *was = number[~j & 1];
+        for (unsigned i = 0; i <= across; i++) {
+            unsigned c = tx * g->n + i * step, r = tz * g->n + j * step;
+            GroundVertex *v = &tile->vertex[tile->vertices];
+            Point then, *p = &line[i];
+            int goes = 0;
+
+            sample(g, c, r, step, p);
+            now[i] = p->there ? tile->vertices++ : ~0u;
+            if (!p->there)
+                continue;
+            if (times > 1) {
+                unsigned a = i / times < wide ? i / times : wide - 1, b = j / times < wide ? j / times : wide - 1;
+                const Point *q = &coarse[b * (wide + 1) + a];
+                goes = in_square(q, q + 1, q + wide + 1, q + wide + 2, (float)(i - a * times) / times,
+                                 (float)(j - b * times) / times, &then);
+            }
+            if (!goes)
+                then = *p;                          /* a hole beside: nothing to go to */
+            memset(v, 0, sizeof *v);
+            v->position[0] = g->x0 + c * g->spacing;
+            v->position[1] = p->y;
+            v->position[2] = g->z0 + r * g->spacing;
+            v->later = then.y;
+            v->normal = pack_normal(p->normal);
+            v->later_normal = pack_normal(then.normal);
+            pack_shares(p->share, v->share);
+            pack_shares(then.share, v->later_share);
+            v->fade = fade;
+        }
+        for (unsigned i = 0; j && i < across; i++) {
+            uint32_t *t = &tile->index[tile->indices];
+            if (was[i] == ~0u || was[i + 1] == ~0u || now[i] == ~0u || now[i + 1] == ~0u)
+                continue;
+            /* the same diagonal as the collision triangles */
+            t[0] = was[i]; t[1] = now[i]; t[2] = was[i + 1];
+            t[3] = was[i + 1]; t[4] = now[i]; t[5] = now[i + 1];
+            tile->indices += 6;
+        }
+    }
+}
+
+float GroundMesh_Fade(const GroundVertex *v, float x, float z)
+{
+    float dx = fabsf(v->position[0] - x), dz = fabsf(v->position[2] - z), away = 4 * (dx > dz ? dx : dz);
+    float from = (float)(v->fade & 0xFFFFu), to = (float)(v->fade >> 16), part = (away - from) / (to - from);
+
+    return from >= to ? 0 : part < 0 ? 0 : part > 1 ? 1 : part;
+}
+
+void GroundMesh_Expand(const GroundMesh *mesh, SceneryVertex *out)
+{
+    for (size_t i = 0; i < mesh->indices; i++, out++) {
+        const GroundVertex *v = &mesh->vertex[mesh->index[i]];
+        float share[16];
+
+        memset(out, 0, sizeof *out);
+        memcpy(out->position, v->position, sizeof out->position);
+        out->normal[0] = (int16_t)(v->normal & 0xFFFFu) / 32767.0f;
+        out->normal[2] = (int16_t)(v->normal >> 16) / 32767.0f;
+        out->normal[1] = sqrtf(fmaxf(0, 1 - out->normal[0] * out->normal[0] - out->normal[2] * out->normal[2]));
+        for (int k = 0; k < 16; k++)
+            share[k] = (v->share[k / 4] >> 8 * (k % 4) & 255) / 255.0f;
+        memcpy(out->colour, share, sizeof out->colour);
+        out->pad0 = share[3];
+        out->pad1 = share[4];
+        out->tinted = SCENERY_TEXTURED + share[5];
+        memcpy(out->extra, share + 6, sizeof out->extra);
+    }
 }
 
 /* The sun our ground is lit by (vk_scenery.inc) stands 56 degrees up, toward -z
@@ -238,100 +317,62 @@ uint8_t *GroundShadow_Make(GroundGrid *g, const char *file, unsigned *side)
     return out;
 }
 
-size_t GroundMesh_Most(const GroundGrid *g, int near_x, int near_z, int far)
-{
-    size_t most = 0;
-
-    for (int tz = near_z - far; tz <= near_z + far; tz++)
-        for (int tx = near_x - far; tx <= near_x + far; tx++) {
-            unsigned step = step_of(g, tx, tz, near_x, near_z, far);
-            if (step)
-                most += (size_t)(g->n / step) * (g->n / step) * 6;
-        }
-    return most;
-}
-
 void GroundMesh_Forget(GroundMeshCache *cache)
 {
-    for (unsigned i = 0; i < cache->tiles; i++)
+    for (unsigned i = 0; i < cache->tiles; i++) {
         free(cache->tile[i].vertex);
+        free(cache->tile[i].index);
+    }
     free(cache->tile);
     cache->tile = NULL;
     cache->tiles = 0;
 }
 
-/* The steps of a tile and the eight round it, six bits each. */
-static uint64_t around(const GroundGrid *g, int tx, int tz, int near_x, int near_z, int far)
+int GroundMesh_Build(GroundGrid *g, int near_x, int near_z, int far, GroundMeshCache *cache, GroundMesh *mesh)
 {
-    uint64_t steps = 0;
+    size_t vertices = 0, indices = 0;
+    unsigned i, tiles = g->tiles_x * g->tiles_z;
+    uint32_t first = 0, *index;
 
-    for (int dz = -1; dz <= 1; dz++)
-        for (int dx = -1; dx <= 1; dx++)
-            steps = steps << 6 | step_of(g, tx + dx, tz + dz, near_x, near_z, far);
-    return steps;
-}
-
-size_t GroundMesh_Build(GroundGrid *g, int near_x, int near_z, int far, GroundMeshCache *cache, SceneryVertex *mesh)
-{
-    /* two rows of a tile's vertices at a time: most corners are shared by four
-     * squares */
-    static SceneryVertex line[2][257];
-    static char there[2][257];
-    size_t count = 0;
-
-    if (cache && cache->tiles != g->tiles_x * g->tiles_z) {
+    memset(mesh, 0, sizeof *mesh);
+    if (cache->tiles != tiles) {
         GroundMesh_Forget(cache);
-        if ((cache->tile = calloc((size_t)g->tiles_x * g->tiles_z, sizeof *cache->tile)))
-            cache->tiles = g->tiles_x * g->tiles_z;
+        if (!(cache->tile = calloc(tiles, sizeof *cache->tile)))
+            return 0;
+        cache->tiles = tiles;
     }
-    /* what has gone out of sight is let go */
-    for (unsigned i = 0; cache && i < cache->tiles; i++)
-        if (cache->tile[i].vertex && !step_of(g, (int)(i % g->tiles_x), (int)(i / g->tiles_x), near_x, near_z, far)) {
-            free(cache->tile[i].vertex);
-            cache->tile[i].vertex = NULL;
-        }
+    for (i = 0; i < tiles; i++) {
+        GroundMeshTile *tile = &cache->tile[i];
+        int tx = (int)(i % g->tiles_x), tz = (int)(i / g->tiles_x), level = level_of(g, tx, tz, near_x, near_z, far);
 
-    for (int tz = near_z - far; tz <= near_z + far; tz++)
-        for (int tx = near_x - far; tx <= near_x + far; tx++) {
-            unsigned step = step_of(g, tx, tz, near_x, near_z, far), across;
-            if (!step)
-                continue;
-            GroundMeshTile *kept = cache && cache->tiles ? &cache->tile[(size_t)tz * g->tiles_x + tx] : NULL;
-            uint64_t steps = kept ? around(g, tx, tz, near_x, near_z, far) : 0;
-            size_t first = count;
-            if (kept && kept->vertex && kept->steps == steps) {
-                memcpy(mesh + count, kept->vertex, kept->count * sizeof *mesh);
-                count += kept->count;
-                continue;
-            }
-            across = g->n / step;
-            for (unsigned j = 0; j <= across; j++) {
-                unsigned now = j & 1;
-                for (unsigned i = 0; i <= across; i++)
-                    there[now][i] = (char)vertex(g, tx * g->n + i * step, tz * g->n + j * step, step,
-                                                 near_x, near_z, far, &line[now][i]);
-                if (!j)
-                    continue;
-                for (unsigned i = 0; i < across; i++) {
-                    unsigned was = now ^ 1;
-                    if (!there[was][i] || !there[was][i + 1] || !there[now][i] || !there[now][i + 1])
-                        continue;
-                    /* the same diagonal as the collision triangles */
-                    mesh[count++] = line[was][i];
-                    mesh[count++] = line[now][i];
-                    mesh[count++] = line[was][i + 1];
-                    mesh[count++] = line[was][i + 1];
-                    mesh[count++] = line[now][i];
-                    mesh[count++] = line[now][i + 1];
-                }
-            }
-            if (kept) {
-                free(kept->vertex);
-                kept->count = (unsigned)(count - first);
-                kept->steps = steps;
-                if ((kept->vertex = malloc(kept->count * sizeof *mesh + 1)))
-                    memcpy(kept->vertex, mesh + first, kept->count * sizeof *mesh);
-            }
+        if (tile->vertex && tile->level != level) {     /* out of sight, or to be drawn otherwise */
+            free(tile->vertex);
+            free(tile->index);
+            memset(tile, 0, sizeof *tile);
         }
-    return count;
+        if (level < 0)
+            continue;
+        if (!tile->vertex) {
+            tile->level = level;
+            make_tile(g, tx, tz, level, tile);
+        }
+        vertices += tile->vertices;
+        indices += tile->indices;
+    }
+    if (!indices || !(mesh->vertex = malloc(vertices * sizeof *mesh->vertex + indices * sizeof *mesh->index)))
+        return 0;
+    mesh->index = index = (uint32_t *)(mesh->vertex + vertices);
+    mesh->vertices = vertices;
+    mesh->indices = indices;
+    for (i = 0; i < tiles; i++) {
+        const GroundMeshTile *tile = &cache->tile[i];
+        if (!tile->indices)
+            continue;
+        memcpy(mesh->vertex + first, tile->vertex, tile->vertices * sizeof *mesh->vertex);
+        for (unsigned k = 0; k < tile->indices; k++)
+            *index++ = first + tile->index[k];
+        first += tile->vertices;
+    }
+    mesh->vertices = first;
+    return 1;
 }

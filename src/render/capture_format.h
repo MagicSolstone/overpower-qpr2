@@ -30,8 +30,10 @@ enum { CAPTURE_SHADER = 1, CAPTURE_BLOB, CAPTURE_DRAW, CAPTURE_CLEAR, CAPTURE_TE
        CAPTURE_QUADS,                     /* QuadPlace[] (cameras.h): where the quads were in this
                                              frame, at its end; only on ground of our own */
        CAPTURE_RIDERS,                    /* the same on the game's own tracks, for smooth.c alone */
-       CAPTURE_VIEW };                    /* 16 floats, four rows as in constants 96 to 99: the draws that follow
+       CAPTURE_VIEW,                      /* 16 floats, four rows as in constants 96 to 99: the draws that follow
                                              make a picture of one rider, seen by this camera. All 0: no more. */
+       CAPTURE_CAMERAS };                 /* GameCamera[] (cameras.h): where the game's cameras were in this frame,
+                                             at its end */
 
 typedef struct {
     uint32_t type, bytes;                 /* bytes of what follows */

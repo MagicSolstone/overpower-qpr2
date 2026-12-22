@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "nv2a_gpu_raster.h"
+#include "ground_mesh.h"
 #include "scenery.h"
 #include "world_layer.h"
 
@@ -119,6 +120,8 @@ static int create(ID3D11Device *device)
 
 #define RELEASE(kind, p) do { if (p) { kind##_Release(p); p = NULL; } } while (0)
 
+static unsigned s_ground_vertices;      /* on the card */
+
 static void upload(void)
 {
     RELEASE(ID3D11ShaderResourceView, d.mesh_view);
@@ -134,8 +137,19 @@ static void upload(void)
         d.instances = buffer(s_data.instances, s_data.count, sizeof *s_data.instances,
                              &d.instance_view);
     if (s_data.ground_vertices)
-        d.ground = buffer(s_data.ground, s_data.ground_vertices, sizeof *s_data.ground,
-                          &d.ground_view);
+    {
+        GroundMesh mesh = { (GroundVertex *)s_data.ground, NULL, s_data.ground_vertices, s_data.ground_indices };
+        SceneryVertex *plain = mesh.indices ? malloc(mesh.indices * sizeof *plain) : NULL;
+
+        s_ground_vertices = mesh.indices && !plain ? 0 : mesh.indices ? s_data.ground_indices : s_data.ground_vertices;
+        if (plain) {
+            mesh.index = (const uint32_t *)(mesh.vertex + mesh.vertices);
+            GroundMesh_Expand(&mesh, plain);
+        }
+        if (s_ground_vertices)
+            d.ground = buffer(plain ? plain : s_data.ground, s_ground_vertices, sizeof *plain, &d.ground_view);
+        free(plain);
+    }
     if (!d.one)
         d.one = buffer(s_data.identity, 1, sizeof *s_data.identity, &d.one_view);
     d.failed = s_data.count && (!d.mesh || !d.instances);
@@ -196,7 +210,7 @@ static void draw(const NvGpuLayerTarget *target)
         views[0] = d.one_view;
         views[1] = d.ground_view;
         ID3D11DeviceContext_VSSetShaderResources(context, 0, 2, views);
-        ID3D11DeviceContext_DrawInstanced(context, s_data.ground_vertices, 1, 0, 0);
+        ID3D11DeviceContext_DrawInstanced(context, s_ground_vertices, 1, 0, 0);
     }
 
     /* leave nothing of ours bound */

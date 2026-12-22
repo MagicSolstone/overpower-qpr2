@@ -111,6 +111,30 @@ def passable(disc):
                        for rom in entry["envs"].values() for p in companions(rom))}
 
 
+def ink_triangles(path):
+    """How many triangles a solid shape (.ink) has; 0 for a file that is not one."""
+    with open(path, "rb") as f:
+        head = f.read(8)
+    tag, count = struct.unpack("<II", head) if len(head) == 8 else (0, 0)
+    return count if tag == INK_TAG else 0
+
+
+def most_solid(data):
+    """The most triangles solid_triangles can make of a model, read from its parts' headers alone."""
+    if len(data) < 0x48 or data[:4] != b"ROM ":
+        return 0
+    at, made = 0x48 + RECORD * struct.unpack_from("<I", data, 0x0C)[0], 0
+    for _ in range(struct.unpack_from("<I", data, 0x20)[0]):
+        if at + PART > len(data):
+            break
+        head = struct.unpack_from("<12i", data, at)
+        if head[9] != -1 or head[5] < 0 or head[8] < 0:
+            break
+        made += head[5]
+        at += PART + 12 * head[5] + VERTEX * head[8]
+    return 2 * made
+
+
 def solid_triangles(data):
     """A model's own surface as the game's solid shape (.ink): each triangle wound
     so that its front is the side its normals face. A triangle only blocks from its

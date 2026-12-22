@@ -2233,7 +2233,12 @@ function wallsAcross(way){
 }
 function tooMany(){
   const count=track.boxes.filter(b=>b.kind==="object").length;
-  return count>MOST_OBJECTS?`${count} objects: the game handles about ${MOST_OBJECTS}, so some will be missing in the race. Delete some.`:"";
+  if(count>MOST_OBJECTS) return `${count} objects: the game handles about ${MOST_OBJECTS}, so some will be missing in the race. Delete some.`;
+  const solid=solidInAll();
+  if(solid<=MOST_SOLID) return "";
+  const of=new Map(); for(const b of track.boxes) if(b.kind==="object"){const n=b.name.slice(0,-4); of.set(n,(of.get(n)||0)+solidTriangles(b))}
+  const [name,most]=[...of].sort((a,b)=>b[1]-a[1])[0];
+  return `The solid objects have ${solid.toLocaleString("en")} triangles together and the game has memory for ${MOST_SOLID.toLocaleString("en")}: some could be driven through. ${library.get(name.toLowerCase())?.label||name} makes up ${Math.round(100*most/solid)}%.`;
 }
 function checkWorld(out,add,of){
   const s=track.settings;

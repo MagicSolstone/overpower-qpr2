@@ -21,6 +21,15 @@ typedef struct { float position[3], pad0, normal[3], pad1, colour[3], tinted, ex
  * ice, wood, sand bank, rock face, moss, gravel, concrete and rocky snow. */
 #define SCENERY_TEXTURED 2.0f
 
+/* A corner of a tiled ground (ground_mesh.h). `share`: a byte for each surface, 255 being all of it, in the order the
+ * line above has them; what they leave is rock. The normal is its x and z, 32767 being 1. Between the two distances of
+ * `fade` (quarters of a metre, 16 bits each, along x or z, whichever is more) it goes over to what the names with
+ * `later` say: what it is at the next coarser level. */
+typedef struct {
+    float position[3], later;
+    uint32_t normal, later_normal, fade, unused, share[4], later_share[4];     /* 64 bytes, each four on 16 */
+} GroundVertex;
+
 /* One view of the game's, as far as its draws have shown it. Start with zeros. */
 typedef struct {
     int sky, known;
@@ -40,11 +49,13 @@ typedef struct {
     unsigned count;
     const SceneryVertex *shape;
     unsigned shape_vertices;
-    const SceneryVertex *ground;            /* placed by `identity` */
+    /* placed by `identity`: ground_vertices of SceneryVertex, three a triangle; or, with ground_indices, of
+     * GroundVertex, and after them so many numbers (32 bits) of them, three a triangle */
+    const void *ground;
     /* the trails (roads.h) as the pixel shader reads them; never NULL */
     const void *road_segments, *road_cells;
     size_t road_segment_bytes, road_cell_bytes;
-    unsigned ground_vertices;
+    unsigned ground_vertices, ground_indices;
     const SceneryInstance *identity;
     /* Each view has ground of its own, round its own camera: `view` is which,
      * `ground_version` changes when that one does, `shared` when the objects,
@@ -54,6 +65,7 @@ typedef struct {
      * map, or of far away, must not be drawn while this is brought to the card. */
     int near_x, near_z;
     unsigned map;
+    float tile_side;                        /* metres, counted from shadow_x0, shadow_z0; 0: not in tiles */
     /* The ground's shadows (ground_mesh.h): shadow_side^2 bytes over the square
      * from shadow_x0, shadow_z0, one metre being shadow_per of its width; side 0
      * when there are none. shadow_version changes with them. */
@@ -87,6 +99,10 @@ typedef struct {
 /* The quads to shadow (cameras.h); none unless the chosen map's ground is our own, where
  * the game shadows none itself. For the game's thread, as it finishes a frame. */
 int Scenery_Quads(QuadPlace *out);
+
+/* Where the game's cameras were in the frame about to be drawn (CAPTURE_CAMERAS); count 0: the frame does not say, and
+ * they are asked for where they are by now, which is a frame or two later. */
+void Scenery_FrameCameras(const GameCamera *cameras, int count);
 
 /* Always there: a custom track may bring ground of its own. */
 const Scenery *Scenery_Open(void);

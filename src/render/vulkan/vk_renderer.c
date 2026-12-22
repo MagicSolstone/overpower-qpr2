@@ -2181,6 +2181,7 @@ void VkRenderer_TakeQuads(const uint8_t *records, size_t used)
 {
     const float *view = NULL;
     size_t at;
+    int cameras = 0;
 
     frame_quad_count = solid_draw_count = 0;
     taken_ahead = 0;
@@ -2190,9 +2191,16 @@ void VkRenderer_TakeQuads(const uint8_t *records, size_t used)
         if (r->type == CAPTURE_QUADS && r->bytes / sizeof(QuadPlace) <= GAME_QUADS) {
             frame_quad_count = (int)(r->bytes / sizeof(QuadPlace));
             memcpy(frame_quads, r + 1, (size_t)frame_quad_count * sizeof(QuadPlace));
+        } else if (r->type == CAPTURE_CAMERAS && r->bytes / sizeof(GameCamera) <= GAME_CAMERAS) {
+            GameCamera there[GAME_CAMERAS];
+            cameras = (int)(r->bytes / sizeof(GameCamera));
+            memcpy(there, r + 1, (size_t)cameras * sizeof *there);
+            Scenery_FrameCameras(there, cameras);
         }
         at += sizeof *r + r->bytes;
     }
+    if (!cameras)
+        Scenery_FrameCameras(NULL, 0);
     if (!frame_quad_count || !scenery)
         return;
     taken_ahead = 1;
