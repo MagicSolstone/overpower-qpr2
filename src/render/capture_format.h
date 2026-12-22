@@ -26,7 +26,9 @@ enum { CAPTURE_SHADER = 1, CAPTURE_BLOB, CAPTURE_DRAW, CAPTURE_CLEAR, CAPTURE_TE
        CAPTURE_PIXEL_SHADER,
        CAPTURE_RESET,                     /* forget every blob and texture */
        CAPTURE_SHOT,                      /* save this frame: a file path */
-       CAPTURE_VISIBILITY };              /* a visibility test starts or ends */
+       CAPTURE_VISIBILITY,                /* a visibility test starts or ends */
+       CAPTURE_QUADS };                   /* QuadPlace[] (cameras.h): where the quads were in this
+                                             frame, at its end; only on ground of our own */
 
 typedef struct {
     uint32_t type, bytes;                 /* bytes of what follows */

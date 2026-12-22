@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "cameras.h"
 #include "smooth.h"
 
 #define MOVE_REGISTER 96        /* four rows place a model on the screen */
@@ -45,6 +46,8 @@ typedef struct {
     int reset;
     View views[MOST_VIEWS];
     int view_count;
+    uint32_t quads_at;                  /* where the quads' places are */
+    int quad_count;
 } Held;
 
 enum { WHOLE, SPINNING };       /* how a constants blob is blended */
@@ -67,6 +70,7 @@ static Constants s_constants[MOST_DRAWS];
 static Positions s_positions[MOST_DRAWS];
 static Shifts s_shifts[256];
 static int s_constants_count, s_positions_count, s_shift_count;
+static int s_blending;                  /* the last two frames go together */
 
 static int room_for(CaptureFrame *f, size_t bytes)
 {
@@ -133,6 +137,7 @@ static void read_frame(Held *held)
 
     held->count = 0;
     held->reset = 0;
+    held->quad_count = 0;
     memset(held->size, 0, sizeof held->size);
     for (i = 0; i < BUCKETS; i++)
         held->first[i] = held->last[i] = -1;
@@ -142,6 +147,9 @@ static void read_frame(Held *held)
 
         if (r->type == CAPTURE_RESET) {
             held->reset = 1;
+        } else if (r->type == CAPTURE_QUADS && r->bytes / sizeof(QuadPlace) <= GAME_QUADS) {
+            held->quads_at = (uint32_t)(body - f->data);
+            held->quad_count = (int)(r->bytes / sizeof(QuadPlace));
         } else if (r->type == CAPTURE_BLOB) {
             const CaptureBlob *b = (const CaptureBlob *)body;
             uint32_t n = b->id & ~BLOB_PASSING;
@@ -776,7 +784,7 @@ static void pair_up(const Held *held, const Held *before)
     static int nth[MOST_DRAWS];
     int i, j, jumped = 0, alone = 0;
 
-    s_constants_count = s_positions_count = s_shift_count = 0;
+    s_constants_count = s_positions_count = s_shift_count = s_blending = 0;
     if (before->reset || held->reset)
         return;                         /* model data ids mean other things now */
     memset(done, 0, sizeof done);
@@ -795,6 +803,12 @@ static void pair_up(const Held *held, const Held *before)
         uint32_t stride = d->stream_stride[0];
         const float *pass_now = NULL, *pass_was = NULL;     /* this pass's camera, now and before */
 
+        /* The pictures our quads' shadows are made from stay as drawn: they take turns, so
+         * the one before is another quad's, and all quads have the same parts. The shadow is
+         * laid down where its quad is at the moment (blend_quads). */
+        if (held->quad_count && d->target.width == 256 && d->target.height == 256
+            && d->viewport[0] == 1 && d->viewport[1] == 1 && d->viewport[2] == 254 && d->viewport[3] == 254)
+            continue;
         /* The display over the race (and name markers) is left as the game
          * drew it: its pieces look alike, and a wrong pair stretches them. */
         if (d->depth_func == ALWAYS && d->blend && !d->depth_write) {
@@ -931,6 +945,8 @@ static void pair_up(const Held *held, const Held *before)
     }
     if (jumped * 3 > held->count)       /* the view changed: blend nothing */
         s_constants_count = s_positions_count = s_shift_count = 0;
+    else
+        s_blending = 1;
     tally_report();
     if (getenv("QPR2_SMOOTH_LOG") && !strcmp(getenv("QPR2_SMOOTH_LOG"), "3"))
         depth_report();
@@ -1139,6 +1155,35 @@ static void rebase_rows(float *out, const float *rows, const float *camera, cons
         }
 }
 
+/* The quads' places go the same part of the way as the quads themselves. */
+static void blend_quads(const Held *held, const Held *before, float part)
+{
+    const QuadPlace *now = (const QuadPlace *)(held->copy.data + held->quads_at);
+    const QuadPlace *old = (const QuadPlace *)(before->copy.data + before->quads_at);
+    QuadPlace *out = (QuadPlace *)(s_picture.data + held->quads_at);
+    int i, j, k;
+
+    if (!s_blending || !steady_objects())       /* quads are shown where the game's frame has them */
+        return;
+    for (i = 0; i < held->quad_count; i++)
+        for (j = 0; j < before->quad_count; j++) {
+            float far = 0;
+
+            if (old[j].body != now[i].body)
+                continue;
+            for (k = 0; k < 3; k++)
+                far += (now[i].at[k] - old[j].at[k]) * (now[i].at[k] - old[j].at[k]);
+            if (!(far < STEP * STEP))           /* put back on the track */
+                break;
+            for (k = 0; k < 3; k++) {
+                out[i].at[k] = old[j].at[k] + (now[i].at[k] - old[j].at[k]) * part;
+                out[i].ahead[k] = old[j].ahead[k] + (now[i].ahead[k] - old[j].ahead[k]) * part;
+                out[i].up[k] = old[j].up[k] + (now[i].up[k] - old[j].up[k]) * part;
+            }
+            break;
+        }
+}
+
 const CaptureFrame *Smooth_Picture(float part)
 {
     const Held *held, *before;
@@ -1152,6 +1197,7 @@ const CaptureFrame *Smooth_Picture(float part)
         return NULL;
     memcpy(s_picture.data, held->copy.data, held->copy.used);
     s_picture.used = held->copy.used;
+    blend_quads(held, before, part);
 
     for (i = 0; i < s_constants_count; i++) {
         const Constants *c = &s_constants[i];

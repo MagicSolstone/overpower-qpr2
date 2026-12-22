@@ -188,7 +188,8 @@ static int quad_at(QuadPlace *out, uint32_t body, uint32_t effects, int player)
         out->ahead[k] = GFLOAT(body + 0xA0 + 4 * k);
     }
     out->player = player;
-    out->picture = player ? 0 : picture_of(effects);
+    out->picture = picture_of(effects);
+    out->body = body;
     return 1;
 }
 
@@ -197,8 +198,15 @@ int Quads_Read(QuadPlace *out)
     uint32_t players[GAME_CAMERAS];
     int count = 0, i, k, followed = camera_quads(players);
 
-    for (i = 0; i < followed && count < GAME_QUADS; i++)
-        count += quad_at(&out[count], players[i], 0, 1);
+    for (i = 0; i < followed && count < GAME_QUADS; i++) {
+        uint32_t effects = 0;
+
+        /* asked about for another player's view, now or earlier: then its picture is known */
+        for (k = 0; k < GAME_QUADS; k++)
+            if (s_quads[k].body == players[i] && G32(s_quads[k].effects + 4) == players[i])
+                effects = s_quads[k].effects;
+        count += quad_at(&out[count], players[i], effects, 1);
+    }
     for (i = 0; i < GAME_QUADS && count < GAME_QUADS; i++) {
         uint32_t body = s_quads[i].body;
 

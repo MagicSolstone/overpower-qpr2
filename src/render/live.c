@@ -485,6 +485,7 @@ static double draw_frame(const CaptureFrame *frame)
         if (setjmp(s_no_vulkan))
             vulkan_failed();
         VkRenderer_BeginFrame();
+        VkRenderer_TakeQuads(frame->data, frame->used);
         while (at + sizeof(CaptureRecord) <= frame->used) {
             const CaptureRecord *r = (const CaptureRecord *)(frame->data + at);
             if (r->type == CAPTURE_SHOT)

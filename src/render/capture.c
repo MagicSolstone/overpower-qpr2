@@ -35,6 +35,7 @@
 #include "capture_format.h"
 #include "d3d_trace.h"
 #include "live.h"
+#include "scenery.h"
 #include "texture_format.h"
 #ifdef __aarch64__
 #include <arm_acle.h>
@@ -941,6 +942,17 @@ static void report(void)
     since = now;
 }
 
+/* Where the quads were as this frame was drawn, for their shadows. They go with the frame:
+ * by the time it is drawn, on another thread, the game has moved them on. */
+static void record_quads(void)
+{
+    QuadPlace quads[GAME_QUADS];
+    int count = Scenery_Quads(quads);
+
+    if (count > 0)
+        record(CAPTURE_QUADS, quads, (size_t)count * sizeof *quads, NULL, 0);
+}
+
 /* The game has finished a frame. */
 static void swap(void)
 {
@@ -956,6 +968,7 @@ static void swap(void)
     if (s_live) {
         s_frames_seen++;
         if (s_frame) {
+            record_quads();
             if (due) {
                 char path[512];
                 file_name(path, sizeof path, "bmp");
@@ -978,6 +991,7 @@ static void swap(void)
             s_resets++;
         }
     } else if (s_frame) {                       /* the file's frame is done */
+        record_quads();
         write_file();
         s_frame = NULL;
         s_time = next_time();

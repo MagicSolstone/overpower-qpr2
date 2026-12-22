@@ -28,7 +28,7 @@
 
 #define IN_FLIGHT     2
 #define MAX_SHADERS   256
-#define MAX_TARGETS   256
+#define MAX_TARGETS   512                 /* a quad's shadow takes two: the game's picture and our mask */
 #define MAX_SAMPLERS  64
 #define MAX_PIPELINES 4096                 /* a power of two */
 #define MAX_SETS      4096                 /* a power of two */
@@ -2078,6 +2078,23 @@ void VkRenderer_BeginFrame(void)
     memset(&s_stats, 0, sizeof s_stats);
     vertex_passing = index_passing = 0;
     vkCmdBindIndexBuffer(now->cb, index_buffer.buffer, 0, VK_INDEX_TYPE_UINT16);
+}
+
+/* The frame's quads come at its end, and are wanted from its first draws on. */
+void VkRenderer_TakeQuads(const uint8_t *records, size_t used)
+{
+    size_t at = 0;
+
+    frame_quad_count = 0;
+    while (at + sizeof(CaptureRecord) <= used) {
+        const CaptureRecord *r = (const CaptureRecord *)(records + at);
+
+        if (r->type == CAPTURE_QUADS && r->bytes / sizeof(QuadPlace) <= GAME_QUADS) {
+            frame_quad_count = (int)(r->bytes / sizeof(QuadPlace));
+            memcpy(frame_quads, r + 1, (size_t)frame_quad_count * sizeof(QuadPlace));
+        }
+        at += sizeof *r + r->bytes;
+    }
 }
 
 void VkRenderer_Record(uint32_t type, const void *body, uint32_t bytes)

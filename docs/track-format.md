@@ -349,13 +349,16 @@ move and the sky choice does not turn it.
   its 256 square picture is made again into a mask of ours, with the depth test
   on, and the ground point under each quad is put through the picture's own
   camera (the rows most of its draws share; every part has its own place in
-  them) from the quad's frame. The mask's depth says whether a part of the quad
-  is between that point and the sun, as a shadow map does, so it falls right on
-  slopes and from a quad in the air. Points inside the quad's own volume are left
+  them) from the quad's frame, along the light, so it falls right on slopes and
+  from a quad in the air (it fades out between 16 and 24 m along the light). Points inside the quad's own volume are left
   alone, so a rider does not shade the seat (`vk_quad_shadows.inc`). Which quads,
   and where, is noted as the game asks for each one's shadow (`000AB0F0`,
   `Quads_Read`); the quad each camera follows is added from the camera's target,
-  since the game never asks for that one. A quad's picture is the address its
+  since the game does not ask for that one in its own view. The places are recorded
+  with the frame, on the game's thread (`CAPTURE_QUADS`), and above 60 pictures a
+  second blended with it (`blend_quads` in `smooth.c`): read while drawing, they are
+  those of a later moment and the shadow jumps about under its quad.
+  `tools/test_quad_shadows.py` draws some and measures where they fall. A quad's picture is the address its
   effects object holds (`+188`, first word, `+4`), so each is matched exactly;
   the followed quad's is the one drawn every frame.
 - The Studio's 3D view does not show them.

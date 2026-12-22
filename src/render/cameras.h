@@ -20,9 +20,11 @@ typedef struct {
     float at[3], ahead[3], up[3];       /* the quad's middle, and its forward and up */
     int player;                         /* a camera follows it; they come first */
     uint32_t picture;                   /* where the game keeps its shadow's picture; 0 if unknown */
+    uint32_t body;                      /* the game's object: the same quad from frame to frame */
 } QuadPlace;
 
-/* Fills up to GAME_QUADS, the quads the game is shadowing; returns how many. */
+/* Fills up to GAME_QUADS, the quads the game is shadowing; returns how many. On the game's
+ * thread only: the game moves them while the renderer draws the frame before. */
 int Quads_Read(QuadPlace *out);
 /* A game frame is over. */
 void Quads_NewFrame(void);

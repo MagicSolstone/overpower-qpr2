@@ -402,7 +402,7 @@ static int data(SceneryCamera *camera, SceneryData *out, int last)
 /* A custom map with ground of its own keeps terrain.json beside its files. The
  * game shadows a quad by drawing the track's surfaces under it again, and such a
  * map has none: ours are drawn instead. */
-static int quads(QuadPlace *out)
+int Scenery_Quads(QuadPlace *out)
 {
     static char asked[1024];
     static int ours;
@@ -425,7 +425,7 @@ static int quads(QuadPlace *out)
 
 const Scenery *Scenery_Open(void)
 {
-    static const Scenery scenery = { look, data, quads };
+    static const Scenery scenery = { look, data };
 
     if (!s_folder) {
         const char *folder = getenv("QPR2_SCENERY");

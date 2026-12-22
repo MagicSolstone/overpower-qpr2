@@ -612,7 +612,6 @@ static int draw_ground(void)
  * shadows. */
 static void draw_scenery(void)
 {
-    QuadPlace quad[GAME_QUADS];
     const float *w;
     int drew, count, lit = 0;
 
@@ -622,13 +621,13 @@ static void draw_scenery(void)
     /* The matrix is there whether a draw brought it or, with no ground of ours
      * to draw, the question above had it worked out (ground_camera.h). */
     w = extra.camera.rows + 12;
-    count = w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 0.5f ? scenery->quads(quad) : 0;
+    count = w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 0.5f ? frame_quad_count : 0;
     if (w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 0.5f && (count || lamp_count)) {
         VkViewport vp;
         VkRect2D inside;
         view_in_target(&vp, &inside);
         if (count)
-            draw_under_quads(extra.target, extra.camera.rows, &vp, &inside, quad, count);
+            draw_under_quads(extra.target, extra.camera.rows, &vp, &inside, frame_quads, count);
         lit = draw_lamps(extra.target, extra.camera.rows, &vp, &inside);
     }
     if (drew || count || lit) {

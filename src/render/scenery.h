@@ -68,10 +68,11 @@ typedef struct {
      * nothing for this track. `last`: do not wait for a later draw to bring
      * the camera; make it out from the sky if need be (ground_camera.h). */
     int (*data)(SceneryCamera *camera, SceneryData *out, int last);    /* also fills its light */
-    /* The quads to shadow (cameras.h); none unless the chosen map's ground is
-     * our own, where the game shadows none itself. */
-    int (*quads)(QuadPlace *out);
 } Scenery;
+
+/* The quads to shadow (cameras.h); none unless the chosen map's ground is our own, where
+ * the game shadows none itself. For the game's thread, as it finishes a frame. */
+int Scenery_Quads(QuadPlace *out);
 
 /* Always there: a custom track may bring ground of its own. */
 const Scenery *Scenery_Open(void);

@@ -38,6 +38,7 @@ static void records(const uint8_t *data, size_t size)
 {
     size_t at = 4;
 
+    VkRenderer_TakeQuads(data + 4, size - 4);
     while (at + sizeof(CaptureRecord) <= size) {
         const CaptureRecord *r = (const CaptureRecord *)(data + at);
         VkRenderer_Record(r->type, data + at + sizeof *r, r->bytes);

@@ -21,6 +21,8 @@ void VkRenderer_Create(unsigned scale, const char *folder, void (*fail)(void));
 void VkRenderer_SetScenery(const Scenery *scenery);
 
 void VkRenderer_BeginFrame(void);
+/* Where the frame's quads are, found in all of its records (CAPTURE_QUADS): before the first. */
+void VkRenderer_TakeQuads(const uint8_t *records, size_t used);
 /* The records in order. The bodies must stay put until the frame ends. */
 void VkRenderer_Record(uint32_t type, const void *body, uint32_t bytes);
 /* Sends the frame to the card. */

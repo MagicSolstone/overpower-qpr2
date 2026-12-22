@@ -14,11 +14,20 @@
  * The camera's twist changes with the quad's pitch and roll, so the picture is not
  * laid down by heading: the point on the ground is put into the quad's own frame
  * (QuadPlace's right, up, forward) and through that camera, which is exact. The
- * depth then says whether a part of the quad is between that point and the sun:
- * the test a shadow map makes, so it lands right on slopes and under a quad in
- * the air. Points inside the quad itself are left alone. */
+ * ground is dark where the mask, looked at along the sun, has a part of the quad:
+ * so it lands right on slopes and under a quad in the air. Points inside the quad
+ * itself are left alone.
+ *
+ * Where the quads are comes with the frame (CAPTURE_QUADS), never from the game's
+ * memory: by now the game, on its own thread, has moved them on, and above 60
+ * pictures a second the quads are drawn between two of its places (smooth.c). */
 
-#define UNDER_PAIRS 64
+#define UNDER_PAIRS 256
+#define UNDER_VIEWS 8                   /* views of one picture that can have shadows */
+#define UNDER_ROOM  256                 /* bytes for one quad in one view */
+
+static QuadPlace frame_quads[GAME_QUADS];           /* this frame's: VkRenderer_TakeQuads */
+static int frame_quad_count;
 
 static struct {
     VkRenderPass pass;                  /* the colour alone: the depth is read */
@@ -27,8 +36,8 @@ static struct {
     VkPipeline pipeline;
     VkDescriptorPool pool;
     VkSampler sampler;
-    struct { VkImageView depth, picture, cast; VkDescriptorSet set; unsigned serial; } pairs[UNDER_PAIRS];
-    Buffer room;                                    /* each quad's place: a part for each frame in flight */
+    struct { VkImageView depth, picture, cast; VkDescriptorSet set; unsigned serial; int slot; } pairs[UNDER_PAIRS];
+    Buffer room;                                    /* each quad's place, for each view of each frame in flight */
     int pair_count;
     int failed;
 } under;
@@ -38,7 +47,13 @@ static struct {
  * about, and its picture is the one drawn every frame. A picture stays as it was
  * between its turns (the game draws one a frame, taking turns). */
 #define PICTURE_LIFE 40                 /* frames: how recent a picture is to be a player's */
-static struct { Target *target; unsigned frame; float often; } under_pictures[GAME_QUADS * 2];
+#define OWNER_LIFE   300                /* and how long a named quad's stays its own */
+static struct {
+    Target *target;
+    unsigned frame, owned;              /* last drawn; last named as `owner`'s */
+    uint32_t owner;                     /* the quad's body, 0: never named */
+    float often;
+} under_pictures[GAME_QUADS * 2];
 static void draw_one(const CaptureDraw *d, const float (*over)[4]);
 static void clear(const CaptureClear *c, int has_viewport);
 static int under_picture_count;
@@ -70,6 +85,7 @@ static void note_picture(const CaptureDraw *d, Target *t)
     under_pictures[i].target = t;
     under_pictures[i].frame = s_frame;
     under_pictures[i].often = 1;
+    under_pictures[i].owner = 0;
 }
 
 /* ---- the mask ---- */
@@ -83,30 +99,23 @@ static int is_picture_draw(const CaptureDraw *d)
            && d->viewport[2] == 254 && d->viewport[3] == 254;
 }
 
-/* The quad whose picture this is: the one the game names, else a player's (the game
- * never asks about the quad a camera follows, and its picture is the one left over). */
-static int picture_pose(uint32_t picture, QuadPlace *out)
+/* The quad whose picture this is: the one the game names, else the `player`th that a
+ * camera follows (the game seldom names those, and theirs are the pictures left over). */
+static const QuadPlace *picture_pose(uint32_t picture, int player)
 {
-    static unsigned frame = ~0u;
-    static QuadPlace quad[GAME_QUADS];
-    static int count;
+    const QuadPlace *last = NULL;
     int i;
 
-    if (frame != s_frame) {
-        frame = s_frame;
-        count = scenery ? scenery->quads(quad) : 0;
-    }
-    for (i = 0; i < count; i++)
-        if (quad[i].picture == picture) {
-            *out = quad[i];
-            return 1;
+    for (i = 0; i < frame_quad_count; i++)
+        if (frame_quads[i].picture == picture)
+            return &frame_quads[i];
+    for (i = 0; i < frame_quad_count; i++)          /* players come first */
+        if (frame_quads[i].player) {
+            last = &frame_quads[i];
+            if (i == player)
+                break;
         }
-    for (i = 0; i < count; i++)
-        if (quad[i].player) {
-            *out = quad[i];
-            return 1;
-        }
-    return 0;
+    return last;
 }
 
 static void unit(float v[3])
@@ -118,12 +127,30 @@ static void unit(float v[3])
             v[i] /= length;
 }
 
+/* The quad's frame: across it (up cross forward), up, and forward. */
+static void quad_frame(const QuadPlace *quad, float out[9])
+{
+    float *x = out, *y = out + 3, *z = out + 6;
+    int k;
+
+    for (k = 0; k < 3; k++)
+        z[k] = quad->ahead[k];
+    unit(z);
+    x[0] = quad->up[1] * z[2] - quad->up[2] * z[1];
+    x[1] = quad->up[2] * z[0] - quad->up[0] * z[2];
+    x[2] = quad->up[0] * z[1] - quad->up[1] * z[0];
+    unit(x);
+    y[0] = z[1] * x[2] - z[2] * x[1];
+    y[1] = z[2] * x[0] - z[0] * x[2];
+    y[2] = z[0] * x[1] - z[1] * x[0];
+}
+
 /* What each picture's draws used: the rows of the camera (constants 96 to 98) and
  * how many draws used each, and the quad's frame when they were drawn. */
 #define MASK_SEEN 48
 typedef struct {
     uint32_t color;
-    float frame[9];
+    float frame[GAME_CAMERAS][9];                   /* as each player's picture; all the same for a named one */
     int n;
     unsigned last;                                  /* the frame whose draws these are */
     struct { float rows[12]; unsigned count; } seen[MASK_SEEN];
@@ -131,18 +158,23 @@ typedef struct {
 static MaskRows mask_rows[GAME_QUADS * 2];
 static int mask_rows_count;
 
-static void *mask_rows_of(uint32_t color, int make)
+static MaskRows *mask_rows_of(uint32_t color, int make)
 {
-    int i;
+    int i, k;
 
     for (i = 0; i < mask_rows_count; i++)
         if (mask_rows[i].color == color)
             return &mask_rows[i];
-    if (!make || i == (int)(sizeof mask_rows / sizeof mask_rows[0]))
+    if (!make)
         return NULL;
+    if (i < (int)(sizeof mask_rows / sizeof mask_rows[0]))
+        mask_rows_count++;
+    else                                            /* full of earlier races' pictures: the oldest goes */
+        for (i = 0, k = 1; k < mask_rows_count; k++)
+            if (mask_rows[k].last < mask_rows[i].last)
+                i = k;
     memset(&mask_rows[i], 0, sizeof mask_rows[i]);
     mask_rows[i].color = color;
-    mask_rows_count++;
     return &mask_rows[i];
 }
 
@@ -165,17 +197,15 @@ static void quad_mask_draw(const CaptureDraw *d)
     const Blob *constants;
     const Shader *vs = NULL;
     CaptureDraw copy;
-    QuadPlace quad;
-    float x[3], y[3], z[3];
     int i, k;
     MaskRows *mine;
 
-    if (!scenery || !is_picture_draw(d))
+    if (!scenery || !frame_quad_count || !is_picture_draw(d))
         return;
     for (i = 0; i < shader_count; i++)
         if (shaders[i].handle == d->vertex_shader)
             vs = &shaders[i];
-    if (!vs || !vs->world || !picture_pose(d->target.color, &quad))
+    if (!vs || !vs->world || !picture_pose(d->target.color, 0))
         return;
     constants = blob_of(d->constants_blob);
     if (!constants->data || constants->bytes < CAPTURE_CONSTANTS)
@@ -189,20 +219,8 @@ static void quad_mask_draw(const CaptureDraw *d)
         mine->n = 0;
     }
 
-    /* the quad's frame: forward, across it (up cross forward) and up */
-    for (k = 0; k < 3; k++)
-        z[k] = quad.ahead[k];
-    unit(z);
-    x[0] = quad.up[1] * z[2] - quad.up[2] * z[1];
-    x[1] = quad.up[2] * z[0] - quad.up[0] * z[2];
-    x[2] = quad.up[0] * z[1] - quad.up[1] * z[0];
-    unit(x);
-    y[0] = z[1] * x[2] - z[2] * x[1];
-    y[1] = z[2] * x[0] - z[0] * x[2];
-    y[2] = z[0] * x[1] - z[1] * x[0];
-    memcpy(mine->frame, x, 12);
-    memcpy(mine->frame + 3, y, 12);
-    memcpy(mine->frame + 6, z, 12);
+    for (k = 0; k < GAME_CAMERAS; k++)
+        quad_frame(picture_pose(d->target.color, k), mine->frame[k]);
     for (i = 0; i < mine->n; i++)
         if (!memcmp(mine->seen[i].rows, same[96], sizeof mine->seen[i].rows))
             break;
@@ -262,42 +280,62 @@ static void quad_mask_clear(const CaptureClear *c, int has_viewport)
     clear(&copy, 0);
 }
 
+static float how_often(int j)
+{
+    return under_pictures[j].often * powf(0.9f, (float)(s_frame - under_pictures[j].frame));
+}
+
 /* The picture of each quad, or NULL. */
 static void pictures_of_quads(Target **found, const QuadPlace *quad, int count)
 {
+    static Target *kept_pick[GAME_CAMERAS];
     int taken[sizeof under_pictures / sizeof under_pictures[0]] = { 0 };
     int i, j;
 
-    for (i = 0; i < count; i++) {
+    for (i = 0; i < count; i++) {                       /* those the game names */
+        int best = -1;
+
         found[i] = NULL;
-        if (!quad[i].picture)
-            continue;
-        for (j = 0; j < under_picture_count; j++)
-            if (under_pictures[j].target->data == quad[i].picture) {
-                found[i] = under_pictures[j].target;
-                taken[j] = 1;
-            }
-    }
-    for (i = 0; i < count; i++) {                       /* a player's: the one kept, else the busiest of what is left */
-        static Target *kept_pick[2];
-        int best = -1, slot = i < 2 ? i : 1;
-
-        if (!quad[i].player)
-            continue;
-        for (j = 0; j < under_picture_count; j++)
-            if (under_pictures[j].target == kept_pick[slot] && !taken[j] && s_frame - under_pictures[j].frame <= 2)
+        /* an earlier race can have left another at the same address: the one drawn last */
+        for (j = 0; quad[i].picture && j < under_picture_count; j++)
+            if (under_pictures[j].target->data == quad[i].picture
+                && (best < 0 || under_pictures[j].target->order > under_pictures[best].target->order))
                 best = j;
-        for (j = 0; best < 0 && j < under_picture_count; j++) {
-            float often = under_pictures[j].often * powf(0.9f, (float)(s_frame - under_pictures[j].frame));
+        if (best < 0)
+            continue;
+        found[i] = under_pictures[best].target;
+        taken[best] = 1;
+        under_pictures[best].owner = quad[i].body;
+        under_pictures[best].owned = s_frame;
+    }
+    for (i = 0; i < count && i < GAME_CAMERAS; i++) {   /* a player's: its own, the one kept, or the busiest left */
+        int best = -1, kept = -1;
 
-            if (!taken[j] && s_frame - under_pictures[j].frame <= PICTURE_LIFE
-                && (best < 0 || often > under_pictures[best].often * powf(0.9f, (float)(s_frame - under_pictures[best].frame))))
+        if (!quad[i].player || found[i])
+            continue;
+        for (j = 0; j < under_picture_count; j++) {
+            int owned = under_pictures[j].owner && s_frame - under_pictures[j].owned < OWNER_LIFE;
+
+            if (taken[j] || s_frame - under_pictures[j].frame > PICTURE_LIFE)
+                continue;
+            if (owned && under_pictures[j].owner != quad[i].body)
+                continue;                               /* another rider's, not named just now */
+            if (owned) {
+                best = j;
+                kept = -1;
+                break;
+            }
+            if (under_pictures[j].target == kept_pick[i])
+                kept = j;
+            if (best < 0 || how_often(j) > how_often(best))
                 best = j;
         }
+        if (kept >= 0 && how_often(kept) > 0.5f * how_often(best))
+            best = kept;                                /* no swapping between two drawn about as often */
         if (best >= 0) {
             taken[best] = 1;
             found[i] = under_pictures[best].target;
-            kept_pick[slot] = found[i];
+            kept_pick[i] = found[i];
         }
     }
 }
@@ -306,8 +344,9 @@ static void pictures_of_quads(Target **found, const QuadPlace *quad, int count)
 #define UNDER_STRUCTS \
     "cbuffer Quad : register(b0) { float4 row0; float4 row1; float4 row2; float4 row3;\n" \
     "    float4 view; float4 at; float4 xl; float4 yl; float4 zl;\n" \
-    "    float4 cam0; float4 cam1; float4 cam2; };\n" \
-    "static const float2 sun_slant = float2(0.212, 0.647);\n"    /* metres a shadow moves for each metre of fall */
+    "    float4 cam0; float4 cam1; float4 cam2; float4 xn; float4 yn; float4 zn; };\n" \
+    "static const float3 sun = float3(xl.w, yl.w, zl.w);\n"        /* towards the light, as the picture's camera stands */
+/* The quad's frame is in there twice: as its picture was drawn (l), and now (n). */
 
 static const char under_vertex[] =
 UNDER_STRUCTS
@@ -319,10 +358,9 @@ UNDER_STRUCTS
 "  p[axis] = side;\n"
 "  p[(axis + 1) % 3] = side != 0 ? c.x : c.y;\n"
 "  p[(axis + 2) % 3] = side != 0 ? c.y : c.x;\n"
-/* as far as a shadow can fall from here: the picture is 2.75 metres across */
-"  float3 low = at.xyz + float3(-2, -9, -2), high = at.xyz + float3(2, 0.5, 2);\n"
-"  high.xz += 9 * sun_slant;\n"
-"  float4 q = float4(lerp(low, high, float3(p[0], p[1], p[2])), 1);\n"
+/* a slanted box down the way the sun shines, from just over the quad to 25 metres under it */
+"  float fall = p[1] != 0 ? -0.5 : 25;\n"
+"  float4 q = float4(at.xyz + float3(p[0] * 5.2 - 2.6, 0, p[2] * 5.2 - 2.6) - sun * (fall / sun.y), 1);\n"
 "  return float4(dot(row0, q), dot(row1, q), dot(row2, q), dot(row3, q));\n"
 "}\n";
 
@@ -340,21 +378,22 @@ UNDER_STRUCTS
 "  float4 a = row0 - n.x * row3, b = row1 - n.y * row3, c = row2 - d * row3;\n"
 "  float3 p = -(a.w * cross(b.xyz, c.xyz) + b.w * cross(c.xyz, a.xyz) + c.w * cross(a.xyz, b.xyz))\n"
 "             / dot(a.xyz, cross(b.xyz, c.xyz));\n"
-"  static const float3 sun = float3(-0.17509, 0.82666, -0.53477);\n"   /* towards the sun */
 "  float3 from = p - at.xyz;\n"
-"  if (dot(from, sun) < -10) discard;\n"
+"  float up_sun = dot(from, sun);\n"
+"  if (up_sun < -24 || up_sun > 0.4) discard;\n"     /* beyond the box, or on the sun's side of the quad */
 "  float3 q = float3(dot(from, xl.xyz), dot(from, yl.xyz), dot(from, zl.xyz));\n"     /* in the quad's frame */
 "  float3 qv = q + float3(0, -0.65, 0.235);\n"                          /* the game's own origin: its wheels sit at -0.83 up, 0.87 and -0.40 along */
 "  float3 cm = float3(dot(cam0.xyz, qv) + cam0.w, dot(cam1.xyz, qv) + cam1.w, dot(cam2.xyz, qv) + cam2.w);\n"
-"  float w = cm.z + 20;\n"
-"  if (w < 1) discard;\n"
-"  float2 ndc = cm.xy / w;\n"
+/* The game's camera stands some 20 metres off, so its picture would grow as it falls: the sun's does not.
+ * The size is that at the quad's middle (the camera's depth starts 20 metres out). */
+"  float2 ndc = cm.xy / max(dot(cam2.xyz, float3(0, -0.65, 0.235)) + cam2.w + 20, 1);\n"
 "  float2 at_mask = float2(1 + (0.5 + 0.5 * ndc.x) * 254, 1 + (0.5 - 0.5 * ndc.y) * 254) / 256;\n"
 "  if (any(at_mask < 0.01) || any(at_mask > 0.99)) discard;\n"
 "  float dark = picture.SampleLevel(linear_clamp, at_mask, 0).a * 0.7;\n"
+"  dark *= saturate((24 + up_sun) / 8) * saturate((0.4 - up_sun) / 0.15);\n"      /* high jumps: it fades, not pops */
 "  if (dark <= 0.01) discard;\n"
-"  if (dot(from, sun) > 0.4) discard;\n"                              /* on the sun's side of the quad: not in its shadow */
-"  if (abs(q.x) < 0.8 && abs(q.z) < 1.4 && q.y > -0.08) discard;\n"       /* the quad and its rider: not on themselves */
+"  float3 own = float3(dot(from, xn.xyz), dot(from, yn.xyz), dot(from, zn.xyz));\n"
+"  if (abs(own.x) < 0.8 && abs(own.z) < 1.4 && own.y > -0.08) discard;\n"       /* the quad and its rider: not on themselves */
 "  return float4(1 - dark, 1 - dark, 1 - dark, 1);\n"
 "}\n\n";
 
@@ -423,7 +462,7 @@ static void make_under_pipeline(void)
     layout.setLayoutCount = 1;
     layout.pSetLayouts = &under.slots;
     CHECK(vkCreatePipelineLayout(device, &layout, NULL, &under.layout));
-    make_buffer(&under.room, (VkDeviceSize)IN_FLIGHT * GAME_QUADS * 256, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, 0);
+    make_buffer(&under.room, (VkDeviceSize)IN_FLIGHT * UNDER_VIEWS * GAME_QUADS * UNDER_ROOM, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, 0);
     pool.maxSets = UNDER_PAIRS;
     pool.poolSizeCount = 2;
     pool.pPoolSizes = size;
@@ -487,24 +526,32 @@ static void under_target(Target *t)
     CHECK(vkCreateFramebuffer(device, &frame, NULL, &t->colour_only));
 }
 
-/* The descriptors that show `depth`, a mask's outline and its depth: made once, and
- * written again the first time they are used after the commands began (nothing is
- * still using them then: a picture waits for the one before). */
+/* The descriptors that show `depth`, a mask's outline and its depth: one for each frame in
+ * flight, written again the first time it is used after the commands began (the card is
+ * done with that frame's then, though not with the other's). */
 static VkDescriptorSet under_set(VkImageView depth, VkImageView picture, VkImageView cast)
 {
     VkDescriptorImageInfo image[3] = { { 0 } };
     VkDescriptorBufferInfo room = { 0 };
     VkWriteDescriptorSet write[4] = { { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET },
                                       { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
-    int i;
+    int i, k, slot = (int)(now - frames);
 
     for (i = 0; i < under.pair_count; i++)
-        if (under.pairs[i].depth == depth && under.pairs[i].picture == picture && under.pairs[i].cast == cast)
+        if (under.pairs[i].slot == slot && under.pairs[i].depth == depth && under.pairs[i].picture == picture && under.pairs[i].cast == cast)
             break;
-    if (i == under.pair_count) {
-        VkDescriptorSetAllocateInfo set = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
-        if (i == UNDER_PAIRS)
+    if (i == UNDER_PAIRS) {                         /* full: this frame's set that was used longest ago */
+        for (i = -1, k = 0; k < UNDER_PAIRS; k++)
+            if (under.pairs[k].slot == slot && under.pairs[k].serial != commands_serial
+                && (i < 0 || under.pairs[k].serial < under.pairs[i].serial))
+                i = k;
+        if (i < 0)
             return VK_NULL_HANDLE;
+        under.pairs[i].depth = depth;
+        under.pairs[i].picture = picture;
+        under.pairs[i].cast = cast;
+    } else if (i == under.pair_count) {
+        VkDescriptorSetAllocateInfo set = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
         set.descriptorPool = under.pool;
         set.descriptorSetCount = 1;
         set.pSetLayouts = &under.slots;
@@ -513,9 +560,10 @@ static VkDescriptorSet under_set(VkImageView depth, VkImageView picture, VkImage
         under.pairs[i].picture = picture;
         under.pairs[i].cast = cast;
         under.pairs[i].serial = 0;
+        under.pairs[i].slot = slot;
         under.pair_count++;
         room.buffer = under.room.buffer;
-        room.range = 192;
+        room.range = 240;
         write[3].dstSet = under.pairs[i].set;
         write[3].dstBinding = SLOT_VERTEX_CONSTANTS;
         write[3].descriptorCount = 1;
@@ -531,7 +579,7 @@ static VkDescriptorSet under_set(VkImageView depth, VkImageView picture, VkImage
         image[1].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         image[2].imageView = cast;
         image[2].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        for (int k = 0; k < 3; k++) {
+        for (k = 0; k < 3; k++) {
             write[k].dstSet = under.pairs[i].set;
             write[k].dstBinding = SLOT_TEXTURES + k;
             write[k].descriptorCount = 1;
@@ -543,13 +591,33 @@ static VkDescriptorSet under_set(VkImageView depth, VkImageView picture, VkImage
     return under.pairs[i].set;
 }
 
+/* Towards the light, in the world: where a picture's camera (its rows, in the quad's frame) stands. */
+static void light_way(const float rows[12], const float drawn[9], float out[3])
+{
+    float way[3], length;
+    int k;
+
+    for (k = 0; k < 3; k++)         /* what does not move in the picture: along both of its rows */
+        way[k] = rows[(k + 1) % 3] * rows[4 + (k + 2) % 3] - rows[(k + 2) % 3] * rows[4 + (k + 1) % 3];
+    length = sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+    for (k = 0; k < 3; k++)
+        out[k] = way[0] * drawn[k] + way[1] * drawn[3 + k] + way[2] * drawn[6 + k];
+    if (out[1] < 0)
+        for (k = 0; k < 3; k++)
+            out[k] = -out[k];
+    unit(out);
+    if (!(length > 1e-6f) || !(out[1] > 0.3f))      /* no camera above the quad (it is on its side, say) */
+        memcpy(out, sun_way, sizeof sun_way);
+}
+
 /* Over everything solid drawn so far in this view of `t`. */
 static void draw_under_quads(Target *t, const float rows[16], const VkViewport *vp, const VkRect2D *inside,
                              const QuadPlace *quad, int count)
 {
     VkRenderPassBeginInfo begin = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
     VkMemoryBarrier written = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
-    float frame[48];
+    static unsigned views_in, views;    /* how many views this picture has had */
+    float frame[60], (*drawn)[9], own[9];
     MaskRows *seen[GAME_QUADS];
     Target *picture[GAME_QUADS], *mask[GAME_QUADS], *shown[GAME_QUADS];
     VkDescriptorSet sets[GAME_QUADS];
@@ -588,13 +656,19 @@ static void draw_under_quads(Target *t, const float rows[16], const VkViewport *
                             seen[i]->seen[best].rows[2], seen[i]->seen[best].rows[3], seen[i]->seen[best].rows[4],
                             seen[i]->seen[best].rows[5], seen[i]->seen[best].rows[6], seen[i]->seen[best].rows[7],
                             seen[i]->seen[best].rows[8], seen[i]->seen[best].rows[9], seen[i]->seen[best].rows[10],
-                            seen[i]->seen[best].rows[11], seen[i]->frame[0], seen[i]->frame[1], seen[i]->frame[2],
-                            seen[i]->frame[3], seen[i]->frame[4], seen[i]->frame[5], seen[i]->frame[6], seen[i]->frame[7],
-                            seen[i]->frame[8], quad[i].at[0], quad[i].at[1], quad[i].at[2]);
+                            seen[i]->seen[best].rows[11], seen[i]->frame[0][0], seen[i]->frame[0][1], seen[i]->frame[0][2],
+                            seen[i]->frame[0][3], seen[i]->frame[0][4], seen[i]->frame[0][5], seen[i]->frame[0][6], seen[i]->frame[0][7],
+                            seen[i]->frame[0][8], quad[i].at[0], quad[i].at[1], quad[i].at[2]);
                 }
         }
     }
     if (!any)
+        return;
+    if (views_in != s_frame) {
+        views_in = s_frame;
+        views = 0;
+    }
+    if (views == UNDER_VIEWS)
         return;
     end_pass();
     if (!t->colour_only)
@@ -639,20 +713,31 @@ static void draw_under_quads(Target *t, const float rows[16], const VkViewport *
             for (k = 1; k < seen[i]->n; k++)
                 if (seen[i]->seen[k].count > seen[i]->seen[best].count)
                     best = k;
+            drawn = &seen[i]->frame[quad[i].player && i < GAME_CAMERAS ? i : 0];
+            quad_frame(&quad[i], own);
             for (k = 0; k < 3; k++) {
                 frame[20 + k] = quad[i].at[k];
-                frame[24 + k] = seen[i]->frame[k];
-                frame[28 + k] = seen[i]->frame[3 + k];
-                frame[32 + k] = seen[i]->frame[6 + k];
+                frame[24 + k] = (*drawn)[k];
+                frame[28 + k] = (*drawn)[3 + k];
+                frame[32 + k] = (*drawn)[6 + k];
+                frame[48 + k] = own[k];
+                frame[52 + k] = own[3 + k];
+                frame[56 + k] = own[6 + k];
             }
             memcpy(frame + 36, seen[i]->seen[best].rows, 48);
+            {   float light[3];
+                light_way(seen[i]->seen[best].rows, *drawn, light);
+                for (k = 0; k < 3; k++)
+                    frame[27 + 4 * k] = light[k];
+            }
         }
-        offset = (uint32_t)(((now - frames) * GAME_QUADS + i) * 256);
-        memcpy(under.room.at + offset, frame, 192);
+        offset = (uint32_t)((((now - frames) * UNDER_VIEWS + views) * GAME_QUADS + i) * UNDER_ROOM);
+        memcpy(under.room.at + offset, frame, sizeof frame);
         vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, under.layout, 0, 1, &sets[i], 1, &offset);
         vkCmdDraw(now->cb, 36, 1, 0, 0);
     }
     vkCmdEndRenderPass(now->cb);
+    views++;
     change_layout(t->depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1,
                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     for (k = 0; k < shown_count; k++)
