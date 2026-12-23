@@ -301,3 +301,14 @@ tab (click a box, press a key; Esc cancels, right-click empties; Reset to defaul
 from the defaults. Bindings belong to the device type, not to a player: one keyboard-and-mouse set, and the gamepad
 buttons on the Pads tab; the keyboard answers for player 1 only (the runtime's rule). Mouse aim has its own
 settings in the runtime (`RECOMP_MKB_*`), not yet in the launcher.
+
+## USB done-queue audit (2026-12-18)
+
+`patches/xboxrecomp-usb-done-audit.patch` is diagnostics only (`src/usb/ohci.c`). A crash on a custom map faulted in the
+game's USB completion handler, which followed a done-queue link of FFFFFFFF (a TD the driver had freed) to address
+7FFFFFFF. No endpoint-side check fired first, so the freed TD was on the published done chain. The controller now keeps
+the last 16 published done chains (`[OHCI] done chains`), checks the chain every pass while the driver still owes its
+acknowledgement (`[OHCI0] audit: published done chain has a freed TD`), and prints the history after a pass gap (the crash
+dump stalls the controller thread, so it follows a crash in the log) and at exit. If the audit line comes before a crash,
+the freed TD was already there when the driver was told; if the crash comes with no audit line, it was freed after the
+driver took the list.

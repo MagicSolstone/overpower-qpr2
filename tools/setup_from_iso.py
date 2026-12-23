@@ -41,6 +41,7 @@ PATCHES = (
     (RUNTIME, "xboxrecomp-pad-order.patch"),
     (RUNTIME, "xboxrecomp-key-bindings.patch"),
     (RUNTIME, "xboxrecomp-heap-room.patch"),
+    (RUNTIME, "xboxrecomp-usb-done-audit.patch"),
 )
 
 

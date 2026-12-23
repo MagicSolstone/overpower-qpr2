@@ -2199,6 +2199,18 @@ static void forget_textures(void)
         textures[i].have = 0;
 }
 
+/* QPR2_QUAD_SHADOWS=0 (launcher and options screen): no shadows of quads and riders on a map of our own. */
+static int quad_shadows_on(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        const char *want = getenv("QPR2_QUAD_SHADOWS");
+        on = !(want && want[0] == '0');
+    }
+    return on;
+}
+
 /* The frame's quads come at its end, and are wanted from its first draws on. Where there
  * are any, so is everything that may be a part of one: their shadows are drawn before all
  * of the frame's own draws are. A frame of the game's own tracks has none, and is left be. */
@@ -2226,6 +2238,8 @@ void VkRenderer_TakeQuads(const uint8_t *records, size_t used)
     }
     if (!cameras)
         Scenery_FrameCameras(NULL, 0);
+    if (!quad_shadows_on())
+        frame_quad_count = 0;
     if (!frame_quad_count || !scenery)
         return;
     taken_ahead = 1;

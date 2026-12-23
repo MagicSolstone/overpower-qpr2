@@ -1,0 +1,129 @@
+diff --git a/src/usb/ohci.c b/src/usb/ohci.c
+index 01ec288..793df14 100644
+--- a/src/usb/ohci.c
++++ b/src/usb/ohci.c
+@@ -1095,11 +1095,96 @@ static int ohci_walk_eds(OhciController *hc, uint32_t ed, uint32_t *done_head)
+     return completed;
+ }
+ 
++/* Done-queue history, for a crash in the driver's completion handler that
++ * follows a TD link of FFFFFFFF (a TD the driver freed) into address
++ * 7FFFFFFF. The controller thread's detectors never saw a freed TD on an
++ * endpoint before it (December 18, a custom 4097 x 4097 map), so it was on
++ * the published done chain, and nothing says who freed it or when. Each
++ * published chain is kept (newest last); a chain the driver still owes an
++ * acknowledgement for is checked every pass; both are printed when a
++ * freed link is found, after a long pass gap (the crash dump stalls this
++ * thread, which is how the last crash showed) and at exit. */
++#define OHCI_DONE_RING   16
++#define OHCI_DONE_TDS    12
++typedef struct {
++    unsigned pass, frame, count;
++    DWORD tick;
++    uint32_t td[OHCI_DONE_TDS];
++} OhciDoneRecord;
++static OhciDoneRecord s_done_ring[OHCI_DONE_RING];
++static unsigned s_done_pub;                /* chains published so far */
++
++static void ohci_done_note(OhciController *hc, uint32_t done_head)
++{
++    OhciDoneRecord *r = &s_done_ring[s_done_pub++ % OHCI_DONE_RING];
++    uint32_t at = done_head;
++
++    memset(r, 0, sizeof *r);
++    r->pass = s_ohci_pass;
++    r->frame = hc->reg[HcFmNumber / 4] & 0xFFFFu;
++    r->tick = GetTickCount();
++    while (at && r->count < OHCI_DONE_TDS && guest_ok(bus_resolve(at), 32)) {
++        r->td[r->count++] = at;
++        at = rd32(at + 8);
++    }
++}
++
++static void ohci_done_dump(const char *why)
++{
++    unsigned n = s_done_pub < OHCI_DONE_RING ? s_done_pub : OHCI_DONE_RING;
++    unsigned i;
++
++    fprintf(stderr, "  [OHCI] done chains, last %u of %u published (%s), oldest first:%c",
++            n, s_done_pub, why, 10);
++    for (i = 0; i < n; i++) {
++        const OhciDoneRecord *r = &s_done_ring[(s_done_pub - n + i) % OHCI_DONE_RING];
++        unsigned k;
++        fprintf(stderr, "  [OHCI]   pass %u frame %04X tick %lu:", r->pass, r->frame, (unsigned long)r->tick);
++        for (k = 0; k < r->count; k++)
++            fprintf(stderr, " %08X", r->td[k]);
++        fprintf(stderr, "%c", 10);
++    }
++    fflush(stderr);
++}
++
++/* While the driver owes an acknowledgement HccaDoneHead is the chain it is
++ * about to read (it zeroes the head first thing). Each TD must link to 0 or
++ * to a TD; a freed one links to FFFFFFFF with byte 0x1F set. */
++static void ohci_done_audit(OhciController *hc)
++{
++    static unsigned reported;
++    uint32_t hcca = hc->reg[HcHCCA / 4];
++    uint32_t at;
++    int n = 0;
++
++    if (!hcca || reported >= 4)
++        return;
++    at = rd32(hcca + HCCA_DONE_HEAD) & ED_PTR_MASK;
++    while (at && n < 64) {
++        uint32_t link, tail_byte;
++        if (!guest_ok(bus_resolve(at), 32))
++            break;
++        link = rd32(at + 8);
++        tail_byte = rd32(at + 0x1C) >> 24;
++        if ((link != 0 && !guest_ok(bus_resolve(link & ED_PTR_MASK), 32)) || tail_byte == 0xFFu) {
++            fprintf(stderr, "  [OHCI%d] audit: published done chain has a freed TD %08X (link %08X, byte 1F %02X) at position %d; frame %04X pass %u%c",
++                    hc->index, at, link, tail_byte, n, hc->reg[HcFmNumber / 4] & 0xFFFFu, s_ohci_pass, 10);
++            ohci_done_dump("freed TD on a published chain");
++            reported++;
++            return;
++        }
++        at = link & ED_PTR_MASK;
++        n++;
++    }
++}
++
+ /* Publish the done queue where the driver reads it and say so. */
+ static void ohci_publish_done(OhciController *hc, uint32_t done_head)
+ {
+     uint32_t hcca = hc->reg[HcHCCA / 4];
+ 
++    ohci_done_note(hc, done_head);
++
+     if (hcca)
+         wr32(hcca + HCCA_DONE_HEAD, done_head);
+     hc->reg[HcDoneHead / 4] = done_head;
+@@ -1435,6 +1520,8 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
+             DWORD now = GetTickCount();
+             if (last_pass && now - last_pass >= 250u) {
+                 ohci_hotplug_hold_after_stall();
++                if (gaps < 2)
++                    ohci_done_dump("after a pass gap");
+                 if (gaps++ < 16) {
+                     fprintf(stderr, "  [OHCI%d] controller pass gap %lu ms (host stall); frame %04X;"
+                                     " unplug checks held %u\n",
+@@ -1516,8 +1603,10 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
+          * gamepad's reports starting. Leaving the descriptors on their
+          * endpoints for another pass costs a few milliseconds of latency
+          * and is what the controller is specified to do. */
+-        if (hc->reg[HcInterruptStatus / 4] & INTR_WDH)
++        if (hc->reg[HcInterruptStatus / 4] & INTR_WDH) {
++            ohci_done_audit(hc);
+             goto deliver;
++        }
+ 
+         /* PeriodicListEnable, bit 2 of HcControl. */
+         if (control & 0x04u) {
+@@ -1890,5 +1979,6 @@ void xbox_OhciReport(void)
+                 s_hc[i].reg[HcControl / 4],
+                 s_hc[i].reg[HcInterruptStatus / 4],
+                 s_hc[i].reg[HcRhPortStatus1 / 4]);
++    ohci_done_dump("exit");
+     fflush(stderr);
+ }

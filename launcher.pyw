@@ -128,6 +128,9 @@ PAGES = (
                "and costs speed.",
                *simple("QPR2_VIEW_DISTANCE", ("Original", "1"), ("2×", "2"),
                        ("3×", "3"), ("4×", "4"), ("6×", "6"))),
+        choice("qshadow", "Quad shadows on custom maps", "1", "Shadows of quads and riders on maps made in the "
+               "Studio (Vulkan). The original tracks keep theirs either way.",
+               *simple("QPR2_QUAD_SHADOWS", ("On", "1"), ("Off", "0"))),
         choice("aspect", "Screen shape", "4:3", "4:3 is the original. 16:9 turns on "
                "the game's own widescreen mode.",
                *simple("RECOMP_VIDEO_ASPECT", ("4:3", "4:3"), ("16:9 wide", "16:9"))),
