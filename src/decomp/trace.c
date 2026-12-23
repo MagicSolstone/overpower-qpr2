@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <stdint.h>
 #define RECOMP_GENERATED_CODE
 #include "recomp/gen/recomp_types.h"
@@ -193,6 +194,51 @@ static uint32_t picture_of(uint32_t effects)
     return G32(texture + 4);
 }
 
+/* The quad's own lights: the record at +EE0 has where its headlights are, left at +78 and right at +84, taken from the
+ * model's points (fllightcentre, frlightcentre) and measured from the quad's place along its own axes. */
+static void lamp_of(uint32_t body, float *lamp)
+{
+    uint32_t setup = G32(body + 0xEE0);
+    int side, k, found = 0;
+
+    lamp[0] = lamp[1] = lamp[2] = 0;
+    if (setup < 0x10000u || setup > 0x03F00000u)
+        return;
+    for (side = 0; side < 2; side++) {
+        float at[3];
+
+        for (k = 0; k < 3; k++)
+            at[k] = GFLOAT(setup + 0x78 + 12 * side + 4 * k);
+        if (!(fabsf(at[0]) < 3 && fabsf(at[1]) < 3 && fabsf(at[2]) < 3) || (!at[0] && !at[1] && !at[2]))
+            continue;                   /* a model with one light leaves the other at 0 */
+        for (k = 0; k < 3; k++)
+            lamp[k] += at[k];
+        found++;
+    }
+    for (k = 0; k < 3 && found; k++)
+        lamp[k] /= (float)found;
+}
+
+/* The game draws a glow on each quad's lights, at full strength in broad daylight too. AD890 readies them (its object
+ * holds the left at +8 and the right at +118, each with its glow from +24 on: the glow's streaks are +30 of that and its
+ * disc +34, from AD580). By day they are made smaller; at night they are the game's own. */
+#define GLOW_BY_DAY 0.4f
+
+static void headlight_glow(uint32_t lights)
+{
+    float much = GLOW_BY_DAY + (1 - GLOW_BY_DAY) * Track_Dark();
+    int side;
+
+    if (lights < 0x10000u || lights > 0x03F00000u)
+        return;
+    for (side = 0; side < 2; side++) {
+        uint32_t glow = lights + 8 + 0x110 * side + 0x24;
+
+        GFLOAT(glow + 0x30) = 0.1f * much;
+        GFLOAT(glow + 0x34) = 0.35f * much;
+    }
+}
+
 static int quad_at(QuadPlace *out, uint32_t body, uint32_t effects, int player)
 {
     uint32_t place = G32(body + 0x18);
@@ -208,6 +254,7 @@ static int quad_at(QuadPlace *out, uint32_t body, uint32_t effects, int player)
     out->player = player;
     out->picture = picture_of(effects);
     out->body = body;
+    lamp_of(body, out->lamp);
     return 1;
 }
 
@@ -266,6 +313,10 @@ void qpr2_trace_enter(uint32_t va)
     if (va == 0x000FD000u) {
         whole_riders();
         return;                 /* called for every racer and view: not for the log */
+    }
+    if (va == 0x000AD890u) {
+        headlight_glow(g_ecx);
+        return;                 /* the same */
     }
     if (va == 0x0007EC80u)
         note_camera(g_ecx);

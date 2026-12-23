@@ -470,6 +470,24 @@ moving it, in steps of 60 a second. A camera we do not know is believed once it 
 Tests: `ground_camera_test.c` (things come first at 150 mph, cuts, an unknown camera), `smooth_test.c` (cameras between
 frames within 1 mm). The log still says `[WORLD] ground not placed ...`, now with the distance from the game's camera.
 
+**Shaking ground and a jumping sun (2026-12-22).** Reported with a quad of 100 to 180 mph far from the middle of a large
+map. Found by driving such a quad on that map and noting what the smoothing took for the camera:
+
+- *The wrong camera* (most of it). The pictures between the game's frames need the camera, and it was guessed: the matrix
+  most draws share. The ground of a large map is not among the game's draws, so with little in view the player's own quad
+  won, in 67 of 431 and 78 of 433 frames of two drives, now and then for one frame. Sky, ground and sun were then moved as if they
+  hung on that quad: 0.6 m off at 100 mph and 1.35 m at 150 in the test. The game's own matrix is now recorded
+  (`note_eye` in `src/render/capture.c`) and used (`find_cameras` in `src/render/smooth.c`); it was that of some draw to
+  the last bit in every frame of the race. On a small map (the ground is the game's draws) the guess was always right.
+- *The ground placed two ways.* In the user's log 535 of 600 views at speed were placed by the game's camera object instead of
+  a draw. By the end of a frame that object is a step ahead (1.3 m at 180 mph), so each change between the two moved the
+  ground. The place the game draws from (`0x1DE75C`) is now noted with the matrix, and both agree to the millimetre.
+- *The sun's own trembling.* It hangs 0.54 m before the camera, at places on the track. A float there has steps of 0.25 mm
+  from 2 km out and 0.5 mm from 4 km: a pixel or two, others in each frame. The way to it and the size of its cards
+  are now the mean of the frames before, and it is hung 2.5 m away (`steady_cards` in `src/render/smooth.c`).
+
+Tests: "on ground of ours" and the sun far out in `smooth_test.c`.
+
 **Levels without steps (2026-12-22, test 11).** Each corner of the ground also holds its height, light and surfaces on the
 next coarser level, and goes over to them with its distance from the camera, along x or z, whichever is more. A tile has
 gone over wholly before it can change level, and has not begun where it touches a finer one, so nothing steps and nothing

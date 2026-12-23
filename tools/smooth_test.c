@@ -137,6 +137,8 @@ static uint32_t blob(const void *data, uint32_t bytes)
 typedef struct { int view, quad, part; Mat place; } What;     /* what each draw is */
 static What s_what[4096];
 static double s_time;
+static int s_own_ground;     /* a large map of ours: the game draws none of the ground, and a quad has more parts than all else */
+#define FITTINGS 40
 static int s_draws;
 
 static void add(int view, int quad, int part, Mat cam, Mat place, uint32_t kept, const float *skin)
@@ -235,8 +237,15 @@ static void make_frame(int number)
     }
     for (v = 0; v < s_views; v++) {
         Mat cam = camera(v, t);
-        for (i = 0; i < SCENERY; i++)
+        if (s_own_ground) {
+            CaptureRaceView view = { 640, { 0, (uint32_t)v * 240, 640, 480u / s_views } };
+            for (i = 0; i < 16; i++) view.rows[i] = (float)cam.m[i];
+            put(CAPTURE_RACE_VIEW, &view, sizeof view, NULL, 0);
+        }
+        for (i = 0; i < (s_own_ground ? 1 : SCENERY); i++)
             add(v, -1, -1, cam, unit, 1000 + i, NULL);
+        for (i = 0; s_own_ground && i < FITTINGS; i++)
+            add(v, v, 0, cam, part_place(v, 0, t), 100 + i, NULL);
         {   /* the sky: a dome round the camera, drawn against no depth */
             double eye[3];
             CaptureDraw *d;
@@ -386,7 +395,7 @@ static void make_extras(int number)
     sun_card(t, card);
     add(0, -1, -1, cam, unit, 0, card);
     d = last_draw();
-    d->vertices = 4; d->blend = 1; d->depth_write = 0; d->depth_func = 519; d->color_write = 1;
+    d->vertices = 4; d->blend = 1; d->depth_write = 0; d->color_write = 1;
     d->texture[0] = 40 + number / 5 % 2;
     s_at[SPOTS] = s_draws;
     sun_on_screen(t, sun);
@@ -412,15 +421,16 @@ static void make_extras(int number)
 
 static const float *shown(const CaptureFrame *f, int what, int row);
 
-static int extras(double speed)
+static int extras(double speed, double origin)
 {
     double wrong[8] = { 0 };
     int n, k, i, j, x, bad = 0, looked = 0;
     static const char *const NAME[8] = { "sun on a wheel", "way to the eye", "mud off its tyre", "shadows on the ground (m)", "the sun (rad)",
                                          "spots on the lens", "the display moved", "a shadow's size" };
-    static const double MOST[8] = { .01, .03, 0, .02, .003, .004, 0, .01 };
+    /* the shine is blended along a straight line, which a bend at 150 mph is less like */
+    const double MOST[8] = { .01, speed > 60 ? .06 : .03, 0, .02, .001, .004, 0, .01 };
 
-    s_speed = speed; s_turning = 1; s_side = 1.3; s_origin = 0; s_hiding = s_cut = s_world_skin = s_restyled = 0;
+    s_speed = speed; s_turning = 1; s_side = 1.3; s_origin = origin; s_hiding = s_cut = s_world_skin = s_restyled = 0;
     Smooth_Forget();
     for (n = 0; n < 160; n++) {
         make_extras(n);
@@ -486,7 +496,7 @@ static int extras(double speed)
             }
         }
     }
-    printf("at %.0f m/s:", speed);
+    printf("at %.0f m/s, %.0f m out:", speed, origin);
     for (i = 0; i < 8; i++) {
         printf(" %s %.4f%s;", NAME[i], wrong[i], wrong[i] > MOST[i] ? " TOO FAR" : "");
         bad |= wrong[i] > MOST[i];
@@ -686,7 +696,7 @@ static Worst run(const char *name, int frames)
                 Mat got, cam = camera(what->view, t);
                 const float *rows;
                 double far = 0;
-                if (what->quad < 0 && i % 60) continue;
+                if (what->quad < 0 && i % 60 && !s_own_ground) continue;
                 if (s_cut && n == 120) continue;        /* shown as the game drew it: nothing to compare with */
                 if (what->quad >= 0 && what->quad < 100 && hidden(what->quad, n - 1)) continue;    /* just come into view */
                 d = nth_draw(f, i);
@@ -748,7 +758,7 @@ static void hold(const char *name, Worst w, double own, double body, double tyre
 
 int main(int argc, char **argv)
 {
-    static const struct { const char *name; double speed, turning, side, origin; int world, views, hiding, cut, restyled; } RIDE[] = {
+    static const struct { const char *name; double speed, turning, side, origin; int world, views, hiding, cut, restyled, own_ground; } RIDE[] = {
         { "slow, bends", 10, 1, 1.3, 0, 0, 1, 0, 0 },
         { "60 mph, bends", 27, 1, 1.3, 0, 0, 1, 0, 0 },
         { "100 mph, wide bends", 45, .3, 1.3, 0, 0, 1, 0, 0 },
@@ -762,6 +772,9 @@ int main(int argc, char **argv)
         { "100 mph, side by side, drawn differently", 45, .3, 1.3, 0, 0, 1, 0, 0, 1 },
         { "100 mph, the same, skin on the track itself", 45, .3, 1.3, 0, 1, 1, 0, 0, 1 },
         { "120 mph, the same, and posts come and go", 54, 0, 1.3, 0, 0, 1, 1, 0, 1 },
+        { "100 mph, on ground of ours", 45, .3, 1.3, 0, 0, 1, 0, 0, 0, 1 },
+        { "150 mph, on ground of ours, 4 km out", 67, .3, 1.3, 2800, 0, 1, 0, 0, 0, 1 },
+        { "150 mph, the same, two players", 67, 0, 1.3, 2800, 0, 2, 0, 0, 0, 1 },
     };
     int i, only = argc > 1 ? atoi(argv[1]) : -1;
 
@@ -769,15 +782,20 @@ int main(int argc, char **argv)
         Worst w;
         if (only >= 0 && only != i) continue;
         s_speed = RIDE[i].speed; s_turning = RIDE[i].turning; s_side = RIDE[i].side; s_origin = RIDE[i].origin;
-        s_world_skin = RIDE[i].world; s_views = RIDE[i].views; s_hiding = RIDE[i].hiding; s_cut = RIDE[i].cut; s_restyled = RIDE[i].restyled;
+        s_world_skin = RIDE[i].world; s_views = RIDE[i].views; s_hiding = RIDE[i].hiding; s_cut = RIDE[i].cut; s_restyled = RIDE[i].restyled; s_own_ground = RIDE[i].own_ground;
         s_frame.used = 0; put(CAPTURE_RESET, "", 0, NULL, 0); Smooth_Take(&s_frame);
         w = run(RIDE[i].name, RIDE[i].speed > 50 ? 260 : 220);
         hold(RIDE[i].name, w, .002, .002, .01, .002);
     }
+    s_own_ground = 0;
     if (only < 0 || only == 100) {
-        s_failed |= extras(10);
-        s_failed |= extras(27);
-        s_failed |= extras(45);
+        s_failed |= extras(10, 0);
+        s_failed |= extras(27, 0);
+        s_failed |= extras(45, 0);
+        s_failed |= extras(67, 0);
+        s_failed |= extras(10, 3000);
+        s_failed |= extras(67, 3000);
+        s_failed |= extras(67, 5000);
         s_failed |= boost();
     }
     printf(s_failed ? "FAILED\n" : "ok\n");

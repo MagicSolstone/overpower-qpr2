@@ -27,6 +27,8 @@ static Page PAGE[] = {
 static int at, wrong, dead;             /* dead: this page takes no press */
 static unsigned now, came;
 static char race[32];
+static unsigned slow, leaving;            /* a slow computer: a page is still there, and takes presses, so long after a mode is chosen */
+static const char *leaving_to;
 
 static void go(const char *to)
 {
@@ -51,6 +53,11 @@ static void press(int row)              /* the game: A on what is lit */
     if (PAGE[at].row[row].machine) {
         strcpy(race, PAGE[at].row[row].machine);
         QuickStart_Mode(race);
+        if (slow) {
+            leaving = leaving ? leaving : now + slow;
+            leaving_to = PAGE[at].row[row].to;
+            return;
+        }
     }
     if (strcmp(PAGE[at].name, dead ? "ID_ARCADE" : "-"))
         go(PAGE[at].row[row].to);
@@ -67,6 +74,10 @@ static int run(unsigned limit, int mine)
         int a, st;
 
         now += 8;
+        if (leaving && now >= leaving) {
+            leaving = 0;
+            go(leaving_to);
+        }
         if (mine)
             report[mine] = 255;
         QuickStart_Pad(report, now);
@@ -134,6 +145,11 @@ int main(int argc, char **argv)
     CHECK("freestyle is learned beside it", run(20000, 0) > 0 && !strcmp(race, "OpenFreestyleSM"));
     begin("freestyle", "TITLE", file);
     CHECK("and found again", run(30000, 0) > 0 && !strcmp(race, "OpenFreestyleSM"));
+    slow = 3500;
+    PAGE[4].lit = 1;
+    begin("freestyle", "TITLE", file);
+    CHECK("on a slow computer the second press is for the same mode", run(40000, 0) > 0 && !strcmp(race, "OpenFreestyleSM"));
+    slow = 0;
     begin("race", "TITLE", file);
     CHECK("without losing the race", run(30000, 0) > 0 && !strcmp(race, "SingleRaceSM"));
 

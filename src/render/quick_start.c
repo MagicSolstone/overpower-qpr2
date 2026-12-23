@@ -183,7 +183,9 @@ const char *QuickStart_Pressed(const char *button)
     Step *step;
     int i;
 
-    if (s_state == IN_THE_MENU) {
+    /* Also once the mode is chosen, while the main menu is still there (a slow computer): the next press would be for
+     * whichever button is lit, and choose another mode. */
+    if (s_state == IN_THE_MENU || (s_state == CHOSEN && known())) {
         const char *instead = known();
 
         fprintf(stderr, "[QUICK] %s: %s, not %s\n", s_page, instead ? instead : "?", button);

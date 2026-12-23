@@ -123,7 +123,10 @@ last two frames. The tables above about higher step rates apply only without it
 - The game's own quad shadows (256 x 256 pictures laid on the track, up to four a draw,
   constants 122 on) are matched by picture (`lay_shadows`); the pictures themselves are
   shown as drawn.
-- The sun hangs 0.3 m before the camera in the game. Its cards go with the camera of the moment,
+- What the race is seen by is the game's own matrix, recorded before each view's sky (`CAPTURE_RACE_VIEW`). Until 1.0.14
+  it was guessed: the matrix most draws share. On a large map of ours the ground is not among the draws, and the player's quad has
+  more parts than all else in view: it was taken for the camera whenever little else was.
+- The sun hangs 0.54 m before the camera in the game. Its cards go with the camera of the moment,
   and its spots on the lens move as it does (`smooth_the_sun`).
 - A lamp, a flame or another rider near by can make the game draw a whole quad and its rider with other shaders, or in
   another level of detail, from one frame to the next. No part then has a partner drawn just the same; each used to stay at

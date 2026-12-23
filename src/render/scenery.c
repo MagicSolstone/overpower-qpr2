@@ -311,7 +311,7 @@ static float s_ambient[3] = { 0.4f, 0.4f, 0.5f }, s_sun[3] = { 0.8f, 0.8f, 0.7f 
 /* What a player's log needs when the ground doubles, jumps or vanishes: where each view's camera came from, and
  * every sudden move of it. Cameras cut at a race's start and end, so a few of these lines are normal. */
 static unsigned s_from_draw, s_followed, s_held, s_none, s_jumps;
-static double s_last_eye[4][3];
+static double s_last_eye[4][3], s_worst;            /* s_worst: how far a draw's camera was from the game's, at most, since the last line */
 static int s_had_eye[4];
 
 static double game_camera_distance(const double *eye)
@@ -350,10 +350,14 @@ static void note_view(const SceneryCamera *camera, int source)
     s_followed += source == 1;
     s_held += source == 2;
     total = s_from_draw + s_followed + s_held;
-    if (total % 600 == 0)
+    if (!source && game_camera_distance(eye) > s_worst)
+        s_worst = game_camera_distance(eye);
+    if (total % 600 == 0) {
         fprintf(stderr, "[WORLD] views so far: %u from a draw, %u from the game's camera, %u held still, "
-                "%u tries without a camera; now at %.1f %.1f %.1f, %.0f m from the game's camera\n", s_from_draw, s_followed,
-                s_held, s_none, eye[0], eye[1], eye[2], game_camera_distance(eye));
+                "%u tries without a camera; now at %.1f %.1f %.1f, %.0f m from the game's camera; draws at most %.3f m from it\n",
+                s_from_draw, s_followed, s_held, s_none, eye[0], eye[1], eye[2], game_camera_distance(eye), s_worst);
+        s_worst = 0;
+    }
 }
 
 static void look(SceneryCamera *camera, const float (*constants)[4], int world, int lit,

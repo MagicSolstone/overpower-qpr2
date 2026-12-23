@@ -18,6 +18,19 @@ int Cameras_Read(GameCamera *out);
  * once as a race is made ready, so any thread may ask. */
 int Track_Light(float *ambient, float *sun);
 
+/* How dark the race is, 0 by day to 1 at night: what the quads' headlights go by. The Studio's Night is 1, its
+ * Dusk and the game's Industrial tracks are in between, and every other track of the game's is day. */
+static inline float Track_Dark(void)
+{
+    float ambient[3], sun[3], light, dark;
+
+    if (!Track_Light(ambient, sun))
+        return 0;
+    light = (ambient[0] + ambient[1] + ambient[2]) / 3 + 0.2f * (sun[0] + sun[1] + sun[2]);
+    dark = (0.58f - light) / 0.23f;
+    return dark < 0 ? 0 : dark > 1 ? 1 : dark;
+}
+
 #define GAME_QUADS 16
 
 typedef struct {
@@ -26,6 +39,7 @@ typedef struct {
     uint32_t picture;                   /* where the game keeps its shadow's picture; 0 if unknown */
     uint32_t body;                      /* the game's object: the same quad from frame to frame */
     float drawn[3];                     /* `at` as the game's frame has it, also in pictures between two frames */
+    float lamp[3];                      /* its headlights' middle, from `at`: to its right, up and ahead; 0s: it has none */
 } QuadPlace;
 
 /* Fills up to GAME_QUADS, the quads the game is shadowing; returns how many. On the game's

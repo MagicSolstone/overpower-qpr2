@@ -22,10 +22,10 @@ int Replacements_Find(const uint8_t *data, size_t bytes, unsigned *width, unsign
     return 0;
 }
 int Cameras_Read(GameCamera *out) { out->object = 0x1000; memcpy(out->at, eye_now, sizeof eye_now); return 1; }
+static float dim[3] = { 0.4f, 0.4f, 0.5f }, bright[3] = { 0.8f, 0.8f, 0.7f };
 int Track_Light(float *ambient, float *sun)
 {
-    static const float a[3] = { 0.4f, 0.4f, 0.5f }, s[3] = { 0.8f, 0.8f, 0.7f };
-    memcpy(ambient, a, sizeof a); memcpy(sun, s, sizeof s);
+    memcpy(ambient, dim, sizeof dim); memcpy(sun, bright, sizeof bright);
     return 1;
 }
 int Quads_Read(QuadPlace *out) { (void)out; return 0; }
@@ -119,7 +119,6 @@ static Place place_at(double x, double y, double z, double heading, double pitch
     return p;
 }
 
-static const float dim[3] = { 0.4f, 0.4f, 0.5f }, bright[3] = { 0.8f, 0.8f, 0.7f };
 static const float fog_line[2] = { -1 / 400.0f, 1.5f };        /* from 200 to 600 metres */
 
 /* A draw of `vertices` points of a blob, at `place`, in one colour. */
@@ -191,7 +190,8 @@ static Place part_place(const Quad *q, int part)
     return p;
 }
 
-static const float red[3] = { 1, 0, 0 }, sand[3] = { 0.8f, 0.7f, 0.5f }, green[3] = { 0, 0.6f, 0 };
+static float sand[3] = { 0.8f, 0.7f, 0.5f };       /* the ground where the game draws it */
+static const float red[3] = { 1, 0, 0 }, green[3] = { 0, 0.6f, 0 };
 
 static const Place no_place = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 } };
 
@@ -334,6 +334,9 @@ static void begin_records(int first)
     }
 }
 
+static float lights[3];                 /* where a quad has its headlights; 0s: it has none */
+static int games_track;                 /* the quads come as they do on the game's own tracks */
+
 static void play(const Quad *q, int quads)
 {
     size_t at = 0;
@@ -347,10 +350,11 @@ static void play(const Quad *q, int quads)
             for (int k = 0; k < 3; k++) {       /* a picture between two frames: all the game drew was there */
                 one.drawn[k] = one.at[k];
                 one.at[k] += (float)between[k];
+                one.lamp[k] = lights[k];
             }
             places[i] = one;
         }
-        put(CAPTURE_QUADS, places, quads * sizeof *places, NULL, 0);
+        put(games_track ? CAPTURE_RIDERS : CAPTURE_QUADS, places, quads * sizeof *places, NULL, 0);
     }
     VkRenderer_BeginFrame();
     VkRenderer_TakeQuads(records, used);
@@ -680,6 +684,80 @@ static void track_light_test(const Quad *q)
     VkRenderer_SetTrackLight(NULL, NULL);
 }
 
+/* Headlights: at night the ground in a quad's beam is much brighter, what is outside it is as it was to the pixel, a post
+ * in it throws a shadow, and by day there are none. On ground of the game's and of ours, and on the game's own tracks. */
+static void headlight_test(char *ground)
+{
+    static const float day[2][3] = { { 0.4f, 0.4f, 0.5f }, { 0.8f, 0.8f, 0.7f } }, night[2][3] = { { 0.12f, 0.14f, 0.3f }, { 0.2f, 0.25f, 0.5f } };
+    static const float at[3] = { 0, 0.4f, 0.5f };
+    static const char *const name[4] = { "headlights", "headlights on our ground", "headlights on a track of the game's", "headlights by day" };
+    Quad q = { { 500, 0.62, -300 }, 0, 0 };
+    View v = look_at(500, 3.2, -306, 500, 0.8, -296, 640.0 / 480);
+    int kind, turn, x, y, k;
+
+    memcpy(eye_now, v.eye, sizeof eye_now);
+    for (k = 0; k < 3; k++) sand[k] *= 0.35f;       /* as a map maker has it at night */
+    for (kind = 0; kind < 4; kind++) {
+        How how = { 0, kind != 1, 0, 0, 0, 0, 0 };
+        long in = 0, dull = 0, out = 0, changed = 0, behind = 0, unshaded = 0;
+        double before = 0, after = 0;
+
+        map_file = kind == 1 ? ground : "";
+        games_track = kind == 2;
+        memcpy(dim, kind == 3 ? day[0] : night[0], sizeof dim);
+        memcpy(bright, kind == 3 ? day[1] : night[1], sizeof bright);
+        for (turn = 0; turn < 2; turn++) {
+            int i;
+            memcpy(lights, at, sizeof lights);
+            if (!turn) memset(lights, 0, sizeof lights);
+            for (i = 0; i < (kind == 1 ? 8 : 2); i++) {      /* our ground comes in the background */
+                Place post = place_at(502, 0.6, -290, 0, 0, 1);
+                CaptureDraw d;
+                begin_records(0);
+                put_view(&v, whole, &q, 1, how);
+                d = put_draw(&v, whole, LIT, PROP, 36, &post, green);
+                put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+                play(&q, 1);
+                usleep(kind == 1 ? 60000 : 0);
+            }
+            read_back(turn ? picture_back : plain_back);
+            if (turn) keep(name[kind]);
+        }
+        for (y = 0; y < HIGH; y++)
+            for (x = 0; x < WIDE; x++) {
+                const uint8_t *a = plain_back + 54 + 4 * (y * WIDE + x), *b = picture_back + 54 + 4 * (y * WIDE + x);
+                double sx = ((x + 0.5) / WIDE * 2 - 1) / v.wide, sy = (1 - (y + 0.5) / HIGH * 2) / v.high, way[3], p[3], t, c, far;
+                int differs = memcmp(a, b, 3) != 0;
+                for (k = 0; k < 3; k++) way[k] = v.ahead[k] + sx * v.right[k] + sy * v.up[k];
+                if (way[1] >= 0) { out++; changed += differs; continue; }       /* the sky */
+                t = -v.eye[1] / way[1];
+                for (k = 0; k < 3; k++) p[k] = v.eye[k] + t * way[k] - q.at[k] - at[k];
+                far = sqrt(dot3(p, p));
+                c = (p[2] - 0.07 * p[1]) / far / sqrt(1 + 0.07 * 0.07);
+                if (kind == 3 || c < 0.835 || far > 48.5) {
+                    if (fabs(p[0]) < 2.6 && p[2] < 12) continue;                /* the quad and the post may be over it */
+                    out++; changed += differs;
+                } else if (c > 0.95 && far > 6 && far < 24) {
+                    double from = a[0] + a[1] + a[2], to = b[0] + b[1] + b[2];
+                    double beside = (p[0] - 2 * p[2] / 9.5) * 9.5 / p[2];       /* where its line from the lamp passes the post */
+                    if (p[2] > 14 && fabs(beside) < 0.3) { if (a[1] < 2 * a[0]) behind++, unshaded += to > from * 1.6 || to > 700; continue; }
+                    if (p[2] > 8 && p[0] > 0.6) continue;
+                    if (a[1] > 1.5 * a[2] || a[2] > 3 * a[1] + 20) continue;         /* the post, the quad */
+                    in++; dull += to < from * 1.5 && to < 700; before += from; after += to;
+                }
+            }
+        k = kind == 3 ? changed || !out : dull > in / 50 || in < 3000 || changed > out / 1000 || behind < 40 || unshaded > behind / 4;
+        printf("%s: %ld of %ld dull in the beam (%.1f times as bright), %ld of %ld changed outside, %ld of %ld lit behind the post%s\n", name[kind],
+               dull, in, before ? after / before : 0, changed, out, unshaded, behind, k ? "  WRONG" : "");
+        bad += k;
+    }
+    games_track = 0;
+    for (k = 0; k < 3; k++) sand[k] /= 0.35f;
+    memset(lights, 0, sizeof lights);
+    memcpy(dim, day[0], sizeof dim);
+    memcpy(bright, day[1], sizeof bright);
+}
+
 /* Rides far over the map: the ground must be there in every picture, made and brought in the background. */
 static void ride(void)
 {
@@ -926,6 +1004,7 @@ int main(int argc, char **argv)
     }
     map_file = "";
     track_light_test(q);
+    headlight_test(argv[2]);
     map_file = argv[2];
     ride();
     VkRenderer_Close();

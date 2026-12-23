@@ -70,6 +70,8 @@ typedef struct {
     int camera_count;
     uint32_t riders_at;                 /* the same on any track, also where the game draws the shadows */
     int rider_count;
+    uint32_t race_at[GAME_CAMERAS];     /* where each CaptureRaceView is */
+    int race_count;
 } Held;
 
 enum { WHOLE, SPINNING };       /* how a constants blob without a camera is blended */
@@ -302,7 +304,7 @@ static void read_frame(Held *held)
 
     held->count = 0;
     held->reset = 0;
-    held->quad_count = held->rider_count = held->camera_count = 0;
+    held->quad_count = held->rider_count = held->camera_count = held->race_count = 0;
     memset(held->size, 0, sizeof held->size);
     for (i = 0; i < BUCKETS; i++)
         held->first[i] = held->last[i] = -1;
@@ -333,6 +335,8 @@ static void read_frame(Held *held)
         } else if (r->type == CAPTURE_CAMERAS && r->bytes / sizeof(GameCamera) <= GAME_CAMERAS) {
             held->cameras_at = (uint32_t)(body - f->data);
             held->camera_count = (int)(r->bytes / sizeof(GameCamera));
+        } else if (r->type == CAPTURE_RACE_VIEW && r->bytes >= sizeof(CaptureRaceView) && held->race_count < GAME_CAMERAS) {
+            held->race_at[held->race_count++] = (uint32_t)(body - f->data);
         } else if (r->type == CAPTURE_BLOB) {
             const CaptureBlob *b = (const CaptureBlob *)body;
             uint32_t n = b->id & ~BLOB_PASSING;
@@ -408,7 +412,7 @@ static int make_solve(View *v)
 static void find_cameras(Held *held)
 {
     static struct { const float *rows; const CaptureDraw *d; int count; } slot[BUCKETS];
-    int i, k;
+    int i, k, told;
 
     memset(slot, 0, sizeof slot);
     held->view_count = 0;
@@ -435,10 +439,28 @@ static void find_cameras(Held *held)
             }
         }
     }
+    /* Of the race the game tells it. Without that, on a large map of ours, whose ground is not among the draws, a quad that
+     * filled the view was taken for the camera: ground, sky and sun were then moved as if they hung on that quad. */
+    for (i = 0; i < held->race_count; i++) {
+        const CaptureRaceView *race = (const CaptureRaceView *)(held->copy.data + held->race_at[i]);
+        View *v = &held->views[held->view_count];
+
+        memcpy(v->viewport, race->viewport, sizeof v->viewport);
+        v->width = race->width;
+        memcpy(v->rows, race->rows, sizeof v->rows);
+        v->has_lens = Lens_Of(v->rows, &v->lens);
+        if (v->has_lens && make_solve(v))
+            held->view_count++;
+    }
+    told = held->view_count;
     for (i = 0; i < BUCKETS && held->view_count < MOST_VIEWS; i++) {
         View *v = &held->views[held->view_count];
 
         if (slot[i].count < CAMERA_SHARED)
+            continue;
+        for (k = 0; k < told && !same_view(&held->views[k], slot[i].d); k++)
+            ;
+        if (k < told)
             continue;
         /* A rider or a quad is drawn in many parts that share one matrix too, and looks like a camera. The
          * camera of a picture is the one most draws share: a lesser matrix in the same picture is not one.
@@ -1480,6 +1502,99 @@ static int at_the_eye(const Held *held, const Seen *s, uint32_t stride)
     return far < AT_THE_EYE * AT_THE_EYE;
 }
 
+/* The sun's cards hang 0.54 m before the camera at places on the track, and a float there has steps: 0.25 mm at 2 to 4 km
+ * from the middle of a large map, 0.5 mm beyond. That close to the eye they are a pixel or two, others in each frame, and
+ * the sun trembled. But it is the same way off all race, and its cards keep their size: so what differs by no
+ * more than such steps from the mean so far is taken to be the mean. The card is then hung CARD_FAR away, as large
+ * to the eye, where a step does not show. The game has it tested against the depth, but nothing is nearer than it was; so it is
+ * drawn without. */
+#define CARD_FAR   2.5          /* metres; less than AT_THE_EYE */
+#define BUT_EQUAL  0x205        /* lets all through too, but does not look like the race's display (vk_atmosphere.inc) */
+#define CARD_NEAR  1.0          /* the game's own are nearer than this */
+#define CARD_WAYS  8
+#define CARD_MOST  8            /* corners */
+#define CARD_NOTED 240          /* frames a mean is of */
+typedef struct { double at[3 * CARD_MOST]; int numbers, noted; } Mean;
+static Mean s_card_ways[CARD_WAYS], s_card_shapes[CARD_WAYS];
+static int s_card_next[2];
+
+/* `at` becomes the mean of those seen that are `slack` from it at most in each number; a new one is noted. */
+static void to_the_mean(Mean *means, int *next, double *at, int numbers, double slack)
+{
+    int i, k;
+
+    for (i = 0; i < CARD_WAYS; i++) {
+        Mean *m = &means[i];
+
+        for (k = 0; k < numbers && m->numbers == numbers && fabs(m->at[k] - at[k]) <= slack; k++)
+            ;
+        if (m->numbers != numbers || k < numbers)
+            continue;
+        if (m->noted < CARD_NOTED)
+            m->noted++;
+        for (k = 0; k < numbers; k++)
+            at[k] = m->at[k] += (at[k] - m->at[k]) / m->noted;
+        return;
+    }
+    means += (*next)++ % CARD_WAYS;
+    means->numbers = numbers;
+    means->noted = 1;
+    memcpy(means->at, at, numbers * sizeof *at);
+}
+
+static void steady_cards(Held *held)
+{
+    int i, k;
+    uint32_t v;
+
+    for (i = 0; i < held->count; i++) {
+        const Seen *s = &held->draws[i];
+        const CaptureDraw *d = s->d;
+        uint32_t stride = d->stream_stride[0], at;
+        double middle[3] = { 0 }, corner[3 * CARD_MOST], far = 0, most = 0, slack;
+        const Lens *l;
+
+        if (!d->blend || d->depth_write || !d->color_write || d->vertices > CARD_MOST || s->view < 0 ||
+            !held->views[s->view].has_lens || !rows_of(held, d) || memcmp(rows_of(held, d), held->views[s->view].rows, 64) ||
+            !at_the_eye(held, s, stride) || !(at = data_of(held, d->stream_blob[0], d->vertices * stride)))
+            continue;
+        l = &held->views[s->view].lens;
+        for (v = 0; v < d->vertices; v++)
+            for (k = 0; k < 3; k++) {
+                corner[v * 3 + k] = ((const float *)(held->copy.data + at + v * stride))[k] - l->eye[k];
+                middle[k] += corner[v * 3 + k] / d->vertices;
+            }
+        for (k = 0; k < 3; k++) {
+            far += middle[k] * middle[k];
+            most = fabs(l->eye[k]) > most ? fabs(l->eye[k]) : most;
+        }
+        far = sqrt(far);
+        if (!(far > 0.05 && far < CARD_NEAR))
+            continue;
+        slack = 1e-5 + 4 * most * 1.2e-7 / far;     /* a step is at most 1.2e-7 of the number; the eye has them too */
+        for (v = 0; v < d->vertices; v++) {         /* the corners as the camera has them: across, up, and ahead */
+            double off[3];
+            int j;
+
+            for (k = 0; k < 3; k++)
+                off[k] = (corner[v * 3 + k] - middle[k]) / far;
+            for (j = 0; j < 3; j++)
+                for (corner[v * 3 + j] = 0, k = 0; k < 3; k++)
+                    corner[v * 3 + j] += off[k] * l->turn[j * 3 + k];
+        }
+        for (k = 0; k < 3; k++)
+            middle[k] /= far;
+        to_the_mean(s_card_ways, &s_card_next[0], middle, 3, slack);
+        to_the_mean(s_card_shapes, &s_card_next[1], corner, 3 * d->vertices, slack);
+        if (d->depth_func != ALWAYS)
+            ((CaptureDraw *)d)->depth_func = BUT_EQUAL;
+        for (v = 0; v < d->vertices; v++)
+            for (k = 0; k < 3; k++)
+                ((float *)(held->copy.data + at + v * stride))[k] = (float)(l->eye[k] + CARD_FAR * (middle[k]
+                    + corner[v * 3] * l->turn[k] + corner[v * 3 + 1] * l->turn[3 + k] + corner[v * 3 + 2] * l->turn[6 + k]));
+    }
+}
+
 /* Such a card with nothing to blend it with (its texture changes as the sun goes behind things) goes with the camera. */
 static void go_with_the_eye(const Held *held, const Held *before, const Seen *s, uint32_t stride)
 {
@@ -2226,6 +2341,7 @@ void Smooth_Take(const CaptureFrame *frame)
     memcpy(held->copy.data, frame->data, frame->used);
     held->copy.used = frame->used;
     read_frame(held);
+    steady_cards(held);
     {   /* QPR2_SMOOTH_LOG=5: for 60 game frames of every 1800 (30 s), where the first draws of the main picture and the camera are, game frame by game frame */
         static int on = -1;
         static unsigned number;
@@ -2397,6 +2513,8 @@ static void blend_cameras(const Held *held, const Held *before, float part)
 void Smooth_Forget(void)
 {
     s_now = -1;
+    memset(s_card_ways, 0, sizeof s_card_ways);
+    memset(s_card_shapes, 0, sizeof s_card_shapes);
     s_constants_count = s_positions_count = s_shift_count = s_blending = s_relaid_count = s_warp_count = 0;
 }
 

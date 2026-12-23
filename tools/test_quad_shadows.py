@@ -3,10 +3,12 @@ scenery code and holds every pixel against the sun's rays. Set QPR2_TEST_PICTURE
 pictures, QPR2_VK_VALIDATE=1 to have Vulkan's own checks listen. Needs a C compiler and the Vulkan, glslang and SDL2 development files
 (Linux or WSL; a software Vulkan such as llvmpipe will do), else it is skipped.
 python3 tools/test_quad_shadows.py"""
+import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from test_ground_tiles import write
@@ -48,13 +50,15 @@ def build(folder, test):
     (Path(folder) / "platform").mkdir()
     (Path(folder) / "platform" / "win32_compat.h").write_text(THREADS)
     include = ["-I", folder, "-I", str(render), "-I", "/usr/include/SDL2"]
-    objects = []
+    objects, commands = [], []
     for source in (ROOT / "tools" / test, render / "vulkan" / "vk_shaders.c", render / "vulkan" / "vk_entry_point.cpp",
                    render / "scenery.c", render / "ground_camera.c", render / "ground_mesh.c", render / "ground_grid.c",
                    render / "roads.c", render / "water.c", render / "smooth.c", render / "motion.c", render / "draw_common.c", render / "texture_format.c", render / "vsh_hlsl.c", render / "psh_hlsl.c"):
         objects.append(str(Path(folder) / (source.name + ".o")))
         tool = [CXX] if source.suffix == ".cpp" else [CC, "-std=gnu11"]
-        subprocess.run(tool + ["-O1", "-w", "-c", *include, str(source), "-o", objects[-1]], check=True)
+        commands.append(tool + ["-O1", "-w", "-c", *include, str(source), "-o", objects[-1]])
+    with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as several:
+        list(several.map(lambda command: subprocess.run(command, check=True), commands))
     program = str(Path(folder) / "test")
     subprocess.run([CXX, *objects, "-o", program, "-lvulkan", "-lSDL2", "-Wl,--start-group", "-lglslang", "-lMachineIndependent",
                     "-lGenericCodeGen", "-lOSDependent", "-lSPIRV", "-lSPIRV-Tools-opt", "-lSPIRV-Tools",

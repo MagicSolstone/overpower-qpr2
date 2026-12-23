@@ -33,8 +33,15 @@ enum { CAPTURE_SHADER = 1, CAPTURE_BLOB, CAPTURE_DRAW, CAPTURE_CLEAR, CAPTURE_TE
        CAPTURE_RIDERS,                    /* the same on the game's own tracks, for smooth.c alone */
        CAPTURE_VIEW,                      /* 16 floats, four rows as in constants 96 to 99: the draws that follow
                                              make a picture of one rider, seen by this camera. All 0: no more. */
-       CAPTURE_CAMERAS };                 /* GameCamera[] (cameras.h): where the game's cameras were in this frame,
+       CAPTURE_CAMERAS,                   /* GameCamera[] (cameras.h): where the game's cameras were in this frame,
                                              at its end */
+       CAPTURE_RACE_VIEW };               /* CaptureRaceView: what the race is seen by in a part of the screen,
+                                             before the first draw of its sky */
+
+typedef struct {
+    uint32_t width, viewport[4];          /* as of the draws in it */
+    float rows[16];                       /* as in constants 96 to 99 of what stands still on the track */
+} CaptureRaceView;
 
 typedef struct {
     uint32_t type, bytes;                 /* bytes of what follows */

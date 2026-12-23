@@ -30,6 +30,8 @@
 
 static QuadPlace frame_quads[GAME_QUADS];           /* this frame's: shadow_look */
 static int frame_quad_count;
+static QuadPlace frame_lit[GAME_QUADS];             /* the same on any track, for their headlights (vk_beams.inc) */
+static int frame_lit_count;
 static const CaptureDraw *solid_draws[FRAME_DRAWS]; /* and what may be part of one */
 static const float *solid_views[FRAME_DRAWS];        /* for those in the picture of a rider: its camera's rows, else NULL */
 static int solid_draw_count;

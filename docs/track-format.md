@@ -455,6 +455,20 @@ the part of the screen a lamp's reach can reach.
 - Lighting tested in the game on Linux (headless), on one map, with an orange and a blue lamp by the quads: the ground,
   the quads and the riders in reach light up in the lamp's colour. Not tested: 64 lamps, Windows, a night map.
 
+### Headlights
+
+On a dark track every quad has a beam ahead of it: a lamp whose light goes only into a cone (32 degrees to
+each side, 48 m far), from the place of the headlights on its model (the points `fllightcentre` and `frlightcentre` of
+its `.pts`). Nothing in a map asks for them; the race's own light decides (`Track_Dark` in `src/render/cameras.h`): the average of
+`mAmbientColour` plus 0.6 of that of `mSunColour`, full beams at 0.35 and below, none at 0.58 and above. So the Studio's
+Night has them, Dusk has faint ones, and of the game's own tracks only the Industrial ones do, half as bright. The light a
+beam brings has the night's own tint taken out of it, so that it looks white on blue ground.
+
+- What is in view stops a beam, as it does a lamp's light; the quad's own body and rider do not count.
+- The glow the game draws on the headlights is at 40% of its size by day and as it was at night (`headlight_glow` in
+  `src/decomp/trace.c`).
+- A lit effect (dust, leaves drawn see-through) is drawn after the beams and is not lit by them.
+
 ### Making a passable model solid
 
 The game decides what a model does by the files beside it: `.ink` (solid), `<name>_Collision.hsc` (knocked about),

@@ -634,6 +634,44 @@ static uint32_t as_triangles(uint16_t *out, const uint16_t *in, uint32_t primiti
 #define GAME_NO_RIDER 0x001CF194u
 static float s_view[16];                /* the last sent in this frame, all 0 at its start */
 
+/* Where the camera of each race view of this frame is, taken as the view's sky is drawn: 000E4EB0 sets it together with
+ * GAME_VIEW. The game's camera objects (Cameras_Read) have moved on by a step when the frame ends: 1.3 m at 180 mph, by
+ * which the ground shook whenever it was placed by them in one picture and by a draw in the next. */
+#define GAME_EYE 0x001DE75Cu
+static GameCamera s_eyes[GAME_CAMERAS];
+static int s_eye_count;
+
+static void note_eye(const CaptureDraw *d)
+{
+    /* one for each part of the screen; not an address any of the game's camera objects could have */
+    CaptureRaceView view;
+    uint32_t part = 1u + (d->viewport[0] > 0) + 2u * (d->viewport[1] > 0);
+    int i, k;
+
+    if (d->depth_write || d->depth_func != 0x207 || d->vertices < 100 || d->target.width != 640 || d->target.height != 480
+        || MEM32(GAME_NO_RIDER) == 0)
+        return;
+    for (i = 0; i < s_eye_count; i++)
+        if (s_eyes[i].object == part)
+            return;                     /* the sky comes first */
+    if (i == GAME_CAMERAS)
+        return;
+    for (k = 0; k < 3; k++) {
+        float at;
+        memcpy(&at, (const void *)XBOX_PTR(GAME_EYE + 4 * k), 4);
+        if (!(at > -1e6f && at < 1e6f))
+            return;
+        s_eyes[i].at[k] = at;
+    }
+    s_eyes[i].object = part;
+    s_eye_count++;
+    view.width = d->target.width;
+    memcpy(view.viewport, d->viewport, sizeof view.viewport);
+    for (k = 0; k < 16; k++)
+        memcpy(&view.rows[k], (const void *)XBOX_PTR(GAME_VIEW + (k % 4 * 4 + k / 4) * 4), 4);
+    record(CAPTURE_RACE_VIEW, &view, sizeof view, NULL, 0);
+}
+
 /* Textures, shader constants and render settings, then the draw itself. */
 static void finish_draw(CaptureDraw *d)
 {
@@ -689,6 +727,7 @@ static void finish_draw(CaptureDraw *d)
     d->fog_start = MEM32(LIB_FOGSTART);
     d->fog_end = MEM32(LIB_FOGEND);
     d->fog_density = MEM32(LIB_FOGDENSITY);
+    note_eye(d);
     record(CAPTURE_DRAW, d, sizeof *d, NULL, 0);
     s_recorded++;
 }
@@ -913,6 +952,7 @@ static void begin_frame(CaptureFrame *frame)
     s_vertex_wanted = 0;
     s_constants_id = s_stages_id = 0;
     memset(s_view, 0, sizeof s_view);
+    s_eye_count = 0;
 }
 
 /* The next time in QPR2_CAPTURE_AT, or 0 when there are none left. */
@@ -1065,7 +1105,10 @@ static void record_cameras(void)
     int count;
 
     memset(cameras, 0, sizeof cameras);
-    count = Cameras_Read(cameras);
+    count = s_eye_count;
+    memcpy(cameras, s_eyes, sizeof cameras);
+    if (!count)                         /* no sky: a menu, or a place without one */
+        count = Cameras_Read(cameras);
     if (count > 0)
         record(CAPTURE_CAMERAS, cameras, (size_t)count * sizeof *cameras, NULL, 0);
 }

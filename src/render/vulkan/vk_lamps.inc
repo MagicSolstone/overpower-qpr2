@@ -40,6 +40,15 @@ static struct {
     "[[vk::push_constant]] cbuffer Lamp { float4 row0; float4 row1; float4 row2; float4 row3;\n" \
     "    float4 view; float4 at; float4 colour; float4 spare; };\n"
 
+/* the point a pixel shows: where the three planes of its place and depth meet */
+#define PIXEL_PLACE \
+    "float3 world(float2 pix, float d) {\n" \
+    "  float2 n = (pix - view.xy) / view.zw * 2 - 1;\n" \
+    "  float4 a = row0 - n.x * row3, b = row1 - n.y * row3, c = row2 - d * row3;\n" \
+    "  return -(a.w * cross(b.xyz, c.xyz) + b.w * cross(c.xyz, a.xyz) + c.w * cross(a.xyz, b.xyz))\n" \
+    "         / dot(a.xyz, cross(b.xyz, c.xyz));\n" \
+    "}\n"
+
 static const char lamp_vertex[] =
 LAMP_STRUCTS
 "float4 main(uint id : SV_VertexID) : SV_Position {\n"     /* the whole view; the scissor is the lamp's reach */
@@ -50,13 +59,7 @@ LAMP_STRUCTS
 static const char lamp_pixels[] =
 LAMP_STRUCTS
 "Texture2D<float> depth : register(t0);\n"
-/* the point a pixel shows: where the three planes of its place and depth meet */
-"float3 world(float2 pix, float d) {\n"
-"  float2 n = (pix - view.xy) / view.zw * 2 - 1;\n"
-"  float4 a = row0 - n.x * row3, b = row1 - n.y * row3, c = row2 - d * row3;\n"
-"  return -(a.w * cross(b.xyz, c.xyz) + b.w * cross(c.xyz, a.xyz) + c.w * cross(a.xyz, b.xyz))\n"
-"         / dot(a.xyz, cross(b.xyz, c.xyz));\n"
-"}\n"
+PIXEL_PLACE
 /* How much of the lamp reaches `p`: walk the line to the lamp and, at each step, look at what the view
  * shows there. If it is a surface nearer the camera than the step (but not by more than a few metres,
  * or a tree in front of the camera would shade the ground behind it), something is in the way. */
@@ -126,16 +129,16 @@ static void make_lamp_pipelines(void)
     lamps.tint = over_pipeline(lamps.layout, vs, ps, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE);
 }
 
-/* The part of the view that the lamp's box covers, as pixels; the whole view when a corner is behind
- * the camera (the box is round it, or part way). False when it is entirely off the view. */
-static int lamp_reach(const float rows[16], const VkViewport *vp, const VkRect2D *inside, const float *lamp, VkRect2D *out)
+/* The part of the view that these points are the corners of, as pixels; the whole view when a corner is behind
+ * the camera (they are round it, or part way). False when it is entirely off the view. */
+static int points_reach(const float rows[16], const VkViewport *vp, const VkRect2D *inside, const float (*points)[3], int count,
+                        VkRect2D *out)
 {
     float lo_x = 1e30f, lo_y = 1e30f, hi_x = -1e30f, hi_y = -1e30f;
     int corner;
 
-    for (corner = 0; corner < 8; corner++) {
-        float q[4] = { lamp[0] + ((corner & 1) ? lamp[3] : -lamp[3]), lamp[1] + ((corner & 2) ? lamp[3] : -lamp[3]),
-                       lamp[2] + ((corner & 4) ? lamp[3] : -lamp[3]), 1 };
+    for (corner = 0; corner < count; corner++) {
+        const float q[4] = { points[corner][0], points[corner][1], points[corner][2], 1 };
         float x = 0, y = 0, w = 0, px, py;
         int m;
 
@@ -172,6 +175,18 @@ static int lamp_reach(const float rows[16], const VkViewport *vp, const VkRect2D
         out->extent.height = (uint32_t)(y1 - y0);
     }
     return 1;
+}
+
+/* The same of the box round a lamp's reach. */
+static int lamp_reach(const float rows[16], const VkViewport *vp, const VkRect2D *inside, const float *lamp, VkRect2D *out)
+{
+    float corner[8][3];
+    int i, k;
+
+    for (i = 0; i < 8; i++)
+        for (k = 0; k < 3; k++)
+            corner[i][k] = lamp[k] + ((i >> k & 1) ? lamp[3] : -lamp[3]);
+    return points_reach(rows, vp, inside, (const float (*)[3])corner, 8, out);
 }
 
 /* Over everything solid drawn so far in this view of `t`. Returns whether it drew. */

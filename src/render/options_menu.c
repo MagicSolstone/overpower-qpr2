@@ -92,7 +92,6 @@ static Setting s_set[] = {
     /* the game, next launch */
     { "view", "View distance", "How far the track is drawn. Bigger costs speed.", CHOICE, 3, "QPR2_VIEW_DISTANCE", 0, 5,
       { { "Original", "1" }, { "2x", "2" }, { "3x", "3" }, { "4x", "4" }, { "6x", "6" } }, 0 },
-    { "qshadow", "Map shadows", "Shadows of quads and riders on custom maps.", SWITCH, 3, "QPR2_QUAD_SHADOWS", 0, 2, OFF_ON, 1 },
     { "aspect", "Screen shape", "16:9 turns on the game's own widescreen mode.", CHOICE, 3, "RECOMP_VIDEO_ASPECT", 0, 2,
       { { "4:3", "4:3" }, { "16:9", "16:9" } }, 0 },
     { "aniso", "Sharpness", "Keeps ground and walls sharp at a slant.", CHOICE, 3, "QPR2_ANISO", 0, 5,

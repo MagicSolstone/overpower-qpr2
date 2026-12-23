@@ -650,6 +650,7 @@ static void fade_from(const SceneryData *data, unsigned n)
 }
 
 #include "vk_lamps.inc"
+#include "vk_beams.inc"
 #include "vk_water.inc"
 #include "vk_hidden.inc"
 
@@ -685,14 +686,15 @@ static void draw_scenery(void)
     float frame[32];
     uint32_t shade;
     unsigned n;
-    int have, slot = (int)(now - frames);
+    int have, lit, slot = (int)(now - frames);
 
     if (!extra.target || extra.failed)
         return;
     have = scenery->data(&extra.camera, &data, 1);
+    lit = extra.camera.sky ? find_beams() : 0;    /* not over the menus' models */
     /* The matrix is there whether a draw brought it or, with no ground of ours to
      * draw, the question above had it worked out (ground_camera.h). */
-    if (!(w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 0.5f) || (!have && !frame_quad_count && !lamp_count && !track_water.count))
+    if (!(w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 0.5f) || (!have && !frame_quad_count && !lamp_count && !lit && !track_water.count))
         return;
     if (have && !extra.pipeline)
         make_scenery_pipeline();
@@ -769,6 +771,7 @@ static void draw_scenery(void)
         extra.used_in = s_frame;
     }
     draw_lamps(extra.target, extra.camera.rows, &vp, &inside);
+    draw_beams(extra.target, extra.camera.rows, &vp, &inside, lit);
     if (have || extra.camera.sky)       /* not over the menus' models */
         draw_water(extra.target, &extra.camera, &vp, &inside);
     extra.drawn = 1;

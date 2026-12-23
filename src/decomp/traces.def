@@ -20,6 +20,8 @@ TRACE(00062180, Riders_TrickBookPage)
 TRACE(0001C5A0, Riders_ReadyForView)
 /* wrapped so that riders far away are drawn whole, not as flat cards (whole_riders) */
 TRACE(000FD000, Impostor_Choose)
+/* wrapped so that the glow on a quad's headlights is not at its brightest by day (headlight_glow) */
+TRACE(000AD890, Quad_LightsReady)
 /* wrapped for room for more objects on a map (object_room.c) */
 TRACE(000EEC10, DrawList_Construct)
 TRACE(00071530, Grid_Construct)
