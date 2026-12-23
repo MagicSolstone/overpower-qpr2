@@ -46,6 +46,7 @@ import tiled
 import track_data
 import water
 import track_view
+import tires
 import vehicles
 import wavebank
 
@@ -1034,7 +1035,7 @@ def road_wheels():
 
 
 def wheel_patches():
-    """The tyre rubber of the road wheel models."""
+    """The tyre rubber of the road wheel models (the ones every vehicle shares)."""
     return {key: patches_b64(rom_patches(f.read_bytes())) for key, f in road_wheels().items()}
 
 
@@ -1098,13 +1099,21 @@ def vehicle_model(name):
     items = {i["id"]: i["values"] for i in load_vehicle(name)["items"]}
     wheels = [{"offset": items.get("WHEELOFFSET#%d" % k, [0, 0, 0]), "radius": items.get("WHEELRADIUS#%d" % k, [0.25])[0],
                "width": items.get("WHEELWIDTH#%d" % k, [0.3])[0]} for k in range(4)]
-    return {"parts": parts, "wheels": wheels, "wheelPatches": wheel_patches(),
-            "wheelMeshes": {key: textured_meshes(f.read_bytes()) for key, f in road_wheels().items()}}
+    own = read_tires().get(name)
+    if own:                                             # this vehicle's own tires
+        return {"parts": parts, "wheels": wheels, "wheelPatches": {}, "wheelMeshes": tire_meshes(own)}
+    return {"parts": parts, "wheels": wheels, **shared_wheels()}
+
+
+def shared_wheels():
+    return {"wheelPatches": wheel_patches(), "wheelMeshes": {key: textured_meshes(f.read_bytes()) for key, f in road_wheels().items()}}
 
 
 def vehicle_texture(name, tex):
     """A texture of a vehicle (its own picture first, then the shared ones) as a PNG."""
     vehicle_path(name)
+    if tex == "TY_" and name in read_tires():
+        return tire_picture(read_tires()[name])
     if not re.fullmatch(r"[A-Za-z0-9_\-]+", tex):
         raise ValueError("bad texture name")
     for folder in (MODS / "Cars" / name, CARS / origin(name), MODS / "Cars" / "Generic", CARS / "Generic"):
@@ -1293,6 +1302,136 @@ def import_wheel(sent):
             shutil.copy2(shm, folder / shm.name)
     use_loose_files()
     return wheels_info()
+
+
+# ---- tires for one vehicle: Cars\\<Name>\\wheel_*.rom, loaded instead of the shared ones (src/decomp/vehicles_ext.c) ----
+TIRE_FILE = MODS_HOME / "vehicle_tires.json"        # {vehicle: what tires.check gives, and "drive"}
+TIRE_PLACES = (("wheel_front_left", "road_wheel_front_left", "front"), ("wheel_rear_left", "road_wheel_rear_left", "rear"),
+               ("wheel_rear_right", "road_wheel_rear_right", "rear"))
+TIRE_TOUCH = .01                                    # the ground is felt a little inside the tread, as in the game
+
+
+def read_tires():
+    return json.loads(TIRE_FILE.read_text("utf-8")) if TIRE_FILE.is_file() else {}
+
+
+def write_tires(found):
+    if found:
+        TIRE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        TIRE_FILE.write_text(json.dumps(found, indent=1), "utf-8")
+    else:
+        TIRE_FILE.unlink(missing_ok=True)
+
+
+def tire_meshes(spec):
+    """The three wheel models as the 3D view takes them."""
+    front, rear = tires.make(spec, "front"), tires.make(spec, "rear")
+    out = {}
+    for key, (pos, _, uvs, tris) in (("fl", front), ("rl", rear), ("rr", tires.mirrored(rear))):
+        flat = [v for t in tris for i in t for v in (*pos[i], *uvs[i])]
+        out[key] = [{"tex": "TY_", "data": base64.b64encode(struct.pack("<%df" % len(flat), *flat)).decode()}]
+    return out
+
+
+def tire_picture(spec):
+    rgb = tires.picture(spec)
+    rgba = b"".join(rgb[i:i + 3] + b"\xff" for i in range(0, len(rgb), 3))
+    return png(tires.SHEET, tires.SHEET, rgba)
+
+
+def tires_info(name):
+    vehicle_path(name)
+    spec = read_tires().get(name)
+    game = tire_numbers(name, original=True)
+    return {"spec": spec, "styles": {k: {"label": s["label"], "about": s["about"], "spec": tires.default_spec(k)} for k, s in tires.STYLES.items()},
+            "treads": tires.TREADS, "rims": tires.RIMS, "sizes": tires.SIZES, "ranges": tires.RANGES,
+            "game": {"front": game[0], "rear": game[2]}}
+
+
+def tires_preview(sent):
+    spec = tires.check(sent)
+    return {"spec": spec, "wheelMeshes": tire_meshes(spec), "picture": base64.b64encode(tire_picture(spec)).decode()}
+
+
+def tire_numbers(name, original=False):
+    """[(radius, width)] of the four wheels as the driving code has them."""
+    items = {i["id"]: i["original" if original else "values"] for i in load_vehicle(name)["items"]}
+    return [(items["WHEELRADIUS#%d" % k][0], items["WHEELWIDTH#%d" % k][0]) for k in range(4)]
+
+
+def set_tire_numbers(name, spec):
+    """The size the ground feels follows the tires; without them it is the game's again."""
+    numbers = tire_numbers(name, original=True)
+    if spec:
+        ends = [spec["front"], spec["front"], spec["rear"], spec["rear"]]
+        shown = (.28, .28, .41, .41)                    # how wide the game's own tires look, for its 0.3
+        numbers = [(round(e["radius"] - TIRE_TOUCH, 4), round(w * e["width"] / s, 4)) for e, s, (_, w) in zip(ends, shown, numbers)]
+    save_vehicle(name, [{"id": "%s#%d" % (key, k), "values": [n[j]]}
+                        for k, n in enumerate(numbers) for j, key in enumerate(("WHEELRADIUS", "WHEELWIDTH"))])
+
+
+def tire_files(name):
+    folder, shown = MODS / "Cars" / name, MODS / "FrontEnd" / "Cars"
+    picture = tires.texture_name(name) + ".bog"
+    return [folder / (own + ext) for own, _, _ in TIRE_PLACES for ext in (".rom", ".shm")] + [folder / picture, shown / picture]
+
+
+def make_tires(name, spec):
+    """Write a vehicle's tire models and picture (its select-screen model is write_cards' work)."""
+    folder, shown = MODS / "Cars" / name, MODS / "FrontEnd" / "Cars"
+    folder.mkdir(parents=True, exist_ok=True)
+    shown.mkdir(parents=True, exist_ok=True)
+    scale = {i["key"]: i["values"][0] for i in load_vehicle(name)["items"] if i["key"].endswith("SCALE") and "WHEEL" in i["key"]}
+    for own, shared, end in TIRE_PLACES:
+        mesh = tires.make(spec, end)
+        # some vehicles draw their wheels narrower or smaller than the model; the size asked for is the size seen
+        mesh = tires.scaled(mesh, 1 / (scale.get(end.upper() + "WHEELWIDTHSCALE") or 1), 1 / (scale.get(end.upper() + "WHEELRADIUSSCALE") or 1))
+        if own.endswith("right"):
+            mesh = tires.mirrored(mesh)
+        source = CARS / "Generic" / (shared + ".rom")
+        (folder / (own + ".rom")).write_bytes(tires.wheel_rom(source.read_bytes(), mesh, tires.texture_name(name)))
+        if source.with_suffix(".shm").is_file():
+            shutil.copy2(source.with_suffix(".shm"), folder / (own + ".shm"))
+    picture = tires.texture(spec)
+    for where in (folder, shown):
+        (where / (tires.texture_name(name) + ".bog")).write_bytes(picture)
+
+
+def save_tires(name, sent):
+    vehicle_path(name)
+    found = read_tires()
+    had = found.pop(name, None)
+    if sent.get("reset"):
+        for f in tire_files(name):
+            f.unlink(missing_ok=True)
+        write_tires(found)
+        if had and had.get("drive", True):
+            set_tire_numbers(name, None)
+        write_cards()
+        return tires_info(name)
+    spec = tires.check(sent["spec"])
+    spec["drive"] = bool(sent["spec"].get("drive", True))
+    make_tires(name, spec)
+    found[name] = spec
+    write_tires(found)
+    if spec["drive"]:
+        set_tire_numbers(name, spec)
+    elif had and had.get("drive", True):
+        set_tire_numbers(name, None)
+    write_cards()
+    use_loose_files()
+    return tires_info(name)
+
+
+@functools.lru_cache(maxsize=40)
+def menu_with_tires(model, spec, picture):
+    """Kept, because every saved card or tire writes the select-screen models of all vehicles again."""
+    return tires.menu_rom(model, json.loads(spec), picture)
+
+
+def menu_model(name):
+    """A vehicle's select-screen model on the disc, whatever the case of its file name (bullet.rom)."""
+    return next(f for f in (DISC / "FrontEnd" / "Cars").iterdir() if f.name.lower() == name.lower() + ".rom")
 
 
 # ---- models to start from in Blender (docs/vehicle-format.md, "Export") -------------------------
@@ -1748,15 +1887,19 @@ def write_cards():
             out.write_bytes(b"\r\n".join(lines))
         else:
             out.unlink(missing_ok=True)
+    own_tires = read_tires()
     for car in all_vehicles():                 # the 3D model on the vehicle select screen
         out = MODS / "FrontEnd" / "Cars" / (car + ".rom")
-        source = cards.get(car, {}).get("menuModel") or (origin(car) if car in copies else None)
+        source = cards.get(car, {}).get("menuModel") or (origin(car) if car in copies or car in own_tires else None)
         if source:
             out.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(DISC / "FrontEnd" / "Cars" / (source + ".rom"), out)
+            model = menu_model(origin(source)).read_bytes()
+            if car in own_tires:
+                model = menu_with_tires(model, json.dumps(own_tires[car]), tires.texture_name(car))
+            out.write_bytes(model)
         else:
             out.unlink(missing_ok=True)
-    if cards or copies:
+    if cards or copies or own_tires:
         use_loose_files()
 
 
@@ -1830,12 +1973,13 @@ def copy_vehicle(base, name):
     game = origin(base)
     folder = MODS / "Cars" / name
     folder.mkdir(parents=True, exist_ok=True)
+    own_tires = tire_files(base) if base in read_tires() else []     # made again below, under the new name
     for source, old in ((MODS / "Cars" / base, base), (CARS / game, game)):    # yours first, then the game's
         if not source.is_dir():
             continue
         for f in source.iterdir():
             target = folder / renamed(f.name, old, name)
-            if f.is_file() and not target.exists():
+            if f.is_file() and not target.exists() and f not in own_tires:
                 shutil.copy2(f, target)
     lines = read_extra_lines()
     lines[name] = (game, "")
@@ -1852,6 +1996,11 @@ def copy_vehicle(base, name):
     if shown.is_file():                                 # a changed menu picture comes along
         (MODS / "FrontEnd" / "Cars").mkdir(parents=True, exist_ok=True)
         shutil.copy2(shown, MODS / "FrontEnd" / "Cars" / (name + ".rom"))
+    found = read_tires()
+    if base in found:
+        found[name] = found[base]
+        make_tires(name, found[name])
+        write_tires(found)
     write_cards()
     found = lib.uses(LIBRARY)                           # what came from the library came along with the files
     found.update({f"car/{name}/" + k[len(base) + 5:]: dict(v, vehicle=name)
@@ -1867,6 +2016,11 @@ def delete_copy(name):
     kept = {k: (v[0], "" if v[1] == name else v[1]) for k, v in read_extra_lines().items() if k != name}   # whoever waited for it is open now
     write_extra(kept)
     lib.forget(LIBRARY, f"car/{name}")
+    found = read_tires()
+    if found.pop(name, None):
+        for f in tire_files(name):
+            f.unlink(missing_ok=True)
+        write_tires(found)
     folder = MODS / "Cars" / name
     if folder.is_dir():
         shutil.rmtree(folder)
@@ -2734,6 +2888,8 @@ CARDS_SETUP = DISC / "Setup" / "VehicleSetup.xml"
 
 
 def reset_vehicle(name):
+    if name in read_tires():
+        save_tires(name, {"reset": True})
     cards = read_cards()
     if cards.pop(name, None) is not None:
         CARD_FILE.write_text(json.dumps(cards, indent=1), "utf-8")
@@ -3776,6 +3932,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(anim_list(parse_qs(urlsplit(self.path).query).get("vehicle", [""])[0]))
             if self.path == "/api/wheels":
                 return self.reply(wheels_info())
+            if self.path == "/api/game-wheels":
+                return self.reply(shared_wheels())
+            if self.path.startswith("/api/tires/"):
+                return self.reply(tires_info(unquote(self.path[len("/api/tires/"):])))
             if self.path.split("?")[0] == "/api/wheel-picture.png":
                 return self.reply(tyre_png(), "image/png")
             if self.path.startswith("/api/export/"):
@@ -3873,6 +4033,10 @@ class Handler(BaseHTTPRequestHandler):
                                               changes.get("scale", 1), changes.get("offset", [0, 0, 0])))
             if self.path == "/api/wheels":
                 return self.reply(import_wheel(changes))
+            if self.path == "/api/tires-preview":
+                return self.reply(tires_preview(changes))
+            if self.path.startswith("/api/tires/"):
+                return self.reply(save_tires(unquote(self.path[len("/api/tires/"):]), changes))
             if self.path == "/api/wheel-picture":
                 return self.reply(tyre_picture(changes))
             if self.path == "/api/pose":

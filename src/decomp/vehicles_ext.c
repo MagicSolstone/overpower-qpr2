@@ -207,6 +207,45 @@ void Vehicles_Alloc(void)
     MEM32(g_esp + 4u) = MANAGER_SIZE + (uint32_t)(s_extra > 0 ? s_extra : 0) * RECORD;
 }
 
+/* A vehicle's own wheels. The game has one set of wheels for all: a quad's four wheels (0x45C
+ * bytes each, the quad at +0x424) are loaded one by one by 0x000358B0 from the name its caller
+ * wrote, "cars\\generic\\<surface>_wheel_<place>.rom" (or ATC_front_wheel). This entry hook puts
+ * "cars\\<vehicle>\\wheel_<place>.rom" there when the mods folder has it. The quad's vehicle
+ * record is known by then (+0xEE0), so computer riders get their own vehicle's wheels too. */
+int xbox_overlay_has(const char *relative);     /* runtime: kernel_path.c */
+
+void Vehicles_Wheel(void)
+{
+    static const char *const places[] = { "front_left", "rear_left", "rear_right" };
+    char own[96];
+    char *path;
+    const char *vehicle, *place = NULL;
+    uint32_t quad, record;
+    int i;
+
+    if (MEM32(g_esp) != 0x0001F705u)        /* the loop over a quad's wheels */
+        return;
+    quad = MEM32(g_ecx + 0x424u);
+    record = quad ? MEM32(quad + 0xEE0u) : 0;
+    if (!record || !MEM32(record + 0x18u)) /* the name; 0x1C from the manager, whose records start at 4 */
+        return;
+    vehicle = (const char *)XBOX_PTR(MEM32(record + 0x18u));
+    path = (char *)XBOX_PTR(ARG(0));        /* the caller's buffer: 0x100 bytes */
+    if (strstr(path, "ATC_front_wheel"))
+        place = places[0];
+    for (i = 0; i < 3 && !place; i++)
+        if (strstr(path, places[i]))
+            place = places[i];
+    if (!place)
+        return;
+    snprintf(own, sizeof own, "cars\\%.40s\\wheel_%s.rom", vehicle, place);
+    if (!xbox_overlay_has(own))
+        return;
+    strcpy(path, own);
+    if (getenv("QPR2_VEHICLE_LOG"))
+        fprintf(stderr, "[VEHICLES] wheel %s\n", own);
+}
+
 /* The text key of the vehicle a new vehicle is made like, for a name that is one of
  * the new ones (0 for any other name): the game's text table has no entry for a new
  * vehicle's name, so its screen text is the base vehicle's. */

@@ -191,6 +191,31 @@ Tested in a race with a large thin wagon-wheel OBJ: all four wheels changed. The
 contact is the vehicle's WHEELRADIUS setting, which the page does not change (set it to match). Per-vehicle
 wheels need a game patch since the files are shared.
 
+## Tires for one vehicle (tested, December 2026)
+
+The Studio's **Tires** page gives a vehicle its own tires, made from a type and sliders, no modelling. `tools/tires.py` turns the
+description kept in `vehicle_tires.json` into the files; `track_editor.save_tires` writes them:
+
+| File | What |
+|---|---|
+| `Cars\<Name>\wheel_front_left.rom`, `wheel_rear_left.rom`, `wheel_rear_right.rom` (and `.shm`) | The race wheels, one set for every surface |
+| `Cars\<Name>\TY_<Name>.bog`, `FrontEnd\Cars\TY_<Name>.bog` | Their picture, 128 x 128, made from the chosen colours |
+| `FrontEnd\Cars\<Name>.rom` | The select-screen model with the new wheels; the body goes up or down with them |
+| `<Name>.params` | `WHEELRADIUS` and `WHEELWIDTH`, unless "Drive on this size too" is off |
+
+**How the game finds them.** A quad (0x0001F580) loads its four wheels one by one: `0x000E07A0` prints the name from the table at
+`0x001CA3EC` (`cars\generic\%s_wheel_...`, or `ATC_front_wheel` for vehicle 10) and `0x000358B0` loads it, with the wheel in ecx and the
+quad at wheel+0x424. The quad's vehicle record is at quad+0xEE0, its name at record+0x18. `Vehicles_Wheel` (`src/decomp/vehicles_ext.c`),
+an entry hook there, puts the vehicle's own file in the name when the mods folder has it. So computer riders have their vehicle's
+tires too. `QPR2_VEHICLE_LOG=1` logs each. Pictures: the race also searches each racer's `Cars\<Name>` folder, so a new name works there.
+
+- A left wheel's outside is at -x. The front right wheel is the left file, turned round by the game.
+- `REARWHEELWIDTHSCALE` and its three sisters scale the drawing only (Bullet, Storm and ATC draw theirs smaller, all but
+  Challenger the front ones narrower). The models are made larger by as much, so the size asked for is the size seen.
+- The game's own tire looks 0.27 m in radius and drives on 0.25 / 0.26, so ours drive on their radius less 0.01.
+- The vertex colour is doubled when drawn: 0x7F7F7F is the picture as it is.
+- Raced on Linux: all eight types on Bandit, and one race with a different type on every quad. Not tried: ATC in a race, two players.
+
 ## Export: models to start from, and which wheels an import changes
 
 The Studio writes the current models (yours where replaced) as a `.zip`: an `.obj` for each, `materials.mtl`, the

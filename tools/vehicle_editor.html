@@ -40,6 +40,19 @@ canvas{background:#0a0c0e;border:1px solid #2a2f36;border-radius:4px;cursor:ns-r
 .wheelpics figure{margin:0;width:200px;background:#13161a;border:1px solid #2a2f36;border-radius:8px;padding:8px;text-align:center}
 .wheelpics img{width:100%;aspect-ratio:1;display:block}
 button.primary:hover{border-color:#fff}
+.tirecards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:0 0 14px}
+.tirecard{display:flex;flex-direction:column;gap:3px;padding:8px;text-align:left;background:#13161a;border-radius:8px}
+.tirecard.on{border-color:#f08020;box-shadow:inset 0 0 0 1px #f08020}
+.tirecard img{width:100%;aspect-ratio:1;border-radius:5px;background:#3d4550;display:block}
+.tirecard small{color:#8d96a0}
+.tirepage{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}
+.tireview{position:sticky;top:0;flex:1 1 380px;min-width:0;max-width:620px}
+.tireview canvas{width:100%;aspect-ratio:4/3;cursor:grab;touch-action:none}.tireview canvas:active{cursor:grabbing}
+.tireset{flex:1 1 340px;min-width:0;max-width:520px;display:flex;flex-direction:column;gap:12px}
+.slide{display:grid;grid-template-columns:120px minmax(0,1fr) 64px;gap:10px;align-items:center;margin-top:8px}
+.slide input[type=range]{width:100%;padding:0}.slide output{text-align:right;font-variant-numeric:tabular-nums;color:#8d96a0}
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-top:8px}
+.swatches label{display:flex;flex-direction:column;gap:4px;color:#8d96a0}.swatches input{width:100%;height:32px;padding:2px}
 .riders{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
 .car img.figure{aspect-ratio:4/5;background:#3d4550}
 .car .who{display:flex;gap:8px;align-items:center}.car .who img{width:36px;height:36px;aspect-ratio:1}.car .who span{display:flex;flex-direction:column}
@@ -176,7 +189,7 @@ const isChanged=i=>!same(i.values,i.original);
 function mark(){dirty=true; say("Not saved yet")}
 
 async function load(name){
-  const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false; V3.model=null; layout=null; layoutDirty=false; card=null; paint=null;
+  const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false; V3.model=null; layout=null; layoutDirty=false; card=null; paint=null; tires=null; tireDirty=false;
   say(v.changed?"This vehicle has your changes.":"As the game has it."); drawNav(); draw()}
 function drawNav(){
   if(STUDIO_SECTION!=="vehicles") return;
@@ -191,6 +204,9 @@ function drawNav(){
   const l=document.createElement("button"); l.className=group===GROUPS.length?"on":""; l.style.marginTop="10px";
   l.innerHTML=`Parts and layout<small>${layout&&layout.points.some(p=>moved(p))?"changed":""}</small>`;
   l.onclick=async()=>{group=GROUPS.length; $("#find").value=""; await loadLayout(); drawNav(); draw()}; nav.append(l);
+  const ti=document.createElement("button"); ti.className=group===TIRE_GROUP?"on":"";
+  ti.innerHTML=`Tires<small>${tires&&tires.spec?"its own":""}</small>`;
+  ti.onclick=async()=>{group=TIRE_GROUP; $("#find").value=""; await loadTires(); drawNav(); draw()}; nav.append(ti);
   const m=document.createElement("button"); m.className=group===GROUPS.length+1?"on":"";
   m.innerHTML=`Menu card<small>${card&&(card.name!==card.nameOriginal||RATING_KEYS.some(k=>card.ratings[k]!==card.ratingsOriginal[k]))?"changed":""}</small>`;
   m.onclick=async()=>{group=GROUPS.length+1; $("#find").value=""; await loadCard(); drawNav(); draw()}; nav.append(m);
@@ -573,6 +589,7 @@ function draw(){
   if(riderOpen||STUDIO_SECTION==="music"||STUDIO_SECTION==="sounds") queueMicrotask(()=>{main.scrollTop=was});             // a change on a rider's page stays where it was
   if(group===-1&&!$("#find").value.trim()) return drawTune(main);
   if(group===GROUPS.length&&!$("#find").value.trim()) return drawLayout(main);
+  if(group===TIRE_GROUP&&!$("#find").value.trim()) return drawTires(main);
   if(group===GROUPS.length+1&&!$("#find").value.trim()) return drawCard(main);
   if(group===GROUPS.length+2&&!$("#find").value.trim()) return drawPaint(main);
   if(group===GROUPS.length+3&&!$("#find").value.trim()) return drawPose(main);
@@ -696,8 +713,7 @@ function drawLayout(main){
     const il=document.createElement("div"); il.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px"; const libPart=libPick.select("model","From library...",n=>fromLibrary(n,
       {type:"part",vehicle:current,part:ipart.value,scale:parseFloat(iscale.value)||1},loadLayout));
     il.append("Part",ipart,"Scale",iscale,ifile,libPart); ih.append(il); nums.append(ih)}
-  paint(); fill();
-  const wbx=document.createElement("div"); wbx.style.cssText="margin-top:22px;border-top:1px solid #333;padding-top:8px"; main.append(wbx); drawWheels(wbx)}
+  paint(); fill()}
 // Which part a file is for, by its name: the longest part name found in it (letters and digits only, any case).
 function partForFile(file,parts){const plain=t=>t.toLowerCase().replace(/[^a-z0-9]/g,""), n=plain(file.replace(/\.[^.]*$/,""));
   return parts.filter(p=>n.includes(plain(p))).sort((a,b)=>b.length-a.length)[0]}
@@ -961,7 +977,7 @@ function patchTris5(b64,mirror){ // all the patches of a part as x y z u v per c
   for(let i=0;i<tmp.length;i+=3) out.push(tmp[i],tmp[i+1],tmp[i+2],0,0); return new Float32Array(out)}
 async function load3d(){
   if(V3.model&&V3.name===current) return;
-  V3.name=current; V3.model=await api("/api/model/"+encodeURIComponent(current)); V3.meshes=null; V3.tex={}}
+  V3.texData=null; V3.name=current; V3.model=await api("/api/model/"+encodeURIComponent(current)); V3.meshes=null; V3.tex={}}
 function mat4mul(a,b){const o=new Float32Array(16); for(let i=0;i<4;i++)for(let j=0;j<4;j++){let s=0; for(let k=0;k<4;k++) s+=a[k*4+j]*b[i*4+k]; o[i*4+j]=s} return o}
 function buffer3d(gl,arr,tex,part,color){ // x y z u v nx ny nz per corner (the game's x is flipped so the picture is not mirrored)
   const n=arr.length/5, out=new Float32Array(n*8);
@@ -1032,7 +1048,7 @@ function begin3d(V3,tgt){
       const img=new Image(); img.onload=()=>{gl.bindTexture(gl.TEXTURE_2D,t.gl); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);
         const pot=(img.width&(img.width-1))===0&&(img.height&(img.height-1))===0;
         if(pot){gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)} else {gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)}
-        t.ready=true; done(); if(!V3.still) (V3.redraw||draw3d)()}; img.onerror=()=>done(); img.src=(V3.texUrl||"/api/tex/")+encodeURIComponent(V3.name)+"/"+encodeURIComponent(m.tex)+"?t="+Date.now()}
+        t.ready=true; done(); if(!V3.still) (V3.redraw||draw3d)()}; img.onerror=()=>done(); img.src=V3.texData&&V3.texData[m.tex]?V3.texData[m.tex]:(V3.texUrl||"/api/tex/")+encodeURIComponent(V3.name)+"/"+encodeURIComponent(m.tex)+"?t="+Date.now()}
     gl.bindTexture(gl.TEXTURE_2D,t.gl); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR); if(!t.ready) gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
     drawMesh(m,o,true,[1,1,1])};
   return {gl,drawMesh,textured}}
@@ -1063,7 +1079,7 @@ function free3d(V){ // the buffers and pictures of the model last drawn
   V.meshes=V.plain=V.tyres=null; V.tex={}}
 function shot(setup,render){
   const turn=studioTurn.then(async()=>{
-    Object.assign(studio,{yaw:2.5,pitch:.32,dist:3.4,only:null,texUrl:null,meshes:null,tex:{}},setup);
+    Object.assign(studio,{yaw:2.5,pitch:.32,dist:3.4,only:null,texUrl:null,texData:null,meshes:null,tex:{}},setup);
     studio.cv.width=setup.width; studio.cv.height=setup.height;
     render(studio);                                     // asks for the textures
     await Promise.all(Object.values(studio.tex).map(t=>t.done));
@@ -1197,7 +1213,7 @@ function make3dBox(){
   const cv=document.createElement("canvas"); cv.width=820; cv.height=430; cv.style.cssText="cursor:grab;max-width:100%;display:block";
   const ov=document.createElement("canvas"); ov.width=820; ov.height=430; ov.style.cssText="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;background:transparent;border:0";
   const hold=document.createElement("div"); hold.style.cssText="position:relative;display:inline-block;max-width:100%"; hold.append(cv,ov); box.append(hold);
-  V3.cv=cv; V3.ov=ov; V3.gl=null; V3.meshes=null; V3.tex={}; V3.rider=null; V3.hover=-1;
+  V3.cv=cv; V3.ov=ov; V3.back=null; V3.gl=null; V3.meshes=null; V3.tex={}; V3.rider=null; V3.hover=-1;
   let down=null, jd=null;
   cv.onpointerdown=e=>{try{cv.setPointerCapture(e.pointerId)}catch(_){} const j=pickJoint(e); if(j>=0){stopKeyAnim(); stopPoseAnim(); poseSel.bone=j; jd={b:j,moved:false}; cv.style.cursor="grabbing"; sideNow(); paintJoints()} else down=[e.clientX,e.clientY]};
   cv.onpointerup=()=>{down=null; if(jd){const m=jd.moved; jd=null; cv.style.cursor="grab"; if(m) draw(); else paintJoints()}};
@@ -1208,18 +1224,92 @@ function make3dBox(){
   cv.onwheel=e=>{e.preventDefault(); V3.dist=Math.max(1.2,Math.min(10,V3.dist*(e.deltaY>0?1.1:.9))); draw3d()};
   load3d().then(()=>draw3d()); return box}
 
+// ---- tires: this vehicle's own, made from a type and a few sliders (tools/tires.py) ---------
+const TIRE_GROUP=GROUPS.length+6;
+let tires=null, tireSpec=null, tireDirty=false, tireAsk=0, tireTimer=0; const tirePics={};
+const TREAD_NAME={blocks:"Blocks",bars:"Slanted bars",paddles:"Paddles",ribs:"Grooves",smooth:"Smooth",flange:"Rail flange"};
+const RIM_NAME={steel:"Steel with holes",spokes:"Spokes",beadlock:"Bolted ring",wood:"Wood spokes",solid:"Solid"};
+async function loadTires(){tires=await api("/api/tires/"+encodeURIComponent(current)); tireSpec=tires.spec?JSON.parse(JSON.stringify(tires.spec)):null; tireDirty=false; V3.model=null; await load3d()}
+async function showTires(){ // the 3D view with the tires as they are set now, before they are saved
+  const ask=++tireAsk;
+  try{
+    if(!tireSpec) return;
+    const r=await api("/api/tires-preview",tireSpec); if(ask!==tireAsk||!V3.model||V3.name!==current) return;
+    V3.model.wheelMeshes=r.wheelMeshes; V3.model.wheelPatches={}; V3.texData={TY_:"data:image/png;base64,"+r.picture};
+    if(V3.gl){const t=V3.tex.TY_; if(t) V3.gl.deleteTexture(t.gl); delete V3.tex.TY_;
+      for(const m of [...(V3.meshes||[]),...(V3.plain||[]),...Object.values(V3.tyres||{}).flatMap(w=>[...w.meshes,...(w.rubber?[w.rubber]:[])])]) V3.gl.deleteBuffer(m.buf)}
+    V3.meshes=null; draw3d()}
+  catch(e){if(ask===tireAsk) say(e.message)}}
+function tireChanged(){tireDirty=true; say("Not saved yet"); const b=$("#savetires"); if(b) b.disabled=false; clearTimeout(tireTimer); tireTimer=setTimeout(showTires,60)}
+async function tirePicture(style){ // a picture of one type for its card
+  if(tirePics[style]) return tirePics[style];
+  const r=await api("/api/tires-preview",tires.styles[style].spec), model={parts:[],wheels:[0,1,2,3].map(()=>({offset:[0,0,0],radius:.2,width:.2})),wheelPatches:{},wheelMeshes:r.wheelMeshes};
+  return tirePics[style]=await still(current,model,[],{width:300,height:300,dist:1.25,yaw:1,pitch:.2,only:"rl",texData:{TY_:"data:image/png;base64,"+r.picture}})}
+function drawTires(main){
+  if(!tires){loadTires().then(draw).catch(e=>say(e.message)); return}
+  if(!layout){loadLayout().then(async()=>{await load3d(); draw()}).catch(e=>say(e.message)); return}
+  main.append(el("h2","","Tires"),el("p","note","Tires for "+current+" only: other vehicles keep theirs. Pick a type, then change what you like. The size you see is also the size it drives on."));
+  const cards=el("div","tirecards"); main.append(cards);
+  const card=(key,label,about)=>{const b=el("button","tirecard"+((tireSpec?tireSpec.style:"")===key?" on":"")), img=el("img"); img.alt=""; b.append(img,el("b","",label),el("small","",about)); b.setAttribute("aria-pressed",(tireSpec?tireSpec.style:"")===key); cards.append(b); return [b,img]};
+  const [game,gameImg]=card("","The game's","The set every vehicle shares.");
+  game.onclick=()=>{if(!tireSpec) return; tireSpec=null; tireDirty=!!tires.spec; ++tireAsk; V3.texData=null; redo(); say(tireDirty?"Not saved yet":"")};
+  api("/api/game-wheels").then(m=>still(current,{parts:[],wheels:[0,1,2,3].map(()=>({offset:[0,0,0],radius:.2,width:.2})),...m},[],{width:300,height:300,dist:1.25,yaw:1,pitch:.2,only:"rl"})).then(u=>gameImg.src=u).catch(()=>{});
+  for(const [key,s] of Object.entries(tires.styles)){const [b,img]=card(key,s.label,s.about);
+    b.onclick=()=>{const drive=tireSpec?tireSpec.drive!==false:true; tireSpec=JSON.parse(JSON.stringify(s.spec)); tireSpec.drive=drive; redo(); tireChanged()};
+    tirePicture(key).then(u=>img.src=u).catch(()=>{})}
+  const page=el("div","tirepage"), left=el("div","tireview"), right=el("div","tireset"); page.append(left,right); main.append(page);
+  const cv=el("canvas"); cv.width=820; cv.height=615; left.append(cv,el("div","note","Drag to turn, scroll to zoom."));
+  Object.assign(V3,{cv,ov:null,gl:null,meshes:null,tex:{},rider:null,hover:-1,back:[.2,.225,.26],dist:Math.min(V3.dist,2.7)});
+  let down=null; cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId); down=[e.clientX,e.clientY]}; cv.onpointerup=cv.onpointercancel=()=>down=null;
+  cv.onpointermove=e=>{if(!down) return; V3.yaw-=(e.clientX-down[0])*.01; V3.pitch=Math.max(-1.2,Math.min(1.4,V3.pitch+(e.clientY-down[1])*.01)); down=[e.clientX,e.clientY]; draw3d()};
+  cv.onwheel=e=>{e.preventDefault(); V3.dist=Math.max(1.2,Math.min(10,V3.dist*(e.deltaY>0?1.1:.9))); draw3d()};
+  const fresh=async()=>{await load3d(); if(!tireSpec){V3.model=null; await load3d(); if(tires.spec){Object.assign(V3.model,await api("/api/game-wheels"))} V3.meshes=null} draw3d(); if(tireSpec) showTires()};
+  fresh().catch(e=>say(e.message));
+  function redo(){const top=$("#main").scrollTop; draw(); $("#main").scrollTop=top}
+  const panel=t=>{const p=el("div","panel"); p.append(el("h4","",t)); right.append(p); return p};
+  const slide=(p,label,at,key,limits,step,show)=>{const l=el("label","slide"), r=el("input"), o=el("output"); r.type="range"; r.min=limits[0]; r.max=limits[1]; r.step=step; r.value=at[key];
+    const paint=()=>{o.textContent=show(at[key])}; r.oninput=()=>{at[key]=parseFloat(r.value); paint(); tireChanged()}; paint(); l.append(el("span","",label),r,o); p.append(l)};
+  const choose=(p,label,key,names,options)=>{const l=el("label","slide"), s=el("select"); s.style.gridColumn="2 / 4"; for(const v of options){const o=el("option","",names[v]||v); o.value=v; s.append(o)} s.value=tireSpec[key]; s.onchange=()=>{tireSpec[key]=s.value; redo(); tireChanged()}; l.append(el("span","",label),s); p.append(l)};
+  const cm=v=>Math.round(v*100)+" cm", pc=v=>Math.round(v*100)+"%", whole=v=>String(Math.round(v)), mm=v=>Math.round(v*1000)+" mm";
+  const save=el("button","primary","Save tires"), acts=el("div","row"); save.id="savetires"; save.disabled=!tireDirty; save.onclick=saveTires;
+  if(tireSpec){
+    const size=panel("Size"), R=tires.ranges;
+    for(const [end,label] of [["front","Front"],["rear","Rear"]]){slide(size,label+" height",tireSpec[end],"radius",tires.sizes.radius,.005,v=>cm(v*2)); slide(size,label+" width",tireSpec[end],"width",tires.sizes.width,.01,cm)}
+    slide(size,"Roundness",tireSpec,"round",R.round,.05,pc);
+    const drive=el("label","row"), box=el("input"); box.type="checkbox"; box.checked=tireSpec.drive!==false; box.onchange=()=>{tireSpec.drive=box.checked; tireChanged()}; drive.append(box,"Drive on this size too"); drive.title="Off: only the look changes, and big tires sink into the ground."; size.append(drive);
+    const tread=panel("Tread"); choose(tread,"Pattern","tread",TREAD_NAME,tires.treads);
+    if(tireSpec.tread!=="smooth") slide(tread,tireSpec.tread==="flange"?"Flange height":"Depth",tireSpec,"depth",R.depth,.001,mm);
+    if(["blocks","bars","paddles"].includes(tireSpec.tread)) slide(tread,"How many",tireSpec,"lugs",R.lugs,1,whole);
+    const rim=panel("Rim"); choose(rim,"Kind","rim",RIM_NAME,tires.rims); slide(rim,"Size",tireSpec,"rimSize",R.rimSize,.01,pc);
+    if(["steel","spokes","wood"].includes(tireSpec.rim)) slide(rim,tireSpec.rim==="steel"?"Holes":"Spokes",tireSpec,"spokes",R.spokes,1,whole);
+    const col=panel("Colors"), sw=el("div","swatches"); col.append(sw);
+    for(const [key,label] of [["tire","Tire"],["rimColour","Rim"],["accent",tireSpec.rim==="beadlock"?"Hub and ring":"Hub"],["stripe","Side stripe"]]){const l=el("label","",label), i=el("input"); i.type="color"; i.value=tireSpec[key]; i.oninput=()=>{tireSpec[key]=i.value; tireChanged()}; l.append(i); sw.append(l)}
+    slide(col,"Stripe width",tireSpec,"stripeWidth",R.stripeWidth,.05,v=>v?pc(v):"none")}
+  else right.append(el("p","note","This vehicle uses the game's tires. Pick a type above to give it its own."));
+  acts.append(save); if(tires.spec&&tireDirty){const u=el("button","","Undo changes"); u.onclick=async()=>{await loadTires(); redo(); say("")}; acts.append(u)} right.append(acts);
+  const shared=el("details"), sum=el("summary","","Change the tires that every vehicle shares"); shared.style.cssText="margin-top:26px;border-top:1px solid #23272d;padding-top:12px"; sum.style.cursor="pointer"; shared.append(sum); main.append(shared);
+  shared.open=sharedOpen; if(sharedOpen) drawWheels(shared); shared.ontoggle=()=>{if(shared.open&&!sharedOpen){sharedOpen=true; drawWheels(shared)} else if(!shared.open&&sharedOpen){sharedOpen=false; while(sum.nextSibling) sum.nextSibling.remove()}}}
+let sharedOpen=false;
+async function saveTires(){
+  try{say("Saving...");
+    if(dirty){await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))}); dirty=false}
+    const own=!!tireSpec; await api("/api/tires/"+encodeURIComponent(current),own?{spec:tireSpec}:{reset:true});
+    items=(await api("/api/vehicle/"+encodeURIComponent(current))).items; await loadTires(); drawNav();
+    const top=$("#main").scrollTop; draw(); $("#main").scrollTop=top;
+    say(own?"Tires saved. In the game, quit to the menu and start a race.":"The game's tires are back on this vehicle.")}
+  catch(e){say("Not saved: "+e.message)}}
 // ---- wheels: the tyre shape (shared by every vehicle) --------------------------------------
 let wheels=null;
 function drawWheels(main){
   if(!wheels){api("/api/wheels").then(w=>{wheels=w; draw()}); return}
-  const h=document.createElement("h3"); h.textContent="Wheels (the same on every vehicle)"; main.append(h);
+  const h=document.createElement("h3"); h.textContent="The shared tires"; main.append(h);
   const pics=document.createElement("div"); pics.className="wheelpics"; main.append(pics);
   const shown=["fl","rl"].map((key,i)=>{const f=document.createElement("figure"), img=document.createElement("img"), c=document.createElement("figcaption");
     c.textContent=(i?"Rear":"Front")+(wheels.changed?" (yours)":" (the game's)"); img.alt=c.textContent; f.append(img,c); pics.append(f); return [key,img]});
-  api("/api/model/"+encodeURIComponent(current)).then(async model=>{for(const [key,img] of shown)
+  api("/api/game-wheels").then(async m=>{const model={wheels:[0,1,2,3].map(()=>({offset:[0,0,0],radius:.2,width:.2})),...m}; for(const [key,img] of shown)
     img.src=await still(current,{...model,parts:[]},[],{width:400,height:400,dist:1.05,yaw:key==="fl"?-2.1:-1,pitch:.2,only:key})}).catch(e=>say(e.message));
   const p=document.createElement("p"); p.className="note";
-  p.textContent="Replace the tyres of every vehicle (the game keeps one set of wheels for all of them: a set each for road, sand and snow tracks). To start from the game's own, download them for Blender. Either a plain tyre of the size you choose, or a model from Blender (.obj, .glb, .gltf) built around the wheel's centre with its axle along X: a little minecart wheel, a big wagon wheel. The size set in the vehicle's Wheels and suspension settings (radius, width) is what the game uses for the ground, so set it to match. Quit to the menu and start a race to see it.";
+  p.textContent="Replace the tires of every vehicle that has none of its own (the game keeps one set of wheels for all of them: a set each for road, sand and snow tracks). To start from the game's own, download them for Blender. Either a plain tyre of the size you choose, or a model from Blender (.obj, .glb, .gltf) built around the wheel's centre with its axle along X: a little minecart wheel, a big wagon wheel. The size set in the vehicle's Wheels and suspension settings (radius, width) is what the game uses for the ground, so set it to match. Quit to the menu and start a race to see it.";
   main.append(p);
   const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0";
   const num=(v,w)=>{const i=document.createElement("input"); i.type="number"; i.step="0.01"; i.value=v; i.style.width=w||"70px"; return i};
@@ -1367,6 +1457,7 @@ let vehicleNames=[];
 async function save(){
   try{if(layout&&layoutDirty) await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))}); // the wheel points that moved with the numbers
     await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))});
+    if(tireDirty) await api("/api/tires/"+encodeURIComponent(current),tireSpec?{spec:tireSpec}:{reset:true});
     await load(current); say("Saved. In the game, quit to the menu and start a race to use it.")}
   catch(e){say("Not saved: "+e.message)}}
 $("#save").onclick=save;
@@ -1381,8 +1472,8 @@ $("#from").onchange=async()=>{const n=$("#from").value; if(!n) return;
     mark(); drawNav(); draw(); say("Copied the numbers from "+n+". Save to keep them.")}catch(e){say(e.message)}
   $("#from").value=""};
 onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==="s"){e.preventDefault(); if(STUDIO_SECTION==="vehicles"&&!document.body.classList.contains("plain")) save()}};
-window.studioUnsaved=()=>Object.keys(ratingDraft).length>0||dirty||layoutDirty||!!(pose&&Object.values(pose.files).some(f=>f.changedNow));
-onbeforeunload=e=>{if(dirty||Object.keys(ratingDraft).length){e.preventDefault(); e.returnValue=""}};
+window.studioUnsaved=()=>Object.keys(ratingDraft).length>0||dirty||layoutDirty||tireDirty||!!(pose&&Object.values(pose.files).some(f=>f.changedNow));
+onbeforeunload=e=>{if(dirty||tireDirty||Object.keys(ratingDraft).length){e.preventDefault(); e.returnValue=""}};
 async function fillCars(pick){
   const v=(await api("/api/vehicles")).vehicles; vehicles=v; copies=Object.fromEntries(v.filter(x=>x.base).map(x=>[x.name,x.base]));
   for(const id of ["#car","#from"]) $(id).innerHTML=id==="#from"?'<option value="">choose...</option>':"";

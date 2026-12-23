@@ -47,7 +47,7 @@ MOST_NAME = 64
 SETUP_EXTENSION = ".qpr2setup"
 # What the Studio and the game write in the mods folder. Anything else there is left alone.
 SETUP = ("files", "tracks", "library", "prefabs", "models", "rider_icons", "textures",
-         "records", "vehicle_cards.json", "vehicle_riders.json", "sounds.json")
+         "records", "vehicle_cards.json", "vehicle_riders.json", "vehicle_tires.json", "sounds.json")
 # Exports made before records were carried lack them; yours then stay where they are.
 KEPT_IF_ABSENT = ("records",)
 # The player's part of the runtime's hdd folder: saves and title data. The partition

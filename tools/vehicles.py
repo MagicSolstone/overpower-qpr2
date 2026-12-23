@@ -235,7 +235,7 @@ def replace_mesh(data, index, positions, normals, uvs, triangles, colour=0xFF7F7
     head = bytearray(data[at:at + 48])
     struct.pack_into("<i", head, 20, len(triangles))
     struct.pack_into("<i", head, 32, len(positions))
-    body = b"".join(struct.pack("<3I", *t) for t in triangles)
+    body = bytearray(b"".join(struct.pack("<3I", *t) for t in triangles))
     for p, n, uv in zip(positions, normals, uvs):
         body += struct.pack("<8f4fIf", *p, *n, *uv, 0, 0, 0, 0, colour, 0)
     out = bytearray(data[:at]) + head + body + data[end:]

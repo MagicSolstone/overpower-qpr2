@@ -61,6 +61,9 @@ out += ["",
         "void sub_00039DA0_enter(void) { Vehicles_RingCount(); }",
         "void Vehicles_CarouselCount(void);",
         "void sub_00057B40_enter(void) { Vehicles_CarouselCount(); }",
+        # a vehicle's own wheels (vehicles_ext.c)
+        "void Vehicles_Wheel(void);",
+        "void sub_000358B0_enter(void) { Vehicles_Wheel(); }",
         # the text of a locked copy on the ATV Select screen (vehicle_select.c)
         "void Vehicles_LockedText(void);",
         "void sub_0010FCF0_enter(void) { Vehicles_LockedText(); }",
