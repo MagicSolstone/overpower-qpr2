@@ -35,6 +35,8 @@ void VkRenderer_OpenWindow(void *window, int vsync);
 /* Lets go of the window, so that something else can present to it. */
 void VkRenderer_CloseWindow(void);
 void VkRenderer_SetTrackLight(const float scene[3], const float sky[3]);   /* what a custom track multiplies its scene by, and its sky besides; NULL: nothing */
+/* How bright its light is against that of the track it is made from, for what the game draws with light painted on; NULL: the same. */
+void VkRenderer_SetTrackPaint(const float paint[3]);
 /* A custom track's lamps: x, y, z, radius, red, green, blue, 0 for each (the colour with its brightness in it). */
 #define TRACK_LAMPS 64
 void VkRenderer_SetTrackLamps(const float (*lamps)[8], int count);

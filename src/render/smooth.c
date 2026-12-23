@@ -27,6 +27,7 @@
 #define MOST_VIEWS    32
 #define CAMERA_SHARED 30        /* draws that must share it to be the camera */
 #define STEP          2.5f      /* metres anything goes in a frame, at most (a quad boosting goes over 1 m) */
+#define MOST_PUFFS    8192      /* of smoke, dust and the like in a frame */
 #define ALWAYS        0x207     /* the depth test that lets everything through */
 #define AT_THE_EYE    3.0f      /* metres: the game hangs the sun's cards this close before the camera */
 
@@ -72,6 +73,9 @@ typedef struct {
     int rider_count;
     uint32_t race_at[GAME_CAMERAS];     /* where each CaptureRaceView is */
     int race_count;
+    int puffs_from[MOST_DRAWS];         /* 1 + where the steps of its puffs are, 0: none (follow_puffs) */
+    float puff_step[MOST_PUFFS][4];     /* how far each went in the last frame, and whether that is known */
+    int puff_count;
 } Held;
 
 enum { WHOLE, SPINNING };       /* how a constants blob without a camera is blended */
@@ -88,6 +92,8 @@ typedef struct { uint32_t at, from, vertices, stride; } Positions;
 /* A see-through decal (a shadow on the ground) whose number of vertices changed since the last frame, so there is
  * nothing to blend it with: it is moved by how far its middle went. */
 typedef struct { uint32_t at, vertices, stride; float delta[3]; } Shifts;
+/* One puff of smoke: four corners. `from` NOT_PAIRED: it is new, and grows. */
+typedef struct { uint32_t at, from; } Puff;
 /* A net over the whole screen that shows the screen again, each point pulled a little aside (warp_the_screen). */
 typedef struct { uint32_t at, from, vertices, stride; float now[2], was[2]; } Warp;     /* the means of both pulls */
 
@@ -110,6 +116,8 @@ static CaptureFrame s_picture;
 static Constants s_constants[MOST_DRAWS];
 static Positions s_positions[MOST_DRAWS];
 static Shifts s_shifts[256];
+static Puff s_puffs[MOST_PUFFS];
+static int s_puff_count;
 static Warp s_warps[16];
 static int s_warp_count;
 static int s_constants_count, s_positions_count, s_shift_count;
@@ -2094,13 +2102,185 @@ static void warp(const Held *held, const Held *before, float part)
     }
 }
 
+/* ---- smoke, dust and sparks ----
+ * The game draws all the puffs of one kind near each other as one draw, four corners each, the corners made for this frame.
+ * Nearly every frame one is added or gone, and then nothing before was alike: the whole cloud stood still for
+ * a frame and jumped in the next. So each puff is followed on its own. The game keeps them in order, and a puff keeps its picture and its
+ * colour, a grey picked for it, while it grows and thins out; the least the puffs move in all, in that order, tells which is which. */
+#define PUFF_VERTEX 52          /* bytes: place, direction, colour at 24, place on the picture at 28 */
+#define PUFFS       512         /* in one draw */
+#define PUFF_LOST   0.6f        /* square metres: what leaving one without a partner counts for */
+#define PUFF_WORK   600000      /* pairs looked at in a frame */
+
+typedef struct { float at[3], size; uint32_t colour, picture[2]; } PuffSeen;
+
+static int s_puff_work;
+
+static int is_smoke(const CaptureDraw *d)
+{
+    return d->blend && d->depth_test && !d->depth_write && d->depth_func != ALWAYS && d->primitive == 5 && d->vertices >= 4
+           && !(d->vertices & 3) && d->count == d->vertices / 4 * 6 && d->vertices <= 4 * PUFFS
+           && d->stream_stride[0] == PUFF_VERTEX && (d->stream_blob[0] & BLOB_PASSING) != 0;
+}
+
+static int same_smoke(const CaptureDraw *a, const CaptureDraw *b)
+{
+    return a->target.width == b->target.width && a->target.height == b->target.height
+           && !memcmp(a->viewport, b->viewport, sizeof a->viewport) && !memcmp(a->texture, b->texture, sizeof a->texture)
+           && a->vertex_shader == b->vertex_shader && a->pixel_shader == b->pixel_shader
+           && a->blend_source == b->blend_source && a->blend_dest == b->blend_dest;
+}
+
+static void see_puffs(const uint8_t *data, int count, PuffSeen *out)
+{
+    int i, k;
+
+    for (i = 0; i < count; i++, data += 4 * PUFF_VERTEX) {
+        const float *a = (const float *)data, *b = (const float *)(data + 2 * PUFF_VERTEX);     /* across */
+        float size = 0;
+
+        for (k = 0; k < 3; k++) {
+            out[i].at[k] = (a[k] + b[k]) / 2;
+            size += (a[k] - b[k]) * (a[k] - b[k]);
+        }
+        out[i].size = sqrtf(size);
+        memcpy(&out[i].colour, data + 24, 4);
+        memcpy(out[i].picture, data + 28, 8);
+    }
+}
+
+/* How badly `n` fits as what `w` became, or -1. `step`: how far `w` went before, if step[3]. */
+static float puff_off(const PuffSeen *n, const PuffSeen *w, const float *step)
+{
+    float off = 0, grown = n->size - w->size, most = n->size > w->size ? n->size : w->size;
+    int k;
+
+    if (n->picture[0] != w->picture[0] || n->picture[1] != w->picture[1])
+        return -1;
+    for (k = 0; k < 24; k += 8)
+        if (abs((int)(n->colour >> k & 255) - (int)(w->colour >> k & 255)) > 3)
+            return -1;
+    for (k = 0; k < 3; k++) {
+        float gone = n->at[k] - w->at[k];
+
+        if (!(fabsf(gone) < reach()))
+            return -1;
+        gone -= step[3] ? step[k] : 0;
+        off += gone * gone;
+    }
+    off += most > 0 ? 0.25f * grown * grown / (most * most) : 0;
+    return off < 2 * PUFF_LOST ? off : -1;
+}
+
+/* Which of the puffs before each one is, or -1; returns how many have one. */
+static int match_puffs(const PuffSeen *now, int nows, const PuffSeen *was, int wases, const float (*step)[4], int *out)
+{
+    static uint8_t way[PUFFS + 1][PUFFS + 1];   /* 0: they are the same, 1: `now` is new, 2: `was` is gone */
+    static float lines[2][PUFFS + 1];
+    int i, j, found = 0;
+
+    s_puff_work -= nows * wases;
+    for (j = 0; j <= wases; j++) {
+        lines[0][j] = PUFF_LOST * (float)j;
+        way[0][j] = 2;
+    }
+    for (i = 1; i <= nows; i++) {
+        float *line = lines[i & 1];
+        const float *above = lines[~i & 1];
+
+        line[0] = PUFF_LOST * (float)i;
+        way[i][0] = 1;
+        for (j = 1; j <= wases; j++) {
+            float best = above[j] + PUFF_LOST, off = puff_off(&now[i - 1], &was[j - 1], step[j - 1]);
+
+            way[i][j] = 1;
+            if (line[j - 1] + PUFF_LOST < best) {
+                best = line[j - 1] + PUFF_LOST;
+                way[i][j] = 2;
+            }
+            if (off >= 0 && above[j - 1] + off <= best) {
+                best = above[j - 1] + off;
+                way[i][j] = 0;
+            }
+            line[j] = best;
+        }
+    }
+    for (i = nows, j = wases; i > 0;) {
+        if (way[i][j] == 2)
+            j--;
+        else if (way[i--][j] == 1)
+            out[i] = -1;
+        else {
+            out[i] = --j;
+            found++;
+        }
+    }
+    return found;
+}
+
+/* Follows the puffs of draw `which`, if it is smoke and enough of it was there before. `taken`: draws of the frame before
+ * whose puffs are followed already. */
+static int follow_puffs(Held *held, const Held *before, int which, uint8_t *taken)
+{
+    static PuffSeen now[PUFFS], was[PUFFS];
+    static float none[PUFFS][4];
+    static int one[PUFFS], best[PUFFS];
+    const Seen *s = &held->draws[which];
+    int count = (int)s->d->vertices / 4, i, k, from = -1, most = 0, most_of = 0;
+    uint32_t at, was_at = 0;
+
+    if (!is_smoke(s->d) || held->puff_count + count > MOST_PUFFS || s_puff_count + count > MOST_PUFFS
+        || !(at = data_of(held, s->d->stream_blob[0], s->d->vertices * PUFF_VERTEX)))
+        return 0;
+    see_puffs(held->copy.data + at, count, now);
+    for (i = 0; i < before->count && most < count * 3 / 4 + 1; i++) {
+        const Seen *w = &before->draws[i];
+        int wases = (int)w->d->vertices / 4, found;
+        uint32_t there;
+
+        if (taken[i] || w->view != s_old_view[s->view] || !is_smoke(w->d) || !same_smoke(s->d, w->d)
+            || count * wases > s_puff_work || !(there = data_of(before, w->d->stream_blob[0], w->d->vertices * PUFF_VERTEX)))
+            continue;
+        see_puffs(before->copy.data + there, wases, was);
+        found = match_puffs(now, count, was, wases, before->puffs_from[i] ? &before->puff_step[before->puffs_from[i] - 1] : none, one);
+        if (found > most) {
+            most = found;
+            most_of = wases;
+            from = i;
+            was_at = there;
+            memcpy(best, one, (size_t)count * sizeof *best);
+        }
+    }
+    if (from < 0 || most * 3 < (count < most_of ? count : most_of))
+        return 0;
+    taken[from] = 1;
+    see_puffs(before->copy.data + was_at, most_of, was);
+    held->puffs_from[which] = held->puff_count + 1;
+    for (i = 0; i < count; i++) {
+        Puff *p = &s_puffs[s_puff_count++];
+        float *step = held->puff_step[held->puff_count++];
+
+        p->at = at + (uint32_t)i * 4 * PUFF_VERTEX;
+        p->from = best[i] < 0 ? NOT_PAIRED : was_at + (uint32_t)best[i] * 4 * PUFF_VERTEX;
+        step[3] = best[i] >= 0;
+        for (k = 0; k < 3; k++)
+            step[k] = best[i] < 0 ? 0 : now[i].at[k] - was[best[i]].at[k];
+    }
+    return 1;
+}
+
 static void pair_up(Held *held, const Held *before)
 {
     static uint8_t done[BLOB_IDS];
     static int made[BLOB_IDS];      /* 1 + where its constants went in s_constants */
     static int nth[MOST_DRAWS], followed[MOST_DRAWS];
+    static uint8_t puffs_taken[MOST_DRAWS];
     int i, j, jumped = 0, alone = 0;
 
+    memset(puffs_taken, 0, sizeof puffs_taken);
+    memset(held->puffs_from, 0, sizeof held->puffs_from);
+    held->puff_count = s_puff_count = 0;
+    s_puff_work = PUFF_WORK;
     s_constants_count = s_positions_count = s_shift_count = s_blending = s_relaid_count = s_warp_count = 0;
     if (before->reset || held->reset)
         return;                         /* model data ids mean other things now */
@@ -2168,6 +2348,15 @@ static void pair_up(Held *held, const Held *before)
             if (mine && s_old_view[held->draws[i].view] >= 0) {
                 seen_from = held->draws[i].view;
                 still = !memcmp(rows, mine->rows, 64);
+            }
+            if (still && is_smoke(d) && !at_the_eye(held, &held->draws[i], stride) && follow_puffs(held, before, i, puffs_taken)) {
+                tally(d, PAIRED);
+                if (!done[blob]) {
+                    done[blob] = 1;
+                    s_alone[alone].at = data_of(held, d->constants_blob, CAPTURE_CONSTANTS);
+                    s_alone[alone++].view = seen_from;
+                }
+                continue;
             }
             if (held->draws[i].tracked) {
                 found = followed[i];
@@ -2313,7 +2502,7 @@ static void pair_up(Held *held, const Held *before)
         c->view = s_alone[i].view;
     }
     if (jumped * 3 > held->count)       /* the view changed: blend nothing */
-        s_constants_count = s_positions_count = s_shift_count = s_relaid_count = s_warp_count = 0;
+        s_constants_count = s_positions_count = s_shift_count = s_relaid_count = s_warp_count = s_puff_count = 0;
     else
         s_blending = 1;
     tally_report();
@@ -2637,6 +2826,25 @@ const CaptureFrame *Smooth_Picture(float part)
 
             for (k = 0; k < 3; k++)     /* a position leads each vertex */
                 out[k] = was[k] + (now[k] - was[k]) * part;
+        }
+    }
+    for (i = 0; i < s_puff_count; i++) {
+        const uint8_t *now = held->copy.data + s_puffs[i].at;
+        const uint8_t *was = s_puffs[i].from == NOT_PAIRED ? NULL : before->copy.data + s_puffs[i].from;
+        uint8_t *to = s_picture.data + s_puffs[i].at;
+        int v;
+
+        for (v = 0; v < 4; v++) {
+            const float *a = (const float *)(now + v * PUFF_VERTEX), *across = (const float *)(now + (v ^ 2) * PUFF_VERTEX);
+            float *out = (float *)(to + v * PUFF_VERTEX);
+
+            for (k = 0; k < 3; k++) {
+                float b = was ? ((const float *)(was + v * PUFF_VERTEX))[k] : (a[k] + across[k]) / 2;
+                out[k] = b + (a[k] - b) * part;
+            }
+            /* how thick it is, a byte */
+            if (was)
+                to[v * PUFF_VERTEX + 27] = (uint8_t)(was[v * PUFF_VERTEX + 27] + (now[v * PUFF_VERTEX + 27] - was[v * PUFF_VERTEX + 27]) * part + .5f);
         }
     }
     if (!s_first) {                     /* what must happen once has happened */

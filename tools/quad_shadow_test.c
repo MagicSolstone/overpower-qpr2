@@ -121,6 +121,8 @@ static Place place_at(double x, double y, double z, double heading, double pitch
 
 static const float fog_line[2] = { -1 / 400.0f, 1.5f };        /* from 200 to 600 metres */
 
+static float painted;                   /* not 0: its colour comes by way of c101, this bright, as a tree's does */
+
 /* A draw of `vertices` points of a blob, at `place`, in one colour. */
 static CaptureDraw put_draw(const View *v, const uint32_t area[4], uint32_t shader, uint32_t blob, uint32_t vertices,
                             const Place *place, const float colour[3])
@@ -139,6 +141,8 @@ static CaptureDraw put_draw(const View *v, const uint32_t area[4], uint32_t shad
             k[96 + i][j] = (float)sum;
         }
     memcpy(k[101], dim, 12);
+    if (painted)
+        k[101][0] = k[101][1] = k[101][2] = painted, k[101][3] = 1;
     memcpy(k[102], bright, 12);
     memcpy(k[110], colour, 12);
     memcpy(k[186], fog_line, 8);
@@ -567,7 +571,7 @@ static void make_shaders(void)
         "  float3 s = c.xyz / c.w * k[58].xyz + k[59].xyz;\n"
         "  Out o;\n"
         "  o.pos = float4(((s.x - screen.x) / screen.z * 2 - 1) * c.w, (1 - (s.y - screen.y) / screen.w * 2) * c.w, s.z / 16777215.0 * c.w, c.w);\n"
-        "  o.d0 = float4(k[110].rgb, 1); o.d1 = 0; o.t[0] = o.t[1] = o.t[2] = o.t[3] = float4(0, 0, 0, 1);\n"
+        "  o.d0 = float4(k[110].rgb * (k[101].w > 0 ? k[101].rgb : 1), 1); o.d1 = 0; o.t[0] = o.t[1] = o.t[2] = o.t[3] = float4(0, 0, 0, 1);\n"
         "  o.fog = k[110].g > 0.1 ? c.w * k[186].x + k[186].y : 1;\n"
         "  return o;\n}\n";
     static char whole_code[4096];
@@ -613,7 +617,7 @@ static void smooth_test(void)
     bad += frame_quad_count != 2 || fabsf(frame_quads[0].at[0] - 100.25f) > 1e-3f || fabsf(frame_quads[1].at[0] - 30) > 1e-3f;
 }
 
-/* The track's own light: on the ground, the quads and the sky of a race, and on nothing of the
+/* The track's own light: on the ground, the quads and what is behind them in a race, and on nothing of the
  * display or of a picture that has no sky, as the menus' have not. */
 static void track_light_test(const Quad *q)
 {
@@ -669,7 +673,7 @@ static void track_light_test(const Quad *q)
                 is = row && solid ? 0 : row && seen ? 1 : a[0] == 0x60 && a[1] == 0x40 && a[2] == 0x20 ? 3 : 2;
                 for (k = 0; k < 3; k++) {
                     double under = is == 1 ? a[k] - 255 * green[2 - k] : a[k];
-                    double by = kind == 2 || is == 0 ? 1 : scene[2 - k] * (is == 3 || (is == 1 && fabs(under - (k == 0 ? 0x60 : k == 1 ? 0x40 : 0x20)) < 1.5) ? night[2 - k] : 1);
+                    double by = kind == 2 || is == 0 ? 1 : scene[2 - k];
                     if (is == 1 && a[k] == 255) continue;
                     off = fmax(off, fabs(fmin(255, fmin(255, under * by) + (a[k] - under)) - b[k]));
                 }
@@ -682,6 +686,122 @@ static void track_light_test(const Quad *q)
         bad += wrong[0] + wrong[1] + wrong[2] + wrong[3] > 40 || !all[0] || !all[1] || !all[2] || !all[3];
     }
     VkRenderer_SetTrackLight(NULL, NULL);
+}
+
+/* A sky, trees and dust on a map with a night of its own: the sky is dark however much is drawn over it, a fade that writes
+ * depth included, a tree is as dark as the ground's light is, and dust is left as it is. */
+static void night_test(void)
+{
+    static const float grey[3] = { 0.4f, 0.4f, 0.4f }, black[3] = { 0, 0, 0 }, sky[3] = { 0.2f, 0.25f, 0.5f }, paint[3] = { 0.3f, 0.4f, 0.6f }, none[3] = { 1, 1, 1 };
+    const uint32_t whole[4] = { 0, 0, WIDE, HIGH };
+    static const char *const name[3] = { "the sky", "a tree", "dust" };
+    static const int px[3] = { 320, 247, 393 }, py[3] = { 60, 240, 240 };
+    View v = look_at(0, 2, 0, 0, 2, 10, 640.0 / 480), flat;
+    int fade, i, k;
+
+    memset(&flat, 0, sizeof flat);
+    flat.rows[0] = flat.rows[5] = flat.rows[15] = 1;
+    flat.rows[11] = 0.5f;
+    memcpy(eye_now, v.eye, sizeof eye_now);
+    for (fade = 0; fade < 2; fade++) {
+        Place dome = place_at(0, 2, 0, 0, 0, 200), tree = place_at(-1.9, 2, 10, 0, 0, 1.5), dust = place_at(1.9, 2, 10, 0, 0, 1.5);
+        Place card = { { 4, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0 } };
+        CaptureDraw d;
+
+        VkRenderer_SetTrackLight(none, sky);
+        VkRenderer_SetTrackPaint(paint);
+        begin_records(0);
+        painted = 1;
+        d = put_draw(&v, whole, PLACED, BOX, 36, &dome, grey);
+        d.depth_write = d.fog_enable = 0;
+        put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+        painted = 1.99f;
+        d = put_draw(&v, whole, PLACED, BOX, 36, &tree, grey);
+        put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+        painted = 1;
+        d = put_draw(&v, whole, PLACED, BOX, 36, &dust, grey);
+        put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+        painted = 0;
+        if (fade) {                     /* as the game's is when a rider is put back: it writes depth, over all of it */
+            d = put_draw(&flat, whole, PLACED, BOX, 36, &card, black);
+            d.fog_enable = 0;
+            d.blend = 1; d.blend_source = 1; d.blend_dest = 1;
+            put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+        }
+        play(NULL, 0);
+        read_back(picture_back);
+        keep(fade ? "night fade" : "night");
+        for (i = 0; i < 3; i++) {
+            const uint8_t *c = picture_back + 54 + 4 * (py[i] * WIDE + px[i]);
+            double off = 0;
+            for (k = 0; k < 3; k++)
+                off = fmax(off, fabs(c[2 - k] - 255 * 0.4 * (i == 0 ? sky[k] : i == 1 ? 1.99 * paint[k] : 1)));
+            printf("%s at night%s: %d %d %d%s\n", name[i], fade ? ", in a fade" : "", c[2], c[1], c[0], off > 2.5 ? "  WRONG" : "");
+            bad += off > 2.5;
+        }
+    }
+    VkRenderer_SetTrackLight(NULL, NULL);
+    VkRenderer_SetTrackPaint(NULL);
+}
+
+/* What the haze on a large map is worked out from is the same whether a rider, lying at an angle, is drawn before what shows the camera, after
+ * it, or with nothing to show it at all. */
+static void lost_camera_test(void)
+{
+    const uint32_t whole[4] = { 0, 0, WIDE, HIGH };
+    View v = look_at(503, 60, -306, 560, 20, -200, 640.0 / 480), flat;
+    Place sky = { { 20, 0, 0, v.eye[0], 0, 20, 0, v.eye[1], 0, 0, 20, v.eye[2] } }, rider = place_at(506, 58, -299, 0.7, 1.9, 1);
+    Place panel = { { 0.4, 0, 0, -0.6, 0, 0.4, 0, 0, 0, 0, 0, 0 } };
+    AtmoView first = { 0 };
+    int way, n, i;
+
+    memset(&flat, 0, sizeof flat);
+    flat.rows[0] = flat.rows[5] = flat.rows[15] = 1;
+    flat.rows[11] = 0.5f;
+    memcpy(eye_now, v.eye, sizeof eye_now);
+    VkRenderer_SetLook("atmosphere", 2);
+    VkRenderer_SetLook("sky", 2);
+    for (way = 0; way < 3; way++) {
+        const AtmoView *got = &atmo.views[0];
+        double off = 0;
+        for (n = 0; n < (way ? 3 : 40); n++) {          /* it takes a while to be sure of a camera */
+            CaptureDraw d, camera, body;
+            begin_records(0);
+            d = put_draw(&v, whole, PLACED, BOX, 3, &sky, green);
+            d.depth_write = 0;
+            d.count = 0;
+            put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+            camera = put_draw(&v, whole, PLACED, PLANE, 0, &no_place, green);
+            {
+                const float from = 200, to = 600;
+                camera.fog_mode = 3;
+                memcpy(&camera.fog_start, &from, 4);
+                memcpy(&camera.fog_end, &to, 4);
+            }
+            body = put_draw(&v, whole, LIT, BOX, 36, &rider, red);
+            body.fog_enable = 0;
+            if (way == 1 || way == 2) put(CAPTURE_DRAW, &body, sizeof body, NULL, 0);
+            if (way < 2) put(CAPTURE_DRAW, &camera, sizeof camera, NULL, 0);
+            if (!way) put(CAPTURE_DRAW, &body, sizeof body, NULL, 0);
+            d = put_draw(&flat, whole, PLACED, BOX, 36, &panel, green);
+            d.depth_test = d.depth_write = d.fog_enable = 0;
+            d.blend = 1; d.blend_source = 1; d.blend_dest = 0;
+            put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+            play(NULL, 0);
+        }
+        if (!way)
+            first = *got;
+        for (i = 0; i < 16; i++)        /* metres, where the camera stands: far from the middle of the map */
+            off = fmax(off, fabs(got->rows[i / 4][i % 4] - v.rows[i]));
+        off = fmax(off, fmax(fabs(got->fog_start - 200), fabs(got->fog_end - 600)));
+        {
+            int wrong = atmo.count != 1 || off > 0.02 || got->approx || memcmp(got->colour, first.colour, sizeof first.colour) || !got->fog;
+            printf("the haze's camera, %s: %.4f off%s\n", way == 1 ? "with a rider drawn before it is shown" : way == 2 ? "when it is not shown" : "shown first", off, wrong ? "  WRONG" : "");
+            bad += wrong;
+        }
+    }
+    VkRenderer_SetLook("atmosphere", 0);
+    VkRenderer_SetLook("sky", 0);
 }
 
 /* Headlights: at night the ground in a quad's beam is much brighter, what is outside it is as it was to the pixel, a post
@@ -1004,6 +1124,10 @@ int main(int argc, char **argv)
     }
     map_file = "";
     track_light_test(q);
+    night_test();
+    map_file = argv[2];
+    lost_camera_test();
+    map_file = "";
     headlight_test(argv[2]);
     map_file = argv[2];
     ride();

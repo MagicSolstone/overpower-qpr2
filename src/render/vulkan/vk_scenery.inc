@@ -779,12 +779,15 @@ static void draw_scenery(void)
 }
 
 /* A view is over: at a clear of the screen, and at the end of a frame. */
+static void atmo_last_chance(void);      /* vk_atmosphere.inc */
+
 static void scenery_view_end(void)
 {
     if (!scenery)
         return;
     if (!extra.drawn)
         draw_scenery();
+    atmo_last_chance();                 /* while its camera is still here */
     memset(&extra.camera, 0, sizeof extra.camera);
     extra.drawn = 0;
     extra.target = NULL;

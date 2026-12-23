@@ -247,6 +247,14 @@ frame (`00117210`). With made-up frames of the same kind (`boost` in `tools/smoo
 - **The nets trembled in 60 steps a second** over a track that moved in 144. Halfway between two random pulls would be a
   weaker one, so it would throb; the one is turned into the other instead (`warp`), as strong at every moment.
 
+## Smoke that skipped (2026-12-22)
+
+Smoke and dust stood still for a game frame and then jumped, above 60 fps. The game draws many puffs as one draw, four
+corners each, made anew every frame. In a logged race a puff was added or gone in 110 of 112 frames; the draw then had another
+size, and so no partner. Each puff is now followed on its own (`follow_puffs`): the game keeps them in order, and a puff keeps
+its picture and its grey while it grows and thins out, so the cheapest way to line up the two lists in order tells
+which is which. A new puff grows from its middle. `smoke` in `tools/smooth_test.c` holds every puff to where it truly was.
+
 ## A quad's shadow that grew or twisted for a moment (2026-12-22)
 
 Reported on the game's own tracks above 60 fps, every five seconds or so. The game lines each shadow's picture up with the way

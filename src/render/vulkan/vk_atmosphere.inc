@@ -33,11 +33,37 @@ typedef struct {
     int lit;                            /* the track's own light is on it */
 } AtmoView;
 
-/* A custom track's light: what its scene is multiplied by, and its sky besides (light_scene). */
-static float track_light[3] = { 1.0f, 1.0f, 1.0f }, sky_light[3] = { 1.0f, 1.0f, 1.0f };
+/* A custom track's light: what its scene is multiplied by (light_scene); its sky besides; and what the game draws with
+ * light of its own painted on, trees above all, against the track it is made from (shade_of). */
+static float track_light[3] = { 1.0f, 1.0f, 1.0f }, sky_light[3] = { 1.0f, 1.0f, 1.0f }, paint_light[3] = { 1.0f, 1.0f, 1.0f };
+
+/* What the colour of a draw that the game does not light is multiplied by, or NULL. Its shader has it in c101.
+ *  - The sky dome, centred on the camera and scaled up. It is tinted as it is drawn: once the scene is done, what
+ *    has no depth behind it need not be sky. Leaves are drawn see-through and write none, and
+ *    those before the sky went dark with it, to a sharp line at the skyline.
+ *  - Trees, plants and the like: their light is painted on their corners for the track they were made for, and
+ *    drawn twice as bright (c101 is 1.99). At night they stood there as by day. */
+static const float *shade_of(const CaptureDraw *d, int world, int lit, const float (*constants)[4])
+{
+    const float *w = constants[99], *shade = NULL;
+
+    if (!world || lit || d->target.width != 640 || d->target.height != 480 || !d->depth_test)
+        return NULL;
+    if (!d->depth_write && w[0] * w[0] + w[1] * w[1] + w[2] * w[2] > 100.0f)
+        shade = sky_light;
+    else if (constants[101][0] > 1.5f)
+        shade = paint_light;
+    return shade && (shade[0] != 1.0f || shade[1] != 1.0f || shade[2] != 1.0f) ? shade : NULL;
+}
 
 static struct {
-    int shown_log, logged;
+    int shown_log, logged, found;
+    /* The view whose sky was drawn last, until its camera is known: where it is, whether it has its light already, the
+     * first camera that may be its own, and its fog. */
+    Target *sky_target;
+    uint32_t sky_area[4];
+    int sky_lit, may, fogged;
+    float may_rows[16], fog_from, fog_to, fog_colour[3];
     int level;                          /* 0 off, 1 subtle, 2 rich; -1 not read yet */
     int bloom, grade, fxaa, sharp, sky_look, active;    /* the other options; any of them on */
     int log, failed;
@@ -55,7 +81,6 @@ static struct {
     VkFramebuffer out_fb[IN_FLIGHT], sun_fb;
     uint32_t out_width, out_height;
     int snapped;                        /* how many views' scenes were copied before their display was drawn */
-    VkDescriptorSetLayout light_slots;
     VkPipelineLayout light_layout;
     VkPipeline light;
     int light_failed;
@@ -216,19 +241,15 @@ static const char atmo_pixels[] =
 
 /* The light on what a view shows: half of what the pixel is multiplied by, as the blend doubles it. */
 static const char light_pixels[] =
-"Texture2D<float> depth : register(t0);\n"
-"[[vk::push_constant]] cbuffer P { float4 scene; float4 sky; };\n"
-"float4 main(float4 pos : SV_Position) : SV_Target {\n"
-"  bool open = depth.Load(int3(pos.xy, 0)) > 0.99999;\n"
-"  return float4(scene.rgb * (open ? sky.rgb : 1) * 0.5, 1);\n"
-"}\n";
+"[[vk::push_constant]] cbuffer P { float4 scene; };\n"
+"float4 main(float4 pos : SV_Position) : SV_Target { return float4(scene.rgb * 0.5, 1); }\n";
 
 static int track_lit(void)
 {
     int i;
 
     for (i = 0; i < 3; i++)
-        if (track_light[i] != 1.0f || sky_light[i] != 1.0f)
+        if (track_light[i] != 1.0f)
             return 1;
     return 0;
 }
@@ -288,14 +309,25 @@ void VkRenderer_SetLook(const char *what, int value)
 static void atmo_begin(void)
 {
     atmo_level();
+    atmo.fogged = atmo.may = atmo.sky_lit = 0;
     atmo.count = atmo.sky = atmo.open = atmo.shown_log = atmo.snapped = 0;
     atmo.target = NULL;
 }
 
-/* Fills a view from a draw's camera matrix (c96..c99): depth is a + b / w. */
-static AtmoView *atmo_open(const CaptureDraw *d, Target *target, const float (*constants)[4], int exact)
+static void atmo_fog(AtmoView *v)
 {
-    const float *w = constants[99], *z = constants[98];
+    if (v->fog || !atmo.fogged)
+        return;
+    v->fog = 1;
+    v->fog_start = atmo.fog_from;
+    v->fog_end = atmo.fog_to;
+    memcpy(v->colour, atmo.fog_colour, sizeof v->colour);
+}
+
+/* Fills a view from a camera matrix (a draw's c96..c99): depth is a + b / w. */
+static AtmoView *atmo_open(const uint32_t area[4], Target *target, const float (*rows)[4], int exact)
+{
+    const float *w = rows[3], *z = rows[2];
     int k = 0, i;
     AtmoView *v = &atmo.views[atmo.count];
 
@@ -310,9 +342,13 @@ static AtmoView *atmo_open(const CaptureDraw *d, Target *target, const float (*c
     if (v->b >= 0 || v->a < 0.5f || v->a > 1.5f)    /* not a perspective view's */
         return NULL;
     if (exact)
-        memcpy(v->rows, constants[96], sizeof v->rows);
+        memcpy(v->rows, rows, sizeof v->rows);
     v->approx = !exact;                 /* rows 0: no direction, so no sun or elevation */
-    Draw_Area(&d->target, d->viewport, v->area);
+    memcpy(v->area, area, sizeof v->area);
+    if (exact) {
+        v->lit = atmo.sky_lit;
+        atmo_fog(v);
+    }
     atmo.target = target;
     atmo.count++;
     atmo.open = 1;
@@ -321,10 +357,8 @@ static AtmoView *atmo_open(const CaptureDraw *d, Target *target, const float (*c
 
 static void make_light(void)
 {
-    VkDescriptorSetLayoutBinding binding = { 0 };
-    VkDescriptorSetLayoutCreateInfo slots = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-    VkPushConstantRange push = { VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32 };
+    VkPushConstantRange push = { VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16 };
     VkShaderModule vs = make_module(atmo_vertex, 0), ps = make_module(light_pixels, 1);
 
     if (!vs || !ps) {
@@ -332,15 +366,6 @@ static void make_light(void)
         atmo.light_failed = 1;
         return;
     }
-    binding.binding = SLOT_TEXTURES;
-    binding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    binding.descriptorCount = 1;
-    binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-    slots.bindingCount = 1;
-    slots.pBindings = &binding;
-    CHECK(vkCreateDescriptorSetLayout(device, &slots, NULL, &atmo.light_slots));
-    layout.setLayoutCount = 1;
-    layout.pSetLayouts = &atmo.light_slots;
     layout.pushConstantRangeCount = 1;
     layout.pPushConstantRanges = &push;
     CHECK(vkCreatePipelineLayout(device, &layout, NULL, &atmo.light_layout));
@@ -352,48 +377,99 @@ static void make_light(void)
  * of the display is drawn yet: that goes over it in its own colours, see-through parts and
  * all. Only a view with the game's sky: the menus' models, the loading and result screens
  * have none, and it used to be put on the whole finished picture, them included. */
-static void light_scene(void)
+static void light_area(Target *t, const uint32_t area[4])
 {
-    AtmoView *v = atmo.open && atmo.count ? &atmo.views[atmo.count - 1] : NULL;
-    Target *t = atmo.target;
-    VkDescriptorSet set;
     VkViewport vp = { 0 };
     VkRect2D inside;
-    float push[8] = { 0 }, x, y;
+    float push[4] = { 0 }, x, y;
 
-    if (!v || v->lit || v->approx || !t || !track_lit() || atmo.light_failed)
+    if (!t || !track_lit() || atmo.light_failed)
         return;
     if (!atmo.light)
         make_light();
-    if (atmo.light_failed || !(set = passing_set(atmo.light_slots)))
+    if (atmo.light_failed)
         return;
-    v->lit = 1;
     x = (float)t->width / 640;
     y = (float)t->height / 480;
     vp.width = (float)t->width;
     vp.height = (float)t->height;
     vp.maxDepth = 1;
-    inside.offset.x = (int32_t)(v->area[0] * x + 0.5f);
-    inside.offset.y = (int32_t)(v->area[1] * y + 0.5f);
-    inside.extent.width = (uint32_t)((v->area[0] + v->area[2]) * x + 0.5f) - (uint32_t)inside.offset.x;
-    inside.extent.height = (uint32_t)((v->area[1] + v->area[3]) * y + 0.5f) - (uint32_t)inside.offset.y;
+    inside.offset.x = (int32_t)(area[0] * x + 0.5f);
+    inside.offset.y = (int32_t)(area[1] * y + 0.5f);
+    inside.extent.width = (uint32_t)((area[0] + area[2]) * x + 0.5f) - (uint32_t)inside.offset.x;
+    inside.extent.height = (uint32_t)((area[1] + area[3]) * y + 0.5f) - (uint32_t)inside.offset.y;
     memcpy(push, track_light, sizeof track_light);
-    memcpy(push + 4, sky_light, sizeof sky_light);
-    show_depth(set, SLOT_TEXTURES, t->depth.view);
     begin_over(t, &vp, &inside);
     vkCmdBindPipeline(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, atmo.light);
-    vkCmdBindDescriptorSets(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, atmo.light_layout, 0, 1, &set, 0, NULL);
     vkCmdPushConstants(now->cb, atmo.light_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
     vkCmdDraw(now->cb, 3, 1, 0, 0);
     end_over(t);
     memset(&bound, 0, sizeof bound);    /* the game's draws bind theirs again */
 }
 
+/* The view whose sky was drawn, once its camera is known: the one its ground is drawn with (scenery.c), which knows a camera from
+ * the matrix of a quad or a rider. Those are drawn at their own size too, and with nothing else in sight, high in the air
+ * on a large map, they were the first after the sky: the haze was then worked out from how the quad
+ * lay, and the ground went pale. `last`: nothing more will show it. */
+static int known_view(int last)
+{
+    int k;
+
+    if (!atmo.sky || atmo.open || atmo.count >= ATMO_VIEWS || !extra.camera.known || extra.target != atmo.sky_target)
+        return 0;
+    if (last && !atmo.fogged && extra.camera.fog[0] < 0) {
+        atmo.fogged = 1;
+        atmo.fog_from = (1 - extra.camera.fog[1]) / extra.camera.fog[0];
+        atmo.fog_to = -extra.camera.fog[1] / extra.camera.fog[0];
+        for (k = 0; k < 3; k++)
+            atmo.fog_colour[k] = extra.camera.fog_colour[k];
+    }
+    if (!atmo_open(atmo.sky_area, atmo.sky_target, (const float (*)[4])extra.camera.rows, 1))
+        return 0;
+    atmo.sky = 0;
+    return 1;
+}
+
+/* The scene of the view is all drawn: if no draw showed its camera, just put back on the track or high up, it is the one our
+ * ground was drawn with, or else the first that may have been. Without one the picture went without the track's light and
+ * all the effects, by day for a moment at night. */
+static void atmo_last_chance(void)
+{
+    int found;
+
+    if (!atmo.sky || atmo.open)
+        return;
+    found = known_view(1);
+    if (!found && atmo.may && atmo.count < ATMO_VIEWS
+        && atmo_open(atmo.sky_area, atmo.sky_target, (const float (*)[4])atmo.may_rows, 1)) {
+        atmo.sky = 0;
+        found = 2;
+    }
+    if (atmo.log && atmo.found++ < 200)
+        fprintf(stderr, "[ATMO] no draw showed the camera: %s (%d)\n",
+                found == 1 ? "that of our ground" : found ? "the first that may be it" : "none, the light alone", atmo.found);
+}
+
+static void light_scene(void)
+{
+    atmo_last_chance();
+    if (atmo.open && atmo.count) {
+        AtmoView *v = &atmo.views[atmo.count - 1];
+        if (!v->lit && !v->approx) {
+            v->lit = 1;
+            light_area(atmo.target, v->area);
+        }
+    } else if (atmo.sky && !atmo.sky_lit) {
+        atmo.sky_lit = 1;
+        light_area(atmo.sky_target, atmo.sky_area);
+    }
+}
+
 /* The screen is cleared: a new view begins. */
 static void atmo_clear(void)
 {
     light_scene();
-    atmo.sky = atmo.open = 0;
+    atmo.sky = atmo.open = atmo.fogged = 0;
 }
 
 static void atmo_images(uint32_t width, uint32_t height);
@@ -445,12 +521,12 @@ static void atmo_note(const CaptureDraw *d, Target *target, const float (*consta
      * placed without perspective): the scene is finished. The track's light goes on it. It is
      * copied now so the effects are made from the scene alone and the display, drawn after,
      * is added back unchanged. */
-    if (atmo_on() && atmo.open && atmo.count && target == atmo.target
-        && d->target.width == 640 && d->target.height == 480
-        && ((d->blend && !d->depth_write && (!d->depth_test || d->depth_func == 0x207))
-            || (world && length < 1e-6f && w[3] != 0))) {
+    if (atmo_on() && d->target.width == 640 && d->target.height == 480
+        && ((d->blend && !d->depth_write && (!d->depth_test || (d->depth_func == 0x207 && length <= 100.0f)))
+            || (world && length < 1e-6f && w[3] != 0))
+        && (atmo.open ? atmo.count && target == atmo.target : atmo.sky && target == atmo.sky_target)) {
         light_scene();
-        if (atmo.active && !atmo.failed && atmo.snapped < atmo.count)
+        if (atmo.open && atmo.active && !atmo.failed && atmo.snapped < atmo.count)
             atmo_snapshot(target);
     }
     if (atmo.log && atmo_on() && atmo.logged < 50 && d->target.width == 640 && d->target.height == 480) {
@@ -467,30 +543,35 @@ static void atmo_note(const CaptureDraw *d, Target *target, const float (*consta
         if (atmo.open && atmo.count && atmo.views[atmo.count - 1].approx)
             atmo.count--;               /* it had a sky after all: the ground has the camera */
         atmo.sky = 1;                   /* the sky: the next camera is a new view's */
-        atmo.open = 0;
+        atmo.open = atmo.sky_lit = atmo.may = atmo.fogged = 0;
+        atmo.sky_target = target;
+        Draw_Area(&d->target, d->viewport, atmo.sky_area);
         return;
     }
-    if (!atmo.open && atmo.count < ATMO_VIEWS && fabsf(length - 1.0f) < 0.02f) {
-        if (atmo.sky)
-            atmo_open(d, target, constants, 1);
-        else if (d->depth_write && d->viewport[2] >= 300 && d->viewport[3] >= 220)
-            atmo_open(d, target, constants, 0);
-        if (atmo.open)
-            atmo.sky = 0;
-    }
-    if (atmo.open && atmo.count && d->fog_enable) {
-        AtmoView *v = &atmo.views[atmo.count - 1];
+    if (d->fog_enable && d->fog_mode == 3 && !atmo.fogged && length <= 100.0f) {   /* only a linear fog in the state is usable */
         uint32_t colour = d->fog_color;
 
-        if (!v->fog && d->fog_mode == 3) {          /* only a linear fog in the state is usable */
-            memcpy(&v->fog_start, &d->fog_start, 4);
-            memcpy(&v->fog_end, &d->fog_end, 4);
-            v->fog = 1;
-            v->colour[0] = ((colour >> 16) & 255) / 255.0f;
-            v->colour[1] = ((colour >> 8) & 255) / 255.0f;
-            v->colour[2] = (colour & 255) / 255.0f;
-        }
+        memcpy(&atmo.fog_from, &d->fog_start, 4);
+        memcpy(&atmo.fog_to, &d->fog_end, 4);
+        atmo.fogged = 1;
+        atmo.fog_colour[0] = ((colour >> 16) & 255) / 255.0f;
+        atmo.fog_colour[1] = ((colour >> 8) & 255) / 255.0f;
+        atmo.fog_colour[2] = (colour & 255) / 255.0f;
     }
+    if (!atmo.open && atmo.count < ATMO_VIEWS && fabsf(length - 1.0f) < 0.02f) {
+        uint32_t area[4];
+
+        Draw_Area(&d->target, d->viewport, area);
+        if (atmo.sky) {
+            if (!known_view(0) && !atmo.may) {
+                atmo.may = 1;
+                memcpy(atmo.may_rows, constants + 96, sizeof atmo.may_rows);
+            }
+        } else if (d->depth_write && d->viewport[2] >= 300 && d->viewport[3] >= 220)
+            atmo_open(area, target, constants + 96, 0);
+    }
+    if (atmo.open && atmo.count)
+        atmo_fog(&atmo.views[atmo.count - 1]);
 }
 
 static void atmo_make(void)

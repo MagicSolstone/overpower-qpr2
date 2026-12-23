@@ -202,6 +202,7 @@ static int set_count;
 static struct {
     VkPipeline pipeline;
     uint32_t constants, constants_at, viewport[4], area[4];
+    const float *shade;                 /* what their colour was multiplied by */
     int have_constants, have_area;
 } bound;
 
@@ -1634,6 +1635,7 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
     uint32_t area[4], stream_at[CAPTURE_STREAMS], offsets[2];
     Shader *vs;
     Pixel *ps;
+    const float *shade;
     int why = NOT_KNOWN;
 
     if (over) {
@@ -1714,13 +1716,17 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
         vkCmdBindPipeline(now->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         bound.pipeline = pipeline;
     }
-    if (!bound.have_constants || d->constants_blob != bound.constants
+    shade = over || drawing_a_rider ? NULL : shade_of(d, vs->world, vs->lit, (const float (*)[4])constants->data);
+    if (!bound.have_constants || d->constants_blob != bound.constants || shade != bound.shade
         || memcmp(bound.viewport, d->viewport, sizeof bound.viewport)) {
         bound.have_constants = 1;
         bound.constants = d->constants_blob;
         memcpy(bound.viewport, d->viewport, sizeof bound.viewport);
         bound.constants_at = uniform_room(CAPTURE_CONSTANTS);
         Draw_VertexConstants(now->uniforms.at + bound.constants_at, constants->data, d->viewport);
+        bound.shade = shade;
+        for (k = 0; shade && k < 3; k++)
+            ((float *)(now->uniforms.at + bound.constants_at))[101 * 4 + k] = ((const float *)constants->data)[101 * 4 + k] * shade[k];
         s_stats.constant_updates++;
     }
     /* nothing may spill outside the viewport */
@@ -2581,6 +2587,13 @@ void VkRenderer_OpenWindow(void *window, int vsync)
             window_size.width, window_size.height,
             window_mode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox"
             : window_mode == VK_PRESENT_MODE_FIFO_KHR ? "waiting for the screen" : "immediate");
+}
+
+void VkRenderer_SetTrackPaint(const float paint[3])
+{
+    static const float none[3] = { 1.0f, 1.0f, 1.0f };
+
+    memcpy(paint_light, paint ? paint : none, sizeof paint_light);
 }
 
 void VkRenderer_SetTrackLight(const float scene[3], const float sky[3])

@@ -427,7 +427,20 @@ The renderer multiplies the scene by them once a view, after its last solid and 
 draw and before the first of the display (`light_scene` in `vk_atmosphere.inc`), and only in
 a view with the game's sky. Until 1.0.14 it multiplied the finished picture whenever the map
 was chosen, so menus, loading and result screens were tinted too, and the looks darkened the
-ground twice. A map saved with such a look opens in the Studio with the sky's tint instead;
+ground twice. The sky's tint goes on the dome as it is drawn (`shade_of`). It used to go on with the
+scene's, wherever nothing had written depth. That missed the sky for the moment of a respawn, when the game's fade
+writes depth over all of it, and it caught far leaves, which write none: they were dark above the skyline and
+bright below it.
+
+Palms, plants and some rocks are not lit by the game: their light is painted on their corners, for the track they
+come from. Such a draw has the colour 1.99 in c101. On a map made from that track they are dimmed by how much less ambient and sun
+its record has than the original's (`light_of_paint` in `custom_tracks.c`), never brightened. Dust, sparks and the display have
+1.0 there and are left alone.
+
+The light and the haze need the view's camera. It is the one our ground is drawn with; a rider's own matrix, which
+could be the first after the sky high up on a large map, is no longer taken for it, and if no draw
+shows the camera the ground's guess is used (`atmo_last_chance`; `QPR2_ATMOSPHERE_LOG=1` tells when).
+A map saved with such a look opens in the Studio with the sky's tint instead;
 Save keeps it. A track with no sky gets no tint.
 
 ### Lamps (street lights)

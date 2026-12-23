@@ -627,6 +627,95 @@ static int boost(void)
     return bad;
 }
 
+/* ---- smoke ----
+ * Two clouds of puffs in one kind of draw, new ones and spent ones in nearly every frame, each with a grey of its own. */
+#define LIVES .7
+static int puff_lives(int id, double t) { double born = id * .013 + .009 * some(id, 1); return t >= born && t < born + LIVES * (.6 + .4 * some(id, 2)); }
+
+static void puff_at(int id, double t, double *at, double *size)
+{
+    double age = t - id * .013;
+    int cloud = id % 3 == 0;
+    at[0] = cloud * 9 + 4 * (some(id, 3) - .5) * age + (some(id, 6) - .5);
+    at[1] = 1 + 3 * some(id, 4) * age;
+    at[2] = 12 + 6 * (some(id, 5) - .5) * age + (some(id, 7) - .5);
+    *size = .3 + 1.5 * age;
+}
+
+static int smoke(void)
+{
+    static uint8_t points[400 * 4 * 52];
+    static const Mat unit = { { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 } };
+    static int who[2][400];
+    double worst = 0, total = 0, stay = 0;
+    long seen = 0, off_far = 0, sized = 0;
+    int n, i, k, v, cloud, count[2], draw[2], last = -1, bad;
+
+    s_speed = 20; s_turning = 1; s_side = 1.3; s_origin = 0; s_hiding = s_cut = s_world_skin = s_restyled = 0; s_views = 1;
+    Smooth_Forget();
+    for (n = 0; n < 160; n++) {
+        double t = n / 60.0;
+        Mat cam = camera(0, t);
+
+        s_frame.used = 0; s_ids = 1; s_draws = 0; s_time = t;
+        if (!n) put(CAPTURE_RESET, "", 0, NULL, 0);
+        put_riders(t);
+        for (i = 0; i < SCENERY; i++) add(0, -1, -1, cam, unit, 1000 + i, NULL);
+        for (k = 0; k < 2; k++) {
+            CaptureDraw *d;
+            cloud = (k + n / 20) & 1;           /* now one is drawn first, now the other */
+            count[cloud] = 0;
+            memset(points, 0, sizeof points);
+            for (i = 0; i < 400; i++) {
+                double at[3], size;
+                uint32_t grey = 0x60 + (uint32_t)(some(i, 8) * 8) * 4, colour;
+                if ((i % 3 == 0) != cloud || !puff_lives(i, t)) continue;
+                puff_at(i, t, at, &size);
+                colour = (uint32_t)(200 - 150 * (t - i * .013)) << 24 | grey << 16 | grey << 8 | grey;
+                for (v = 0; v < 4; v++) {
+                    uint8_t *p = points + (count[cloud] * 4 + v) * 52;
+                    float f[3] = { (float)(at[0] + (v == 1 || v == 2 ? .5 : -.5) * size), (float)(at[1] + (v > 1 ? .5 : -.5) * size), (float)at[2] };
+                    memcpy(p, f, 12); memcpy(p + 24, &colour, 4);
+                }
+                who[cloud][count[cloud]++] = i;
+            }
+            draw[cloud] = s_draws;
+            i = blob(points, (uint32_t)count[cloud] * 4 * 52);
+            add(0, -1, -1, cam, unit, i, NULL);
+            d = last_draw();
+            d->stream_stride[0] = 52; d->vertices = count[cloud] * 4; d->count = count[cloud] * 6; d->primitive = 5;
+            d->blend = 1; d->depth_write = 0; d->texture[0] = 60;
+        }
+        Smooth_Take(&s_frame);
+        for (k = 1; k < 8; k++) {
+            const CaptureFrame *f = Smooth_Picture(k / 8.0f);
+            double when = (n - 1 + k / 8.0) / 60.0;
+            if (n < 60) continue;
+            for (cloud = 0; cloud < 2; cloud++) {
+                const uint8_t *p = data_of(f, nth_draw(f, draw[cloud])->stream_blob[0]);
+                for (i = 0; i < count[cloud]; i++, p += 4 * 52) {
+                    double at[3], now[3], size, e = 0, still = 0;
+                    const float *a = (const float *)p, *b = (const float *)(p + 104);
+                    int j;
+                    if (!puff_lives(who[cloud][i], (n - 1) / 60.0)) continue;
+                    puff_at(who[cloud][i], t, now, &size);
+                    puff_at(who[cloud][i], when, at, &size);
+                    for (j = 0; j < 3; j++) { e += pow((a[j] + b[j]) / 2 - at[j], 2); still += pow(now[j] - at[j], 2); }
+                    e = sqrt(e); total += e; stay += sqrt(still); seen++;
+                    if (e > worst) worst = e;
+                    off_far += e > .01;
+                    sized += fabs(b[0] - a[0] - size) > .01;
+                }
+            }
+        }
+    }
+    (void)last;
+    bad = seen < 20000 || off_far > seen / 200 || sized > seen / 200;
+    printf("smoke: %ld puffs seen, %.4f m off on average (%.4f if they stood still), %.3f at worst, %ld wrong, %ld of another size%s\n", seen, total / seen, stay / seen, worst,
+           off_far, sized, bad ? "  TOO FAR" : "");
+    return bad;
+}
+
 /* ---- the measure ---- */
 
 typedef struct { double body, tyre, rider, ground, ripple, post, sky, camera; } Worst;
@@ -797,6 +886,7 @@ int main(int argc, char **argv)
         s_failed |= extras(67, 3000);
         s_failed |= extras(67, 5000);
         s_failed |= boost();
+        s_failed |= smoke();
     }
     printf(s_failed ? "FAILED\n" : "ok\n");
     return s_failed;

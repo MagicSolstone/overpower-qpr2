@@ -33,6 +33,7 @@ typedef char HostPath;
 #endif
 void xbox_set_file_overlay(const HostPath *folder);
 void VkRenderer_SetTrackLight(const float scene[3], const float sky[3]);
+void VkRenderer_SetTrackPaint(const float paint[3]);
 void VkRenderer_SetTrackLamps(const float (*lamps)[8], int count);
 #define TRACK_LAMPS 64
 void VkRenderer_SetTrackWater(const void *water);
@@ -808,6 +809,36 @@ static void put_records(uint32_t live, const uint8_t *from)
     }
 }
 
+static int track_number(const char *name);
+
+/* Trees and plants have their light painted on, for the track they are from. How much less there is on a map made from it
+ * is told by the two records: ambient at +5C and sun at +6C, each blue, green, red (00030400). */
+static void light_of_paint(uint32_t live, const char *base)
+{
+    int slot = track_number(base), k;
+    float paint[3];
+
+    VkRenderer_SetTrackPaint(NULL);
+    if (slot < 0 || slot >= (int)SLOTS)
+        return;
+    for (k = 0; k < 3; k++) {
+        const uint32_t at = (uint32_t)slot * RECORD + 0x5C + 4u * (2 - (uint32_t)k);
+        float now[2], was[2];
+
+        memcpy(&now[0], (const void *)XBOX_PTR(live + 4u + at), 4);
+        memcpy(&now[1], (const void *)XBOX_PTR(live + 4u + at + 0x10), 4);
+        memcpy(&was[0], original + at, 4);
+        memcpy(&was[1], original + at + 0x10, 4);
+        paint[k] = (now[0] + 0.6f * now[1]) / (was[0] + 0.6f * was[1]);
+        if (!(was[0] >= 0 && was[1] >= 0 && now[0] >= 0 && now[1] >= 0 && was[0] + was[1] > 0.05f))
+            return;
+        if (paint[k] > 1)
+            paint[k] = 1;               /* what is painted is as bright as it gets */
+    }
+    fprintf(stderr, "[CUSTOM] light on trees: %.2f %.2f %.2f\n", paint[0], paint[1], paint[2]);
+    VkRenderer_SetTrackPaint(paint);
+}
+
 static uint32_t guest_text(const char *text)
 {
     uint32_t size = (uint32_t)strlen(text) + 1;
@@ -936,6 +967,7 @@ static void apply_choice(void)
         xbox_set_file_overlay(NULL);
         put_records(live, original);
         VkRenderer_SetTrackLight(NULL, NULL);
+        VkRenderer_SetTrackPaint(NULL);
         VkRenderer_SetTrackLamps(NULL, 0);
         VkRenderer_SetTrackWater(NULL);
         show_card(NONE);
@@ -956,6 +988,7 @@ static void apply_choice(void)
             tracks[wanted].settings = read_settings();
         if (tracks[wanted].settings)
             put_records(live, (const uint8_t *)XBOX_PTR(tracks[wanted].settings + 4u));
+        light_of_paint(live, tracks[wanted].base);
         show_card(NONE);            /* from one of yours straight to another */
         show_card(wanted);
         fprintf(stderr, "[CUSTOM] chose '%s' (%s), picture %#x\n", tracks[wanted].name,
