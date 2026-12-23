@@ -21,6 +21,10 @@ void AudioGame_SetMinDistance(void);
 void AudioGame_SetMaxDistance(void);
 void AudioGame_SetPosition(void);
 
+/* Around the game's own setting of an engine's sound (0x000B1690). */
+void AudioGame_EngineEnter(void);
+void AudioGame_EngineLeave(void);
+
 void AudioGame_SetMusicLevel(float level);       /* 0 to 1, from the in-game options screen */
 
 /* Music: three of the game's own functions and the stream's creation. */

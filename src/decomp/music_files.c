@@ -389,6 +389,17 @@ static int place_name(const char *folder, const char *place, char *name, size_t 
     return found;
 }
 
+/* music.txt's "order" line: 'm' mixed, 'o' only the player's songs, else 'f', theirs first. */
+int MusicFiles_Order(void)
+{
+    const char *folder = getenv("RECOMP_FILE_OVERLAY");
+    char value[16];
+
+    if (folder && *folder && place_name(folder, "order", value, sizeof value) && (*value == 'm' || *value == 'o'))
+        return *value;
+    return 'f';
+}
+
 /* Where decoded songs are kept. */
 static void cache_folder(char *out, size_t size, const char *folder)
 {

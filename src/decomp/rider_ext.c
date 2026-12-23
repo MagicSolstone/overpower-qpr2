@@ -459,12 +459,19 @@ uint32_t Riders_ManagerSize(uint32_t size)
     return size;
 }
 
+uint32_t Riders_OfProfile(void);            /* rider_profile.c */
+
 /* 0x00013900: is rider `index` unlocked in the profile's unlock object (ecx; its mask is
  * at +0x18)? The game's 24 are their bit. A copy is unlocked when its base rider is. */
 void decomp_00013900(void)
 {
     uint32_t index = ARG(0);
     read_list();
+    if (index >= BASE_COUNT && index == Riders_OfProfile()) {
+        g_eax = 1u;                         /* the profile's own rider is always open */
+        g_esp += 8u;
+        return;
+    }
     if (index >= BASE_COUNT)
         index = Riders_BaseNumber((int)index - BASE_COUNT);
     g_eax = (MEM32(g_ecx + 0x18u) >> index) & 1u;

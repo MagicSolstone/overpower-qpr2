@@ -92,7 +92,7 @@ class Writer(unittest.TestCase):
         self.assertEqual((heads[0][5], heads[0][6], len(tris)), (12, 0, 12))   # no Bezier patches
         self.assertEqual(report["triangles"], 12)
         self.assertEqual(bog[:8], b"BOG 1.01")
-        self.assertEqual(struct.unpack_from("<2I", bog, 16), (512, 512))
+        self.assertEqual(struct.unpack_from("<2I", bog, 16), (rider_mesh.SIDE, rider_mesh.SIDE))
 
     def test_character_right_stays_right(self):
         # a model facing +Z holds its right hand at -X; in the game's files that hand is at +x, on bones 16..19

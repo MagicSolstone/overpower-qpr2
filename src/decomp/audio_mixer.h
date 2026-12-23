@@ -6,6 +6,7 @@
 #define QPR2_AUDIO_MIXER_H
 
 #include <stdint.h>
+#include "engine_sound.h"
 
 #define AUDIO_RATE 48000
 
@@ -42,6 +43,9 @@ void AudioMixer_SetReverb(float level);
  * Returns a voice handle (never 0), or 0 when nothing can play. */
 uint32_t AudioMixer_Start(const AudioClip *clip, const AudioSound *sound,
                           uint32_t loop_start, uint32_t loop_end);
+/* An engine made of dials (engine_sound.h), prepared, in place of a clip; sound->rate is not used. */
+uint32_t AudioMixer_StartEngine(const EngineDials *dials, const AudioSound *sound);
+void AudioMixer_SetEngine(uint32_t voice, float revs, float load);      /* 0 to 1 */
 void AudioMixer_Update(uint32_t voice, const AudioSound *sound);
 void AudioMixer_Stop(uint32_t voice);          /* fades out quickly */
 void AudioMixer_Pause(uint32_t voice, int paused);

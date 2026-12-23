@@ -495,13 +495,13 @@ def game_environment(choices):
     env["QPR2_MENU_WAYS"] = os.path.join(DATA, "menu-ways.txt")     # how you get to each mode (quick_start.c)
     env["QPR2_SETTINGS_FILE"] = SAVED       # the in-game options screen (F1) keeps its changes here
     for s in SETTINGS:
+        if "env" not in s and s["kind"] != "choice":
+            continue                            # headings, buttons, the quick choice: nothing for the game itself
         value = choices[s["key"]]
         if s["kind"] == "choice":
             env.update(next(o[2] for o in s["options"] if o[1] == value))
         elif s["kind"] == "switch":
             env[s["env"]] = "1" if value else "0"
-        elif s["kind"] in ("action", "heading"):
-            continue
         elif s["kind"] == "key":
             if value != s["default"]:       # only keys the player changed; the game has the rest
                 env[s["env"]] = value
@@ -594,13 +594,26 @@ def game_running():
     return GAME in listed.stdout
 
 
+def keep_logs(log, most=3):
+    """Before a run writes its log over the last one: game.log becomes game-1.log, that game-2.log, and so on,
+    so a crash can still be looked at after the game was started again."""
+    stem, end = os.path.splitext(str(log))
+    names = [str(log)] + ["%s-%d%s" % (stem, i, end) for i in range(1, most + 1)]
+    for old, new in reversed(list(zip(names, names[1:]))):
+        try:
+            if os.path.exists(old) and os.path.getsize(old):
+                os.replace(old, new)
+        except OSError:                                     # another program has it open: it stays as it is
+            pass
+
+
 def bundle(report):
-    """logs/report.zip: the report, the whole log of the last run, and the newest frame saved with F8
+    """logs/report.zip: the report, the whole logs of the last runs, and the newest frame saved with F8
     (src/render/capture.c) with its picture. Gives its path and whether a frame is in it."""
     import zipfile
     folder = os.path.dirname(str(report))
     packed = os.path.join(folder, "report.zip")
-    logs = [report, GAME_LOG, *sorted(glob.glob(os.path.join(RECOMP, "logs", "clean-v1-*", "run.stderr.log")))[-1:]]
+    logs = [report, GAME_LOG, *sorted(glob.glob(os.path.splitext(GAME_LOG)[0] + "-?.log")), *sorted(glob.glob(os.path.join(RECOMP, "logs", "clean-v1-*", "run.stderr.log")))[-1:]]
     frame = sorted(glob.glob(os.path.join(folder, "frame-*.qpr2")))[-1:]
     logs += frame + [name[:-5] + ".bmp" for name in frame]
     with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as out:
@@ -1599,6 +1612,8 @@ class Launcher:
 
     def start(self, what, command, message, env=None, cwd=ROOT, log=LOG):
         os.makedirs(os.path.dirname(log), exist_ok=True)
+        if log == GAME_LOG:
+            keep_logs(log)
         # To a file, not a pipe: closing the launcher must not break the game.
         with open(log, "wb") as out:
             process = subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT,
@@ -1655,6 +1670,8 @@ class Launcher:
                     self.pick = {"QPR2_TRACK_PICK": wanted.get("track", "").lstrip("@"), "QPR2_TRACK_GO": "1"}
                     if wanted.get("vehicle"):           # the Vehicle Studio's button
                         self.pick = {"QPR2_VEHICLE_PICK": wanted["vehicle"]}
+                        if wanted.get("show"):          # one of your animations, over and over
+                            self.pick["QPR2_MOVE_SHOW"] = str(wanted["show"])
                     if wanted.get("rider"):             # and the one on a rider's page
                         self.pick = {"QPR2_RIDER_PICK": wanted["rider"]}
                     if wanted.get("tracks"):
@@ -1668,7 +1685,8 @@ class Launcher:
                         self.testing = self.task[0]
         except (OSError, ValueError):
             pass
-        self.window.after(700, self.watch_requests)
+        finally:                                # whatever happened: the next Try in game is heard too
+            self.window.after(700, self.watch_requests)
 
     def end_test(self):
         """Another test while the game of the last one is still open: that one closes. A game
@@ -1874,12 +1892,27 @@ class Launcher:
         self.window.destroy()
 
 
+def tell_error(kind, error, trace):
+    """A button that fails says so. This program has no console: without this, nothing at all would happen."""
+    import traceback
+    path = os.path.join(DATA, "logs", "launcher-error.log")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(VERSION + "\n" + "".join(traceback.format_exception(kind, error, trace)))
+    except OSError:
+        pass
+    messagebox.showerror(NAME, "Something went wrong in the launcher, so this did not work.\n\n%s: %s\n\nDetails are in %s"
+                         % (kind.__name__, error, path))
+
+
 def make_window():
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)     # sharp text
     except (AttributeError, OSError):
         pass
     window = tk.Tk()
+    window.report_callback_exception = tell_error
     window.after(0, lambda: colour_title_bar(window))
     window.bind("<Map>", lambda e: colour_title_bar(window) if e.widget is window else None)
     return window
@@ -1921,6 +1954,7 @@ def without_window(argv):
         os.makedirs(os.path.dirname(GAME_LOG), exist_ok=True)
         os.chdir(DATA)
         if not sys.stdout.isatty():
+            keep_logs(GAME_LOG)
             out = os.open(GAME_LOG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
             os.dup2(out, 1)
             os.dup2(out, 2)

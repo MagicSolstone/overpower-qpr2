@@ -43,7 +43,7 @@ them whether a sound has finished. Removing them is a later step.
 `tools/audio_test.c` checks the mixer with made-up sounds:
 
 ```
-cl /O2 /I src\decomp tools\audio_test.c src\decomp\audio_mixer.c
+cl /O2 /I src\decomp tools\audio_test.c src\decomp\audio_mixer.c src\decomp\engine_sound.c
 audio_test.exe
 ```
 
@@ -69,9 +69,30 @@ banks through the overlay and played clips at their new, longer lengths (rider c
 0.9 MB). Not heard by ear, not tried on Windows, the Stadium and background banks not exercised, and no upper limit
 on a bank's size found or looked for.
 
+Clips that were heard and named: Vehicles 0 is the engine's loop and 1 its second layer, 4 and 6 tyre loops; SpotFX 1 is a menu choice and 3 the
+countdown's beep; the first clip of a background bank is that place's air.
+
+## An engine sound of its own
+
+A vehicle can have its own engine, made by `src/decomp/engine_sound.c` while the game runs: no clip is involved. The Studio's Engine page
+(`tools/engine.js`) has kinds to start from and the dials; `tools/engine_sound.js` is the same maker in JavaScript, so what is heard there is what
+the game plays (`tools/test_engine_sound.py` compares the two sample by sample). The dials go to `files/engine_sounds.txt`, one line a vehicle:
+
+```
+Bandit: firing=0 whine=80 pops=0 air=20
+```
+
+What a line leaves out has the usual value. `recorded` says how much of the game's own engine is still heard under it.
+
+In the game each vehicle has two looping sounds, one for pulling and one for coasting, whose volume and pitch `0x000B1690` sets once a frame from the
+engine's revolutions (vehicle `+0x278`, the most at `+0x26C`) and the throttle (`+0x2C8`). Hooks before and after it note which sounds are that
+vehicle's and turn them down; the mixer adds the made engine where they are. `QPR2_SOUND_LOG=1` logs it. Computer riders on such a vehicle have it too.
+
+**Tested** headless on Linux: a race with a vehicle that has a line and one without, and the recorded output of both. Not heard by ear in the game, and not tried on Windows.
+
 ## Not done yet
 
 - Video sound on the new mixer.
-- Saying which clip is which (hit, cheer, fall), and whether riders use different ones.
+- Saying which of the rest of the clips is which (hit, cheer, fall), and whether riders use different ones.
 - A voice of its own for an added rider.
 - Dropping the original voices.

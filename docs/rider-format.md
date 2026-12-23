@@ -207,8 +207,9 @@ twice: `Characters\GEN\rider_<Name>.bog` and `FrontEnd\Characters\rider_<Name>.b
 
 ### Import
 
-`.obj`, `.glb` or `.gltf`, up to 6500 triangles (our own caution, `rider_mesh.LIMIT`; 5984 raced fine), one picture (the model's own PNG, or one chosen for the whole
-model) or plain material colours (made into a picture of colour squares). The picture becomes 512x512 DXT1.
+`.obj`, `.glb` or `.gltf`, up to 20000 triangles (`rider_mesh.LIMIT`; three riders of 20048 raced at 60 frames, while one of 23936 was not drawn
+at all: the game draws nothing of a mesh with more than 65535 corners in its list, 21845 triangles), one picture (the model's own PNG, or one chosen for the whole
+model) or plain material colours (made into a picture of colour squares). The picture becomes 1024x1024 DXT1 (the game's own are 512x512).
 
 * **Bones** are chosen by nearest bone line, less the body's thickness there. A separate piece under 0.4 m stays
   whole on one bone; an object or group named `head`, `chest`, `hips`, `r_hand`, `l_foot`, ... (or `bone4`) follows
@@ -236,24 +237,44 @@ in a race.
 **Not tested**: Windows; a real Blender export (the test files were written by a script in Blender's layout); a
 `.obj` with a picture or a `.glb` with an embedded picture in the game (unit tests only); trick and celebration
 animations; replays; the podium (it has its own models); the dirt building up on an imported shape over a long race;
-two imported riders at once; more than 5984 triangles. The strip picture at the bottom of Rider Select is still the
+two imported riders at once. The strip picture at the bottom of Rider Select is still the
 base's, as are the rider's stats.
 
 ## The rider creator (December 2026)
 
 The Riders page's **New rider** builds a character from choices. `tools/rider_maker.py` turns a description (`spec`: a choice for the
-head, hair, beard, hat, glasses, top, bottom, shoes and gloves, a list of extras, colours, and sliders) into one mesh in the arms-out pose with one bone per
-vertex, and paints its 512x512 picture; `rider_mesh.py` writes the same files an import does. The page is `tools/riders.js`.
+head, hair, beard, hat, glasses, top, bottom, shoes and gloves, a list of extras and one of pads, stickers, colours, and sliders) into one mesh in the arms-out pose with one bone per
+vertex, and paints its 1024x1024 picture; `rider_mesh.py` writes the same files an import does. The page is `tools/riders.js`.
 
-- `check(spec)` fills in what is missing and refuses what it does not know; `make(spec)` refuses more than 6500 triangles.
+- `check(spec)` fills in what is missing and refuses what it does not know; `make(spec)` refuses more than 20000 triangles.
+  `build(spec)` draws everything as fine as fits: it starts at full detail and goes down through `DETAIL` until the rider is under the limit, so a plain
+  racer gets finer hands and hair than a knight with a cape.
 - The description is kept in `rider_looks.json` in the mods home (and goes with Export all), so a rider can be opened and changed later.
   Importing a shape or resetting it drops the description.
+- What was taken out (skull and pumpkin heads, the santa hat, the bones print, the guitar, the short skirt) opens as something like it: `GONE`, and
+  the start of `check`. Each description is stored with `drawn`, the version of the creator that drew it (`DRAWN`); an older one is offered
+  "Save with the new detail".
+- **Helmets** are in `tools/rider_wear.py`, with the pads and the stickers. The shell is a surface over (how far round, how far down), `Shell.at`:
+  a dome, a brow that stands out over the face, and a chin bar whose underside sweeps up to its tip. On the ATV helmets the jaw reaches a little past the
+  brow, a tenth or two of the shell's length; much more looks wrong, and a test holds it. Plates with crisp edges (`_raised`) lie on the shell and
+  are painted as the shell is where they lie. The shell has a piece of the picture of its own (`shell_area`), so graphics (`_pattern`) and
+  stickers are worked out from where each point is on the head, and are not stretched. `/api/rider-maker-view` sends where that piece is, and the page finds the
+  place of a click on it from the picture's coordinates of the face that was hit.
+- ATV helmets (`OPEN`) are worn with goggles, not with a face shield: `check` turns a shield on one into goggles with that lens.
+- A sticker of the user's own is 64 x 64 points with see-through ones, kept in the description itself.
 - Painting by hand goes on top of the made picture. Saving the look again paints over it.
 - `QPR2_RIDER_PICK=<name>` chooses the rider in the quick start ("Try in game"): the player's race setup (`[0x001D8634]`) holds the rider's
   number at `+0x40`, as it holds the vehicle's at `+0x38`. An added rider's number is 24 and up.
 
 Tests: `tools/test_rider_maker.py` (every choice, extra, slider end and character), `tools/test_workshop.py` (the files).
-Raced on Linux: a wizard with a robe, a knight of 5984 triangles with a cape, a bear. **Not tested**: Windows; the three on Rider Select; tricks, crashes and the podium.
+Raced on Linux: a wizard with a robe, a knight of 5984 triangles with a cape, a bear, and a racer in helmet and pads. **Not tested**: Windows; the three on Rider Select; tricks, crashes and the podium.
+
+## A profile's rider
+
+Making a profile chooses its rider on a page of its own (`0x2F`, `ID_CREATEPROFILE_PAGE`): a strip of 12, item `i` being rider `10 + i`. `src/decomp/rider_profile.c`
+adds ours after the 12 and gives the real number to the step that names the profile (`0x000BB150`). The save keeps the rider by name (`mRiderType`); when
+that rider has been removed the profile gets rider 14, a new profile's. Tested headless on Linux: a new profile with an added rider, saved, loaded, and raced.
+**Not tested**: Windows, a career with one, the multiplayer pages.
 
 ## A new rider (not shown as a copy)
 
@@ -310,12 +331,12 @@ loading picture. Both are listed in `src/decomp/traces.def`, so the lifter wraps
 when that file changes), and `Riders_BorrowSlot` / `Riders_ReturnSlot` in `src/decomp/rider_select.c` put the
 added rider's widget in its base rider's slot for the call, then put both back. Tested: the trick book opens
 and closes for an original rider, two copies and two new riders. Other pages that index the same table
-(multiplayer, profile, career) do not offer added riders and were not changed.
+(multiplayer, career) do not offer added riders and were not changed; making a profile does, see "A profile's rider".
 
 ## Not done
 
-* Copies in the **other** pages that choose a rider (multiplayer, profile, career, the champ pages): they keep
-  their 24. A copy can only be chosen on the Rider Select page, which every single-race flow uses.
+* Copies in the **other** pages that choose a rider (multiplayer, career, the champ pages): they keep
+  their 24. A copy can be chosen on the Rider Select page, which every single-race flow uses, and for a new profile.
 * Per-rider texture or colour editing in the Studio (an imported shape brings its own picture).
 * A copy of a copy (the base must be one of the 24).
 * Unlock requirements of a copy of its own (it follows its base).

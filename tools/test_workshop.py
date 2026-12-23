@@ -157,8 +157,13 @@ class StudioTest(unittest.TestCase):
         editor.make_rider({"name": "Merlin", "spec": {**spec, "hat": "crown"}})
         self.assertNotEqual(first[0], (editor.MODS / roms[0]).read_bytes())
         self.assertEqual(editor.read_looks()["Merlin"]["hat"], "crown")
+        # one made when pictures were smaller says so, until it is saved again
+        older = lambda: next(c for c in editor.list_riders()["copies"] if c["name"] == "Merlin")["older"]
+        self.assertFalse(older())
+        (editor.MODS / bogs[0]).write_bytes(editor.models.write_bog(bytes(64 * 64 * 3), 64, 64))
+        self.assertTrue(older())
         # painted by hand
-        editor.paint_rider("Merlin", {"rgba": base64.b64encode(bytes((200, 10, 10, 255)) * 512 * 512).decode()})
+        editor.paint_rider("Merlin", {"rgba": base64.b64encode(bytes((200, 10, 10, 255)) * rider_mesh.SIDE ** 2).decode()})
         self.assertNotEqual((editor.MODS / bogs[0]).read_bytes(), first[2])
         # refused before anything is written
         for bad in ({"new": True, "name": "Merlin", "spec": spec}, {"new": True, "name": "No good", "spec": spec},
@@ -183,6 +188,15 @@ class StudioTest(unittest.TestCase):
         for ask, name in ((editor.request_ride, "Nobody"), (editor.request_drive, "Nothing")):
             with self.assertRaises(ValueError):
                 ask(name)
+
+    def test_the_pages_scripts_go_with_a_release(self):
+        import re
+        tools = Path(__file__).resolve().parent
+        page = (tools / "vehicle_editor.html").read_text("utf-8")
+        for name in re.findall(r'<script src="/([\w.]+)"', page):
+            self.assertTrue((tools / name).is_file(), name)
+            for script in ("make_release.py", "make_linux_release.py", "track_editor.py"):
+                self.assertIn(name, (tools / script).read_text("utf-8"), script)
 
 
 if __name__ == "__main__":

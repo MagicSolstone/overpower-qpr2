@@ -16,6 +16,9 @@ TRACE(000BFD00, Race_Part_BFD00)
 /* not for the log: wrapped so an added rider can use the trick book (Riders_BorrowSlot) */
 TRACE(00039300, Riders_TrickBookFigure)
 TRACE(00062180, Riders_TrickBookPage)
+/* the same for the pages that show a profile's rider: naming a new profile, and its progress */
+TRACE(0005A9C0, Riders_NameProfilePage)
+TRACE(0003B3F0, Riders_ProgressFigure)
 /* wrapped to note which quads there are, for their shadows on our own ground (Quads_Read) */
 TRACE(0001C5A0, Riders_ReadyForView)
 /* wrapped so that riders far away are drawn whole, not as flat cards (whole_riders) */
@@ -27,5 +30,13 @@ TRACE(000EEC10, DrawList_Construct)
 TRACE(00071530, Grid_Construct)
 TRACE(00031480, Objects_Make)
 TRACE(000F9FF0, Object_MakeSolid)
+/* wrapped for your own animations (moves_ext.c) */
+TRACE(000F1B10, Anims_Construct)
+TRACE(00072F70, Tricks_WorkOutTimes)
+TRACE(00029DB0, Rider_RidingLayers)
+TRACE(000FA610, Clip_SetHowFar)
+TRACE(000A3480, Pad_WhichTrick)
 /* wrapped for the boost pads of custom maps (boost_pads.c) */
 TRACE(0001C150, Quad_Step)
+/* wrapped for vehicles with an engine sound of their own (audio_game.c) */
+TRACE(000B1690, Quad_EngineSound)

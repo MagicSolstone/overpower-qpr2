@@ -56,6 +56,10 @@ typedef struct {
     uint64_t distance_time;
     uint64_t started;
     int fresh;                         /* no block rendered yet */
+    int made;                          /* an engine made of dials, not a clip */
+    EngineDials dials;
+    EngineSound engine;
+    float revs, load;
 } Voice;
 
 static Voice s_voices[VOICES];
@@ -429,8 +433,8 @@ static Voice *find(uint32_t handle)
     return v->active && v->serial == handle / VOICES ? v : NULL;
 }
 
-uint32_t AudioMixer_Start(const AudioClip *clip, const AudioSound *sound,
-                          uint32_t loop_start, uint32_t loop_end)
+static uint32_t start(const AudioClip *clip, const AudioSound *sound, uint32_t loop_start, uint32_t loop_end,
+                      const EngineDials *dials)
 {
     Voice *v = NULL;
     uint32_t handle;
@@ -469,6 +473,11 @@ uint32_t AudioMixer_Start(const AudioClip *clip, const AudioSound *sound,
     v->start_gain = 1.0f;
     v->started = s_clock;
     v->fresh = 1;
+    if (dials) {
+        v->made = 1;
+        v->dials = *dials;
+        EngineSound_Begin(&v->engine);
+    }
     /* 3 ms in for a hit keeps its edge; 20 ms for a loop hides the seam */
     v->fade_step = 1.0f / (AUDIO_RATE * (v->kind == AUDIO_HIT ? 0.003f : 0.020f));
     if (v->kind == AUDIO_HIT)
@@ -485,6 +494,32 @@ uint32_t AudioMixer_Start(const AudioClip *clip, const AudioSound *sound,
     handle = v->serial * VOICES + (uint32_t)(v - s_voices);
     UNLOCK();
     return handle;
+}
+
+uint32_t AudioMixer_Start(const AudioClip *clip, const AudioSound *sound,
+                          uint32_t loop_start, uint32_t loop_end)
+{
+    return start(clip, sound, loop_start, loop_end, NULL);
+}
+
+uint32_t AudioMixer_StartEngine(const EngineDials *dials, const AudioSound *sound)
+{
+    static const int16_t none[2];
+    AudioClip clip = { none, 2, 1 };
+
+    return start(&clip, sound, 0, 2, dials);
+}
+
+void AudioMixer_SetEngine(uint32_t voice, float revs, float load)
+{
+    Voice *v;
+    LOCK();
+    v = find(voice);
+    if (v) {
+        v->revs = revs;
+        v->load = load;
+    }
+    UNLOCK();
 }
 
 void AudioMixer_Update(uint32_t voice, const AudioSound *sound)
@@ -571,7 +606,7 @@ static float sample_at(const Voice *v, double at, uint32_t channel)
 /* `send` collects what goes into the reverb; NULL for a sound that has none. */
 static void render_voice(Voice *v, float (*out)[2], float *send, int frames)
 {
-    float left, right, muffle, step_left, step_right, smooth;
+    float left, right, muffle, step_left, step_right, smooth, made[BLOCK];
     double step;
     int i;
 
@@ -598,12 +633,14 @@ static void render_voice(Voice *v, float (*out)[2], float *send, int frames)
         step = 0.0;
     if (step > 8.0)
         step = 8.0;
+    if (v->made)                        /* the doppler moves its revs a little */
+        EngineSound_Render(&v->engine, &v->dials, v->revs * v->doppler, v->load, made, frames);
     /* one-pole low-pass: wide open in front, about 5 kHz right behind */
     smooth = 1.0f - 0.52f * v->muffle;
 
     for (i = 0; i < frames; i++) {
         float l, r;
-        l = sample_at(v, v->at, 0);
+        l = v->made ? made[i] : sample_at(v, v->at, 0);
         r = v->clip.channels == 2 ? sample_at(v, v->at, 1) : l;
         v->low[0] += (l - v->low[0]) * smooth;
         v->low[1] += (r - v->low[1]) * smooth;

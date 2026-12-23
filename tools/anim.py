@@ -105,10 +105,9 @@ def write_cuban(data, positions=None, quaternions=None):
 
 # ---- poses per bone and key (the index tables, worked out from the game's loader at 0xF1C10) ------
 def _padded(count, size=1):
-    """Bytes of an index table of `count` entries of `size` bytes: padded to a multiple of 4 (the last table
-    in the file is not padded)."""
-    n = count * size
-    return n + (-n) % 4
+    """Bytes of the first index table of `count` entries of `size` bytes: the game's loader goes on after a multiple of 4
+    entries (not bytes). The second table is not padded."""
+    return (count + -count % 4) * size
 
 
 def read_pose(data):
@@ -125,8 +124,9 @@ def read_pose(data):
         size = bits // 8
         fmt = {1: "B", 2: "H", 4: "I"}[size]
         out.append(struct.unpack_from("<%d%s" % (count, fmt), table, at))
-        at += _padded(count, size)
-    # the first table is padded, the second is not
+        # the medal celebrations have 16-bit tables without the padding (the game itself reads those two entries off)
+        padded = _padded(count, size)
+        at += padded if len(table) >= padded + count * (qbits // 8) else count * size
     p_idx, q_idx = out
     slot = lambda bone, k: bone * n + k if k < n else bones * n + bone   # the extra key comes last, one per bone
     pos = [[info["positions"][p_idx[slot(bone, k)]] for k in range(keys)] for bone in range(bones)]

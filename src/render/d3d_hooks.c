@@ -137,6 +137,7 @@ void sub_001A0C30_enter(void) { D3DTrace_Call(63); }
 /* the menus: a page being made, and a game mode starting */
 #include "custom_tracks.h"
 void sub_00037010_enter(void) { CustomTracks_Page(); }
+void sub_0004FAD0_enter(void) { CustomTracks_PageMade(); }
 void sub_000AC190_enter(void) { CustomTracks_OffRoute(); }
 void sub_0011E860_enter(void) { CustomTracks_Mode(); }
 void sub_00019100_enter(void) { CustomTracks_ObjectStretch(); }
@@ -175,6 +176,10 @@ void Riders_RingPlace(void);
 void sub_00038B20_enter(void) { Riders_RingAngle(); }
 void sub_00038B90_enter(void) { Riders_RingPlace(); }
 void sub_00038EA0_enter(void) { Riders_RingPlace(); }
+void Riders_ProfilePage(void);
+void Riders_ProfileChosen(void);
+void sub_0005D4D0_enter(void) { Riders_ProfilePage(); }
+void sub_000BB150_enter(void) { Riders_ProfileChosen(); }
 
 /* the game's sound calls, for the project's mixer */
 #include "audio_game.h"

@@ -33,6 +33,7 @@
 #include "recomp/gen/recomp_types.h"
 #include "recomp/gen/recomp_funcs.h"
 #include "guest.h"
+#include "moves_ext.h"
 
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))
 #define BASE_COUNT 11
@@ -188,8 +189,8 @@ void Vehicles_CarouselCount(void)
 {
     if (MEM32(g_esp) == 0x000464FEu)
         MEM32(MEM32(g_esp + 8u)) = (uint32_t)vehicle_count();
-    else if (MEM32(g_esp) == 0x0005F888u)
-        Riders_CarouselCount();             /* the Rider Select page's call */
+    else if (MEM32(g_esp) == 0x0005F888u || MEM32(g_esp) == 0x0005D56Du)
+        Riders_CarouselCount();             /* the calls of Rider Select and of a new profile's rider page */
     else
         CustomTracks_CarouselCount();       /* the Track Select page's call (an entry hook is one per function) */
 }
@@ -288,7 +289,8 @@ static uint32_t s_text_array;
  * 21..28, see rider_ext.c). `name` is what goes on the screen: capitals, and a rider's
  * underscores are spaces. */
 #define RIDER_SLOT0 (MAX_VEHICLES - BASE_COUNT)
-#define TEXT_SLOTS (RIDER_SLOT0 + 8)
+#define TRICK_SLOT0 (RIDER_SLOT0 + 8)            /* your own tricks' names (moves_ext.c) */
+#define TEXT_SLOTS (TRICK_SLOT0 + 28)
 
 static int32_t extra_text_id(uint32_t table, int slot, const char *name)
 {
@@ -320,13 +322,31 @@ static int32_t extra_text_id(uint32_t table, int slot, const char *name)
     return (int32_t)i;
 }
 
+/* A trick's own name; another race can have another one in the same place. */
+static int32_t trick_text_id(uint32_t table, int number, const char *title)
+{
+    static char shown[28][40];
+    int32_t id;
+
+    if (strcmp(shown[number], title)) {
+        snprintf(shown[number], sizeof shown[number], "%s", title);
+        if (MEM32(table + 4u) == s_text_array && s_text_array)      /* the old text stays where it is: it may be on the screen */
+            MEM32(s_text_array + (MEM32(table + 0x10u) + TRICK_SLOT0 + (uint32_t)number) * 4u) = 0;
+    }
+    id = extra_text_id(table, TRICK_SLOT0 + number, title);
+    return id;
+}
+
 /* 0x0006B060 */
 void decomp_0006B060(void)
 {
     uint32_t table = g_ecx, name = ARG(0);
     int32_t id = text_key_id(table, name);
+    const char *trick;
     int extra;
-    if (id < 0 && (extra = Vehicles_ExtraOf(name)) >= 0)
+    if ((trick = Moves_TrickTitle((const char *)XBOX_PTR(name), &extra)) != NULL)
+        id = trick_text_id(table, extra, trick);
+    else if (id < 0 && (extra = Vehicles_ExtraOf(name)) >= 0)
         id = extra_text_id(table, extra, Vehicles_ExtraTitle(extra));
     else if (id < 0 && (extra = Riders_ExtraOf(name)) >= 0)
         id = extra_text_id(table, RIDER_SLOT0 + extra, Riders_ExtraName(extra));

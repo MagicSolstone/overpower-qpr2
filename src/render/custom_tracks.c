@@ -45,6 +45,7 @@ void usb_gamepad_set_filter(void (*filter)(int pad, uint8_t *report));
 #define RECORD 700u
 #define SETTINGS_SIZE (4u + SLOTS * RECORD)
 #define FREESTYLE_SLOT 15          /* the track number the freestyle screens set */
+static uint32_t call_game(void (*function)(void), uint32_t object, const uint32_t *argument);
 static int track_number(const char *name);
 
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))
@@ -601,16 +602,39 @@ static void step(int direction)
         chosen[m] = list[(at + direction + count) % count];
 }
 
-/* The track cards are only redrawn when the selection moves, so after a switch
- * the d-pad is tapped right and then left again. */
 #define PAD_DIGITAL 2
-#define DPAD_LEFT 0x04
-#define DPAD_RIGHT 0x08
+
+/* The freestyle time screen (0x27) and the challenge screen (0x2A) show the records of what is chosen, and draw them
+ * again only when the selection moves. After a switch their own method for that (+5C) is called once the map's records are
+ * in. Until 1.0.15 the d-pad was tapped right and then left instead: from the last choice, where right does nothing, that
+ * left the selection one to the left. */
+static volatile LONG refresh;
+static uint32_t choice_page;
+
+void CustomTracks_PageMade(void)        /* entry of the constructor all pages share, 0x0004FAD0 (number, name) */
+{
+    if (ARG(0) == 0x27u || ARG(0) == 0x2Au)
+        choice_page = g_ecx;
+}
+
+static void refresh_page(void)
+{
+    uint32_t table;
+
+    if (!refresh)
+        return;
+    refresh = 0;
+    if (!list_here || !showing || choice_page < 0x10000u || choice_page > 0x03F00000u)
+        return;
+    table = MEM32(choice_page);
+    if (table != 0x001B17B0u && table != 0x001B1830u)
+        return;                         /* gone: the memory is something else by now */
+    call_game(recomp_lookup(MEM32(table + 0x5Cu)), choice_page, NULL);
+}
 
 static void watch_pad(int pad, uint8_t *report)
 {
     static uint8_t before[4][3], y_was[4], b_was[4], dpad_before[4], quiet[4];
-    static DWORD switched[4];
     uint8_t lb, rb, a;
     if (pad < 0 || pad > 3)
         return;
@@ -637,10 +661,7 @@ static void watch_pad(int pad, uint8_t *report)
                                   before[pad][2]);
             if (pick != -2 && mode != NONE) {
                 chosen[mode] = pick;
-                /* the card, or on the freestyle time screen the records and medals,
-                 * is only redrawn when the selection moves */
-                if (mode == FREESTYLE ? list_here : final_page)
-                    switched[pad] = GetTickCount() | 1;
+                refresh = 1;
             }
             before[pad][2] = a_now;
             y_was[pad] = y_now;
@@ -661,15 +682,6 @@ static void watch_pad(int pad, uint8_t *report)
             return;
         }
     }
-    if (switched[pad]) {
-        DWORD since = GetTickCount() - switched[pad];
-        if (since >= 120 && since < 240)
-            report[PAD_DIGITAL] |= DPAD_RIGHT;
-        else if (since >= 400 && since < 520)
-            report[PAD_DIGITAL] |= DPAD_LEFT;
-        else if (since >= 520)
-            switched[pad] = 0;
-    }
     lb = report[PAD_LB] > 64;
     rb = report[PAD_RB] > 64;
     a = report[PAD_A] > 64;
@@ -679,8 +691,8 @@ static void watch_pad(int pad, uint8_t *report)
                 step(-1);
             if (rb && !before[pad][1])
                 step(1);
-            if (final_page && ((lb && !before[pad][0]) || (rb && !before[pad][1])))
-                switched[pad] = GetTickCount() | 1;
+            if ((lb && !before[pad][0]) || (rb && !before[pad][1]))
+                refresh = 1;
             report[PAD_LB] = report[PAD_RB] = 0;     /* ours while the banner is up */
         }
         if (a && !before[pad][2] && final_page) {
@@ -1035,6 +1047,7 @@ void CustomTracks_Frame(void)
     }
     apply_choice();
     records_follow();
+    refresh_page();
 }
 
 /* ---- the Track Select carousel -------------------------------------------- *

@@ -38,8 +38,10 @@ import roads
 import blank_map
 import library as lib
 import models
+import moves
 import parts
 import rider_maker
+import rider_wear
 import rider_mesh
 import backups
 import music_pack
@@ -69,6 +71,11 @@ SHELL_SCRIPT = Path(__file__).with_name("shell.js")   # the menu every screen sh
 PICK_SCRIPT = Path(__file__).with_name("libpick.js")   # the menu every screen shares
 WORKSHOP_SCRIPT = Path(__file__).with_name("workshop.js")
 POSING_SCRIPT = Path(__file__).with_name("posing.js")
+MOVES_SCRIPT = Path(__file__).with_name("moves.js")
+UNDO_SCRIPT = Path(__file__).with_name("undo.js")
+ENGINE_SCRIPT = Path(__file__).with_name("engine_sound.js")     # also run by the page's sound thread
+ENGINE_PAGE = Path(__file__).with_name("engine.js")
+SOUNDS_SCRIPT = Path(__file__).with_name("sounds.js")
 RIDERS_SCRIPT = Path(__file__).with_name("riders.js")
 LIBRARY_PAGE = Path(__file__).with_name("library.html")
 VEHICLE_PAGE = Path(__file__).with_name("vehicle_editor.html")
@@ -770,10 +777,13 @@ def leave_request(wanted):
     return {"asked": True}
 
 
-def request_drive(name):
-    """Try it in the game: a race with this vehicle (src/render/quick_start.c)."""
+def request_drive(name, show=None):
+    """Try it in the game: a race with this vehicle (src/render/quick_start.c). show: one of your animations, which
+    the riders then keep doing (src/decomp/moves_ext.c): "wheelie", "trick:Superman"."""
     vehicle_path(name)                      # checks the name
-    return leave_request({"vehicle": name})
+    if show and show not in moves.RIDING and show.partition(":")[0::2] not in [("trick", t) for t in moves.TRICKS]:
+        raise ValueError("no such animation")
+    return leave_request({"vehicle": name, "show": show} if show else {"vehicle": name})
 
 
 def request_ride(name):
@@ -1477,6 +1487,64 @@ def save_tires(name, sent):
     return tires_info(name)
 
 
+# ---- an engine sound for one vehicle: made of dials while the game runs (src/decomp/engine_sound.c, docs/sound.md) ----
+ENGINE_FILE = MODS_HOME / "vehicle_engines.json"    # {vehicle: {"kind", "dials": {name: number}}}
+ENGINE_DIALS = {                                    # name: (usual, lowest, highest), as the game's EngineSound_Read has them
+    "volume": (100, 0, 200), "recorded": (0, 0, 100), "firing": (80, 0, 100), "lumpy": (20, 0, 100), "growl": (50, 0, 100),
+    "rasp": (30, 0, 100), "knock": (0, 0, 100), "whine": (0, 0, 100), "air": (15, 0, 100), "pops": (15, 0, 100),
+    "cylinders": (1, 1, 12), "strokes": (4, 2, 4), "idle": (1400, 200, 6000), "top": (9000, 1000, 24000)}
+
+
+def engine_check(sent):
+    given = sent.get("dials") if isinstance(sent, dict) else None
+    if not isinstance(given, dict):
+        raise ValueError("an engine is a set of dials")
+    dials = {}
+    for key, (usual, low, high) in ENGINE_DIALS.items():
+        value = given.get(key, usual)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+            raise ValueError("'%s' must be a number" % key)
+        dials[key] = round(min(high, max(low, value)))
+    dials["strokes"] = 2 if dials["strokes"] < 3 else 4
+    return {"kind": re.sub(r"[^a-z0-9]", "", str(sent.get("kind", "")))[:20], "dials": dials}
+
+
+def read_engines():
+    try:
+        return json.loads(ENGINE_FILE.read_text("utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def engine_info(name):
+    vehicle_path(name)
+    return {"spec": read_engines().get(name)}
+
+
+def save_engine(name, sent):
+    """Keep it, and write the game's engine_sounds.txt: a line for each vehicle with an engine of its own."""
+    vehicle_path(name)
+    found = read_engines()
+    found.pop(name, None)
+    if not sent.get("reset"):
+        found[name] = engine_check(sent.get("spec"))
+    write_engines(found)
+    return engine_info(name)
+
+
+def write_engines(found):
+    listed = MODS / "engine_sounds.txt"
+    if not found:
+        ENGINE_FILE.unlink(missing_ok=True)
+        listed.unlink(missing_ok=True)
+        return
+    MODS.mkdir(parents=True, exist_ok=True)
+    ENGINE_FILE.write_text(json.dumps(found, indent=1), "utf-8")
+    listed.write_text("".join("%s: %s\n" % (name, " ".join("%s=%d" % d for d in spec["dials"].items()))
+                              for name, spec in sorted(found.items())), "utf-8", newline="\n")
+    use_loose_files()
+
+
 # ---- parts made in the Studio: one more mesh in Body.rom, and the game's own pieces hidden (tools/parts.py) ----
 PARTS_FILE = MODS_HOME / "vehicle_parts.json"       # {vehicle: what parts.check gives}
 own_parts.FOLDER = MODS_HOME / "part_models"         # models of your own, kept to be parts
@@ -2134,6 +2202,8 @@ def pose_save(sent):
         pose["frames"] = keys - (1 if pose["flag"] & 1 else 0)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(anim.build_cuban(pose))
+    if "leen_back" in sent.get("files", {}):
+        remake_moves(vehicle)
     use_loose_files()
     return {"saved": True}
 
@@ -2143,7 +2213,87 @@ def pose_reset(vehicle=None, only=None):
     for name in ((only,) if only else POSE_FILES):
         _, shared, own = pose_path(name, vehicle)
         (own if vehicle else shared).unlink(missing_ok=True)
+    if only in (None, "leen_back"):
+        remake_moves(vehicle)
     return {"saved": True}
+
+
+# ---- your own animations: tricks and riding moves (moves.py) --------------------------------
+def moves_folder(vehicle):
+    return pose_folder(vehicle) if vehicle else MODS / "Animations"
+
+
+def moves_seat(vehicle):
+    """How the rider sits on a vehicle: where a trick begins and ends."""
+    original, shared, own = pose_path("leen_back", vehicle)
+    return moves.seat_of(anim.read_pose(next(f for f in (own, shared, original) if f is not None and f.is_file()).read_bytes()))
+
+
+def skeleton_rest():
+    return [list(b[0]) for b in anim.read_bas((DISC / "Characters" / "Male1" / "MALE1.bas").read_bytes())]
+
+
+def trick_numbers():
+    """What the game's Setup\\Tricks.xml says of each trick: its points and the level it takes."""
+    text = (DISC / "Setup" / "Tricks.xml").read_text("latin-1")
+    out = {}
+    for name, rest in re.findall(r"<(\w+) (mLevel=[^>]*)>", text):
+        said = dict(re.findall(r'(\w+)="([^"]*)"', rest))
+        out[name] = {"level": int(said["mLevel"]), "points": int(said["mScorePoints"]), "hold": int(said["mHoldPoints"])}
+    return out
+
+
+def moves_info(vehicle=None):
+    """Everything the Animations page starts from. mine: what is kept for this vehicle, or for every vehicle without one;
+    shared: the names of those for every vehicle, when a vehicle is looked at."""
+    vehicle = pose_vehicle(vehicle)
+    numbers = trick_numbers()
+    shared = moves.read(MODS / "Animations")
+    return {"vehicle": vehicle, "seat": moves_seat(vehicle), "mine": moves.read(moves_folder(vehicle)),
+            "tricks": [dict(numbers.get(name, {}), name=name, file=file) for name, file in moves.TRICKS.items()],
+            "shared": {k: sorted(v) for k, v in shared.items()} if vehicle else {"tricks": [], "riding": []}}
+
+
+def move_from(name, vehicle=None):
+    """A few poses of one of the game's tricks, or the whole of one you made for every vehicle, to start from."""
+    vehicle = pose_vehicle(vehicle)
+    kind, _, name = name.rpartition(":")
+    if kind:
+        kept = moves.read(MODS / "Animations").get(kind, {}).get(name)
+        if not kept:
+            raise ValueError("there is no such animation of yours")
+        return kept
+    if name not in moves.TRICKS:
+        raise ValueError("no such trick")
+    pose = anim.read_pose((DISC / "Animations" / "Stunts" / (moves.TRICKS[name] + ".cuban")).read_bytes())
+    return {"steps": moves.steps_from(pose), "mode": "hold"}
+
+
+def move_save(sent):
+    """{"vehicle", "kind": "tricks" or "riding", "name", "move": the move, or null to have the game's again}"""
+    vehicle, kind, name = pose_vehicle(sent.get("vehicle")), sent.get("kind"), sent.get("name")
+    if vehicle and vehicle not in all_vehicles():
+        raise ValueError("no such vehicle")
+    if name not in (moves.TRICKS if kind == "tricks" else moves.RIDING if kind == "riding" else ()):
+        raise ValueError("no such animation")
+    folder = moves_folder(vehicle)
+    kept = moves.read(folder)
+    if sent.get("move") is None:
+        if kept[kind].pop(name, None) is not None:
+            moves.write(folder, kept, moves_seat(vehicle), skeleton_rest(), [(kind, name)])
+    else:
+        kept[kind][name] = moves.clean(kind, sent["move"])
+        moves.write(folder, kept, moves_seat(vehicle), skeleton_rest())
+        use_loose_files()
+    return moves_info(vehicle)
+
+
+def remake_moves(vehicle):
+    """The rider sits differently now: the tricks, which begin and end sitting, are made again."""
+    for who in [vehicle] if vehicle else [None] + all_vehicles():
+        kept = moves.read(moves_folder(who))
+        if kept["tricks"]:
+            moves.write(moves_folder(who), kept, moves_seat(who), skeleton_rest())
 
 
 # ---- the vehicle's menu card: its name and the five rating bars ----------------------------
@@ -2346,6 +2496,8 @@ def copy_vehicle(base, name):
     if own_parts:
         dress(name, own_parts)
         write_parts({**read_parts(), name: own_parts})
+    if base in read_engines():
+        write_engines({**read_engines(), name: read_engines()[base]})
     write_cards()
     found = lib.uses(LIBRARY)                           # what came from the library came along with the files
     found.update({f"car/{name}/" + k[len(base) + 5:]: dict(v, vehicle=name)
@@ -2371,6 +2523,8 @@ def delete_copy(name):
         for f in parts_pictures(name):
             f.unlink(missing_ok=True)
         write_parts(found)
+    if name in read_engines():
+        write_engines({k: v for k, v in read_engines().items() if k != name})
     for folder in (MODS / "Cars" / name, pose_folder(name)):
         if folder.is_dir():
             shutil.rmtree(folder)
@@ -2512,19 +2666,35 @@ def read_looks():
         return {}
 
 
+def older_drawn():
+    """The riders whose look was last drawn by an earlier version of the creator."""
+    try:
+        return {k for k, v in json.loads(LOOKS_FILE.read_text("utf-8")).items() if v.get("drawn", 0) < rider_maker.DRAWN}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return set()
+
+
 def keep_look(name, spec):
     looks = read_looks()
     if spec is None and name not in looks:
         return
+    old = older_drawn()
     looks.pop(name, None)
     if spec is not None:
         looks[name] = spec
+    for who in looks:                                   # those that still stand as an earlier version drew them
+        looks[who] = {**looks[who], "drawn": 0 if who in old and who != name else rider_maker.DRAWN}
     LOOKS_FILE.parent.mkdir(parents=True, exist_ok=True)
     LOOKS_FILE.write_text(json.dumps(looks, indent=1), "utf-8")
 
 
 def rider_choices():
-    return {"choices": rider_maker.CHOICES, "extras": rider_maker.EXTRAS, "colours": rider_maker.COLOURS,
+    def drawn(art):                                     # a sticker as a small picture, for its tile
+        wide, tall, rgba = rider_wear.sticker(art, "A7", "#f0c030")
+        return "data:image/png;base64," + base64.b64encode(png(wide, tall, rgba)).decode()
+    return {"helmets": rider_wear.HELMETS, "goggleHelmets": rider_wear.OPEN, "designs": rider_wear.DESIGNS, "gear": rider_wear.GEAR, "mostStickers": rider_wear.MOST_STICKERS, "stickerPicture": rider_wear.PICTURE, "stickerSizes": rider_wear.SIZES,
+            "stickers": {k: {"label": label, "picture": None if k == "picture" else drawn(k)} for k, (label, _) in rider_wear.ART.items()},
+            "choices": rider_maker.CHOICES, "extras": rider_maker.EXTRAS, "colours": rider_maker.COLOURS,
             "sliders": rider_maker.SLIDERS, "plain": rider_maker.PLAIN, "headStyle": rider_maker.HEAD_STYLE,
             "presets": {k: {"label": label, "spec": {**rider_maker.PLAIN, **spec}}
                         for k, (label, spec) in rider_maker.PRESETS.items()}}
@@ -2544,12 +2714,15 @@ def made_mesh(mesh, pose):
 def made_view(sent):
     """A rider of the creator as the page draws it. {"any": true} throws one together."""
     spec = rider_maker.anyone() if sent.get("any") else rider_maker.check(sent.get("spec"))
-    mesh = rider_maker.build(spec)
+    mesh = rider_maker.build(spec, .6 if sent.get("small") else 1)
     rgba = bytearray(b"\xff" * (rider_maker.SIDE ** 2 * 4))
     rgb = rider_maker.picture(spec, mesh)
     rgba[0::4], rgba[1::4], rgba[2::4] = rgb[0::3], rgb[1::3], rgb[2::3]
     picture = "data:image/png;base64," + base64.b64encode(png(rider_maker.SIDE, rider_maker.SIDE, bytes(rgba))).decode()
+    x, y, w, h = mesh.shell_area()                      # where on the picture the helmet is, for a click on it
+    unit = rider_maker.UNIT
     return {"spec": spec, "meshes": [made_mesh(mesh, str(sent.get("pose", "stand")))], "picture": picture,
+            "shell": [(x + 1) / unit, (y + 1) / unit, (w - 2) / unit, (h - 2) / unit] if mesh.shell else None,
             "triangles": len(mesh.t), "most": rider_maker.MOST}
 
 
@@ -2604,10 +2777,19 @@ def paint_rider(name, sent):
     return {"saved": True}
 
 
+def older_look(name):
+    """Whether a rider of the creator was made before its finer shapes: its picture is the old size."""
+    try:
+        with open(MODS / rider_mesh.shape_files(name)[1][0], "rb") as f:
+            return struct.unpack_from("<I", f.read(20), 16)[0] < rider_mesh.SIDE
+    except (OSError, struct.error):
+        return False
+
+
 def list_riders():
-    looks = read_looks()
+    looks, old = read_looks(), older_drawn()
     return {"originals": [{"name": n, "model": m} for n, m in original_riders()],
-            "copies": [{"name": k, "base": b, "new": is_new_rider(k), **rider_look(k), **rider_stats(k, b), "look": looks.get(k)}
+            "copies": [{"name": k, "base": b, "new": is_new_rider(k), **rider_look(k), **rider_stats(k, b), "look": looks.get(k), "older": k in looks and (k in old or older_look(k))}
                        for k, b in read_rider_copies().items()],
             "max": MAX_RIDER_COPIES, "newBase": NEW_RIDER_BASE}
 
@@ -2990,6 +3172,9 @@ SOUND_BANKS = (("Riders", "Riders: voices, hits and falls"), ("Vehicles", "Vehic
                ("Stadium", "Stadium"), ("Dunes", "Dunes background"), ("Forest", "Forest background"),
                ("Glacier", "Glacier background"), ("Indust", "Industrial background"), ("Swamp", "Swamp background"))
 MOST_SOUND_SECONDS = 60
+# The files name no sound. These are known from which clips a race and the menus play (docs/sound.md).
+KNOWN_SOUNDS = {"Vehicles/0": "Engine", "Vehicles/1": "Engine, second layer", "Vehicles/4": "Tires rolling",
+                "Vehicles/6": "Tires rolling, second layer", "SpotFX/1": "Menu: choose", "SpotFX/3": "Countdown beep"}
 
 
 def sound_bank(bank):
@@ -3024,7 +3209,7 @@ def sounds_info():
             note = notes.get(f"{bank}/{n}", {})
             changed = a["data"] != b["data"]
             clips.append({"n": n, "seconds": round(wavebank.seconds(b), 2), "rate": wavebank.mini_format(b["format"])[2],
-                          "changed": changed, "label": note.get("label", ""), "from": note.get("from", "") if changed else ""})
+                          "changed": changed, "label": note.get("label", ""), "known": KNOWN_SOUNDS.get(f"{bank}/{n}", ""), "from": note.get("from", "") if changed else ""})
         banks.append({"id": bank, "label": label, "clips": clips})
     return {"banks": banks}
 
@@ -3141,6 +3326,10 @@ def music_entry(name, ext):
     return {"name": name, "file": os.path.basename(path) if path else name + (ext or ""), "missing": path is None}
 
 
+def read_order():
+    return music_pack.read_order(str(MUSIC_FILE))[0] if MUSIC_FILE.is_file() else music_pack.ORDERS[0]
+
+
 def list_music():
     songs, originals = read_music(), original_music()
     slots = []
@@ -3152,22 +3341,25 @@ def list_music():
     places = [{"place": k, "label": PLACE_LABELS[k], "mine": music_entry(*mine[k]) if k in mine else None}
               for k in music_pack.PLACES]
     extras = [dict(artist=s[0], title=s[1], **music_entry(s[2], s[3])) for s in read_extras()]
-    return {"slots": slots, "places": places, "extras": extras, "game": bool(originals), "folder": str(MUSIC_SONGS)}
+    return {"slots": slots, "places": places, "extras": extras, "order": read_order(), "game": bool(originals), "folder": str(MUSIC_SONGS)}
 
 
-def save_music(songs, places, extras):
+def save_music(songs, places, extras, order=None):
     """Write music.txt, then the game's Music.xml for it with the same code as tools/music_pack.py."""
+    order = order or read_order()
     while songs and songs[-1] is None:
         songs = songs[:-1]
     if not songs:
         MUSIC_XML.unlink(missing_ok=True)       # only ever written from music.txt, so the game's own is served again
-    if not songs and not places and not extras:
+    if not songs and not places and not extras and order == music_pack.ORDERS[0]:
         MUSIC_FILE.unlink(missing_ok=True)
         return
     MODS.mkdir(parents=True, exist_ok=True)
     lines = ["-" if s is None else "%s | %s | %s%s" % (s[0], s[1], s[2], s[3] or "") for s in songs]
     lines += ["+ %s | %s | %s%s" % (s[0], s[1], s[2], s[3] or "") for s in extras]
     lines += ["%s = %s%s" % (k, places[k][0], places[k][1] or "") for k in music_pack.PLACES if k in places]
+    if order != music_pack.ORDERS[0]:
+        lines.append("order = " + order)
     before = MUSIC_FILE.read_bytes() if MUSIC_FILE.is_file() else None
     MUSIC_FILE.write_text("# Written by the Studio's Music page. Artist | Title | file in Custom (\"-\" keeps the game's song);\n"
                           "# menu = file and the like replace menu and level music\n" + "\n".join(lines) + "\n", "utf-8")
@@ -3178,6 +3370,13 @@ def save_music(songs, places, extras):
         else:
             MUSIC_FILE.write_bytes(before)
         raise ValueError("; ".join(problems))
+
+
+def set_music_order(order):
+    if order not in music_pack.ORDERS:
+        raise ValueError("there is no such order")
+    save_music(read_music(), read_places(), read_extras(), order)
+    return list_music()
 
 
 def music_text(value, what):
@@ -3353,6 +3552,8 @@ def reset_vehicle(name):
         save_parts(name, {"reset": True})
     if name in read_tires():
         save_tires(name, {"reset": True})
+    if name in read_engines():
+        save_engine(name, {"reset": True})
     cards = read_cards()
     if cards.pop(name, None) is not None:
         CARD_FILE.write_text(json.dumps(cards, indent=1), "utf-8")
@@ -4255,6 +4456,7 @@ def restore(folder, version):
 
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False         # on Windows, reuse lets two editors share a port
+    request_queue_size = 128            # a page asks for dozens of files at once; Windows refuses what does not fit, and the page stays blank
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -4322,6 +4524,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(WORKSHOP_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/posing.js":
             return self.reply(POSING_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/moves.js":
+            return self.reply(MOVES_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/undo.js":
+            return self.reply(UNDO_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/sounds.js":
+            return self.reply(SOUNDS_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/engine.js":
+            return self.reply(ENGINE_PAGE.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/engine_sound.js":
+            return self.reply(ENGINE_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/riders.js":
             return self.reply(RIDERS_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/editor3d.js":
@@ -4401,12 +4613,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(rider_model())
             if self.path == "/api/anims" or self.path.startswith("/api/anims?"):
                 return self.reply(anim_list(parse_qs(urlsplit(self.path).query).get("vehicle", [""])[0]))
+            if self.path == "/api/moves" or self.path.startswith("/api/moves?"):
+                return self.reply(moves_info(parse_qs(urlsplit(self.path).query).get("vehicle", [""])[0]))
+            if self.path.startswith("/api/move-from?"):
+                q = parse_qs(urlsplit(self.path).query)
+                return self.reply(move_from(q.get("name", [""])[0], q.get("vehicle", [""])[0]))
             if self.path == "/api/wheels":
                 return self.reply(wheels_info())
             if self.path == "/api/game-wheels":
                 return self.reply(shared_wheels())
             if self.path.startswith("/api/tires/"):
                 return self.reply(tires_info(unquote(self.path[len("/api/tires/"):])))
+            if self.path.startswith("/api/engine/"):
+                return self.reply(engine_info(unquote(self.path[len("/api/engine/"):])))
             if self.path.startswith("/api/parts/"):
                 return self.reply(parts_info(unquote(self.path[len("/api/parts/"):])))
             if self.path.startswith("/api/kits/"):
@@ -4512,6 +4731,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(tires_preview(changes))
             if self.path.startswith("/api/tires/"):
                 return self.reply(save_tires(unquote(self.path[len("/api/tires/"):]), changes))
+            if self.path.startswith("/api/engine/"):
+                return self.reply(save_engine(unquote(self.path[len("/api/engine/"):]), changes))
             if self.path == "/api/parts-preview":
                 return self.reply(parts_preview(changes))
             if self.path == "/api/part-model":
@@ -4526,10 +4747,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(tyre_picture(changes))
             if self.path == "/api/pose":
                 return self.reply(pose_reset(changes.get("vehicle"), changes.get("file")) if changes.get("reset") else pose_save(changes))
+            if self.path == "/api/moves":
+                return self.reply(move_save(changes))
             if self.path.startswith("/api/ride/"):
                 return self.reply(request_ride(unquote(self.path[len("/api/ride/"):])))
             if self.path.startswith("/api/drive/"):
-                return self.reply(request_drive(unquote(self.path[len("/api/drive/"):])))
+                return self.reply(request_drive(unquote(self.path[len("/api/drive/"):]), changes.get("show")))
             if self.path.startswith("/api/rider/"):
                 return self.reply(set_rider(unquote(self.path[len("/api/rider/"):]), changes["offset"]))
             if self.path.startswith("/api/paint/"):
@@ -4561,6 +4784,8 @@ class Handler(BaseHTTPRequestHandler):
                                                       file_name, data))
                 return self.reply(set_music_song(changes["slot"], changes.get("artist"), changes.get("title"),
                                                  file_name, data))
+            if self.path == "/api/music-order":
+                return self.reply(set_music_order(changes.get("order")))
             if self.path == "/api/music-reset":
                 if "extra" in changes:
                     return self.reply(remove_music_extra(changes["extra"]))

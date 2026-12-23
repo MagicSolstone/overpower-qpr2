@@ -242,14 +242,66 @@ def _block(pixels):
     return struct.pack("<HHI", first, second, bits)
 
 
+def _squares(pixels, w, h):
+    """All of a picture's 4x4 blocks: what _block gives, several times faster. Sides are 4 or more."""
+    out = bytearray()
+    planes = [bytes(pixels[k::3]) for k in range(3)]
+    for y in range(0, h, 4):
+        rows = [[p[(y + j) * w:(y + j + 1) * w] for j in range(4)] for p in planes]
+        for x in range(0, w, 4):
+            r, g, b = [a[x:x + 4] + c[x:x + 4] + d[x:x + 4] + e[x:x + 4] for a, c, d, e in rows]
+            low, high = [min(r), min(g), min(b)], [max(r), max(g), max(b)]
+            spans = [high[0] - low[0], high[1] - low[1], high[2] - low[2]]
+            if not any(spans):
+                one = _pack565(*low)
+                out += struct.pack("<HHI", one, one, 0)
+                continue
+            widest = spans.index(max(spans))
+            wide = (r, g, b)[widest]
+            total = sum(wide)
+            for k, c in enumerate((r, g, b)):
+                # 256 times what _block sums: whole numbers, so the same sign without rounding
+                if k != widest and spans[k] and 16 * sum(map(int.__mul__, c, wide)) < sum(c) * total:
+                    low[k], high[k] = high[k], low[k]
+            first, second = _pack565(*high), _pack565(*low)
+            if first < second:
+                low, high, first, second = high, low, second, first
+            if first == second:
+                out += struct.pack("<HHI", first, second, 0)
+                continue
+            l0, l1, l2 = low
+            a0, a1, a2 = high[0] - l0, high[1] - l1, high[2] - l2
+            length = a0 * a0 + a1 * a1 + a2 * a2
+            bits = at = 0
+            for p, q, s in zip(r, g, b):
+                t = ((p - l0) * a0 + (q - l1) * a1 + (s - l2) * a2) / length
+                bits |= (1, 3, 2, 0)[int(t * 3 + 0.5)] << at
+                at += 2
+            out += struct.pack("<HHI", first, second, bits)
+    return bytes(out)
+
+
+def _halved(pixels, w, h):
+    """The picture at half the size, each pixel the middle of four."""
+    out = bytearray(w // 2 * (h // 2) * 3)
+    for k in range(3):
+        p = bytes(pixels[k::3])
+        small = bytearray()
+        for y in range(0, h - 1, 2):
+            a, b = p[y * w:(y + 1) * w], p[(y + 1) * w:(y + 2) * w]
+            small += bytes([(c + d + e + f) // 4 for c, d, e, f in zip(a[0::2], a[1::2], b[0::2], b[1::2])])
+        out[k::3] = small
+    return out
+
+
 def write_bog(rgb, width, height):
     """rgb: width*height*3 bytes, top row first. Sizes are powers of two."""
     if len(rgb) != width * height * 3 or width & (width - 1) or height & (height - 1):
         raise ValueError("texture must have power-of-two sides")
     levels, pixels, w, h = [], rgb, width, height
     while True:
-        out = bytearray()
-        for y in range(0, h, 4):
+        out = bytearray(_squares(pixels, w, h) if w >= 4 and h >= 4 else b"")
+        for y in range(0, h if not out else 0, 4):
             for x in range(0, w, 4):
                 block = []
                 for j in range(4):
@@ -261,13 +313,7 @@ def write_bog(rgb, width, height):
         levels.append(bytes(out))
         if w <= 4 or h <= 4:
             break
-        half = bytearray()
-        for y in range(h // 2):
-            for x in range(w // 2):
-                a, b = (2 * y * w + 2 * x) * 3, ((2 * y + 1) * w + 2 * x) * 3
-                half += bytes((pixels[a + k] + pixels[a + 3 + k] + pixels[b + k] + pixels[b + 3 + k]) // 4
-                              for k in range(3))
-        pixels, w, h = half, w // 2, h // 2
+        pixels, w, h = _halved(pixels, w, h), w // 2, h // 2
     dds = struct.pack("<4s7I44x", b"DDS ", 124, 0x000A1007, height, width, len(levels[0]), 0, len(levels))
     dds += struct.pack("<2I4s5I", 32, 4, b"DXT1", 0, 0, 0, 0, 0)
     dds += struct.pack("<5I", 0x00401008, 0, 0, 0, 0)

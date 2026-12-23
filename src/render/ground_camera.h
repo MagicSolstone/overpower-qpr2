@@ -29,6 +29,7 @@ typedef struct {
     int agreed;                 /* how often running a draw has shown that angle */
     int placed;                 /* and that the draws' camera is where the game's is */
     double off[3], first[3];    /* how far off a draw from elsewhere was: the last, and the first of a row of them */
+    double stood[3];            /* where the game's camera was at that first */
     int odd, others;            /* there was one in this view; there is a row of them */
 } GroundCamera;
 

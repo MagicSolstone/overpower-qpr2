@@ -63,6 +63,8 @@ DECOMP(000A3B00, Riders_Sort, Riders)
 DECOMP(000A3CE0, Riders_OrderAt, Riders)
 DECOMP(00013900, Profile_RiderUnlocked, Riders)
 DECOMP(00064A70, Riders_BuildWidgets, Riders)
+DECOMP(0005D3A0, ProfilePage_SetSlot, Riders)
+DECOMP(00012D10, Profiles_Header, Riders)
 DECOMP(0001A590, Vehicle_SmokePlace, Vehicles)
 /* the playlist's locked song, freed for a music pack's own song (music_lock.c) */
 DECOMP(00013960, Profile_IsSongLocked, Audio)

@@ -44,6 +44,8 @@
 int Riders_Count(void);
 uint32_t Riders_BaseNumber(int extra);
 int Riders_HasIcon(int extra);
+void Riders_ProfileCount(uint32_t from, uint32_t *count);       /* rider_profile.c */
+uint32_t Riders_OfProfile(void);
 uint32_t Vehicles_GuestCall(void (*function)(void), uint32_t self, int count, const uint32_t *args);
 
 static uint32_t s_widgets[MAX_RIDERS];  /* the rider widgets of riders 24.. */
@@ -75,13 +77,21 @@ static uint32_t gvirtual(uint32_t object, uint32_t slot, uint32_t arg)
 
 /* Is rider `index` unlocked? The test is a method of the profile's unlock object
  * (profile global 0x001D3F08, +0x18; its mask is at +0x18): a copy follows its base rider
- * (the same rule as decomp_00013900 in rider_ext.c). */
+ * (the same rule as decomp_00013900 in rider_ext.c), but the profile's own rider is always
+ * open: a new profile may choose any added rider (rider_profile.c). */
 static uint32_t rider_open(uint32_t index)
 {
     uint32_t unlocks = MEM32(MEM32(0x001D3F08u) + 0x18u);
+    if (index >= BASE_COUNT && index == Riders_OfProfile())
+        return 1u;
     if (index >= BASE_COUNT)
         index = Riders_BaseNumber((int)index - BASE_COUNT);
     return (MEM32(unlocks + 0x18u) >> index) & 1u;
+}
+
+uint32_t Riders_Widget(uint32_t rider)
+{
+    return rider < BASE_COUNT ? MEM32(TABLE + rider * 4u) : rider < MAX_RIDERS ? s_widgets[rider] : 0;
 }
 
 /* The text at a guest address when it looks like a name, else NULL (for the log). */
@@ -153,9 +163,13 @@ static uint32_t s_lent_field, s_lent_number, s_lent_slot, s_lent_widget;
 void Riders_BorrowSlot(uint32_t va)
 {
     uint32_t field, number;
-    if (va != 0x00039300u && va != 0x00062180u)
-        return;
-    field = va == 0x00039300u ? g_ecx + 0xDCu : MEM32(g_ecx + 0x140u) + 0x40u;
+    switch (va) {
+    case 0x00039300u: field = g_ecx + 0xDCu; break;
+    case 0x00062180u: field = MEM32(g_ecx + 0x140u) + 0x40u; break;
+    case 0x0005A9C0u: field = g_ecx + 0x148u; break;    /* naming a new profile */
+    case 0x0003B3F0u: field = g_ecx + 0x94u; break;     /* the rider progress page */
+    default: return;
+    }
     number = MEM32(field);
     if (number < BASE_COUNT || number >= MAX_RIDERS || !s_widgets[number])
         return;
@@ -169,7 +183,7 @@ void Riders_BorrowSlot(uint32_t va)
 
 void Riders_ReturnSlot(uint32_t va)
 {
-    if (!s_lent_field || (va != 0x00039300u && va != 0x00062180u))
+    if (!s_lent_field || (va != 0x00039300u && va != 0x00062180u && va != 0x0005A9C0u && va != 0x0003B3F0u))
         return;
     MEM32(TABLE + s_lent_slot * 4u) = s_lent_widget;
     MEM32(s_lent_field) = s_lent_number;
@@ -194,12 +208,14 @@ void Riders_FreeWidgets(void)
  * the game's 24 gets the real count. */
 void Riders_RingAngle(void)
 {
+    Riders_ProfileCount(MEM32(g_esp), &ARG(2));
     if (ARG(2) == BASE_COUNT)
         ARG(2) = rider_count();
 }
 
 void Riders_RingPlace(void)
 {
+    Riders_ProfileCount(MEM32(g_esp), &ARG(1));
     if (ARG(1) == BASE_COUNT)
         ARG(1) = rider_count();
 }
@@ -210,6 +226,7 @@ void Riders_CarouselCount(void)
 {
     if (MEM32(g_esp) == BACK_FROM_COUNT)
         MEM32(MEM32(g_esp + 8u)) = rider_count();
+    Riders_ProfileCount(MEM32(g_esp), &MEM32(MEM32(g_esp + 8u)));
 }
 
 /* Called from the allocator's entry hook at the Rider Select page's constructor, just

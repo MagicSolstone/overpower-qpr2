@@ -25,8 +25,9 @@ import models
 VERSION_END = 0x48                    # the header: magic, version, counts, the box
 RECORD = 140                          # one texture record
 MUD = "CH_quadmud_01"                 # the game's dirt, laid over a rider by the second texture place
-LIMIT = 6500                          # triangles in one rider; the biggest of the game's has about 850
-SIDE = 512                            # the picture's size, as the game's rider pictures
+LIMIT = 20000                         # triangles in one rider; the biggest of the game's has about 850. 20048 raced fine at 60;
+                                      # the game draws nothing of a rider with more than 65535 corners in its list (21845 triangles)
+SIDE = 1024                           # the picture's size; the game's own rider pictures are 512
 
 # The bones that carry a shape, each as the line it runs along: (bone, start joint, end joint or offset) and how
 # thick the body is around it. Nearest bone = smallest distance minus thickness, so a chest vertex does not go to

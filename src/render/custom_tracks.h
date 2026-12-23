@@ -20,6 +20,7 @@ const char *CustomTracks_Files(void);
 
 /* Entry hooks on game functions (see tools\gen_d3d_hooks.py). */
 void CustomTracks_Page(void);
+void CustomTracks_PageMade(void);
 void CustomTracks_Mode(void);
 /* Your own shapes (mod_*) stretched along each side, not by the width alone. */
 void CustomTracks_ObjectStretch(void);

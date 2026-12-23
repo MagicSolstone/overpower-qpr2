@@ -84,6 +84,49 @@ static void things(void)
     CHECK(believed && view < 30);
 }
 
+/* What travels with the vehicle (its smoke, its trail) and is not turned either, drawn first in every view of a long jump
+ * with nothing else to go by. Its place on the map changes as the camera's does: that does not make it a camera. */
+static void companions(void)
+{
+    static const double beside[4][3] = { { 0, -2, 7 }, { 1, 3, -4 }, { 40, -90, 60 }, { -6, 1, 9 } };
+    int kind;
+
+    for (kind = 0; kind < 4; kind++) {
+        GroundCamera memory;
+        SceneryCamera camera;
+        GameCamera game = { 0x100, { 0, 0, 0 } };
+        double eye[3] = { -3000, 60, 1200 }, got[3], from[3];
+        int view, k;
+
+        memset(&memory, 0, sizeof memory);
+        for (view = 0; view < 900; view++) {
+            float rows[16];
+            memset(&camera, 0, sizeof camera);
+            if (kind != 3 || view < 60 || view > 400) {         /* the last: the camera stays and watches it go */
+                eye[2] += 0.7;
+                eye[1] += view > 60 ? 0.3 - 0.0007 * (view - 60) : 0;
+            }
+            for (k = 0; k < 3; k++) {
+                game.at[k] = eye[k];
+                from[k] = -(beside[kind][k] + (kind == 3 && view >= 60 && view <= 400 && k == 2 ? 0.5 * (view - 60) : 0));
+            }
+            camera_rows(camera.sky_rows, eye, 0.4 - TURN, -0.2, 1000);
+            if (view < 60) {
+                camera_rows(camera.rows, eye, 0.4, -0.2, 1);
+                CHECK(GroundCamera_Accepts(&memory, camera.sky_rows, camera.rows, 1, &game, 1));
+                GroundCamera_Note(&memory, &camera, &game, 1);
+                continue;
+            }
+            camera_rows(rows, from, 0.4, -0.2, 1);
+            CHECK(!GroundCamera_Accepts(&memory, camera.sky_rows, rows, 1, &game, 1));
+            CHECK(GroundCamera_Guess(&memory, &camera, &game, 1) == 1);
+            GroundCamera_Eye(camera.rows, got);
+            for (k = 0; k < 3; k++)
+                CHECK(fabs(got[k] - eye[k]) < 0.5);
+        }
+    }
+}
+
 int main(void)
 {
     GroundCamera memory;
@@ -146,5 +189,6 @@ int main(void)
     }
     CHECK(GroundCamera_Accepts(&memory, sky, model, 1, cameras, 0));
     things();
+    companions();
     return failed;
 }

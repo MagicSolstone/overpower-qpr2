@@ -46,7 +46,7 @@ async function showGallery(){
   const g=el("div","cars"); main.append(g); games.forEach(c=>tile(g,c))}
 async function openCar(name,page){
   document.body.classList.remove("plain"); $("#find").value=""; $("#car").value=name; V3.model=null; pose=null; bolts=null; tires=null; layout=null; card=null; paint=null; boltsDirty=false; group=page===undefined?PARTS_GROUP:page;
-  Object.assign(V3,{yaw:CORNER,pitch:.3,dist:3}); riderWant=null; layoutUndo=[]; boltsDirty=tireDirty=layoutDirty=dirty=false;
+  Object.assign(V3,{yaw:CORNER,pitch:.3,dist:3}); riderWant=null; Undo.clear(); boltsDirty=tireDirty=layoutDirty=dirty=engineDirty=false; engine=null;
   await load(name); showCopyButtons()}
 
 // ---- a new vehicle: a quad to start from, a ready-made look, a name ----------------------------
@@ -206,7 +206,7 @@ const THINGS=[
   {key:"fs",label:"Front suspension",pair:[["flsuspcentre"],["frsuspcentre"]]},
   {key:"rs",label:"Swing arm",one:["rsuspcentre"]},
   {key:"shock",label:"Rear shock",one:["rshockpivot"]}];
-let thing="fw", thingHover="", layoutUndo=[], riderWant=null, layoutRider=false, layoutMore="";
+let thing="fw", thingHover="", riderWant=null, layoutRider=false, layoutMore="";
 const pointsOf=t=>{const at=n=>layout.points.filter(q=>q.name===n); return t.pair?t.pair.map(side=>side.flatMap(at)):[t.one.flatMap(at)]};
 const amountOf=(t,k)=>{const side=pointsOf(t), q=side[side.length-1][0]; return q?q.position[k]-q.original[k]:0};     // the right-hand one tells
 function moveThing(t,to){ // to: how far from where the game has it: [out from the middle, up, forward]
@@ -214,9 +214,7 @@ function moveThing(t,to){ // to: how far from where the game has it: [out from t
   sides.forEach((side,s)=>side.forEach(q=>{const old=[...q.position]; q.position[0]+=t.pair&&s===0?-d[0]:d[0]; q.position[1]+=d[1]; q.position[2]+=d[2]; q.position=q.position.map(v=>+v.toFixed(4)); wheelPointMoved(q,old)}));
   layoutDirty=true}
 const wheelPlaces=()=>items.filter(i=>i.key==="WHEELOFFSET");
-const layoutState=()=>JSON.stringify([layout.points.map(q=>q.position),riderWant,wheelPlaces().map(i=>i.values)]);
-function keepLayout(){layoutUndo.push(layoutState()); if(layoutUndo.length>60) layoutUndo.shift()}
-function setLayout(state){const [at,rider,wheels]=JSON.parse(state); layout.points.forEach((q,i)=>{q.position=at[i]}); wheelPlaces().forEach((i,k)=>{i.values=wheels[k]}); if(V3.model&&V3.model.wheels) rearApart().forEach((i,k)=>{V3.model.wheels[2+k].offset[0]=i.values[0]}); riderWant=rider; layoutDirty=true; mark()}
+function keepLayout(){Undo.note("numbers")}   // before a change
 function rearApart(){return [2,3].map(k=>items.find(i=>i.id==="WHEELOFFSET#"+k)).filter(Boolean)}
 function drawLayout(main){
   if(!layout){loadLayout().then(draw).catch(e=>say(e.message)); return}
@@ -247,7 +245,7 @@ function drawLayout(main){
     const w=dragged(V3,e,held.from,held.d.w), deep=[0,1,2].reduce((m,k)=>Math.abs(V3.cam.f[k])>Math.abs(V3.cam.f[m])?k:m,0); w[deep]=0;
     const out=-w[0]*(held.d.t.pair&&held.d.s===0?-1:1); moveThing(held.d.t,[held.start[0]+(held.d.t.pair?out:0),held.start[1]+w[1],held.start[2]+w[2]].map(v=>clampTo(Math.round(v*200)/200,-1,1))); changed()};
   cv.onwheel=e=>{e.preventDefault(); V3.dist=clampTo(V3.dist*(e.deltaY>0?1.1:.9),.8,10); draw3d()};
-  const changed=()=>{layoutDirty=true; say("Not saved yet"); const b=$("#savelayout"), u=$("#undolayout"); if(b) b.disabled=false; if(u) u.disabled=!layoutUndo.length; if(layoutRider&&V3.rider) V3.rider.shift=[0,1,2].map(k=>riderWant[k]-(layout.rider||[0,0,0])[k]); draw3d()};
+  const changed=()=>{layoutDirty=true; say("Not saved yet"); const b=$("#savelayout"); if(b) b.disabled=false; if(layoutRider&&V3.rider) V3.rider.shift=[0,1,2].map(k=>riderWant[k]-(layout.rider||[0,0,0])[k]); draw3d()};
   const cm=v=>(v>0?"+":"")+Math.round(v*100)+" cm";
   const slide=(p,label,get,set,lo,hi)=>{const l=el("label","slide"), r=el("input"), o=el("output"); r.type="range"; r.min=lo; r.max=hi; r.step=.005; r.value=get(); let going=false; const paint=()=>o.textContent=cm(get());
     r.oninput=()=>{if(!going){going=true; keepLayout()} set(parseFloat(r.value)); paint(); changed()}; r.onchange=()=>{going=false; drawNav()}; paint(); l.append(el("span","",label),r,o); p.append(l)};
@@ -266,8 +264,7 @@ function drawLayout(main){
       if(t.key==="rw"||t.key==="fw") box.append(el("p","note","This also changes how it drives: the wheels touch the ground where you see them."))}
     if(layout.smoke) box.append(el("p","note","The exhaust smoke follows the exhausts you added on the Parts page."));
     const back=el("div","row"), rb=el("button","","Put this back"); rb.onclick=()=>{keepLayout(); if(thing==="rider") riderWant=[0,0,0]; else{const t=there.find(q=>q.key===thing); pointsOf(t).flat().forEach(q=>{const old=[...q.position]; q.position=[...q.original]; wheelPointMoved(q,old)}); if(t.key==="rw") rearApart().forEach(i=>{i.values[0]=i.original[0]})} changed(); panels()}; back.append(rb); box.append(back);
-    const acts=el("div","row"), save=el("button","primary","Save layout"), undo=el("button","","Undo"), all=el("button","","Put everything back"); save.id="savelayout"; save.disabled=!layoutDirty; save.onclick=saveLayout;
-    undo.id="undolayout"; undo.disabled=!layoutUndo.length; undo.onclick=()=>{setLayout(layoutUndo.pop()); panels(); changed()};
+    const acts=el("div","row"), save=el("button","primary","Save layout"), undo=Undo.button(), all=el("button","","Put everything back"); save.id="savelayout"; save.disabled=!layoutDirty; save.onclick=saveLayout;
     all.onclick=()=>{keepLayout(); layout.points.forEach(q=>{const old=[...q.position]; q.position=[...q.original]; wheelPointMoved(q,old)}); rearApart().forEach((i,k)=>{i.values[0]=i.original[0]; V3.model.wheels[2+k].offset[0]=i.values[0]}); riderWant=[0,0,0]; mark(); panels(); changed()}; acts.append(save,undo,all); right.append(acts);
     more("models","Use another vehicle's parts",swapPanel); more("blender","Replace a part with a model from Blender",blenderPanel); more("points","Every point, by its number",pointPanel);
     $("#main").scrollTop=top}
@@ -287,11 +284,11 @@ function drawLayout(main){
     d.append(el("p","note","The game's own names, in metres: side, up, forward.")); d.append(syncBox());
     for(const q of layout.points){const r=el("div","pointrow"), n=el("span","",(moved(q)?"\u25cf ":"")+q.name); n.title=UNUSED[q.name]||""; if(UNUSED[q.name]) n.style.opacity=.5; r.append(n);
       [0,1,2].forEach(k=>{const i=el("input"); i.type="number"; i.step=".01"; i.value=(+q.position[k]).toFixed(3); i.setAttribute("aria-label",q.name+" "+["side","up","forward"][k]); i.onchange=()=>{const v=parseFloat(i.value); if(Number.isNaN(v)) return; keepLayout(); const old=[...q.position]; q.position[k]=v; wheelPointMoved(q,old); changed()}; r.append(i)}); d.append(r)}}
-  panels(); load3d().then(()=>{draw3d(); seat()}).catch(e=>say(e.message))}
+  panels(); Undo.page(()=>{panels(); if(layoutRider&&V3.rider) V3.rider.shift=[0,1,2].map(k=>riderWant[k]-(layout.rider||[0,0,0])[k]); const b=$("#savelayout"); if(b) b.disabled=!layoutDirty; draw3d()}); load3d().then(()=>{draw3d(); seat()}).catch(e=>say(e.message))}
 const PART_FILE={Body:"Body",Handlebars:"Handlebars",Exhaust:"Exhaust",FLWishbone:"Front left suspension",FRWishbone:"Front right suspension",RearTrailArm:"Swing arm",RearShock:"Rear shock",FLMudguard:"Front left fender",FRMudguard:"Front right fender",RLMudguard:"Rear left fender",RRMudguard:"Rear right fender"};
 async function saveLayout(){
   try{say("Saving..."); if(dirty) await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))}); // the wheel numbers that moved with the points
     await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))});
     if(riderWant&&riderWant.some((v,k)=>Math.abs(v-(layout.rider||[0,0,0])[k])>1e-6)) await api("/api/rider/"+encodeURIComponent(current),{offset:riderWant});
-    dirty=false; items=(await api("/api/vehicle/"+encodeURIComponent(current))).items; layoutUndo=[]; riderWant=null;
-    await loadLayout(); drawNav(); draw(); say("Layout saved. In the game, quit to the menu and start a race.")}catch(e){say("Not saved: "+e.message)}}
+    dirty=false; items=(await api("/api/vehicle/"+encodeURIComponent(current))).items; riderWant=null;
+    await loadLayout(); Undo.saved(); drawNav(); draw(); say("Layout saved. In the game, quit to the menu and start a race.")}catch(e){say("Not saved: "+e.message)}}

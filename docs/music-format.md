@@ -388,7 +388,7 @@ during the session; two players. The three replaced functions have no case in
     files\Custom\name.wav (or .ogg, .mp3, .flac)
 
 A line that starts with `+` is an extra song. It replaces nothing: the song
-joins the race playlist and the whole list is shuffled again. No `Music.xml`
+joins the race playlist (see "Which song opens" below for the order). No `Music.xml`
 is needed. The eight slots, the profile and its eight on/off bits are not
 touched.
 
@@ -413,6 +413,12 @@ An extra song with no file, or a `.wav` that is not plain 16-bit PCM, is left
 out with a `[MUSIC]` line. An `.ogg`/`.mp3`/`.flac` that fails to decode when
 its turn comes is replaced by one of the licensed songs 1 to 4 (it has no slot
 of its own). The game's side takes at most 1000 extras (a guard).
+
+**Which song opens (December 2026).** A race lasts about one song, so with a plain shuffle a new song could go unheard for many races. The player's
+songs (extras, and those in place of one of the eight) now go to the front, in shuffled order, and each race opens with one that has not opened a race since the
+game was started. A line `order = mixed` in `music.txt` shuffles all songs together, `order = only` leaves the game's out; without a line it is
+`first`. The Music page sets it. Race set-up has two calls of `sub_000B04C0` that play the list: the one returning to `0x0009F7DB`, and one for game mode 12 that
+returns to `0x0009F712`. Checked in the log on Linux with `first` and `only`; `mixed` was not run in the game.
 
 **Limits.** Extras are always on: the Playlist options page knows only the
 eight. With all eight switched off the extras do not play either (the game's

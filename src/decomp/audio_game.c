@@ -31,6 +31,8 @@ extern void (*g_apu_game_mix)(float (*mix)[2], int frames);
  * with a full field of engines; the Xbox path played them lower. Measured in a
  * race: this is a little under the old loudness and leaves room for hits. */
 #define WORLD_LEVEL 0.38f
+int Vehicles_Count(void);
+const char *Vehicles_NameOf(int index);
 #define TAG_PCM 1
 #define TAG_XBOX_ADPCM 0x69
 
@@ -44,6 +46,7 @@ typedef struct {
     float position[3], min_distance, max_distance;
     uint32_t voice;
     int paused;
+    int engine;                         /* one more than its place in s_engines, or 0 */
     unsigned updates;                   /* for the log */
 } Buffer;
 
@@ -189,12 +192,156 @@ static AudioSound sound_of(const Buffer *b)
     return s;
 }
 
-static void update(const Buffer *b)
+/* Engines of their own (engine_sound.h). The game plays every engine with the same two loops, one for pulling
+ * and one for coasting, and sets them once a frame in 0x000B1690 from the engine's revolutions and throttle. For
+ * a vehicle that has a line in engine_sounds.txt (docs/sound.md) the two are turned down to what the "recorded"
+ * dial leaves of them, and an engine made of dials plays where they are, as loud as the two together. */
+#define ENGINES 16
+static struct {
+    uint32_t quad;
+    int vehicle;
+    EngineDials dials;
+    float revs, load;
+    uint32_t voice;
+} s_engines[ENGINES];
+static int s_engine_now;                /* the one 0x000B1690 is setting; game thread only */
+
+static void engine_stop(int e)
 {
+    if (s_engines[e].voice)
+        AudioMixer_Stop(s_engines[e].voice);
+    s_engines[e].voice = 0;
+}
+
+/* The made engine follows the game's two loops: heard while one of them plays. */
+static void engine_follow(int e)
+{
+    AudioSound sound, one;
+    int i, playing = 0;
+
+    for (i = 0; i < s_buffer_count; i++) {
+        const Buffer *b = &s_buffers[i];
+        if (b->engine != e + 1 || !b->voice || b->paused)
+            continue;
+        one = sound_of(b);
+        if (playing++)
+            one.gain += sound.gain;
+        sound = one;
+    }
+    if (!playing) {
+        engine_stop(e);
+        return;
+    }
+    sound.gain *= (float)s_engines[e].dials.volume;
+    if (!s_engines[e].voice || !AudioMixer_Playing(s_engines[e].voice))
+        s_engines[e].voice = AudioMixer_StartEngine(&s_engines[e].dials, &sound);
+    else
+        AudioMixer_Update(s_engines[e].voice, &sound);
+    AudioMixer_SetEngine(s_engines[e].voice, s_engines[e].revs, s_engines[e].load);
+}
+
+static void update(Buffer *b)
+{
+    if (s_engine_now && b->engine != s_engine_now)
+        b->engine = s_engine_now;
     if (b->voice) {
         AudioSound s = sound_of(b);
+        if (b->engine)
+            s.gain *= (float)s_engines[b->engine - 1].dials.recorded;
         AudioMixer_Update(b->voice, &s);
     }
+}
+
+/* This vehicle's line of engine_sounds.txt: "Name: volume=100 growl=60 ...". */
+static int engine_line(const char *vehicle, char *out, size_t size)
+{
+    const char *folder = getenv("RECOMP_FILE_OVERLAY");
+    char path[1024], line[512];
+    size_t n = strlen(vehicle);
+    int found = 0;
+    FILE *f;
+
+    if (!folder || !*folder || !n)
+        return 0;
+    snprintf(path, sizeof path, "%s/engine_sounds.txt", folder);
+    f = fopen(path, "r");
+    if (!f)
+        return 0;
+    while (!found && fgets(line, sizeof line, f))
+        if (!strncmp(line, vehicle, n) && line[n] == ':') {
+            snprintf(out, size, "%s", line + n + 1);
+            found = 1;
+        }
+    fclose(f);
+    return found;
+}
+
+/* A quad's vehicle: -1 when it is not known. The records start 4 bytes into the game's list. */
+static int vehicle_of(uint32_t quad)
+{
+    uint32_t first = MEM32(0x1DA128u) + 4u, record = MEM32(quad + 0xEE0u);
+
+    if (record < first || (record - first) % 0x478u || (record - first) / 0x478u >= (uint32_t)Vehicles_Count())
+        return -1;
+    return (int)((record - first) / 0x478u);
+}
+
+/* 0x000B1690 (ecx: a vehicle's sounds) is about to set the volume and pitch of its engine. */
+void AudioGame_EngineEnter(void)
+{
+    uint32_t holder = MEM32(g_ecx + 0x50u), quad = holder ? MEM32(holder + 0x50u) : 0;
+    int e, spare = -1, vehicle;
+    char text[512];
+    float revs, most, throttle;
+
+    s_engine_now = 0;
+    if (!quad || !enabled() || (vehicle = vehicle_of(quad)) < 0)
+        return;
+    LOCK();
+    for (e = 0; e < ENGINES && s_engines[e].quad != quad; e++)
+        if (spare < 0 && !s_engines[e].voice)
+            spare = e;
+    if (e == ENGINES)
+        e = spare;
+    if (e >= 0 && (s_engines[e].quad != quad || s_engines[e].vehicle != vehicle)) {
+        int i;
+        engine_stop(e);
+        for (i = 0; i < s_buffer_count; i++)
+            if (s_buffers[i].engine == e + 1)
+                s_buffers[i].engine = 0;
+        s_engines[e].quad = quad;
+        s_engines[e].vehicle = vehicle;
+        s_engines[e].dials.level = 0;       /* the game's own sound */
+        if (engine_line(Vehicles_NameOf(vehicle), text, sizeof text)) {
+            EngineSound_Read(&s_engines[e].dials, text);
+            EngineSound_Prepare(&s_engines[e].dials);
+            fprintf(stderr, "[SOUND] %s has an engine sound of its own:%s", Vehicles_NameOf(vehicle), text);
+        }
+    }
+    if (e >= 0 && s_engines[e].dials.level > 0) {
+        revs = MEMF(quad + 0x278u);
+        most = MEMF(quad + 0x26Cu);
+        throttle = MEMF(quad + 0x2C8u);
+        s_engines[e].revs = most > 0 ? revs / most : 0;
+        s_engines[e].load = throttle;
+        s_engine_now = e + 1;
+    }
+    UNLOCK();
+}
+
+void AudioGame_EngineLeave(void)
+{
+    if (s_engine_now) {
+        LOCK();
+        engine_follow(s_engine_now - 1);
+        UNLOCK();
+        if (s_log && s_engine_now == 1) {
+            static unsigned n;
+            if (n++ % 60 == 0)
+                fprintf(stderr, "[SOUND] engine 1: revs %.2f load %.2f\n", s_engines[0].revs, s_engines[0].load);
+        }
+    }
+    s_engine_now = 0;
 }
 
 static void stop(Buffer *b)
@@ -203,6 +350,11 @@ static void stop(Buffer *b)
         AudioMixer_Stop(b->voice);
     b->voice = 0;
     b->paused = 0;
+    if (b->engine) {                    /* the made engine stops with its loops */
+        int e = b->engine - 1;
+        b->engine = 0;
+        engine_follow(e);
+    }
 }
 
 static uint32_t frames_in(const Buffer *b, uint32_t bytes)
@@ -379,6 +531,8 @@ void AudioGame_Pause(void)
     b->paused = ARG(1) != 0;
     if (b->voice)
         AudioMixer_Pause(b->voice, b->paused);
+    if (b->engine)
+        engine_follow(b->engine - 1);
     UNLOCK();
 }
 

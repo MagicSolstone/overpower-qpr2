@@ -25,6 +25,7 @@ eight) and need no Music.xml.
 Menu and level music are replaced by lines of their own, anywhere in the file:
 
     menu = name            also dunes, forest, glacier, indust, swamp, stadium
+    order = first          your songs before the game's in a race; or mixed, or only (yours)
 
 They name a song in Custom the same way and do not count as playlist lines.
 No Music.xml is needed for them: the game asks for its own file and is given
@@ -70,6 +71,26 @@ def attr(text):
                   .replace('"', "&quot;")) + '"'
 
 
+# "order = ..." and what it means for the race playlist (src/decomp/music_extra.c); the first is the one without a line
+ORDERS = ("first", "mixed", "only")
+
+
+def read_order(path):
+    """How the race playlist treats your songs: one of ORDERS, and a list of problems."""
+    with open(path, encoding="utf-8-sig") as f:
+        for number, line in enumerate(f, 1):
+            if is_order_line(line.strip()):
+                value = line.split("=", 1)[1].strip().lower()
+                if value in ORDERS:
+                    return value, []
+                return ORDERS[0], [f"music.txt line {number}: order must be one of {', '.join(ORDERS)}"]
+    return ORDERS[0], []
+
+
+def is_order_line(line):
+    return is_place_line(line) and line.split("=", 1)[0].strip().lower() == "order"
+
+
 def is_place_line(line):
     return "=" in line and "|" not in line
 
@@ -94,7 +115,7 @@ def read_places(path):
     with open(path, encoding="utf-8-sig") as f:
         for number, line in enumerate(f, 1):
             line = line.strip()
-            if line.startswith("#") or not is_place_line(line):
+            if line.startswith("#") or not is_place_line(line) or is_order_line(line):
                 continue
             place, value = [p.strip() for p in line.split("=", 1)]
             place = place.lower()
@@ -231,7 +252,7 @@ def check(files):
     songs, problems = read_list(listing)
     places, place_problems = read_places(listing)
     extras, extra_problems = read_extras(listing)
-    problems += place_problems + extra_problems
+    problems += place_problems + extra_problems + read_order(listing)[1]
     wanted = [(s[2], s[3]) for s in songs if s] + [(s[2], s[3]) for s in extras] + list(places.values())
     for name, ext in dict.fromkeys(wanted):
         path, kind = find_song(files, name, ext)
@@ -241,7 +262,7 @@ def check(files):
             problems += check_wav(path)
         else:
             problems += check_compressed(path, kind)
-    if not any(songs) and not places and not extras:
+    if not any(songs) and not places and not extras and read_order(listing)[0] == ORDERS[0]:
         problems.append("music.txt has no song")
     return songs, problems
 

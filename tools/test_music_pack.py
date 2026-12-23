@@ -100,4 +100,11 @@ res.append(expect(mp.check(d)[1] == [] and mp.build(d) == [] and not os.path.exi
 for what, listing in (("unknown place refused", "moon = m\n"), ("place given twice refused", "menu = m\nmenu = m\n"),
                       ("missing place song reported", "swamp = gone\n"), ("bad place name refused", "menu = a b\n")):
     res.append(expect(bool(mp.check(pack(listing, m={}))[1]), what))
+# the order of the race playlist
+d = pack("A|T|a\norder = Only\nmenu = a\n", a={}); listing = os.path.join(d, "music.txt")
+res.append(expect(mp.check(d)[1] == [] and mp.read_order(listing) == ("only", []) and "order" not in mp.read_places(listing)[0],
+                  "an order line is read and is not a place"))
+d = pack("A|T|a\n", a={}); res.append(expect(mp.read_order(os.path.join(d, "music.txt"))[0] == "first", "no order line: yours first"))
+res.append(expect(mp.check(pack("order = mixed\n"))[1] == [], "a pack with only an order is good"))
+res.append(expect(bool(mp.check(pack("A|T|a\norder = loud\n", a={}))[1]), "unknown order refused"))
 print("all passed" if all(res) else "FAILED"); sys.exit(0 if all(res) else 1)

@@ -150,8 +150,8 @@ def main():
     vendor = os.path.join(built, "recomp", "tools", "vendor")    # its unpacker, MIT licensed
     shutil.copy2(os.path.join(vendor, "bahhhd_extract.py"), os.path.join(stage, "tools", "bahhhd_extract.py"))
     shutil.copy2(os.path.join(vendor, "BAHHHD_LICENSE"), os.path.join(stage, "tools", "BAHHHD_LICENSE"))
-    for tool in ("track_editor.py", "music_pack.py", "track_editor.html", "shell.js", "libpick.js", "workshop.js", "posing.js", "riders.js", "library.py", "library.html", "editor3d.js", "models.py", "terrain.py", "blank_map.py", "tiled.py", "backups.py", "tiled.js", "roads.py", "roads.js", "course.js", "water.js", "layers.js", "lamps.js", "water.py", "shape.js", "profile.js",
-                 "track_data.py", "track_view.py", "vehicles.py", "tires.py", "parts.py", "own_parts.py", "bodies.py", "rider_maker.py", "vehicle_editor.html", "meshio.py", "anim.py", "romwalk.py",
+    for tool in ("track_editor.py", "music_pack.py", "track_editor.html", "shell.js", "libpick.js", "workshop.js", "posing.js", "moves.js", "undo.js", "engine_sound.js", "engine.js", "sounds.js", "moves.py", "riders.js", "library.py", "library.html", "editor3d.js", "models.py", "terrain.py", "blank_map.py", "tiled.py", "backups.py", "tiled.js", "roads.py", "roads.js", "course.js", "water.js", "layers.js", "lamps.js", "water.py", "shape.js", "profile.js",
+                 "track_data.py", "track_view.py", "vehicles.py", "tires.py", "parts.py", "own_parts.py", "bodies.py", "rider_maker.py", "rider_wear.py", "vehicle_editor.html", "meshio.py", "anim.py", "romwalk.py",
                  "rider_mesh.py", "wavebank.py"):
         shutil.copy2(os.path.join(ROOT, "tools", tool), os.path.join(stage, "tools", tool))
     shutil.copy2(os.path.join(ROOT, "LICENSE"), os.path.join(stage, "LICENSE"))

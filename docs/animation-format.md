@@ -57,8 +57,9 @@ re-pose an existing animation. Writing a new animation with a different number o
 After the palettes come two index tables: positions, then rotations. Each has one entry per bone and key,
 ordered bone by bone (bone 0's keys, then bone 1's, ...). Keys per bone = N, or N + 1 when the flag is set (the
 extra key looks like a rest/base entry). An entry is a palette number, 1, 2 or 4 bytes wide as the header says
-(the two widths after the flag: 8, 16 or 32 bits). The first table is padded with zero bytes to a multiple of 4
-bytes; the second is not. Checked against the sizes of all 132 files: every one parses and rebuilds to an
+(the two widths after the flag: 8, 16 or 32 bits). The game goes on to the second table after a multiple of 4
+**entries** of the first (0xF1D5C); the second is not padded. (The three medal celebrations have 16-bit tables and lack that padding: the
+game itself reads their rotations two entries off.) Checked against the sizes of all 132 files: every one parses and rebuilds to an
 equal pose. The game's loader is at 0xF1C10 (header fields at +0x10 bones, +0x14 keys, +0x18 flag, +0x1C and
 +0x20 index widths, +0x24 and +0x28 palette sizes, palettes from +0x2C).
 
@@ -97,6 +98,7 @@ The game does not scan the Animations folder: it has a fixed table of 59 entries
 0x1BB9C4, memory address 0x1CCC04), 60 bytes each: a 56-byte path without extension (`Animations\Generic\leen_back`)
 and a 4-byte animation id. The loader (0xF1FD0) adds `.cuban` (or `.bas`-style names for the `_bike` files),
 loads each into a 0x2C-byte slot and counts the successes. Ids seen: sit_up 17, look_round 18,
+**(these are one too high: the number comes before its path in the table; the right ones are under "How the game plays them")**
 look_left_right 19, look_at_grip 20, stretch_back 21, stretch_one_leg 0, lean_side_right 1, turn_right1 2,
 leen_back 3, leen_forward 4, Look_back_right 5, butt_swing_short 6, Hit_from_back 7, Hit_from_right 8, landing 9,
 shake_fist 10 ... short_wave 14, trick_salute 15, Kick 46, celebrations 45 to 48, defeats 49 to 51, stunts 52 to 78
@@ -294,3 +296,50 @@ Leaning back and Leaning forward, and keeps the seat the same in both files. Han
 
 A vehicle's own animations (`Animations/Vehicle/<Vehicle>/...`) used to be ignored for added vehicles: `vehicle_pose.c` stopped at the game's eleven.
 It now takes the count from the game's name table, which holds the added ones too.
+
+## How the game plays them (traced and tested in races, December 2026)
+
+**Numbers.** lean_side_right 0, turn_right1 1, leen_back 2, leen_forward 3, landing 4, Kick 5, Hit_from_back 6, Hit_from_right 7,
+Look_back_right 8, fidgets 9 to 21, crashes 22 to 44, celebrations 45 to 47, defeats 48 to 50, tricks 51 to 78, rider select screen from 79,
+log_run_bike 95, bike_spin_bike 96, clicker_bike 97. The database is the global 0x1D3ED0 (count, slots of 0x2C bytes), 98 slots, freed and
+cleared after a race. A clip holds its number in a signed byte, so 98 to 127 are free for ours.
+
+**Speed.** A key lasts 0.05 s, times the trick's `mTrickSpeedFactor` (mostly 0.56). The mixer goes smoothly from key to key.
+
+**Riding** (0x29DB0, every frame) is a sum of changes on the base pose, each scrubbed by how far: steering (1, mirrored for left), lean back
+(2) or forward (3), lean to a side (0), landing (4). There is no animation for a wheelie, two wheels or a jump without a trick.
+
+**Tricks** are 28 records of 0x30 bytes at the trick object (0x1D8930) + 4, from `Setup\Tricks.xml`: level, buttons (+4, how a trick is
+found, so they have to differ), points (+8), points for holding (+A), rider clip (+18), clip for the way back (+1C), vehicle clip (+20, -1
+none), keys left out at the start, the end, while held and on the way back (+24 to +27), speed (+28), flags (+2C). The times in the XML are not
+used: 0x72F70 works them out each race. A trick (0x2B1D0) blends into its first key (0.07 s), plays up to its last keys, goes back and forth over
+the `+26` last ones while the button is down, then plays backward to the seat. Flags: 1 once, with no way back; 2 the way back mirrored;
+4 mirrored by chance; 8 always mirrored; 0x10 no holding; 0x20 the vehicle's clip on the way back too; 0x40 the way back plays forward; 0x80
+no back and forth. The vehicle's clip has one bone, turned about the vehicle's own origin.
+
+## Your own animations (the Studio's Animations page)
+
+`tools/moves.js` (the page), `tools/moves.py` (poses to files), `src/decomp/moves_ext.c` (the game). An animation is a few poses with times;
+the poses stay in `moves.json` and every file is made again from them. All of it is in `Animations\`, or in
+`Animations\Vehicle\<Vehicle>\` for one vehicle:
+
+| File | What |
+|---|---|
+| `Riding\<situation>.cuban` | wheelie, two_wheels, two_wheels_right, nose, air, boost, still: whole poses (flag 0), 20 keys a second, round and round |
+| `Stunts\<file>.cuban` | a trick in place of the game's, 40 keys a second |
+| `Stunts\<trick>_vehicle.cuban` | how the vehicle moves in it: one bone |
+| `tricks.txt` | one line a trick: `Superman speed=0.5 flags=0 loop=0 loopexit=0 points=1500 hold=100 level=1 bike=1 title=Name` |
+
+**Riding moves.** The four wheels' contacts (as the game's own wheelie counter reads them) tell the situation, and
+the tilt from the ground the vehicle last stood on has to agree (6 degrees): on rough ground two wheels leave it all the time. After the game's own layers one
+more is added: slot 98 + the rider's number, whose second key is written anew each step with the change from sitting to the wanted pose. The
+leans fade out meanwhile; steering stays. `two_wheels_right` without a file is `two_wheels` mirrored. Computer riders do them too, with
+their own vehicle's files.
+
+**Tricks.** `tricks.txt` is read at 0x72F70 over the game's records, which are put back first, so nothing is left of the last race's. Slots 106
+to 127 hold the vehicles' movements (22 at most). A name of your own is a new text in the game's table. The tricks' files are the ones of the
+player's vehicle, for every rider in the race. The Trick Book in the menus shows the game's own animation (its files are the `_TB` ones).
+
+**Trying it.** `QPR2_MOVE_SHOW=wheelie` (any situation) keeps the riders in it; `=trick:Superman` makes the player's vehicle jump by itself every few
+seconds and do the trick.
+`QPR2_MOVE_LOG=1` prints each situation as it begins, with the tilt.

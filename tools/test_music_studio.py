@@ -112,6 +112,13 @@ expect(code == 200 and r["slots"][1]["mine"]["file"] not in [e["file"] for e in 
        "a slot save keeps the extras and takes its own name")
 code, r = call("/api/music-song", {"extra": names[3], "artist": "New", "title": "Text"})
 expect(code == 200 and r["extras"][3]["artist"] == "New" and r["extras"][3]["file"] == names[3] + ".wav", "extra text edit")
+code, r = call("/api/music-order", {"order": "only"})
+expect(code == 200 and r["order"] == "only" and "order = only" in open(os.path.join(mods, "files", "music.txt"), encoding="utf-8").read(), "the order is saved")
+code, r = call("/api/music-song", {"extra": names[3], "artist": "New", "title": "Text"})
+expect(r["order"] == "only", "a song change keeps the order")
+expect(call("/api/music-order", {"order": "loud"})[0] != 200 and call("/api/music")[1]["order"] == "only", "an unknown order is refused")
+code, r = call("/api/music-order", {"order": "first"})
+expect(r["order"] == "first" and "order" not in open(os.path.join(mods, "files", "music.txt"), encoding="utf-8").read(), "the usual order needs no line")
 for what, body in (("bad file not added", {"extra": None, "artist": "A", "title": "B", "file": "a.ogg", "data": b64(b"RIFF" + b"\0" * 6000)}),
                    ("unknown extra refused", {"extra": "nothing", "artist": "A", "title": "B"}),
                    ("extra without a file refused", {"extra": None, "artist": "A", "title": "B"})):

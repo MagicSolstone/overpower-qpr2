@@ -406,6 +406,12 @@ session: camera within about 1 m of the game's throughout, four jumps, all cuts;
 projected exactly as the draws' own. Whether the "second terrain" the user saw in big jumps is the same fault is
 not known: it was not reproduced.
 
+**The ground gone in big jumps: found and fixed (2026-12-23).** When draws disagree with the game's camera for a while, the ground
+follows the draws, for a second view we do not know of. In a long jump over empty country the first thing drawn is the vehicle's own smoke or trail,
+view after view, and its place moves as another camera's would: the ground went as far off as the vehicle was from the middle of the map, until it
+landed. Another camera is now believed only while the game's own stands still, and when the draw's place is nowhere near them
+(`src/render/ground_camera.c`; `tools/ground_camera_test.c` has the case).
+
 **Edge walls and Flatten (2026-12-16).** A large map's ground ranges from -512 to 512 m, and its edge walls ran
 only from -80 to 120 m. They now run from -600 to 700 m; a map saved before gets them at its next Save. Flatten
 used to stop a few centimetres short of the level (more at the brush's edge); it now ends exactly on it out to 0.7

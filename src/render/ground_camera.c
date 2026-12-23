@@ -8,6 +8,7 @@
 #define NEAR 30.0           /* metres: the game may be a frame or two ahead of the draws */
 #define SLACK 1.5           /* metres a draw may be from the game's camera, and how far that went in the last view on top */
 #define ANOTHER 3.0         /* metres a draw from elsewhere must move, against the game's camera, to be one of its own */
+#define COMPANY 400.0       /* metres from the camera within which such a draw is a thing in the view, not another camera */
 
 static double dot(const float *a, const float *b)
 {
@@ -93,7 +94,10 @@ static double from_game(const GroundCamera *memory, const double *eye, const Gam
 /* Whether the place of `rows` is where the game has a camera. A thing the game draws where it stands without turning it
  * has the camera's own directions, moved by its place on the map: taken for the camera, the whole ground is drawn that
  * far off, a second map. Once the two have agreed often enough, a draw from elsewhere is not believed, unless the view
- * is through a camera we do not know of: that one moves against the game's, where a thing's place stays. */
+ * is through a camera we do not know of: that one moves against the game's, where a thing's place stays. But what travels
+ * with the vehicle, its smoke or its trail, moves too, and in a long jump over empty country it is the first thing drawn,
+ * view after view: the ground went as far off as the vehicle was from the middle of the map, until it landed (1.0.15). So
+ * the other camera is believed only while the game's own stand still, and if the draw's place is nowhere near them. */
 static int in_place(GroundCamera *memory, const float *rows, const GameCamera *cameras, int count)
 {
     double eye[3], off[3], slack = 0, far;
@@ -112,15 +116,19 @@ static int in_place(GroundCamera *memory, const float *rows, const GameCamera *c
         return 1;
     }
     if (!memory->odd) {                             /* the first such of this view */
-        double step = 0, gone = 0;
+        double step = 0, gone = 0, stood = 0, thing = 0, at[3] = { 0, 0, 0 };
         for (int k = 0; k < 3; k++) {
+            at[k] = eye[k] - off[k];                                    /* the game's camera */
+            stood += (at[k] - memory->stood[k]) * (at[k] - memory->stood[k]);
+            thing += (off[k] + at[k]) * (off[k] + at[k]);               /* a thing's place is -off */
             step += (off[k] - memory->off[k]) * (off[k] - memory->off[k]);
             gone += (off[k] - memory->first[k]) * (off[k] - memory->first[k]);
         }
         memcpy(memory->off, off, sizeof memory->off);
-        if (!memory->others || step > ANOTHER * ANOTHER)            /* another thing, or a cut */
-            memcpy(memory->first, off, sizeof memory->first);
-        else if (gone > ANOTHER * ANOTHER) {
+        if (!memory->others || step > ANOTHER * ANOTHER || stood > 1 || thing < COMPANY * COMPANY) {
+            memcpy(memory->first, off, sizeof memory->first);           /* another thing, a cut, or no camera at all */
+            memcpy(memory->stood, at, sizeof memory->stood);
+        } else if (gone > ANOTHER * ANOTHER) {
             memory->placed = memory->others = 0;
             return 1;
         }

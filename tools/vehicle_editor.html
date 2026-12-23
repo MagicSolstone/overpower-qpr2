@@ -10,6 +10,7 @@ body.plain{grid-template-columns:78px 1fr}body.plain #nav,body.plain #head .vehi
 select,input,button{font:inherit;color:#d8dde3;background:#0a0c0e;border:1px solid #2a2f36;border-radius:4px;padding:4px 7px}
 button{cursor:pointer;background:#1b1f25}button:hover{border-color:#f08020}
 button.primary{background:#f08020;color:#111;border-color:#f08020;font-weight:600}
+#head #unsaved{order:1} #head #status{order:2}     /* behind the buttons: these stay where they are while one is clicked */
 #head label,#head button{white-space:nowrap}
 #head select{max-width:150px}#head input{min-width:0;width:130px}
 #status{margin-left:auto;color:#f0a050;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -65,6 +66,7 @@ h3.part{margin:20px 0 0;font-size:14px;color:#f0a050}
 .tilehold{position:relative;display:flex}.tilehold .tirecard{flex:1;min-width:0}.tilehold .tirecard b{overflow:hidden;text-overflow:ellipsis}.tilehold .reset{position:absolute;top:2px;right:2px;background:#0d0f12}
 .pointrow{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,74px);gap:6px;align-items:center;margin-top:4px;font-size:12px}.pointrow input{width:100%}
 #more{position:relative}#more summary{cursor:pointer;padding:4px 9px;border:1px solid #2a2f36;border-radius:4px;background:#1b1f25;list-style:none}#more summary::after{content:" \25be"}#more>div{position:absolute;z-index:20;top:calc(100% + 6px);left:0;display:flex;flex-direction:column;gap:8px;width:290px;padding:10px;background:#171c22;border:1px solid #3a444f;border-radius:8px;box-shadow:0 8px 24px #0009}
+.dotkey{margin-top:8px;padding:8px 10px;background:#13161a;border:1px solid #2a2f36;border-radius:8px}.dotkey .row{margin:0}.dotkey .note{margin:6px 0 0}.dotkey b{min-width:86px}.dotkey button{display:flex;gap:6px;align-items:center}.dotkey button.on{border-color:#fff;color:#fff}.dotkey i{width:12px;height:12px;border-radius:50%}.dotkey .both{margin-left:auto}
 details.panel>summary{cursor:pointer}.lab{color:#8d96a0;margin-top:10px}
 #nav .head{color:#7d8791;font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin:12px 4px 5px}#nav .head:first-child{margin-top:2px}
 .riders{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
@@ -75,6 +77,7 @@ details.panel>summary{cursor:pointer}.lab{color:#8d96a0;margin-top:10px}
 .riderside{position:sticky;top:0;width:340px}.riderside .note{font-size:12px;margin-top:6px}
 canvas.riderview{width:100%;aspect-ratio:4/5;cursor:grab;touch-action:none}canvas.riderview:active{cursor:grabbing}
 .tabs{display:flex;gap:2px;border-bottom:1px solid #2a2f36;margin:0 0 14px}.tabs.wrap{flex-wrap:wrap}.tabs button{border:0;border-bottom:2px solid transparent;border-radius:4px 4px 0 0;background:none;padding:7px 12px;color:#aeb6bf}.tabs button:hover{background:#1b1f25;color:#fff}.tabs button.on{border-bottom-color:#f08020;color:#fff}
+.subtabs{gap:6px;margin:0 0 12px}.subtabs button.on{border-color:#f08020;color:#fff}.stickerrow,.stickertiles{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.stickerchip{width:52px;height:52px;padding:4px;background:#3d4550;border-radius:7px;display:flex;align-items:center;justify-content:center;overflow:hidden}.stickerchip.wide{width:auto;padding:4px 12px}.stickerchip.on{border-color:#f08020;box-shadow:inset 0 0 0 1px #f08020}.stickerchip img{max-width:100%;max-height:100%}.stickerchip b{font-size:12px}.stickeredit{background:#13161a;border-radius:8px;padding:10px 12px;margin:0 0 12px}.stickeredit .row{margin:0 0 8px;gap:6px;align-items:center}
 .makerbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}.makerbar input{width:200px;padding:6px 9px;font-size:14px}.makerside{flex:1 1 460px;min-width:0}.riderside.maker{width:min(400px,100%)}.riderside.maker .row{margin-top:8px;gap:5px}.riderside button.on{border-color:#f08020;color:#fff}
 .tirecards.small{grid-template-columns:repeat(auto-fill,minmax(104px,1fr))}.tirecards.small .tirecard{padding:5px}.tirecards.small b{font-size:12px;font-weight:600}.tirecards.people .tirecard img{aspect-ratio:3/4}.tirecards.people{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}
 .colourrow{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin:0 0 8px}.colourrow label{width:92px;color:#aeb6bf}.colourrow input{width:44px;height:28px;padding:2px;margin-right:6px}.chip{width:26px;height:26px;padding:0;border-radius:50%;border:2px solid #2a2f36}.chip:hover{border-color:#fff}
@@ -83,6 +86,17 @@ canvas.riderview{width:100%;aspect-ratio:4/5;cursor:grab;touch-action:none}canva
 .other{margin-top:18px;max-width:none}.otherways{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;margin-top:10px}
 .panels{display:flex;gap:12px;flex-wrap:wrap;align-items:stretch}.panels>.panel{flex:1 1 320px;max-width:520px}
 .panels.stack{flex:1 1 420px;min-width:0;flex-direction:column}.panels.stack>.panel{flex:none;max-width:760px}
+.sounds{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px;margin-top:12px}.sound{background:#13161a;border:1px solid #2a2f36;border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:7px;min-width:0}.sound[hidden]{display:none}.sound.yours{border-color:#7a4a18}.sound.over{border-color:#f08020;background:#1c1a17}.sound small,.cutter small{color:#8d96a0}
+.soundtabs{flex-wrap:wrap;margin-bottom:12px}.soundtabs+.note{margin:0 0 12px}.soundtop{display:flex;gap:8px;align-items:center}.soundtop input{flex:1;min-width:0}.soundtop b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wave{position:relative;height:44px;background:#0c0e11;border-radius:5px;cursor:pointer}.wave.tall{padding:0;height:84px;margin:0 8px}.wave canvas{border:0;padding:0;margin:0;max-width:none;width:100%;height:100%;display:block}.wave i{position:absolute;top:0;bottom:0;width:2px;background:#fff;pointer-events:none}.wave i[hidden]{display:none}
+.wave .end{position:absolute;top:0;bottom:0;width:14px;margin-left:-7px;cursor:ew-resize;touch-action:none}.wave .end::before{content:"";position:absolute;left:5px;top:0;bottom:0;width:4px;border-radius:2px;background:#f58220}.wave .end:focus-visible{outline:2px solid #f0a050}
+.soundacts{display:flex;gap:6px;flex-wrap:wrap}.soundacts select{flex:1 1 90px;min-width:0}.sound:has(.cutter){grid-column:1/-1}.cutter{border-top:1px solid #2a2f36;padding-top:10px;display:flex;flex-direction:column;gap:9px;max-width:760px}.linklike{background:none;border:0;padding:0;color:#f0a050;text-decoration:underline;cursor:pointer}
+.engines .tirecard{gap:5px}.revbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.pedal{min-width:130px;padding:12px;user-select:none;touch-action:none}.revbar output{min-width:80px;text-align:right;font-variant-numeric:tabular-nums}
+.revs{flex:1 1 160px;height:12px;border-radius:6px;background:#23282f;overflow:hidden}.revs i{display:block;height:100%;width:0;background:linear-gradient(90deg,#4aa36a,#e0b040 70%,#e0503a 95%);background-size:100% 100%}
+.dialboard{display:flex;gap:12px;flex-wrap:wrap}.dialboard .panel{flex:1 1 auto}.knobs{display:flex;gap:14px;flex-wrap:wrap}
+.knob{display:flex;flex-direction:column;align-items:center;gap:3px;width:84px;text-align:center;font-size:13px}.knob output{color:#8d96a0;font-variant-numeric:tabular-nums;font-size:12px;order:3}
+.knobface{position:relative;width:58px;height:58px;border-radius:50%;cursor:ns-resize;touch-action:none;background:radial-gradient(circle,#2b3138 0 58%,transparent 59%),conic-gradient(from -135deg,#f58220 0 var(--fill),#23282f var(--fill) 270deg,transparent 270deg)}
+.knobface::after{content:"";position:absolute;left:50%;top:50%;width:3px;height:17px;margin-left:-1.5px;border-radius:2px;background:#e8ecef;transform-origin:50% 0;transform:rotate(calc(var(--turn) + 180deg))}.knobface:focus-visible{outline:2px solid #f0a050;outline-offset:3px}
 .panel{background:#13161a;border:1px solid #2a2f36;border-radius:8px;padding:12px 14px}
 .panel h4{margin:0 0 8px;font-size:14px;color:#f0a050}.panel .note{margin:0 0 10px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0 0}.row .lab{min-width:120px;color:#8d96a0}
@@ -102,6 +116,8 @@ button.play{width:34px;height:34px;padding:0;border-radius:50%}button.play.on{ba
   <b id="carname" class="vehicle"></b>
   <select id="car" hidden></select>
   <button id="save" class="vehicle primary" title="Saves every page's changes to this vehicle (Ctrl+S)">Save</button>
+  <button id="undoall" class="vehicle" data-undo title="Takes back the last change on this page (Ctrl+Z)" disabled>&#8630; Undo</button>
+  <button id="redoall" class="vehicle" data-redo title="The change you took back, again (Ctrl+Y)" disabled>&#8631; Redo</button>
   <button id="trydrive" class="vehicle" title="Saves, then starts a race with this vehicle">&#9654; Try in game</button>
   <button id="copy" class="vehicle" title="A vehicle of your own that starts as this one, with its own place on the select screen">New from this...</button>
   <details id="more" class="vehicle"><summary>More</summary><div>
@@ -116,6 +132,11 @@ button.play{width:34px;height:34px;padding:0;border-radius:50%}button.play.on{ba
 <script src="/libpick.js"></script>
 <script src="/workshop.js"></script>
 <script src="/posing.js"></script>
+<script src="/moves.js"></script>
+<script src="/engine_sound.js"></script>
+<script src="/engine.js"></script>
+<script src="/sounds.js"></script>
+<script src="/undo.js"></script>
 <script src="/riders.js"></script>
 <div id="nav"></div>
 <div id="main"></div>
@@ -216,21 +237,23 @@ const isChanged=i=>!same(i.values,i.original);
 function mark(){dirty=true; say("Not saved yet")}
 
 async function load(name){
-  const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false; V3.model=null; layout=null; layoutDirty=false; card=null; paint=null; tires=null; tireDirty=false; bolts=null; boltsDirty=false;
+  const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false; V3.model=null; layout=null; layoutDirty=false; card=null; paint=null; tires=null; tireDirty=false; bolts=null; boltsDirty=false; engine=null; engineDirty=false;
   say(v.changed?"This vehicle has your changes.":"As the game has it."); drawNav(); draw()}
 function drawNav(){
   if(STUDIO_SECTION!=="vehicles") return;
   const nav=$("#nav"), was=nav.scrollTop; nav.textContent="";
   const head=text=>nav.append(el("div","head",text));
   const page=(n,label,mark,open)=>{const b=el("button",n===group?"on":"",label); b.append(el("small","",mark||"")); if(n===group) b.setAttribute("aria-current","page");
-    b.onclick=async()=>{stopPoseAnim(); stopKeyAnim(); try{if(open) await open()}catch(e){say(e.message); return} group=n; $("#find").value=""; drawNav(); draw()}; nav.append(b)};
+    b.onclick=async()=>{Rev.stop(); stopPoseAnim(); stopKeyAnim(); stopMove(); try{if(open) await open()}catch(e){say(e.message); return} group=n; $("#find").value=""; drawNav(); draw()}; nav.append(b)};
   const N=GROUPS.length, tuned=TUNES.filter(t=>tuneAmount(t)!==1).length+(tiltAmount()?1:0);
   head("Build");
   page(PARTS_GROUP,"Parts",boltsDirty?"not saved":bolts&&bolts.spec&&bolts.spec.parts.length?bolts.spec.parts.length+" added":"",()=>boltsDirty?0:loadParts());
   page(TIRE_GROUP,"Tires",tireDirty?"not saved":tires&&tires.spec?"its own":"",()=>tireDirty?0:loadTires());
+  page(ENGINE_GROUP,"Engine sound",engineDirty?"not saved":engine&&engine.spec?"its own":"",()=>engineDirty?0:loadEngine());
   page(N+2,"Paint",paint&&paint.changed?"changed":"",loadPaint);
   page(N,"Layout",layoutDirty?"not saved":layout&&layout.points.some(p=>moved(p))?"changed":"",()=>layoutDirty?0:loadLayout());
   page(N+3,"Rider pose",pose&&poseUnsaved()?"not saved":pose&&Object.values(pose.files).some(f=>f.changed)?"changed":"",()=>pose&&poseUnsaved()?0:loadPose());
+  page(MOVES_GROUP,"Animations",movesMark(),openMoves);
   page(N+1,"Menu card",card&&(card.name!==card.nameOriginal||RATING_KEYS.some(k=>card.ratings[k]!==card.ratingsOriginal[k]))?"changed":"",loadCard);
   head("Drive");
   page(-1,"Quick tune",tuned?tuned+" changed":"");
@@ -288,8 +311,14 @@ function songRow(parent,play,label){
   row.append(play||el("span","noplay"),name,what,acts); parent.append(row); return {what,acts}}
 function drawMusic(main){
   if(!music){loadMusic().then(draw); return}
-  main.append(el("h2","","Music"),el("p","note","The songs a race plays, in a shuffled order. Put your own in place of one of the game's eight, or add more. Keep songs you use often in the Library, then choose them here. Start the game after a change: the list is read when it starts. Only songs you are allowed to use belong here."));
+  main.append(el("h2","","Music"),el("p","note","The songs a race plays. Put your own in place of one of the game's eight, or add more. Keep songs you use often in the Library, then choose them here. Start the game after a change: the list is read when it starts. Only songs you are allowed to use belong here."));
   if(!music.game) main.append(el("p","note","The game's own song list was not found in your game folder."));
+  const when=panel(main,"In a race"), orders=el("div","row");
+  for(const [key,label,help] of [["first","Your songs first","A race opens with one of yours, then the rest of yours, then the game's."],["mixed","All mixed","Yours and the game's in one shuffled list. A race hears about one song, so yours may take a few races to come up."],["only","Only your songs","The game's songs are left out as long as you have one of your own."]]){
+    const b=el("button",music.order===key?"primary":"",label); b.title=help; b.setAttribute("aria-pressed",music.order===key);
+    b.onclick=()=>musicSend("/api/music-order",{order:key},"Saved: "+label.toLowerCase()+"."); orders.append(b);
+    if(music.order===key) when.dataset.help=help}
+  when.append(orders,el("p","note",when.dataset.help+" Each race opens with a song that has not opened one yet since you started the game."));
   const slots=panel(main,"The game's eight");
   for(const s of music.slots){
     const game=s.original?s.original.artist+" - "+s.original.title:"the game's song";
@@ -307,7 +336,7 @@ function drawMusic(main){
   playBar().marks()}
 function drawMusicExtras(main){
   const box=panel(main,"More songs"+(music.extras.length?" ("+music.extras.length+")":""));
-  box.append(el("p","note","As many as you like. They join the eight in the race playlist and replace nothing. The game's Playlist options only list the eight; with all eight switched off, no extra song plays either."));
+  box.append(el("p","note","As many as you like. They join the eight and replace nothing. The game's Playlist options only list the eight; with all eight switched off, no extra song plays either."));
   for(const s of music.extras){
     const {what,acts}=songRow(box,s.missing?null:playButton("file/"+s.name,s.artist+" - "+s.title),"Extra");
     what.append(...songFields(s,body=>musicSend("/api/music-song",{extra:s.name,...body},"Saved.")),...(s.missing?[el("small","","File missing: "+s.file)]:[]));
@@ -400,7 +429,7 @@ function riderLook(parent,c){
 // A new shape for an added rider, from a Blender model (tools/rider_mesh.py, docs/rider-format.md).
 function riderShape(parent,c){
   const box=panel(parent,"Shape"+(c.shape&&!c.new?" (its own)":""));
-  const help=el("p","note","A completely new shape, such as a wizard. Model it standing, arms straight out to the sides, facing the front (Blender's front view), then export .glb (or .obj) with Y up. Up to 6500 triangles and one picture, or plain material colours. The easiest way: download the mannequin, build your character around it without moving it, and leave \"as built\" ticked. An object named head, chest, hips, r_hand, l_foot and so on follows that bone whole. ");
+  const help=el("p","note","A completely new shape, such as a wizard. Model it standing, arms straight out to the sides, facing the front (Blender's front view), then export .glb (or .obj) with Y up. Up to 20,000 triangles and one picture, or plain material colours. The easiest way: download the mannequin, build your character around it without moving it, and leave \"as built\" ticked. An object named head, chest, hips, r_hand, l_foot and so on follows that bone whole. ");
   const a=el("a","","Download the mannequin (.obj)"); a.href="/api/rider-mannequin.obj"; a.download="mannequin.obj"; help.append(a); box.append(help);
   const model=el("input"); model.type="file"; model.accept=".obj,.glb,.gltf";
   const picture=el("input"); picture.type="file"; picture.accept="image/*";
@@ -420,9 +449,9 @@ function riderShape(parent,c){
     go.disabled=true; say("Reading the model...");
     try{const sent={file:f.name,data:await readFileBase64(f),keep:keep.checked,turn:turn.checked,height:keep.checked?null:parseFloat(height.value)||null};
       const chosen=picture.files[0]?URL.createObjectURL(picture.files[0]):libPicture.value?"/api/library-file/"+encodeURIComponent(libPicture.value):"";
-      if(chosen){const img=await loadImage(chosen), cv=document.createElement("canvas"); cv.width=cv.height=512;
-        const g=cv.getContext("2d"); g.drawImage(img,0,0,512,512); const d=g.getImageData(0,0,512,512).data; let s=""; for(let i=0;i<d.length;i+=8192) s+=String.fromCharCode.apply(null,d.subarray(i,i+8192));
-        sent.picture={rgba:btoa(s),width:512,height:512}}
+      if(chosen){const img=await loadImage(chosen), cv=document.createElement("canvas"); cv.width=cv.height=1024;
+        const g=cv.getContext("2d"); g.drawImage(img,0,0,1024,1024); const d=g.getImageData(0,0,1024,1024).data; let s=""; for(let i=0;i<d.length;i+=8192) s+=String.fromCharCode.apply(null,d.subarray(i,i+8192));
+        sent.picture={rgba:btoa(s),width:1024,height:1024}}
       const res=await api("/api/rider-shape/"+encodeURIComponent(c.name),sent); await loadRiders(); draw();
       say(c.name+" has the new shape ("+res.triangles+" triangles). Start the game to see it."+(res.notes.length?" Note: "+res.notes.join("; ")+".":""))}
     catch(e){say(e.message); go.disabled=false}};
@@ -516,67 +545,20 @@ function field(item,showWheel){
   if(item.comment){const h=document.createElement("div"); h.className="h"; h.textContent=item.comment; v.append(h)}
   f.append(n,v); return f}
 
-// Sounds: the game's own clips, played and replaced one at a time (docs/sound.md). Your sound is decoded here in
-// the browser (any audio file it can play), mixed to one channel at the clip's rate, and sent as plain samples.
-let sounds=null, soundBank="Riders";
-async function loadSounds(){ sounds=await api("/api/sounds") }
-async function soundSamples(bytes,rate){
-  const heard=await new OfflineAudioContext(1,1,rate).decodeAudioData(bytes);
-  if(heard.duration>60) throw new Error("a sound must be 60 seconds or shorter");
-  const out=new OfflineAudioContext(1,Math.max(1,Math.ceil(heard.duration*rate)),rate), source=out.createBufferSource();
-  source.buffer=heard; source.connect(out.destination); source.start();
-  const mono=(await out.startRendering()).getChannelData(0), pcm=new Uint8Array(mono.length*2), view=new DataView(pcm.buffer);
-  mono.forEach((v,i)=>view.setInt16(i*2,Math.round(Math.max(-1,Math.min(1,v))*32767),true));
-  let text=""; for(let i=0;i<pcm.length;i+=8192) text+=String.fromCharCode.apply(null,pcm.subarray(i,i+8192));
-  return btoa(text)}
-async function soundSend(body,done){
-  try{sounds=await api("/api/sound",body); say(done); draw()}catch(e){say("Not done: "+e.message)}}
-let soundAudio=null;
-function soundPlay(url){soundAudio=soundAudio||new Audio(); soundAudio.src=url; soundAudio.play().catch(e=>say("Could not play it: "+e.message))}
-function drawSounds(main){
-  if(!sounds){loadSounds().then(draw).catch(e=>say(e.message)); return}
-  main.append(el("h2","","Sounds"),el("p","note","The game's own sound clips. Play one, then put your own in its place (.wav, .mp3, .ogg or .flac, mixed to one channel). The game does not name them: type what you hear in the box, so you can find it again. Start the game after a change. Only sounds you are allowed to use belong here."));
-  const tabs=el("div","row");
-  for(const b of sounds.banks){const n=b.clips.filter(c=>c.changed).length, t=el("button",b.id===soundBank?"primary":"",b.label+(n?" ("+n+" yours)":""));
-    t.onclick=()=>{soundBank=b.id; draw()}; tabs.append(t)}
-  main.append(tabs);
-  const bank=sounds.banks.find(b=>b.id===soundBank)||sounds.banks[0];
-  if(!bank){main.append(el("p","note","The sounds were not found in your game folder.")); return}
-  const box=panel(main,bank.label);
-  for(const c of bank.clips){
-    const at={bank:bank.id,n:c.n}, url="/api/sound/"+bank.id+"/"+c.n, name="Sound "+(c.n+1);
-    const play=el("button","play","▶"); play.title="Play "+name; play.setAttribute("aria-label","Play "+name); play.onclick=()=>soundPlay(url+"?t="+Date.now());
-    const {what,acts}=songRow(box,play,name);
-    const label=el("input"); label.value=c.label; label.maxLength=40; label.placeholder="What is it? (hit, cheer...)"; label.setAttribute("aria-label",name+" label");
-    label.onchange=()=>soundSend({...at,label:label.value},"Saved.");
-    what.append(label,el("small","",c.seconds+" s"+(c.changed?" · yours: "+c.from:"")));
-    const put=async(bytes,from)=>{try{say("Putting "+from+" in..."); await soundSend({...at,from,pcm:await soundSamples(bytes,c.rate)},"Saved. Start the game to hear it.")}
-      catch(e){say("Not done: "+(e.name==="EncodingError"?from+" is not a sound this browser can read":e.message))}};
-    const pick=el("input"); pick.type="file"; pick.accept=".wav,.ogg,.mp3,.flac"; pick.hidden=true;
-    pick.onchange=async()=>{const f=pick.files[0]; if(f) await put(await f.arrayBuffer(),f.name); pick.value=""};
-    const choose=el("button","","Replace..."); choose.onclick=()=>pick.click();
-    const down=el("a","btn","Export"); down.href=url; down.download=bank.id+"_"+(c.n+1)+(c.label?"_"+c.label.replace(/[^A-Za-z0-9]+/g,"_"):"")+".wav";
-    acts.append(choose,pick,libPick.select("song","From library...",async n=>put(await (await fetch("/api/library-file/"+encodeURIComponent(n))).arrayBuffer(),n)),down);
-    if(c.changed){
-      const old=el("button","","Hear the game's"); old.onclick=()=>soundPlay(url+"?original&t="+Date.now());
-      const back=el("button","","Use the game's"); back.onclick=()=>soundSend({...at,reset:true},name+" is the game's again.");
-      acts.append(old,back)}}
-  if(bank.clips.some(c=>c.changed)){const all=el("button","","Put back the whole set");
-    all.onclick=()=>{if(confirm("Put all of the game's sounds back in "+bank.label+"? Your replacements in this set are removed.")) soundSend({bank:bank.id,reset:true},"The game's sounds are back.")};
-    box.append(all)}}
-
 function draw(){
-  const main=$("#main"), was=main.scrollTop; main.textContent="";
+  const main=$("#main"), was=main.scrollTop; main.textContent=""; Undo.page(null);
   if(riderOpen||riderNew||STUDIO_SECTION==="music"||STUDIO_SECTION==="sounds") queueMicrotask(()=>{main.scrollTop=was});             // a change on a rider's page stays where it was
+  if(STUDIO_SECTION==="sounds") return drawSounds(main);        // before the pages with a number of their own
   if(group===-1&&!$("#find").value.trim()) return drawTune(main);
   if(group===GROUPS.length&&!$("#find").value.trim()) return drawLayout(main);
   if(group===TIRE_GROUP&&!$("#find").value.trim()) return drawTires(main);
   if(group===PARTS_GROUP&&!$("#find").value.trim()) return drawParts(main);
+  if(group===ENGINE_GROUP&&!$("#find").value.trim()) return drawEngine(main);
   if(group===GROUPS.length+1&&!$("#find").value.trim()) return drawCard(main);
   if(group===GROUPS.length+2&&!$("#find").value.trim()) return drawPaint(main);
   if(group===GROUPS.length+3&&!$("#find").value.trim()) return drawPose(main);
+  if(group===MOVES_GROUP&&!$("#find").value.trim()) return drawMoves(main);
   if(group===GROUPS.length+4&&!$("#find").value.trim()) return drawRiders(main);
-  if(STUDIO_SECTION==="sounds") return drawSounds(main);
   if(group===GROUPS.length+5&&!$("#find").value.trim()) return drawMusic(main);
   const q=$("#find").value.trim().toLowerCase();
   if(q){
@@ -819,6 +801,10 @@ function begin3d(V3,tgt){
     drawMesh(m,o,true,[1,1,1])};
   return {gl,drawMesh,textured}}
 function drawVehicle(V3,at,gl,drawMesh,textured){
+  const mat=M=>gl.uniformMatrix4fv(gl.getUniformLocation(V3.pr,"m"),false,M);
+  if(V3.turned){ // the vehicle's own movement in a trick: turned about its middle (the picture's x is the game's the other way)
+    const {q,up}=V3.turned, r=[-1,1,1], cols=[[1,0,0],[0,1,0],[0,0,1]].map((e,i)=>qrot(q,e).map((v,k)=>v*r[k]*r[i]));
+    mat(mat4mul(V3.cam.M,new Float32Array([...cols[0],0,...cols[1],0,...cols[2],0,0,up,0,1])))}
   for(const m of V3.meshes) textured(m,m.part.point&&at[m.part.point]?at[m.part.point]:[0,0,0]);
   // tyres: front wheels at their points, the rear pair either side of the rear wheel point
   const rear=at.rwheelcentre||[0,.245,-.7], half=Math.abs(V3.model.wheels[2].offset[0]);
@@ -831,6 +817,7 @@ function drawVehicle(V3,at,gl,drawMesh,textured){
     if(!wheel) return drawMesh(V3.plain[g],pos,false,V3.plain[g].color);
     if(wheel.rubber) drawMesh(wheel.rubber,pos,false,wheel.rubber.color);
     for(const m of wheel.meshes) textured(m,pos)});
+  if(V3.turned) mat(V3.cam.M);
   if(V3.rider) for(const grp of riderGroups(V3.rider,at)){const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,grp.data,gl.STREAM_DRAW);
     drawMesh({buf,n:grp.data.length/8},[0,0,0],false,grp.col); gl.deleteBuffer(buf)}
   if(V3.after&&!V3.still) V3.after(gl,drawMesh);
@@ -922,11 +909,11 @@ function riderGroups(R,at){
   const skin=V3.riderModel&&R.R?riderSkin(R,W):null;
   if(!skin) R.P.forEach((p,b)=>{const par=pose.parents[b]; if(par<0||b===13||b===14||b===21||b===22) return; const a=W(R.P[par]), c=W(p);
     if(b>=23) boxTris(a,c,.055,legs); else if(b>=7) boxTris(a,c,.04,arms); else boxTris(a,c,b>=4?.075:.12,body)});
-  for(const n of ["lhandlecentre","rhandlecentre","lfootpegcentre","rfootpegcentre"]) if(at[n]){const q=[-at[n][0],at[n][1],at[n][2]]; boxTris([q[0],q[1]-.02,q[2]],[q[0],q[1]+.02,q[2]],.03,mark)}
+  for(const n of ["lhandlecentre","rhandlecentre","lfootpegcentre","rfootpegcentre"]) if(at[n]&&!V3.turned){const q=[-at[n][0],at[n][1],at[n][2]]; boxTris([q[0],q[1]-.02,q[2]],[q[0],q[1]+.02,q[2]],.03,mark)}
   if(skin) return [{data:new Float32Array(skin[0]),col:[.78,.33,.2]},{data:new Float32Array(skin[1]),col:[.9,.76,.62]},{data:new Float32Array(skin[2]),col:[.78,.42,.25]},{data:new Float32Array(skin[3]),col:[.25,.4,.75]},{data:new Float32Array(mark),col:[1,.45,.1]}];
   return [{data:new Float32Array(body),col:[.85,.8,.7]},{data:new Float32Array(legs),col:[.25,.4,.75]},{data:new Float32Array(arms),col:[.85,.6,.4]},{data:new Float32Array(mark),col:[1,.45,.1]}]}
 // ---- tires: this vehicle's own, made from a type and a few sliders (tools/tires.py) ---------
-const TIRE_GROUP=GROUPS.length+6;
+const TIRE_GROUP=GROUPS.length+6, MOVES_GROUP=GROUPS.length+8, ENGINE_GROUP=GROUPS.length+9;
 let tires=null, tireSpec=null, tireDirty=false, tireAsk=0, tireTimer=0; const tirePics={};
 const TREAD_NAME={blocks:"Blocks",bars:"Slanted bars",paddles:"Paddles",ribs:"Grooves",smooth:"Smooth",flange:"Rail flange"};
 const RIM_NAME={steel:"Steel with holes",spokes:"Spokes",beadlock:"Bolted ring",wood:"Wood spokes",solid:"Solid"};
@@ -987,7 +974,7 @@ function drawTires(main){
     for(const [key,label] of [["tire","Tire"],["rimColour","Rim"],["accent",tireSpec.rim==="beadlock"?"Hub and ring":"Hub"],["stripe","Side stripe"]]){const l=el("label","",label), i=el("input"); i.type="color"; i.value=tireSpec[key]; i.oninput=()=>{tireSpec[key]=i.value; tireChanged()}; l.append(i); sw.append(l)}
     slide(col,"Stripe width",tireSpec,"stripeWidth",R.stripeWidth,.05,v=>v?pc(v):"none")}
   else right.append(el("p","note","This vehicle uses the game's tires. Pick a type above to give it its own."));
-  acts.append(save); if(tires.spec&&tireDirty){const u=el("button","","Undo changes"); u.onclick=async()=>{await loadTires(); redo(); say("")}; acts.append(u)} right.append(acts);
+  acts.append(save); if(tires.spec&&tireDirty){const u=el("button","","Back to what is saved"); u.onclick=async()=>{await loadTires(); redo(); say("")}; acts.append(u)} right.append(acts);
   const shared=el("details"), sum=el("summary","","Change the tires that every vehicle shares"); shared.style.cssText="margin-top:26px;border-top:1px solid #23272d;padding-top:12px"; sum.style.cursor="pointer"; shared.append(sum); main.append(shared);
   shared.open=sharedOpen; if(sharedOpen) drawWheels(shared); shared.ontoggle=()=>{if(shared.open&&!sharedOpen){sharedOpen=true; drawWheels(shared)} else if(!shared.open&&sharedOpen){sharedOpen=false; while(sum.nextSibling) sum.nextSibling.remove()}}}
 let sharedOpen=false;
@@ -995,19 +982,19 @@ async function saveTires(){
   try{say("Saving...");
     if(dirty){await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))}); dirty=false}
     const own=!!tireSpec; await api("/api/tires/"+encodeURIComponent(current),own?{spec:tireSpec}:{reset:true});
-    items=(await api("/api/vehicle/"+encodeURIComponent(current))).items; await loadTires(); drawNav();
+    items=(await api("/api/vehicle/"+encodeURIComponent(current))).items; await loadTires(); Undo.saved(); drawNav();
     const top=$("#main").scrollTop; draw(); $("#main").scrollTop=top;
     say(own?"Tires saved. In the game, quit to the menu and start a race.":"The game's tires are back on this vehicle.")}
   catch(e){say("Not saved: "+e.message)}}
 // ---- parts: bolted on, made from a kind and a few sliders (tools/parts.py) -----------------
 const PARTS_GROUP=GROUPS.length+7;
-let bolts=null, boltSpec=null, boltsDirty=false, boltPick=-1, boltAsk=0, boltBusy=false, boltAgain=false, boltUndo=[], boltAdd=null, boltBend=false;
+let bolts=null, boltSpec=null, boltsDirty=false, boltPick=-1, boltAsk=0, boltBusy=false, boltAgain=false, boltAdd=null, boltBend=false;
 const HIDE_NAME={frontFenders:"Front fenders",rearFenders:"Rear fenders",exhaust:"Exhaust",bodywork:"Painted bodywork",body:"The whole body",handlebars:"Handlebars",arms:"Suspension arms"};
 const PART_NAME={bumper:"Bumper",rack:"Rack",seat:"Seat",exhaust:"Exhaust",fender:"Fenders",lights:"Lights",screen:"Windshield",cage:"Roll cage",steps:"Side steps",box:"Cargo box",wing:"Wing",flag:"Flag",nose:"Nose",tank:"Tank",shape:"Shape",body:"Body",steering:"Steering",own:"Your model"};
 const COUNT_NAME={bumper:"Uprights",rack:"Bars",lights:"Lamps",cage:"Roof bars",steps:"Bars",box:"Boards or bands",nose:"Bars",tank:"Bands",body:"Boards or slats"};
 const partLabel=p=>{const same=boltSpec.parts.filter(q=>q.kind===p.kind), name=p.kind==="own"?((bolts.models.find(m=>m.key===p.model)||{}).label||"Your model"):(["bumper","rack","fender"].includes(p.kind)?(p.z>=0?"Front ":"Rear ")+PART_NAME[p.kind].toLowerCase():PART_NAME[p.kind]), like=same.filter(q=>(q.z>=0)===(p.z>=0)||!["bumper","rack","fender"].includes(p.kind)); return like.length>1?name+" "+(like.indexOf(p)+1):name};
 const copyOf=v=>JSON.parse(JSON.stringify(v));
-async function loadParts(){bolts=await api("/api/parts/"+encodeURIComponent(current)); boltSpec=bolts.spec?copyOf(bolts.spec):{parts:[],hide:[]}; boltsDirty=false; boltPick=-1; boltUndo=[]; V3.model=null; V3.mixed=false; await load3d()}
+async function loadParts(){bolts=await api("/api/parts/"+encodeURIComponent(current)); boltSpec=bolts.spec?copyOf(bolts.spec):{parts:[],hide:[]}; boltsDirty=false; boltPick=-1; V3.model=null; V3.mixed=false; await load3d()}
 function boltModel(){ // the vehicle without what is hidden; the parts are added by showParts
   const gone=new Set(boltSpec.hide.filter(h=>h!=="bodywork"&&bolts.hide[h]).flatMap(h=>bolts.hide[h]||[])), bare=boltSpec.hide.includes("bodywork");
   return bolts.plain.filter(p=>!gone.has(p.part)).map(p=>bare&&p.part==="Body"?{...p,meshes:p.meshes.filter(m=>!m.tex||m.tex.startsWith("GEN_"))}:p)}
@@ -1043,8 +1030,8 @@ function boltRay(e){ // the part under the pointer: [its number, how far, whethe
     const q=[s[1]*e1[2]-s[2]*e1[1],s[2]*e1[0]-s[0]*e1[2],s[0]*e1[1]-s[1]*e1[0]], v=(d[0]*q[0]+d[1]*q[1]+d[2]*q[2])/det; if(v<-.05||u+v>1.05) continue;
     const t=(e2[0]*q[0]+e2[1]*q[1]+e2[2]*q[2])/det; if(t>.05&&(!best||t<best[1])) best=[b.number,t,-(o[0]+d[0]*t)]}}
   return best}
-function boltKeep(){boltUndo.push(JSON.stringify(boltSpec)); if(boltUndo.length>60) boltUndo.shift()}   // before a change
-function boltChanged(whole){boltsDirty=true; say("Not saved yet"); const b=$("#saveparts"), u=$("#undopart"); if(b) b.disabled=false; if(u) u.disabled=!boltUndo.length; showParts(whole)}
+function boltKeep(){Undo.note("parts")}   // before a change
+function boltChanged(whole){boltsDirty=true; say("Not saved yet"); const b=$("#saveparts"); if(b) b.disabled=false; showParts(whole)}
 function drawParts(main){
   if(!bolts){loadParts().then(draw).catch(e=>say(e.message)); return}
   if(!layout){loadLayout().then(async()=>{V3.mixed=false; await load3d(); draw()}).catch(e=>say(e.message)); return}
@@ -1111,15 +1098,14 @@ function drawParts(main){
       const acts=el("div","row"), twin=el("button","","Make a second one"), keep=el("button","","Keep for other vehicles..."), off=el("button","","Take it off"); keep.onclick=()=>keepPart(p).then(ok=>{if(ok) panels()}).catch(e=>say(e.message)); twin.disabled=boltSpec.parts.length>=bolts.most;
       twin.onclick=()=>{boltKeep(); const q=copyOf(p); q.y=within(q.y+.06,"y"); boltSpec.parts.push(q); boltPick=boltSpec.parts.length-1; panels(); boltChanged()}; off.onclick=()=>remove(boltPick); acts.append(twin,keep,off); place.append(acts)}
     const hide=panel("Hide the game's own"); for(const key of Object.keys(bolts.hide)) tick(hide,HIDE_NAME[key],boltSpec.hide.includes(key),on=>{hideFor(key,on); boltChanged(true)});
-    const acts=el("div","row"), save=el("button","primary","Save parts"), undo=el("button","","Undo"), none=el("button","","Take everything off"); save.id="saveparts"; save.disabled=!boltsDirty; save.onclick=saveParts;
-    undo.id="undopart"; undo.disabled=!boltUndo.length; undo.onclick=()=>{const was=boltSpec.hide.join(); boltSpec=JSON.parse(boltUndo.pop()); if(boltPick>=boltSpec.parts.length) boltPick=-1; panels(); boltChanged(boltSpec.hide.join()!==was)};
+    const acts=el("div","row"), save=el("button","primary","Save parts"), undo=Undo.button(), none=el("button","","Take everything off"); save.id="saveparts"; save.disabled=!boltsDirty; save.onclick=saveParts;
     none.disabled=!boltSpec.parts.length&&!boltSpec.hide.length; none.onclick=()=>{boltKeep(); boltSpec={parts:[],hide:[]}; boltPick=-1; panels(); boltChanged(true)};
     acts.append(save,undo,none); right.append(acts); $("#main").scrollTop=top}
   V3.after=(gl,drawMesh)=>{const b=(V3.bolts||[])[boltPick]; if(group!==PARTS_GROUP) return; if(!b) return paintCage(); if(!caging){const m=buffer3d(gl,boltFrame(b),"",null,null); drawMesh(m,[0,0,0],false,[1,.55,.15]); gl.deleteBuffer(m.buf)} paintCage()};
-  panels(); load3d().then(()=>showParts(true)).catch(e=>say(e.message))}
+  panels(); Undo.page(()=>{panels(); showParts(true)}); load3d().then(()=>showParts(true)).catch(e=>say(e.message))}
 async function sendParts(){const own=boltSpec.parts.length||boltSpec.hide.length; await api("/api/parts/"+encodeURIComponent(current),own?{spec:boltSpec}:{reset:true}); boltsDirty=false; return own}
 async function saveParts(){
-  try{say("Saving..."); const own=await sendParts(), pick=boltPick; await loadParts(); boltPick=pick; drawNav();
+  try{say("Saving..."); const own=await sendParts(), pick=boltPick; await loadParts(); Undo.saved(); boltPick=pick; drawNav();
     const top=$("#main").scrollTop; draw(); $("#main").scrollTop=top;
     say(own?"Parts saved. In the game, quit to the menu and start a race.":"The vehicle is back to its own parts.")}
   catch(e){say("Not saved: "+e.message)}}
@@ -1171,8 +1157,12 @@ function drawWheels(main){
 // The picture is repainted in the browser and sent back as plain pixels. Three kinds of change, applied in this order:
 // "swaps" (click a colour in the picture, choose the colour it becomes: only colours close to the clicked one change,
 // and the shading stays), then all-over turning of the colours, then saturation and brightness.
-let paint=null, paintImg=null, paintHue=0, paintSat=100, paintLight=100, paintSwaps=[], paintPick=null;
-async function loadPaint(){paint=await api("/api/paint/"+encodeURIComponent(current)); paintImg=null; paintHue=0; paintSat=100; paintLight=100; paintSwaps=[]; paintPick=null}
+let paintNew=false;                      // a picture brought in, not saved yet
+const paintDirty=()=>!!paint&&!!paintImg&&(paintNew||paintHue!==0||paintSat!==100||paintLight!==100||paintSwaps.length>0);
+const cardWants=()=>({name:card.name,ratings:card.ratings,menuModel:card.menuModel||"",...(card.isCopy?{unlock:card.unlock||""}:{})});
+const cardDirty=()=>!!card&&!!cardKept&&JSON.stringify(cardWants())!==cardKept;
+let cardKept="", paint=null, paintImg=null, paintHue=0, paintSat=100, paintLight=100, paintSwaps=[], paintPick=null;
+async function loadPaint(){paint=await api("/api/paint/"+encodeURIComponent(current)); paintImg=null; paintNew=false; paintHue=0; paintSat=100; paintLight=100; paintSwaps=[]; paintPick=null}
 const clamp8=v=>Math.max(0,Math.min(255,v));
 function rgb2hsl(r,g,b){r/=255;g/=255;b/=255; const mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=(mx+mn)/2; let h=0,s=0;
   if(mx!==mn){const d=mx-mn; s=l>.5?d/(2-mx-mn):d/(mx+mn); h=mx===r?(g-b)/d+(g<b?6:0):mx===g?(b-r)/d+2:(r-g)/d+4; h/=6} return [h,s,l]}
@@ -1229,7 +1219,7 @@ async function drawPaint(main){
   const row=document.createElement("div"); row.style.cssText="margin:10px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap";
   const slider=(label,min,max,get,set)=>{const s=document.createElement("input"); s.type="range"; s.min=min; s.max=max; s.value=get(); s.oninput=()=>{set(+s.value); snap=null; refresh()}; const l=document.createElement("label"); l.append(label,s); return l};
   const dl=document.createElement("a"); dl.href="/api/paint-png/"+encodeURIComponent(current); dl.download=current+"_paint.png"; dl.textContent="Save as PNG"; dl.className="btn";
-  const up=document.createElement("input"); up.type="file"; up.accept="image/*"; up.onchange=async()=>{const f=up.files[0]; if(!f)return; try{paintImg=await loadImage(URL.createObjectURL(f)); paintHue=0; paintSat=100; paintLight=100; paintSwaps=[]; paintPick=null; say("Picture loaded. Save it to use it in the game."); draw()}catch(e){say(e.message)}};
+  const up=document.createElement("input"); up.type="file"; up.accept="image/*"; up.onchange=async()=>{const f=up.files[0]; if(!f)return; try{paintImg=await loadImage(URL.createObjectURL(f)); paintNew=true; paintHue=0; paintSat=100; paintLight=100; paintSwaps=[]; paintPick=null; say("Picture loaded. Save it to use it in the game."); draw()}catch(e){say(e.message)}};
   const sv=document.createElement("button"); sv.className="primary"; sv.textContent="Save paint"; sv.onclick=savePaint;
   const rs=document.createElement("button"); rs.textContent="Back to the original paint"; rs.onclick=async()=>{await api("/api/paint/"+encodeURIComponent(current),{reset:true}); paint=null; say("Original paint is back."); drawNav(); draw()};
   row.append(slider("Turn all colours ",-180,180,()=>paintHue,v=>paintHue=v),slider("Saturation ",0,200,()=>paintSat,v=>paintSat=v),slider("Brightness ",30,170,()=>paintLight,v=>paintLight=v));
@@ -1237,46 +1227,46 @@ async function drawPaint(main){
     fromLibrary(n,{type:"paint",vehicle,width:paint.width,height:paint.height},async()=>{paint=null})});
   const row2=document.createElement("div"); row2.style.cssText=row.style.cssText; row2.append(dl,up,libPaint,sv,rs); main.append(row,row2);
   panel(); refresh()}
+async function sendPaint(){const {d}=paintPixels(null); let s=""; const p=d.data; for(let i=0;i<p.length;i+=8192) s+=String.fromCharCode.apply(null,p.subarray(i,i+8192));
+  await api("/api/paint/"+encodeURIComponent(current),{width:paint.width,height:paint.height,rgba:btoa(s)}); Undo.forgetPaint()}
 async function savePaint(){
-  try{const {d}=paintPixels(null); let s=""; const p=d.data; for(let i=0;i<p.length;i+=8192) s+=String.fromCharCode.apply(null,p.subarray(i,i+8192));
-    await api("/api/paint/"+encodeURIComponent(current),{width:paint.width,height:paint.height,rgba:btoa(s)});
-    paint=null; await loadPaint(); drawNav(); draw(); say("Paint saved. Quit to the menu and pick the vehicle again in the game.")}
+  try{await sendPaint(); paint=null; await loadPaint(); drawNav(); draw(); say("Paint saved. Quit to the menu and pick the vehicle again in the game.")}
   catch(e){say("Not saved: "+e.message)}}
 // ---- the menu card: name and the five bars on the vehicle select screen ----------------------
 let card=null;
 const RATING_KEYS=["mTopSpeed","mAcceleration","mHandling","mStability","mAirRating"];
 const RATING_NAMES={mTopSpeed:"Top speed",mAcceleration:"Acceleration",mHandling:"Handling",mStability:"Stability",mAirRating:"Air rating"};
-async function loadCard(){card=await api("/api/card/"+encodeURIComponent(current))}
+async function loadCard(){card=await api("/api/card/"+encodeURIComponent(current)); cardKept=JSON.stringify(cardWants())}
 function drawCard(main){
   if(!card){loadCard().then(draw); return}
   const h=document.createElement("h2"); h.textContent="Menu card"; main.append(h);
   const p=document.createElement("p"); p.className="note"; p.textContent="What the vehicle select screen shows for this vehicle. The bars are only for show: how it really drives comes from the other pages.";
   main.append(p);
   const f=document.createElement("div"); f.className="f"; const n=document.createElement("div"); n.className="n"; n.textContent="Name"; const v=document.createElement("div");
-  const i=document.createElement("input"); i.value=card.name; i.maxLength=16; i.disabled=!card.nameEditable; i.oninput=()=>{card.name=i.value; mark()};
+  const i=document.createElement("input"); i.value=card.name; i.maxLength=16; i.disabled=!card.nameEditable; i.oninput=()=>{card.name=i.value; say("Not saved yet")};
   v.append(i); if(!card.nameEditable){const t=document.createElement("div"); t.className="h"; t.textContent="This vehicle's name is not in the game's text list, so it cannot be changed yet."; v.append(t)}
   f.append(n,v); main.append(f);
   for(const k of RATING_KEYS){
     const r=document.createElement("div"); r.className="f"+(card.ratings[k]!==card.ratingsOriginal[k]?" changed":""); const nn=document.createElement("div"); nn.className="n"; nn.textContent=RATING_NAMES[k];
     const bars=document.createElement("div"); bars.style.cssText="display:flex;gap:5px";
     for(let b=1;b<=5;b++){const d=document.createElement("button"); d.style.cssText="width:36px;height:22px;padding:0;background:"+(b<=card.ratings[k]?["#f0d020","#f0a020","#f08020","#e05020","#d03020"][b-1]:"#23272d");
-      d.onclick=()=>{card.ratings[k]=b; mark(); draw()}; bars.append(d)}
+      d.onclick=()=>{card.ratings[k]=b; say("Not saved yet"); draw()}; bars.append(d)}
     r.append(nn,bars); main.append(r)}
   const mm=document.createElement("div"); mm.className="f"; const mn=document.createElement("div"); mn.className="n"; mn.textContent="3D model on the select screen";
   const mv=document.createElement("div"); const sel=document.createElement("select");
   sel.innerHTML="<option value=''>its own</option>"+vehicleNames.filter(x=>x!==current).map(x=>`<option${card.menuModel===x?" selected":""}>${x}</option>`).join("");
-  sel.onchange=()=>{card.menuModel=sel.value; mark()};
+  sel.onchange=()=>{card.menuModel=sel.value; say("Not saved yet")};
   const mh=document.createElement("div"); mh.className="h"; mh.textContent="Shows another vehicle's model there. The race parts are on the Parts and layout page."; mv.append(sel,mh); mm.append(mn,mv); main.append(mm);
   if(card.isCopy){ // when this copy becomes available: the game's own lock, kept in the player's save through the other vehicle's unlock
     const uf=document.createElement("div"); uf.className="f"+(card.unlock?" changed":""); const un=document.createElement("div"); un.className="n"; un.textContent="Available";
     const uv=document.createElement("div"); const us=document.createElement("select");
     us.innerHTML="<option value=''>Unlocked from the start</option>"+card.unlockChoices.map(x=>`<option value="${x}"${card.unlock===x?" selected":""}>Unlocked when ${x} is</option>`).join("");
-    us.onchange=()=>{card.unlock=us.value; mark(); draw()};
+    us.onchange=()=>{card.unlock=us.value; say("Not saved yet"); draw()};
     const uh=document.createElement("div"); uh.className="h"; uh.textContent="Until then the vehicle select screen shows it locked, with the message UNLOCK "+(card.unlock||"...").toUpperCase()+" FIRST. When the other vehicle is unlocked in the player's game (by whatever unlocks it there), this one is too.";
     uv.append(us,uh); uf.append(un,uv); main.append(uf)}
   const s=document.createElement("button"); s.className="primary"; s.style.marginTop="12px"; s.textContent="Save menu card"; s.onclick=saveCard; main.append(s)}
 async function saveCard(){
-  try{await api("/api/card/"+encodeURIComponent(current),{name:card.name,ratings:card.ratings,menuModel:card.menuModel||"",...(card.isCopy?{unlock:card.unlock||""}:{})}); await loadCard(); drawNav(); draw(); say("Menu card saved. In the game, quit to the menu and look at the vehicle select screen.")}
+  try{await api("/api/card/"+encodeURIComponent(current),cardWants()); await loadCard(); Undo.saved(); drawNav(); draw(); say("Menu card saved. In the game, quit to the menu and look at the vehicle select screen.")}
   catch(e){say("Not saved: "+e.message)}}
 let vehicleNames=[];
 async function save(){
@@ -1284,11 +1274,15 @@ async function save(){
     await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))});
     if(tireDirty) await api("/api/tires/"+encodeURIComponent(current),tireSpec?{spec:tireSpec}:{reset:true});
     if(boltsDirty) await sendParts();
+    if(engineDirty) await api("/api/engine/"+encodeURIComponent(current),engineSpec?{spec:engineSpec}:{reset:true});
     if(poseUnsaved()){await sendPose(); pose=null}
-    if(layoutDirty&&riderWant){await api("/api/rider/"+encodeURIComponent(current),{offset:riderWant}); riderWant=null} layoutDirty=false; layout=null; layoutUndo=[];
-    await load(current); if(group===PARTS_GROUP) await loadParts(); else if(group===TIRE_GROUP) await loadTires(); drawNav(); draw(); say("Saved. In the game, quit to the menu and start a race to use it."); return true}
+    if(movesDirty()) await sendMove();
+    if(cardDirty()) await api("/api/card/"+encodeURIComponent(current),cardWants());
+    if(paintDirty()) await sendPaint();
+    if(layoutDirty&&riderWant){await api("/api/rider/"+encodeURIComponent(current),{offset:riderWant}); riderWant=null} layoutDirty=false; layout=null;
+    await load(current); if(group===PARTS_GROUP) await loadParts(); else if(group===TIRE_GROUP) await loadTires(); else if(group===ENGINE_GROUP) await loadEngine(); Undo.saved(); drawNav(); draw(); say("Saved. In the game, quit to the menu and start a race to use it."); return true}
   catch(e){say("Not saved: "+e.message)}}
-$("#save").onclick=save;
+$("#save").onclick=save; window.saveVehicle=save;
 $("#trydrive").onclick=async()=>{if(window.studioUnsaved()&&!await save()) return; try{await api("/api/drive/"+encodeURIComponent(current),{}); say("The game is starting with "+current+".")}catch(e){say(e.message)}};
 $("#revert").onclick=async()=>{ if(!confirm("Put back everything of the game's own for "+current+": numbers, layout and parts?")) return;
   try{await api("/api/vehicle-reset/"+encodeURIComponent(current),{}); await load(current); say("Back to the game's numbers.")}catch(e){say(e.message)}};
@@ -1301,7 +1295,7 @@ $("#from").onchange=async()=>{const n=$("#from").value; if(!n) return;
     mark(); drawNav(); draw(); say("Copied the numbers from "+n+". Save to keep them.")}catch(e){say(e.message)}
   $("#from").value=""};
 onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==="s"){e.preventDefault(); if(STUDIO_SECTION==="vehicles"&&!document.body.classList.contains("plain")) save()}};
-window.studioUnsaved=()=>Object.keys(ratingDraft).length>0||dirty||layoutDirty||tireDirty||boltsDirty||poseUnsaved()||makerDirty();
+window.studioUnsaved=()=>Object.keys(ratingDraft).length>0||dirty||layoutDirty||tireDirty||boltsDirty||engineDirty||poseUnsaved()||movesDirty()||cardDirty()||paintDirty()||makerDirty();
 onbeforeunload=e=>{if(window.studioUnsaved()){e.preventDefault(); e.returnValue=""}};
 async function fillCars(pick){
   const v=(await api("/api/vehicles")).vehicles; vehicles=v; copies=Object.fromEntries(v.filter(x=>x.base).map(x=>[x.name,x.base]));
@@ -1312,7 +1306,7 @@ let copies={}, vehicles=[];
 const showCopyButtons=()=>{$("#delcopy").hidden=!copies[current]; $("#carname").textContent=current+(copies[current]?" (from "+copies[current]+")":""); $("#more").open=false};
 $("#copy").onclick=()=>{ if(window.studioUnsaved()&&!confirm("Leave without saving the changes to "+current+"?")) return; forget(); showNew(current).catch(e=>say(e.message))};
 addEventListener("pointerdown",e=>{const m=$("#more"); if(m.open&&!m.contains(e.target)) m.open=false});
-const forget=()=>{dirty=false; layoutDirty=false; boltsDirty=false; tireDirty=false; pose=null; layout=null; bolts=null; tires=null; riderWant=null; stopPoseAnim(); stopKeyAnim()};
+const forget=()=>{Rev.stop(); engine=null; engineDirty=false; Undo.clear(); card=null; paint=null; dirty=false; layoutDirty=false; boltsDirty=false; tireDirty=false; pose=null; forgetMoves(); layout=null; bolts=null; tires=null; riderWant=null; stopPoseAnim(); stopKeyAnim()};
 $("#delcopy").onclick=async()=>{ if(!confirm("Delete "+current+" and all its files? This cannot be undone.")) return;
   try{await api("/api/vehicle-delete/"+encodeURIComponent(current),{}); const gone=current; current=""; await showGallery(); say("Deleted "+gone+".")}catch(e){say(e.message)}};
 (async()=>{
