@@ -34,7 +34,8 @@ zip (no program inside); it is not the normal route.
 
 ## A Windows test build made on Linux (2026-12-22)
 
-For trying a change on Windows when only a Linux machine is at hand. Releases are still made as above, with Microsoft's compiler.
+For trying a change on Windows when only a Linux machine is at hand. Releases up to 1.0.13 were made as above,
+with Microsoft's compiler; the Windows files of 1.0.14 were made this way, after its last test build (17) was played on a Windows PC.
 
 1. `apt install gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix`.
 2. Build glslang 15.4.0 (with the SPIRV-Tools of its `known_good.json` and `-DENABLE_OPT=ON`) with `recomp/tools/mingw-w64-x86_64.cmake` as
@@ -48,7 +49,7 @@ For trying a change on Windows when only a Linux machine is at hand. Releases ar
    Inno Setup under Wine compiles `installer/qpr2.iss` from it (`/DPrebuilt`, as in `make_prebuilt.py`).
 
 Tried under Wine 9 for test 16: it starts and goes as far as 1.0.13 does there without a disc's files, the renderer draws a made-up scene
-in full, and the setup replaces an installed 1.0.13 and leaves its game files and maps. No race was run, nor a real Windows PC. Wine
+in full, and the setup replaces an installed 1.0.13 and leaves its game files and maps. No race can be run there. Wine
 needs an almost empty environment (`env -i`) here.
 
 ## What is in a release, and the open question

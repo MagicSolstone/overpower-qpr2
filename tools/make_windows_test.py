@@ -4,7 +4,7 @@
 
 qpr2_recomp.exe is built with MinGW (docs/releases.md says how); the zip is an earlier release made on Windows, from which
 only Python, the licences and the recomp's own tools are taken. Makes the folder and the zip; the installer is then compiled
-from the folder with installer/qpr2.iss. Not for releases: those are made with tools\\make_prebuilt.py.
+from the folder with installer/qpr2.iss. 1.0.14 was released from it; on a Windows PC use tools\\make_prebuilt.py.
 """
 import os
 import shutil
