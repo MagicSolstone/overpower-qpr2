@@ -7,6 +7,9 @@ Based on the file formats and earlier race tests in [vehicle-format.md](vehicle-
 | Want | How |
 |---|---|
 | A new vehicle with its own place on the select screen | "Copy this vehicle..." (up to 21 copies) |
+| One that is nothing like a quad (mower, wagon, kart, truck, boat, couch) | "New vehicle" on the Vehicles page; then change any part |
+| Any part in another shape | Add parts, "Shape": pull the points round it |
+| A model of your own as an extra part | Add parts, your own model |
 | Its own numbers, menu card, paint, rider position | The Studio's pages; the copy has its own files |
 | Parts from another vehicle | "Parts and layout", "Part models" |
 | Your own part shapes | "Import a model"; several files at once, named after their parts (`my_Body.glb`, `my_FLMudguard.glb`) |

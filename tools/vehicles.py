@@ -195,6 +195,32 @@ def read_points(data):
     return out
 
 
+SMOKE_DOWN = .42                                            # sub_000A4DE0
+
+
+def with_smoke(data, places):
+    """The points file with the exhaust smoke at these places: the game's own two points at the first, and two more
+    points for each of the others, which src/decomp/vehicles_ext.c takes as they are: the height the game takes off its
+    own two is already off them."""
+    count = struct.unpack_from("<I", data, 16)[0]
+    out = bytearray(data[:20 + 80 * count])
+    names = [out[20 + 80 * i:52 + 80 * i].split(b"\0")[0].decode("latin-1") for i in range(count)]
+    for k, place in enumerate(places):
+        for way in ("on", "off"):
+            like = "exhaust%ssmokecentre" % way
+            if like not in names:
+                raise ValueError("this vehicle has no place for exhaust smoke")
+            at = 20 + 80 * names.index(like)
+            if k:
+                rec = bytearray(out[at:at + 80])
+                rec[:32] = ("exhaust%ssmoke%dcentre" % (way, k + 1)).encode().ljust(32, b"\0")
+                at = len(out)
+                out += rec
+            struct.pack_into("<3f", out, at + 32, place[0], place[1] - (SMOKE_DOWN if k else 0), place[2])
+    struct.pack_into("<I", out, 16, (len(out) - 20) // 80)
+    return bytes(out + data[20 + 80 * count:])
+
+
 def write_points(data, points):
     """The same file with the positions replaced; the order and the rest are kept."""
     out = bytearray(data)

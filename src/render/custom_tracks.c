@@ -80,6 +80,17 @@ static struct {
 } tracks[MOST];
 static int track_count;
 
+void Vehicles_QuickPick(void);
+void Riders_QuickPick(void);
+/* The vehicle or rider the Studio's "Try in game" asked for, or NULL. */
+static const char *vehicle_wanted(void)
+{
+    const char *name = getenv("QPR2_VEHICLE_PICK");
+    if (!name || !*name)
+        name = getenv("QPR2_RIDER_PICK");
+    return name && *name ? name : NULL;
+}
+
 /* The track card. Names are lines of the game's string table: each place
  * (Dunes, Forest, ...) followed by its three tracks. Pictures are texture
  * handles: one per race track, then one per challenge. */
@@ -705,7 +716,7 @@ void CustomTracks_Mode(void)
     };
     const char *name;
     int i;
-    if (!track_count)
+    if (!track_count && !vehicle_wanted())
         return;
     name = text_at(ARG(0));         /* most calls here pass no name */
     QuickStart_Mode(name);
@@ -722,10 +733,14 @@ void CustomTracks_Page(void)
 {
     const char *page;
     int m, show = 0, last = 0;
-    if (!track_count)
+    if (!track_count && !vehicle_wanted())
         return;
     page = text_at(ARG(1));
     QuickStart_Page(page);
+    if (QuickStart_Choosing()) {
+        Vehicles_QuickPick();
+        Riders_QuickPick();
+    }
     if (!strcmp(page, "ID_MAINMENUPAGE"))
         mode = NONE;
     m = mode;
@@ -1389,7 +1404,7 @@ void CustomTracks_Init(void)
     MusicFiles_Init();      /* songs from .ogg, .mp3 and .flac files (music_files.c) */
 
     if (!folder || !*folder)
-        return;
+        goto chosen_vehicle;
 #ifdef _WIN32
     {
         WIN32_FIND_DATAA found;
@@ -1399,7 +1414,7 @@ void CustomTracks_Init(void)
         snprintf(pattern, sizeof pattern, "%s\\*", folder);
         search = FindFirstFileA(pattern, &found);
         if (search == INVALID_HANDLE_VALUE)
-            return;
+            goto chosen_vehicle;
         do
             if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
                 add_track(folder, found.cFileName);
@@ -1419,7 +1434,8 @@ void CustomTracks_Init(void)
             free(found);
     }
 #endif
-    if (!track_count)
+chosen_vehicle:
+    if (!track_count && !vehicle_wanted())
         return;
     {   /* QPR2_TRACK_PICK=<folder name>: the map editor's Test in game starts with that one chosen */
         const char *pick = getenv("QPR2_TRACK_PICK");
@@ -1434,7 +1450,9 @@ void CustomTracks_Init(void)
         /* QPR2_TRACK_GO=1: and straight into it */
         pick = getenv("QPR2_TRACK_GO");
         i = picked != NONE && pick && *pick == '1';
-        QuickStart_Init(i ? MODE_NAME[tracks[picked].mode] : NULL, i ? tracks[picked].name : NULL,
+        /* QPR2_VEHICLE_PICK=<name>: with that vehicle, in a race on the game's own first track if no map is named */
+        QuickStart_Init(i ? MODE_NAME[tracks[picked].mode] : vehicle_wanted() ? "race" : NULL,
+                        vehicle_wanted() ? vehicle_wanted() : i ? tracks[picked].name : NULL,
                         getenv("QPR2_MENU_WAYS"));
     }
     usb_gamepad_set_filter(watch_pad);

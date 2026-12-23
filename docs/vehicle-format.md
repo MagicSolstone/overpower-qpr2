@@ -239,6 +239,15 @@ boxes, wings, flags, noses, tanks and plain shapes, up to 16. `tools/parts.py` m
 - What changes part files (moving the rider, a model from Blender, another vehicle's part) takes the parts off first and puts them
   back on after (`track_editor.bare`).
 - Moving the rider used to leave the body's curved pieces behind; `vehicles.shift_part` now moves them too.
+- **Shaping.** Any part can have a `cage`: 27 moves, for 3 x 3 x 3 points round it (`own_parts.pulled`). Its long edges are halved first, so it bends.
+- **Own models.** `.obj`, `.glb` or `.gltf` files become parts too: brought down to 6000 triangles, all their pictures and colours baked into one of
+  256 x 256, kept as `part_models/<key>.json` in the mods home.
+- **Smoke.** The game takes the exhaust smoke's place from the points `exhaustonsmokecentre` (engine pushing) and `exhaustoffsmokecentre`, 0.42 m
+  lower (`0x0001A590`, now in C). More exhausts add points `exhaustonsmoke2centre` and on after the game's 29, with the 0.42 already taken off; each
+  puff takes one of the places by chance.
+- **Whole vehicles.** `tools/bodies.py` holds the bodies (mower, wagon, kart, truck, hot rod, buggy, boat, bathtub, couch) and the ready-made vehicles
+  (`KITS`): tires, parts, what they hide and how the rider sits. They are copies of a vehicle of the game, so they drive on its physics with their own tire sizes.
+- `QPR2_VEHICLE_PICK=<name>` chooses the vehicle in the quick start ("Try in game").
 - Raced on Linux: 18 kinds of start part over three races, a saved quad, and 23,304 triangles with monster tires. Not tried: ATC in a race, two players.
 
 ## Export: models to start from, and which wheels an import changes

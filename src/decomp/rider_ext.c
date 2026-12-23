@@ -231,6 +231,30 @@ const char *Riders_ExtraName(int extra)
     return extra >= 0 && extra < s_extra ? s_name[extra] : "";
 }
 
+/* QPR2_RIDER_PICK=<name>, the Studio's "Try in game" on a rider: the rider in the player's race setup (+0x40)
+ * becomes that one while the quick start goes through the menus (see Vehicles_QuickPick). */
+void Riders_QuickPick(void)
+{
+    const char *wanted = getenv("QPR2_RIDER_PICK");
+    uint32_t setup = MEM32(0x001D8634u), number = 0xFFFFFFFFu, i;
+
+    if (!wanted || !*wanted || setup < 0x10000u || setup > 0x3FFFB00u)
+        return;
+    read_list();
+    for (i = 0; i < (uint32_t)s_extra; i++)
+        if (same_name(s_name[i], wanted))
+            number = BASE_COUNT + i;
+    for (i = 0; i < BASE_COUNT && number == 0xFFFFFFFFu; i++) {
+        uint32_t n = table_name(i);
+        if (n && same_name((const char *)XBOX_PTR(n), wanted))
+            number = i;
+    }
+    if (number == 0xFFFFFFFFu || MEM32(setup + 0x40u) == number)
+        return;
+    fprintf(stderr, "[RIDERS] %s chosen in place of number %u\n", wanted, MEM32(setup + 0x40u));
+    MEM32(setup + 0x40u) = number;
+}
+
 /* A copy with a model of its own. The model name in the record (a string object: begin,
  * end and capacity pointers at +8, +0xC, +0x10) is what the game builds its file names from:
  * Characters\<name>\<name>.rom for the race and Frontend\Characters\<name>.rom for the

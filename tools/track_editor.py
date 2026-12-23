@@ -32,15 +32,18 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import anim
+import bodies
 import meshio
 import roads
 import blank_map
 import library as lib
 import models
 import parts
+import rider_maker
 import rider_mesh
 import backups
 import music_pack
+import own_parts
 import romwalk
 import terrain
 import tiled
@@ -64,6 +67,9 @@ BACKUPS = backups.beside(TRACKS)      # earlier versions of your maps: map-backu
 PAGE = Path(__file__).with_name("track_editor.html")
 SHELL_SCRIPT = Path(__file__).with_name("shell.js")   # the menu every screen shares
 PICK_SCRIPT = Path(__file__).with_name("libpick.js")   # the menu every screen shares
+WORKSHOP_SCRIPT = Path(__file__).with_name("workshop.js")
+POSING_SCRIPT = Path(__file__).with_name("posing.js")
+RIDERS_SCRIPT = Path(__file__).with_name("riders.js")
 LIBRARY_PAGE = Path(__file__).with_name("library.html")
 VEHICLE_PAGE = Path(__file__).with_name("vehicle_editor.html")
 SCRIPT = Path(__file__).with_name("editor3d.js")
@@ -752,6 +758,31 @@ def copy_for_test(key, grid, home):
     return tracks
 
 
+def leave_request(wanted):
+    """Ask the launcher (which started this editor) to start the game this way."""
+    where = os.environ.get("QPR2_PLAY_REQUEST")
+    if not where:
+        raise ValueError("open the Studio from the launcher to try things in the game")
+    Path(where).parent.mkdir(parents=True, exist_ok=True)
+    note = Path(where + ".new")             # the launcher may look at any moment
+    note.write_text(json.dumps(wanted), "utf-8")
+    note.replace(where)
+    return {"asked": True}
+
+
+def request_drive(name):
+    """Try it in the game: a race with this vehicle (src/render/quick_start.c)."""
+    vehicle_path(name)                      # checks the name
+    return leave_request({"vehicle": name})
+
+
+def request_ride(name):
+    """The same for a rider of yours."""
+    if name not in read_rider_copies():
+        raise ValueError("only riders you added can be tried here")
+    return leave_request({"rider": name})
+
+
 def request_play(key, grid=None):
     """Test in game: ask the launcher (which started this editor) to start the game
     with this track chosen; with `grid`, a copy of it that starts there."""
@@ -764,10 +795,7 @@ def request_play(key, grid=None):
     wanted = {"track": key}
     if grid is not None:
         wanted["tracks"] = str(copy_for_test(key, grid, Path(where).parent / "test-rides"))
-    note = Path(where + ".new")             # the launcher may look at any moment
-    note.write_text(json.dumps(wanted), "utf-8")
-    note.replace(where)
-    return {"asked": True}
+    return leave_request(wanted)
 
 
 # ---- vehicles: physics in Cars\\<Name>\\<Name>.params ---------------------------------
@@ -978,7 +1006,10 @@ def move_vehicle(name, offset):
 
 def vehicle_layout(name):
     vehicle_path(name)                                  # checks the name
-    original, current = layout_files(name)
+    original, current = layout_files(name)              # without what the parts made in the Studio change
+    kept = current.with_name(current.name + PLAIN)
+    if smokes(read_parts().get(name)):
+        current = kept if kept.is_file() else original
     points = vehicles.read_points(current.read_bytes())
     base = vehicles.read_points(original.read_bytes())
     shift = [-v for v in rider_offset(name)]
@@ -990,7 +1021,8 @@ def vehicle_layout(name):
         if rom.is_file():
             parts.append({"part": part, "point": point, "meshes": vehicles.mesh_flat(rom.read_bytes()),
                           "own": part_rom(name, part, plain=True) != disc(name, part + ".rom")})
-    return {"points": points, "parts": parts, "changed": current != original, "rider": rider_offset(name)}
+    return {"points": points, "parts": parts, "changed": current != original, "rider": rider_offset(name),
+            "smoke": bool(smokes(read_parts().get(name))), "hidden": (read_parts().get(name) or {}).get("hide", [])}
 
 
 def rom_patches(data):
@@ -1144,6 +1176,7 @@ def vehicle_texture(name, tex):
     raise ValueError("no texture " + tex)
 
 
+@bare
 def save_layout(name, sent):
     vehicle_path(name)
     original, current = layout_files(name)
@@ -1446,6 +1479,8 @@ def save_tires(name, sent):
 
 # ---- parts made in the Studio: one more mesh in Body.rom, and the game's own pieces hidden (tools/parts.py) ----
 PARTS_FILE = MODS_HOME / "vehicle_parts.json"       # {vehicle: what parts.check gives}
+own_parts.FOLDER = MODS_HOME / "part_models"         # models of your own, kept to be parts
+MY_PARTS = MODS_HOME / "my_parts.json"              # {name: a part as set}, to use again on any vehicle
 PLAIN = ".plain"                                    # Body.rom.plain: your own part file as it was before the parts went on
 
 
@@ -1476,9 +1511,13 @@ def part_rom(name, part, plain=False):
     return own if own.is_file() else disc(name, part + ".rom")
 
 
+def smokes(spec):
+    return parts.smoke_places(spec) if spec else []
+
+
 def undress(name, spec):
-    for part in dressed(spec):
-        own = MODS / "Cars" / name / (part + ".rom")
+    files = [part + ".rom" for part in dressed(spec)] + ([name + ".pts"] if smokes(spec) else [])
+    for own in (MODS / "Cars" / name / f for f in files):
         kept = own.with_name(own.name + PLAIN)
         if kept.is_file():
             kept.replace(own)
@@ -1496,16 +1535,20 @@ def dress(name, spec):
             data = source.read_bytes()
             if part != "Body":
                 data = parts.hide_in_part(data, False)
-            elif "bodywork" in spec["hide"]:
-                data = parts.hide_in_part(data, True)
+            elif "body" in spec["hide"] or "bodywork" in spec["hide"]:
+                data = parts.hide_in_part(data, "body" not in spec["hide"])
             made[part] = data
     if spec["parts"]:
         mesh = parts.moved(parts.make_all(spec), [-v for v in rider_offset(name)])
         made["Body"] = parts.with_mesh(made["Body"], mesh, parts.texture_name(name))
     folder = MODS / "Cars" / name
     folder.mkdir(parents=True, exist_ok=True)
-    for part, data in made.items():
-        own = folder / (part + ".rom")
+    made = {part + ".rom": data for part, data in made.items()}
+    if smokes(spec):                                    # the smoke comes out where the new exhausts end
+        move = [-v for v in rider_offset(name)]
+        made[name + ".pts"] = vehicles.with_smoke(layout_files(name)[1].read_bytes(), [[a + b for a, b in zip(p, move)] for p in smokes(spec)])
+    for file, data in made.items():
+        own = folder / file
         if own.is_file():
             own.replace(own.with_name(own.name + PLAIN))
         own.write_bytes(data)
@@ -1527,13 +1570,7 @@ def parts_info(name):
     presets = json.loads(json.dumps(parts.PRESETS))
     three = origin(name) == "ATC"                       # one wheel in front
     own = read_tires().get(name)
-    for key, end, at in (("frontFenders", "front", points["frwheelcentre"]), ("rearFenders", "rear", points["rwheelcentre"])):
-        part = presets[key]["part"]                     # over the tires as they are
-        radius, wide = (own[end]["radius"], own[end]["width"]) if own else (.27, .28 if end == "front" else .41)
-        part.update(w=round(min(.8, wide * .86), 3), l=round(min(2, radius * 2.4), 3), h=round(radius * .8, 3))
-        part["y"] = round(at[1] + radius + .07 - part["h"] / 2, 3)
-        if three and end == "front":
-            part.update(x=0, pair=False)
+    fit_fenders(presets, points, own, three)
     plain = []
     for part, point in vehicles.PART_POINT.items():
         rom = part_rom(name, part, plain=True)
@@ -1542,28 +1579,141 @@ def parts_info(name):
             plain.append({"part": part, "point": point, "meshes": textured_meshes(data) + curved_meshes(data)})
     return {"spec": read_parts().get(name), "presets": presets, "most": parts.MOST_PARTS, "ranges": parts.RANGES, "sizes": parts.SIZES,
             "styles": {kind: {k: {"label": label, "uses": uses} for k, (label, uses) in found.items()} for kind, found in parts.KINDS.items()},
-            "hide": {h: list(files) for h, files in parts.HIDE.items() if any(disc(name, f + ".rom").is_file() for f in files)},
-            "plain": plain}
+            "hide": {h: list(files) for h, files in parts.HIDE.items()
+                     if any(disc(name, f + ".rom").is_file() for f in files) and (h != "arms" or not three)},
+            "finishes": parts.FINISHES, "pull": own_parts.PULL, "plain": plain, **my_parts()}
+
+
+def my_parts():
+    """What can be used again on any vehicle: models brought in, and parts kept."""
+    return {"models": own_parts.listing(), "mine": json.loads(MY_PARTS.read_text("utf-8")) if MY_PARTS.is_file() else {}}
+
+
+def keep_part(sent):
+    """Keep one part, as it is set, under a name (or, without the part, forget it)."""
+    mine = my_parts()["mine"]
+    name = " ".join(str(sent["name"]).split())[:30]
+    if not name:
+        raise ValueError("the part needs a name")
+    mine.pop(name, None)
+    if sent.get("part"):
+        if len(mine) >= 200:
+            raise ValueError("that is the most parts that can be kept")
+        mine[name] = parts.check_part(sent["part"])
+    MY_PARTS.parent.mkdir(parents=True, exist_ok=True)
+    MY_PARTS.write_text(json.dumps(mine, indent=1), "utf-8")
+    return my_parts()
+
+
+def add_part_model(sent):
+    """A model file to use as a part. Its pictures are opened by the browser, which knows every kind: without them, what
+    is needed comes back."""
+    pictures = sent.get("pictures")
+    if pictures is not None:
+        given, pictures = pictures, []
+        for p in given:
+            rgba = base64.b64decode(p["rgba"])
+            rgb = bytearray(len(rgba) // 4 * 3)
+            rgb[0::3], rgb[1::3], rgb[2::3] = rgba[0::4], rgba[1::4], rgba[2::4]
+            pictures.append((int(p["width"]), int(p["height"]), bytes(rgb)))
+    made = own_parts.add(sent["label"], str(sent["file"]), base64.b64decode(sent["data"]), pictures)
+    if "needs" in made:
+        return {"needs": [base64.b64encode(data).decode() for data in made["needs"]]}
+    return {**made, **my_parts()}
+
+
+def remove_part_model(key):
+    using = [name for name, spec in read_parts().items() if any(p.get("model") == key for p in spec["parts"])]
+    if using:
+        raise ValueError("it is still on " + ", ".join(using) + ": take it off there first")
+    if any(p.get("model") == key for p in my_parts()["mine"].values()):
+        raise ValueError("one of your kept parts is made from it: remove that first")
+    own_parts.path(key).unlink(missing_ok=True)
+    return my_parts()
+
+
+def fit_fenders(presets, points, own, three):
+    for key, end, at in (("frontFenders", "front", points["frwheelcentre"]), ("rearFenders", "rear", points["rwheelcentre"])):
+        part = presets[key]["part"]                     # over the tires as they are
+        radius, wide = (own[end]["radius"], own[end]["width"]) if own else (.27, .28 if end == "front" else .41)
+        part.update(w=round(min(.8, wide * .86), 3), l=round(min(2, radius * 2.4), 3), h=round(radius * .8, 3))
+        part["y"] = round(at[1] + radius + .07 - part["h"] / 2, 3)
+        if three and end == "front":
+            part.update(x=0, pair=False)
+
+
+# ---- ready-made vehicles (bodies.KITS): tires, parts and what they stand in for --------------------------------------
+def kit_specs(kit, base):
+    """(tires or None, parts or None) of a kit on a copy of `base`; the kit "same" keeps what the base has."""
+    found = bodies.KITS.get(kit)
+    if not found:
+        raise ValueError("no such kind of vehicle")
+    if kit == "same":
+        return read_tires().get(base), read_parts().get(base)
+    own = None
+    if found["tires"]:
+        style, more = found["tires"]
+        own = {**tires.check({"style": style, **more}), "drive": True}
+    presets = json.loads(json.dumps(parts.PRESETS))
+    points = {p["name"]: p["position"] for p in vehicles.read_points(disc(base, base + ".pts").read_bytes())}
+    fit_fenders(presets, points, own or read_tires().get(base), origin(base) == "ATC")
+    spec = {"parts": [{**presets[key]["part"], **more} for key, more in found["parts"]], "hide": found["hide"]}
+    return own, parts.check(spec) if spec["parts"] or spec["hide"] else None
+
+
+def kits_info(base):
+    vehicle_path(base)
+    out = {}
+    for key, kit in bodies.KITS.items():
+        own, spec = kit_specs(key, base)
+        out[key] = {"label": kit["label"], "about": kit["about"], "tires": own, "parts": spec, "pose": kit["pose"]}
+    hidden = [f for f in vehicles.PART_POINT if disc(base, f + ".rom").is_file()]
+    return {"kits": out, "hide": {h: [f for f in files if f in hidden] for h, files in parts.HIDE.items()}, "left": MAX_COPIES - len(read_extra())}
+
+
+def new_vehicle(sent):
+    """A vehicle of your own: a copy of `base` with a kit's tires and parts, in the colours asked for."""
+    base, kit = str(sent["base"]), str(sent.get("kit") or "same")
+    own, spec = kit_specs(kit, base)                    # all checked before anything is made
+    if spec and sent.get("parts"):
+        spec = parts.check(sent["parts"])
+    if own and sent.get("tires"):
+        own = {**tires.check(sent["tires"]), "drive": True}
+    made = copy_vehicle(base, sent["name"])
+    if kit != "same":
+        try:
+            if own:
+                save_tires(made["name"], {"spec": own})
+            save_parts(made["name"], {"spec": spec} if spec else {"reset": True})
+        except Exception:
+            delete_copy(made["name"])                   # half a vehicle is no use to anyone
+            raise
+    return {**made, "pose": bodies.KITS[kit]["pose"]}
 
 
 @functools.lru_cache(maxsize=200)
-def part_corners(part, number, move):
-    """One part as the 3D view takes it, and its triangles; kept, as only one changes at a time."""
-    pos, _, uvs, tris = parts.moved(parts.make(json.loads(part), number), move)
+def part_corners(part, number, move, place):
+    """One part as the 3D view takes it, its triangles, and the box its shape cage starts from; kept, as only one
+    changes at a time."""
+    part = json.loads(part)
+    pos, _, uvs, tris = parts.moved(parts.make(part, number, place), move)
     flat = [v for t in tris for i in t for v in (*pos[i], *uvs[i])]
-    return base64.b64encode(struct.pack("<%df" % len(flat), *flat)).decode(), len(tris)
+    return base64.b64encode(struct.pack("<%df" % len(flat), *flat)).decode(), len(tris), parts.bounds(part)
 
 
 def parts_preview(sent):
     """The parts as the 3D view takes them, one after the other, and their picture."""
     spec = parts.check(sent)
     move = tuple(-v for v in rider_offset(sent.get("vehicle")))
-    made = [part_corners(json.dumps(part), number, move) for number, part in enumerate(spec["parts"])]
-    count = sum(n for _, n in made)
+    side, places, _ = parts.layout(spec)
+    made = [part_corners(json.dumps(part), number, move, places[number]) for number, part in enumerate(spec["parts"])]
+    count = sum(n for _, n, _ in made)
     parts.check_size(count)
     rgb = parts.picture(spec)
     rgba = b"".join(rgb[i:i + 3] + b"\xff" for i in range(0, len(rgb), 3))
-    return {"spec": spec, "parts": [data for data, _ in made], "triangles": count, "picture": base64.b64encode(png(parts.SHEET, parts.SHEET, rgba)).decode()}
+    return {"spec": spec, "parts": [data for data, _, _ in made], "boxes": [box for _, _, box in made], "triangles": count, "move": move,
+            "smoke": [[a + b for a, b in zip(p, move)] for p in parts.smoke_places(spec)],
+            "picture": base64.b64encode(png(side, side, rgba)).decode()}
 
 
 def save_parts(name, sent):
@@ -1592,6 +1742,8 @@ def menu_with_parts(model, source, spec, picture):
     points = {p["name"]: p["position"] for p in vehicles.read_points((CARS / source / (source + ".pts")).read_bytes())}
     gone = []
     for h in spec["hide"]:
+        if h == "bodywork" and "body" in spec["hide"]:
+            continue                                    # the whole body goes, its paint with it
         for part in parts.HIDE[h]:
             f = CARS / source / (part + ".rom")
             if f.is_file():
@@ -1885,6 +2037,11 @@ def pose_vehicle(vehicle):
     return vehicle
 
 
+def pose_folder(vehicle):
+    """Where a vehicle's own animations are: src/decomp/vehicle_pose.c makes the game look there first."""
+    return MODS / "Animations" / "Vehicle" / pose_vehicle(vehicle)
+
+
 def pose_path(name, vehicle=None):
     """(the game's file, the shared mod file, this vehicle's own file or None)."""
     if name not in POSE_FILES:
@@ -1931,7 +2088,7 @@ def pose_info(vehicle=None, only=None):
         cur = anim.read_pose(source.read_bytes()) if source else o
         out["files"][name] = {"keys": cur["keys"], "frames": cur["frames"], "flag": o["flag"],
                               "changed": (mine is not None) if vehicle else shared.is_file(),
-                              "positions": cur["positions"], "original": o["quaternions"], "quaternions": cur["quaternions"]}
+                              "positions": cur["positions"], "originalPositions": o["positions"], "original": o["quaternions"], "quaternions": cur["quaternions"]}
     return out
 
 
@@ -2156,6 +2313,7 @@ def copy_vehicle(base, name):
     own_tires = tire_files(base) if base in read_tires() else []     # made again below, under the new name
     own_parts = read_parts().get(base)
     skip = own_tires + (parts_pictures(base) + [MODS / "Cars" / base / (p + ".rom") for p in dressed(own_parts)] if own_parts else [])
+    skip += [MODS / "Cars" / base / (base + ".pts")] if smokes(own_parts) else []
     for source, old in ((MODS / "Cars" / base, base), (CARS / game, game)):    # yours first, then the game's
         if not source.is_dir():
             continue
@@ -2178,6 +2336,8 @@ def copy_vehicle(base, name):
     if shown.is_file():                                 # a changed menu picture comes along
         (MODS / "FrontEnd" / "Cars").mkdir(parents=True, exist_ok=True)
         shutil.copy2(shown, MODS / "FrontEnd" / "Cars" / (name + ".rom"))
+    if pose_folder(base).is_dir():                      # and how its rider sits
+        shutil.copytree(pose_folder(base), pose_folder(name), dirs_exist_ok=True)
     found = read_tires()
     if base in found:
         found[name] = found[base]
@@ -2211,9 +2371,9 @@ def delete_copy(name):
         for f in parts_pictures(name):
             f.unlink(missing_ok=True)
         write_parts(found)
-    folder = MODS / "Cars" / name
-    if folder.is_dir():
-        shutil.rmtree(folder)
+    for folder in (MODS / "Cars" / name, pose_folder(name)):
+        if folder.is_dir():
+            shutil.rmtree(folder)
     (MODS / "FrontEnd" / "Cars" / (name + ".rom")).unlink(missing_ok=True)
     cards, riders = read_cards(), read_riders()
     if cards.pop(name, None) is not None:
@@ -2340,9 +2500,114 @@ def write_rider_copies(copies):
     write_rider_icons(copies)
 
 
+# ---- the rider creator (tools/rider_maker.py): what was chosen for each rider made with it ---------
+LOOKS_FILE = MODS_HOME / "rider_looks.json"     # {rider: the choices}
+
+
+def read_looks():
+    try:
+        found = json.loads(LOOKS_FILE.read_text("utf-8"))
+        return {k: rider_maker.check(v) for k, v in found.items()}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def keep_look(name, spec):
+    looks = read_looks()
+    if spec is None and name not in looks:
+        return
+    looks.pop(name, None)
+    if spec is not None:
+        looks[name] = spec
+    LOOKS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    LOOKS_FILE.write_text(json.dumps(looks, indent=1), "utf-8")
+
+
+def rider_choices():
+    return {"choices": rider_maker.CHOICES, "extras": rider_maker.EXTRAS, "colours": rider_maker.COLOURS,
+            "sliders": rider_maker.SLIDERS, "plain": rider_maker.PLAIN, "headStyle": rider_maker.HEAD_STYLE,
+            "presets": {k: {"label": label, "spec": {**rider_maker.PLAIN, **spec}}
+                        for k, (label, spec) in rider_maker.PRESETS.items()}}
+
+
+def made_mesh(mesh, pose):
+    """The drawing's data: x y z u v and the normal for each corner."""
+    if pose not in rider_maker.POSES:
+        raise ValueError("no such pose")
+    points = rider_maker.posed(mesh.p, mesh.b, pose)
+    normals = rider_maker.posed(mesh.n, mesh.b, pose, True)
+    rows = [struct.pack("<8f", *p, *uv, *n) for p, uv, n in zip(points, mesh.u, normals)]
+    return {"tex": "made", "smooth": True,
+            "data": base64.b64encode(b"".join(rows[i] for t in mesh.t for i in t)).decode()}
+
+
+def made_view(sent):
+    """A rider of the creator as the page draws it. {"any": true} throws one together."""
+    spec = rider_maker.anyone() if sent.get("any") else rider_maker.check(sent.get("spec"))
+    mesh = rider_maker.build(spec)
+    rgba = bytearray(b"\xff" * (rider_maker.SIDE ** 2 * 4))
+    rgb = rider_maker.picture(spec, mesh)
+    rgba[0::4], rgba[1::4], rgba[2::4] = rgb[0::3], rgb[1::3], rgb[2::3]
+    picture = "data:image/png;base64," + base64.b64encode(png(rider_maker.SIDE, rider_maker.SIDE, bytes(rgba))).decode()
+    return {"spec": spec, "meshes": [made_mesh(mesh, str(sent.get("pose", "stand")))], "picture": picture,
+            "triangles": len(mesh.t), "most": rider_maker.MOST}
+
+
+def rider_picture_files(name, rgb):
+    """The picture of an added rider with a shape of its own, in both places the game looks."""
+    data = models.write_bog(rgb, rider_mesh.SIDE, rider_mesh.SIDE)
+    for path in rider_mesh.shape_files(name)[1]:
+        (MODS / path).parent.mkdir(parents=True, exist_ok=True)
+        (MODS / path).write_bytes(data)
+
+
+def make_rider(sent):
+    """The creator's Save: the choices become the rider's shape, picture and face. "new": add the rider first."""
+    spec = rider_maker.check(sent.get("spec"))
+    shape = rider_maker.make(spec)                      # refuses before anything is written
+    rgb = rider_maker.picture(spec)
+    icon = sent.get("icon")
+    if icon and len(base64.b64decode(icon)) != MUG * MUG * 4:
+        raise ValueError("the face must be %d x %d" % (MUG, MUG))
+    name = str(sent.get("name", "")).strip()
+    if sent.get("new"):
+        name = copy_rider(NEW_RIDER_BASE, name)["name"]
+        new_marker(name).parent.mkdir(parents=True, exist_ok=True)
+        new_marker(name).write_text("A new rider made in the Studio; it stands on %s.\n" % NEW_RIDER_BASE, "utf-8")
+    model = rider_copy_model(name)
+    template = next(f for f in (DISC / "Characters" / model).iterdir() if f.suffix.lower() == ".rom").read_bytes()
+    rom = rider_mesh.write_rom(template, [rider_mesh.texture_name(name)], [(0, *shape)])
+    for path in rider_mesh.shape_files(name)[0]:
+        (MODS / path).parent.mkdir(parents=True, exist_ok=True)
+        (MODS / path).write_bytes(rom)
+    rider_picture_files(name, rgb)
+    if icon:
+        icon_save(name, {"rgba": icon})
+    keep_look(name, spec)
+    lib.forget(LIBRARY, f"rider/{name}/shape", f"rider/{name}/skin")
+    use_loose_files()
+    return {"name": name, "triangles": len(shape[4])}
+
+
+def paint_rider(name, sent):
+    """The picture of a rider with its own shape, painted over in a paint program."""
+    rider_model_of(name)
+    if not has_shape(name):
+        raise ValueError("this rider still has the base's shape: change its skin instead")
+    rgba, side = base64.b64decode(sent["rgba"]), rider_mesh.SIDE
+    if len(rgba) != side * side * 4:
+        raise ValueError("the picture must be %d x %d" % (side, side))
+    rgb = bytearray(side * side * 3)
+    rgb[0::3], rgb[1::3], rgb[2::3] = rgba[0::4], rgba[1::4], rgba[2::4]
+    rider_picture_files(name, bytes(rgb))
+    use_loose_files()
+    return {"saved": True}
+
+
 def list_riders():
+    looks = read_looks()
     return {"originals": [{"name": n, "model": m} for n, m in original_riders()],
-            "copies": [{"name": k, "base": b, "new": is_new_rider(k), **rider_look(k), **rider_stats(k, b)}
+            "copies": [{"name": k, "base": b, "new": is_new_rider(k), **rider_look(k), **rider_stats(k, b), "look": looks.get(k)}
                        for k, b in read_rider_copies().items()],
             "max": MAX_RIDER_COPIES, "newBase": NEW_RIDER_BASE}
 
@@ -2451,6 +2716,7 @@ def import_rider_shape(name, sent):
     report = rider_mesh.import_model(DISC / "Characters" / model, MODS, name, str(sent["file"]),
                                      base64.b64decode(sent["data"]), picture, height,
                                      bool(sent.get("keep")), bool(sent.get("turn")))
+    keep_look(name, None)                               # no longer the creator's
     lib.forget(LIBRARY, f"rider/{name}/shape", f"rider/{name}/skin")
     use_loose_files()
     return report
@@ -2469,6 +2735,7 @@ def has_shape(name):
 
 def reset_rider_shape(name):
     model = rider_copy_model(name)
+    keep_look(name, None)
     lib.forget(LIBRARY, f"rider/{name}/shape")
     remove_rider_shape(name)
     if is_new_rider(name):
@@ -2497,6 +2764,7 @@ def delete_rider_copy(name):
     rider_icon_file(name).unlink(missing_ok=True)
     del copies[name]
     write_rider_copies(copies)
+    keep_look(name, None)
     lib.forget(LIBRARY, f"rider/{name}")
     write_rider_stats({k: v for k, v in read_rider_stats().items() if k != name})
     remove_rider_shape(name)
@@ -2657,6 +2925,9 @@ def rider_view(name):
     own = MODS / "Characters" / name / (name + ".rom")
     if not (name in read_rider_copies() and own.is_file()):
         own = next(f for f in (DISC / "Characters" / model).iterdir() if f.name.lower() == model.lower() + ".rom")
+    look = read_looks().get(name)
+    if look:                                            # standing at ease, in the picture the files hold
+        return {"meshes": [dict(made_mesh(rider_maker.build(look), "stand"), tex=rider_mesh.texture_name(name))]}
     data = own.read_bytes()
     return {"meshes": textured_meshes(data) + curved_meshes(data)}
 
@@ -4047,6 +4318,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(SHELL_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/libpick.js":
             return self.reply(PICK_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/workshop.js":
+            return self.reply(WORKSHOP_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/posing.js":
+            return self.reply(POSING_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/riders.js":
+            return self.reply(RIDERS_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/editor3d.js":
             return self.reply(SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/tiled.js":
@@ -4089,6 +4366,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"vehicles": list_vehicles()})
             if self.path == "/api/riders":
                 return self.reply(list_riders())
+            if self.path == "/api/rider-maker":
+                return self.reply(rider_choices())
             if self.path.startswith("/api/rider-skin-png/"):
                 who, _, stem = self.path[len("/api/rider-skin-png/"):].split("?")[0].partition("/")
                 return self.reply(skin_png(unquote(who), unquote(stem)), "image/png")
@@ -4130,6 +4409,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(tires_info(unquote(self.path[len("/api/tires/"):])))
             if self.path.startswith("/api/parts/"):
                 return self.reply(parts_info(unquote(self.path[len("/api/parts/"):])))
+            if self.path.startswith("/api/kits/"):
+                return self.reply(kits_info(unquote(self.path[len("/api/kits/"):])))
             if self.path.split("?")[0] == "/api/wheel-picture.png":
                 return self.reply(tyre_png(), "image/png")
             if self.path.startswith("/api/export/"):
@@ -4233,12 +4514,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(save_tires(unquote(self.path[len("/api/tires/"):]), changes))
             if self.path == "/api/parts-preview":
                 return self.reply(parts_preview(changes))
+            if self.path == "/api/part-model":
+                return self.reply(remove_part_model(str(changes["remove"])) if changes.get("remove") else add_part_model(changes))
+            if self.path == "/api/my-part":
+                return self.reply(keep_part(changes))
+            if self.path == "/api/vehicle-new":
+                return self.reply(new_vehicle(changes))
             if self.path.startswith("/api/parts/"):
                 return self.reply(save_parts(unquote(self.path[len("/api/parts/"):]), changes))
             if self.path == "/api/wheel-picture":
                 return self.reply(tyre_picture(changes))
             if self.path == "/api/pose":
                 return self.reply(pose_reset(changes.get("vehicle"), changes.get("file")) if changes.get("reset") else pose_save(changes))
+            if self.path.startswith("/api/ride/"):
+                return self.reply(request_ride(unquote(self.path[len("/api/ride/"):])))
+            if self.path.startswith("/api/drive/"):
+                return self.reply(request_drive(unquote(self.path[len("/api/drive/"):])))
             if self.path.startswith("/api/rider/"):
                 return self.reply(set_rider(unquote(self.path[len("/api/rider/"):]), changes["offset"]))
             if self.path.startswith("/api/paint/"):
@@ -4287,6 +4578,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(rider_stats_save(unquote(self.path[len("/api/rider-stats/"):]), changes))
             if self.path == "/api/rider-new":
                 return self.reply(new_rider(changes["name"]))
+            if self.path == "/api/rider-maker-view":
+                return self.reply(made_view(changes))
+            if self.path == "/api/rider-make":
+                return self.reply(make_rider(changes))
+            if self.path.startswith("/api/rider-paint/"):
+                return self.reply(paint_rider(unquote(self.path[len("/api/rider-paint/"):]), changes))
             if self.path == "/api/rider-copy":
                 return self.reply(copy_rider(str(changes["base"]), changes["name"]))
             if self.path.startswith("/api/rider-delete/"):

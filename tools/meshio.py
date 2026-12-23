@@ -27,7 +27,7 @@ def _normals(pos, tris):
     return [tuple(n) for n in out]
 
 
-def read_obj(text, info=None):
+def read_obj(text, info=None, limit=LIMIT):
     """info: a list that gets one (object name, material) per triangle; .obj materials carry no colour here (None)."""
     name = ""
     points, coords, norms, verts, tris, seen = [], [], [], [], [], {}
@@ -60,12 +60,12 @@ def read_obj(text, info=None):
                     info.append((name, None))
     if not tris:
         raise ValueError("the .obj has no faces")
-    return _finish([v[0] for v in verts], [v[2] for v in verts], [v[1] for v in verts], tris)
+    return _finish([v[0] for v in verts], [v[2] for v in verts], [v[1] for v in verts], tris, limit)
 
 
-def _finish(pos, nor, uvs, tris):
-    if len(pos) > LIMIT or len(tris) > LIMIT:
-        raise ValueError("too many triangles (up to %d vertices and %d triangles)" % (LIMIT, LIMIT))
+def _finish(pos, nor, uvs, tris, limit=LIMIT):
+    if len(pos) > limit or len(tris) > limit:
+        raise ValueError("too many triangles (up to %d vertices and %d triangles)" % (limit, limit))
     if all(n is None for n in nor):
         nor = _normals(pos, tris)
     nor = [n or (0.0, 1.0, 0.0) for n in nor]
@@ -103,7 +103,7 @@ def _mul(a, b):
     return [sum(a[k * 4 + r] * b[c * 4 + k] for k in range(4)) for c in range(4) for r in range(4)]
 
 
-def read_gltf(doc, blob, info=None):
+def read_gltf(doc, blob, info=None, limit=LIMIT):
     """info: a list that gets one (node name, material) per triangle; a material is None or
     {"colour": linear (r, g, b), "image": the picture file's bytes or None}."""
     def buffer(i):
@@ -188,10 +188,10 @@ def read_gltf(doc, blob, info=None):
         raise ValueError("no triangles found in the file")
     if any(n is None for n in nor):
         nor = [None] * len(pos)
-    return _finish(pos, nor, uvs, tris)
+    return _finish(pos, nor, uvs, tris, limit)
 
 
-def read_glb(data, info=None):
+def read_glb(data, info=None, limit=LIMIT):
     if data[:4] != b"glTF":
         raise ValueError("not a .glb file")
     at, doc, blob = 12, None, b""
@@ -205,17 +205,17 @@ def read_glb(data, info=None):
         at += 8 + length
     if doc is None:
         raise ValueError("no model data in the .glb")
-    return read_gltf(doc, blob, info)
+    return read_gltf(doc, blob, info, limit)
 
 
-def read_any(name, data, info=None):
+def read_any(name, data, info=None, limit=LIMIT):
     lower = name.lower()
     if lower.endswith(".obj"):
-        return read_obj(data.decode("utf-8", "replace"), info)
+        return read_obj(data.decode("utf-8", "replace"), info, limit)
     if lower.endswith(".glb"):
-        return read_glb(data, info)
+        return read_glb(data, info, limit)
     if lower.endswith(".gltf"):
-        return read_gltf(json.loads(data.decode("utf-8")), b"", info)
+        return read_gltf(json.loads(data.decode("utf-8")), b"", info, limit)
     raise ValueError("use a .obj, .glb or .gltf file")
 
 

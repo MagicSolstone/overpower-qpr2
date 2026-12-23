@@ -54,9 +54,19 @@ button:disabled{opacity:.45;cursor:default}
 .tireview canvas{width:100%;aspect-ratio:4/3;cursor:grab;touch-action:none}.tireview canvas:active{cursor:grabbing}
 .tireset{flex:1 1 340px;min-width:0;max-width:520px;display:flex;flex-direction:column;gap:12px}
 .slide{display:grid;grid-template-columns:120px minmax(0,1fr) 64px;gap:10px;align-items:center;margin-top:8px}
-.slide input[type=range]{width:100%;padding:0}.slide output{text-align:right;font-variant-numeric:tabular-nums;color:#8d96a0}
+input[type=range]{accent-color:#f58220}.slide input[type=range]{width:100%;padding:0}.slide output{text-align:right;font-variant-numeric:tabular-nums;color:#8d96a0}
 .swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-top:8px}
 .swatches label{display:flex;flex-direction:column;gap:4px;color:#8d96a0}.swatches input{width:100%;height:32px;padding:2px}
+.hold{position:relative}.hold .over{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;background:transparent;border:0}
+.big{font-size:15px;padding:8px 16px}.galleryhead{display:flex;gap:14px;align-items:center;margin:2px 0 8px}.galleryhead h2{margin:0;font-size:19px}
+h3.part{margin:20px 0 0;font-size:14px;color:#f0a050}
+.kits{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}.kits .tirecard img{aspect-ratio:4/3}.kits .tirecard small{font-size:11px;line-height:1.3}
+.bends{display:grid;grid-template-columns:70px 1fr 1fr;gap:6px;align-items:center;margin-top:10px}.bends span{color:#8d96a0}
+.tilehold{position:relative;display:flex}.tilehold .tirecard{flex:1;min-width:0}.tilehold .tirecard b{overflow:hidden;text-overflow:ellipsis}.tilehold .reset{position:absolute;top:2px;right:2px;background:#0d0f12}
+.pointrow{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,74px);gap:6px;align-items:center;margin-top:4px;font-size:12px}.pointrow input{width:100%}
+#more{position:relative}#more summary{cursor:pointer;padding:4px 9px;border:1px solid #2a2f36;border-radius:4px;background:#1b1f25;list-style:none}#more summary::after{content:" \25be"}#more>div{position:absolute;z-index:20;top:calc(100% + 6px);left:0;display:flex;flex-direction:column;gap:8px;width:290px;padding:10px;background:#171c22;border:1px solid #3a444f;border-radius:8px;box-shadow:0 8px 24px #0009}
+details.panel>summary{cursor:pointer}.lab{color:#8d96a0;margin-top:10px}
+#nav .head{color:#7d8791;font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin:12px 4px 5px}#nav .head:first-child{margin-top:2px}
 .riders{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
 .car img.figure{aspect-ratio:4/5;background:#3d4550}
 .car .who{display:flex;gap:8px;align-items:center}.car .who img{width:36px;height:36px;aspect-ratio:1}.car .who span{display:flex;flex-direction:column}
@@ -64,6 +74,13 @@ button:disabled{opacity:.45;cursor:default}
 .riderpage{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}
 .riderside{position:sticky;top:0;width:340px}.riderside .note{font-size:12px;margin-top:6px}
 canvas.riderview{width:100%;aspect-ratio:4/5;cursor:grab;touch-action:none}canvas.riderview:active{cursor:grabbing}
+.tabs{display:flex;gap:2px;border-bottom:1px solid #2a2f36;margin:0 0 14px}.tabs.wrap{flex-wrap:wrap}.tabs button{border:0;border-bottom:2px solid transparent;border-radius:4px 4px 0 0;background:none;padding:7px 12px;color:#aeb6bf}.tabs button:hover{background:#1b1f25;color:#fff}.tabs button.on{border-bottom-color:#f08020;color:#fff}
+.makerbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}.makerbar input{width:200px;padding:6px 9px;font-size:14px}.makerside{flex:1 1 460px;min-width:0}.riderside.maker{width:min(400px,100%)}.riderside.maker .row{margin-top:8px;gap:5px}.riderside button.on{border-color:#f08020;color:#fff}
+.tirecards.small{grid-template-columns:repeat(auto-fill,minmax(104px,1fr))}.tirecards.small .tirecard{padding:5px}.tirecards.small b{font-size:12px;font-weight:600}.tirecards.people .tirecard img{aspect-ratio:3/4}.tirecards.people{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}
+.colourrow{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin:0 0 8px}.colourrow label{width:92px;color:#aeb6bf}.colourrow input{width:44px;height:28px;padding:2px;margin-right:6px}.chip{width:26px;height:26px;padding:0;border-radius:50%;border:2px solid #2a2f36}.chip:hover{border-color:#fff}
+.sliderrows{display:grid;grid-template-columns:92px minmax(0,320px) auto;gap:10px 12px;align-items:center;margin:4px 0 16px}.sliderrows .reset{width:32px}.sliderrows label{color:#aeb6bf}.makerside h3.part{margin:14px 0 8px}
+.car.empty{align-items:center;justify-content:center;border-style:dashed;min-height:220px;color:#aeb6bf}.car .plus{font-size:44px;line-height:1;color:#f08020}.warn{color:#ff8a6a;min-height:1.3em;margin:4px 0}.skinpic{width:min(384px,100%);display:block;margin:8px 0;border-radius:6px}
+.other{margin-top:18px;max-width:none}.otherways{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;margin-top:10px}
 .panels{display:flex;gap:12px;flex-wrap:wrap;align-items:stretch}.panels>.panel{flex:1 1 320px;max-width:520px}
 .panels.stack{flex:1 1 420px;min-width:0;flex-direction:column}.panels.stack>.panel{flex:none;max-width:760px}
 .panel{background:#13161a;border:1px solid #2a2f36;border-radius:8px;padding:12px 14px}
@@ -84,16 +101,22 @@ button.play{width:34px;height:34px;padding:0;border-radius:50%}button.play.on{ba
   <button id="back" class="vehicle" title="Choose another vehicle">&#8249; All vehicles</button>
   <b id="carname" class="vehicle"></b>
   <select id="car" hidden></select>
-  <label class="vehicle">Copy numbers from <select id="from"><option value="">choose...</option></select></label>
-  <button id="save" class="vehicle primary" title="Ctrl+S">Save</button>
-  <button id="revert" class="vehicle" title="Put back the game's own numbers for this vehicle">Back to the game's vehicle</button>
-  <button id="copy" class="vehicle" title="Make a new vehicle that starts as a copy of this one: it gets its own place on the vehicle select screen">Copy this vehicle...</button>
-  <button id="delcopy" class="vehicle" title="Remove this copy and its files" hidden>Delete this copy</button>
+  <button id="save" class="vehicle primary" title="Saves every page's changes to this vehicle (Ctrl+S)">Save</button>
+  <button id="trydrive" class="vehicle" title="Saves, then starts a race with this vehicle">&#9654; Try in game</button>
+  <button id="copy" class="vehicle" title="A vehicle of your own that starts as this one, with its own place on the select screen">New from this...</button>
+  <details id="more" class="vehicle"><summary>More</summary><div>
+    <label>Copy the driving numbers from <select id="from"><option value="">choose...</option></select></label>
+    <button id="revert" title="Numbers, layout, parts, tires and card: all as the game has them">Put everything back to the game's</button>
+    <button id="delcopy" title="Remove this vehicle and its files" hidden>Delete this vehicle...</button>
+  </div></details>
   <input id="find" class="vehicle" placeholder="search settings" size="18">
   <span id="status"></span>
 </div>
 <script src="/shell.js"></script>
 <script src="/libpick.js"></script>
+<script src="/workshop.js"></script>
+<script src="/posing.js"></script>
+<script src="/riders.js"></script>
 <div id="nav"></div>
 <div id="main"></div>
 <script>
@@ -105,7 +128,7 @@ async function api(url,body){
 
 // where each setting goes, first match wins
 const GROUPS=[
- ["Body","How heavy it is and how the air and ground hold it.",k=>/^(MASS|FRICTION|HARDNESS|RESISTANCE|ANGRESISTANCE|AIRRESISTANCE|LENGTH|HEIGHT|WIDTH|WHEELBASE|FORCEPOINT)$/.test(k)],
+ ["Weight and air","How heavy it is and how the air and ground hold it.",k=>/^(MASS|FRICTION|HARDNESS|RESISTANCE|ANGRESISTANCE|AIRRESISTANCE|LENGTH|HEIGHT|WIDTH|WHEELBASE|FORCEPOINT)$/.test(k)],
  ["Engine","Power at each point of the rev range.",k=>/^ENGINE/.test(k)],
  ["Gears and turbo","Gear ratios, shift speed and the launch boost. Gear multiplier mostly sets the top speed.",k=>/^(GEAR|MAXTURBO|MINTURBO|DRIVEFORCETURBO)/.test(k)],
  ["Sliding","How the quad slides and how much grip you lose when it does.",k=>/(SLIDE|WHEELSPIN|OPTIMUMREV|DRIVEFORCESPIN|DRIVEFORCESLIDE)/.test(k)],
@@ -197,33 +220,23 @@ async function load(name){
   say(v.changed?"This vehicle has your changes.":"As the game has it."); drawNav(); draw()}
 function drawNav(){
   if(STUDIO_SECTION!=="vehicles") return;
-  const nav=$("#nav"); nav.textContent="";
-  {const q=document.createElement("button"); q.className=group===-1?"on":""; const n=TUNES.filter(t=>tuneAmount(t)!==1).length+(tiltAmount()?1:0);
-   q.innerHTML=`Quick tune<small>${n?n+" changed":"sliders"}</small>`; q.onclick=()=>{group=-1; $("#find").value=""; drawNav(); draw()}; nav.append(q)}
-  GROUPS.forEach((g,i)=>{
-    const n=items.filter(s=>groupOf(s)===i&&isChanged(s)).length;
-    const b=document.createElement("button"); b.className=i===group?"on":"";
-    b.innerHTML=`${g[0]}<small>${n?n+" changed":items.filter(s=>groupOf(s)===i).length}</small>`;
-    b.onclick=()=>{group=i; $("#find").value=""; drawNav(); draw()}; nav.append(b)});
-  const l=document.createElement("button"); l.className=group===GROUPS.length?"on":""; l.style.marginTop="10px";
-  l.innerHTML=`Parts and layout<small>${layout&&layout.points.some(p=>moved(p))?"changed":""}</small>`;
-  l.onclick=async()=>{group=GROUPS.length; $("#find").value=""; await loadLayout(); drawNav(); draw()}; nav.append(l);
-  const ti=document.createElement("button"); ti.className=group===TIRE_GROUP?"on":"";
-  ti.innerHTML=`Tires<small>${tires&&tires.spec?"its own":""}</small>`;
-  ti.onclick=async()=>{group=TIRE_GROUP; $("#find").value=""; await loadTires(); drawNav(); draw()}; nav.append(ti);
-  const pa=document.createElement("button"); pa.className=group===PARTS_GROUP?"on":"";
-  pa.innerHTML=`Add parts<small>${bolts&&bolts.spec?bolts.spec.parts.length+" added":""}</small>`;
-  pa.onclick=async()=>{group=PARTS_GROUP; $("#find").value=""; if(!boltsDirty) await loadParts(); drawNav(); draw()}; nav.append(pa);
-  const m=document.createElement("button"); m.className=group===GROUPS.length+1?"on":"";
-  m.innerHTML=`Menu card<small>${card&&(card.name!==card.nameOriginal||RATING_KEYS.some(k=>card.ratings[k]!==card.ratingsOriginal[k]))?"changed":""}</small>`;
-  m.onclick=async()=>{group=GROUPS.length+1; $("#find").value=""; await loadCard(); drawNav(); draw()}; nav.append(m);
-  const pt=document.createElement("button"); pt.className=group===GROUPS.length+2?"on":"";
-  pt.innerHTML=`Paint<small>${paint&&paint.changed?"changed":""}</small>`;
-  pt.onclick=async()=>{group=GROUPS.length+2; $("#find").value=""; await loadPaint(); drawNav(); draw()}; nav.append(pt);
-  const rp=document.createElement("button"); rp.className=group===GROUPS.length+3?"on":"";
-  rp.innerHTML=`Rider pose<small>${pose&&Object.values(pose.files).some(f=>f.changed)?"changed":""}</small>`;
-  rp.onclick=async()=>{stopPoseAnim(); group=GROUPS.length+3; $("#find").value=""; await loadPose(); drawNav(); draw()}; nav.append(rp);
-}
+  const nav=$("#nav"), was=nav.scrollTop; nav.textContent="";
+  const head=text=>nav.append(el("div","head",text));
+  const page=(n,label,mark,open)=>{const b=el("button",n===group?"on":"",label); b.append(el("small","",mark||"")); if(n===group) b.setAttribute("aria-current","page");
+    b.onclick=async()=>{stopPoseAnim(); stopKeyAnim(); try{if(open) await open()}catch(e){say(e.message); return} group=n; $("#find").value=""; drawNav(); draw()}; nav.append(b)};
+  const N=GROUPS.length, tuned=TUNES.filter(t=>tuneAmount(t)!==1).length+(tiltAmount()?1:0);
+  head("Build");
+  page(PARTS_GROUP,"Parts",boltsDirty?"not saved":bolts&&bolts.spec&&bolts.spec.parts.length?bolts.spec.parts.length+" added":"",()=>boltsDirty?0:loadParts());
+  page(TIRE_GROUP,"Tires",tireDirty?"not saved":tires&&tires.spec?"its own":"",()=>tireDirty?0:loadTires());
+  page(N+2,"Paint",paint&&paint.changed?"changed":"",loadPaint);
+  page(N,"Layout",layoutDirty?"not saved":layout&&layout.points.some(p=>moved(p))?"changed":"",()=>layoutDirty?0:loadLayout());
+  page(N+3,"Rider pose",pose&&poseUnsaved()?"not saved":pose&&Object.values(pose.files).some(f=>f.changed)?"changed":"",()=>pose&&poseUnsaved()?0:loadPose());
+  page(N+1,"Menu card",card&&(card.name!==card.nameOriginal||RATING_KEYS.some(k=>card.ratings[k]!==card.ratingsOriginal[k]))?"changed":"",loadCard);
+  head("Drive");
+  page(-1,"Quick tune",tuned?tuned+" changed":"");
+  head("Every number");
+  GROUPS.forEach((g,i)=>{const n=items.filter(s=>groupOf(s)===i&&isChanged(s)).length; page(i,g[0],n?n+" changed":"")});
+  nav.scrollTop=was}
 
 // Music: your own songs in the race playlist. The eight slots are the game's eight songs; a song file you choose
 // is copied into the mods Custom folder and saved with its artist and title (music.txt, then the game's Music.xml;
@@ -328,46 +341,7 @@ async function loadRiders(){ riders=await api("/api/riders") }
 let riderOpen=null;
 const ratingDraft={};                   // typed ratings not yet saved, so a redraw does not lose them
 const el=(tag,cls,text)=>{const e=document.createElement(tag); if(cls) e.className=cls; if(text!==undefined) e.textContent=text; return e};
-const riderAbout=c=>c.new?"New rider":"Copy of "+c.base.replace(/_/g," ");
 const riderPictures=new Map();
-function drawRiders(main){
-  if(!riders){loadRiders().then(draw); return}
-  const c=riders.copies.find(x=>x.name===riderOpen);
-  if(c) return drawRider(main,c);
-  riderOpen=null;
-  main.append(el("h2","","Riders"),el("p","note","Riders you add show up after the game's own on the Rider Select page. The game can hold "+riders.max+" of them, new ones and copies together. Choose one to change its face, skin, shape and ratings."));
-  const grid=el("div","cars riders"); main.append(grid);
-  for(const r of riders.copies){
-    const b=el("button","car"), img=el("img"), title=el("span","who"), face=el("img"), words=el("span");
-    img.className="figure"; img.alt=r.name; if(riderPictures.has(r.name)) img.src=riderPictures.get(r.name);
-    face.src="/api/rider-icon-png/"+encodeURIComponent(r.name)+"?t="+Date.now(); face.alt="";
-    const mine=[r.shape&&"own shape",r.textures.some(t=>t.changed)&&"own skin",r.ownStats&&"own ratings"].filter(Boolean);
-    words.append(el("b","",r.name),el("small","",riderAbout(r)+(mine.length?" \u00b7 "+mine.join(", "):"")));
-    title.append(face,words); b.append(img,title); b.onclick=()=>openRider(r.name); grid.append(b);
-    riderStill(r.name).then(url=>{riderPictures.set(r.name,url); img.src=url}).catch(()=>{img.alt="no picture"})}
-  if(!riders.copies.length) main.append(el("p","note","No riders of your own yet."));
-  const make=el("div","panels"); main.append(el("h3","","Add a rider"),make);
-  const add=(title,hint,button,url,body,...controls)=>{const box=el("section","panel"), row=el("div","row"), name=el("input");
-    name.placeholder="New rider's name"; name.maxLength=24;
-    const go=el("button","primary",button);
-    go.onclick=async()=>{try{await api(url,body(name.value)); await loadRiders(); openRider(name.value.trim()); say("Made. Give it a face and a shape here, then start the game.")}catch(e){say(e.message)}};
-    name.onkeydown=e=>{if(e.key==="Enter") go.click()};
-    row.append(...controls,name,go); box.append(el("h4","",title),el("p","note",hint),row); make.append(box); return name};
-  add("A new one","A plain grey figure with a blank face, for a shape of your own. It starts with "+riders.newBase.replace(/_/g," ")+"'s ratings and bio, is unlocked from the start, and is not the one shown on the podium.",
-    "Create","/api/rider-new",name=>({name})).id="new-rider-name";
-  const sel=el("select"); for(const r of riders.originals){const o=el("option","",r.name.replace(/_/g," ")+" ("+r.model+")"); o.value=r.name; sel.append(o)}
-  add("A copy of one of the game's","The same face, skin, shape and ratings, each yours to change.","Copy","/api/rider-copy",name=>({base:sel.value,name}),sel)}
-function openRider(name){riderOpen=name; draw(); $("#main").scrollTop=0}
-function drawRider(main,c){
-  const head=el("div","riderhead"), back=el("button","","\u2039 All riders"), del=el("button","","Delete this rider");
-  back.onclick=()=>{riderOpen=null; say(""); draw()};
-  del.onclick=async()=>{if(!confirm("Delete the rider "+c.name+"? This cannot be undone.")) return;
-    try{await api("/api/rider-delete/"+encodeURIComponent(c.name),{}); delete ratingDraft[c.name]; riderPictures.delete(c.name); riderOpen=null; await loadRiders(); draw(); say("Deleted "+c.name+".")}catch(e){say(e.message)}};
-  head.append(back,el("h2","",c.name),el("small","",riderAbout(c)),del);
-  const page=el("div","riderpage"), side=el("div","riderside"), panels=el("div","panels stack");
-  side.append(riderStage(c.name),el("p","note","Drag to turn, scroll to zoom."));
-  page.append(side,panels); main.append(head,page);
-  riderLook(panels,c); riderShape(panels,c); riderStats(panels,c)}
 function panel(parent,title){const box=el("section","panel"); box.append(el("h4","",title)); parent.append(box); return box}
 // An added rider's own ratings and bio (rider_stats.txt; src/decomp/rider_ext.c). The base rider keeps its own.
 function riderStats(parent,c){
@@ -411,9 +385,9 @@ function riderLook(parent,c){
     picker("Change face...",img=>riderChange("/api/rider-icon/"+who,{rgba:libPick.rgba(img,64,64,true)},done)),
     libPick.select("picture","From library...",n=>riderFrom(n,{type:"face",rider:c.name})),
     ...(c.icon?[button(c.new?"Blank face":"Base rider's face",()=>riderChange("/api/rider-icon/"+who,{reset:true},done))]:[]));
+  if(c.shape) return;                                 // its one picture has a panel of its own (riders.js)
   const skin=panel(parent,"Skin"), looks=el("div","looks");
-  if(c.shape) skin.append(el("p","note",c.new?"The picture comes with the shape: choose a model and its picture under Shape (the plain figure itself cannot be painted).":"The imported shape has its own picture. Go back to the base's shape to change the skin (a skin you gave before comes back with it)."));
-  else skin.append(el("p","note","Export a picture, paint on it in any paint program, and bring it back."),looks);
+  skin.append(el("p","note","Export a picture, paint on it in any paint program, and bring it back."),looks);
   for(const tx of c.textures){
     const url="/api/rider-skin-png/"+who+"/"+encodeURIComponent(tx.name);
     const out=el("a","btn","Export"); out.href=url; out.download=c.name+"_"+tx.name+".png";
@@ -426,7 +400,7 @@ function riderLook(parent,c){
 // A new shape for an added rider, from a Blender model (tools/rider_mesh.py, docs/rider-format.md).
 function riderShape(parent,c){
   const box=panel(parent,"Shape"+(c.shape&&!c.new?" (its own)":""));
-  const help=el("p","note","A completely new shape, such as a wizard. Model it standing, arms straight out to the sides, facing the front (Blender's front view), then export .glb (or .obj) with Y up. Up to 4000 triangles and one picture, or plain material colours. The easiest way: download the mannequin, build your character around it without moving it, and leave \"as built\" ticked. An object named head, chest, hips, r_hand, l_foot and so on follows that bone whole. ");
+  const help=el("p","note","A completely new shape, such as a wizard. Model it standing, arms straight out to the sides, facing the front (Blender's front view), then export .glb (or .obj) with Y up. Up to 6500 triangles and one picture, or plain material colours. The easiest way: download the mannequin, build your character around it without moving it, and leave \"as built\" ticked. An object named head, chest, hips, r_hand, l_foot and so on follows that bone whole. ");
   const a=el("a","","Download the mannequin (.obj)"); a.href="/api/rider-mannequin.obj"; a.download="mannequin.obj"; help.append(a); box.append(help);
   const model=el("input"); model.type="file"; model.accept=".obj,.glb,.gltf";
   const picture=el("input"); picture.type="file"; picture.accept="image/*";
@@ -459,7 +433,7 @@ function riderShape(parent,c){
     back.onclick=async()=>{try{await api("/api/rider-shape-reset/"+encodeURIComponent(c.name),{}); await loadRiders(); draw(); say(c.new?c.name+" is the plain figure again.":c.name+" looks like "+c.base.replace(/_/g," ")+" again.")}catch(e){say(e.message)}}; row.append(back)}
   box.append(row)}
 
-// A wheel is in two places: its number in "Wheels and suspension" (WHEELOFFSET) and its point in "Parts and layout".
+// A wheel is in two places: its number in "Wheels and suspension" (WHEELOFFSET) and its point in "Layout".
 // While "keep together" is on, moving one moves the other by the same amount (they sit a fixed distance apart: the
 // number is where the spring starts, the point is the hub). The rear point is the middle of the two rear wheels.
 let wheelSync=true;
@@ -467,7 +441,7 @@ const WHEEL_POINT=["flwheelcentre","frwheelcentre","rwheelcentre","rwheelcentre"
 function syncBox(){
   const l=document.createElement("label"); l.style.cssText="display:inline-flex;gap:6px;align-items:center;margin:4px 0;color:#c9d1d9";
   const c=document.createElement("input"); c.type="checkbox"; c.checked=wheelSync; c.onchange=()=>{wheelSync=c.checked};
-  l.title="A wheel's number (Wheels and suspension) and its point (Parts and layout) move together by the same amount.";
+  l.title="A wheel's number (Wheels and suspension) and its point (Layout) move together by the same amount.";
   l.append(c,"Keep the wheel numbers and wheel points together"); return l}
 async function wheelNumberMoved(item,axis,delta){ // a WHEELOFFSET number changed by `delta`
   if(!wheelSync||!delta) return; const k=+item.id.split("#")[1]; if(!WHEEL_POINT[k]) return;
@@ -477,9 +451,9 @@ async function wheelNumberMoved(item,axis,delta){ // a WHEELOFFSET number change
   if(k>=2&&axis!==0){ const o=items.find(i=>i.id==="WHEELOFFSET#"+(5-k)); if(o){o.values[axis]=+(o.values[axis]+delta).toFixed(4); refreshMark(o)} }
   layoutDirty=true; drawNav()}
 function wheelPointMoved(q,old){ // a wheel point moved from `old`
-  if(!wheelSync) return; const ks=WHEEL_POINT.map((n,k)=>n===q.name?k:-1).filter(k=>k>=0); if(!ks.length) return;
+  if(!wheelSync||layout.points.find(p=>p.name===q.name)!==q) return; const ks=WHEEL_POINT.map((n,k)=>n===q.name?k:-1).filter(k=>k>=0); if(!ks.length) return;
   for(const k of ks){const it=items.find(i=>i.id==="WHEELOFFSET#"+k); if(!it) continue;
-    for(let a=0;a<3;a++){const d=q.position[a]-old[a]; if(d) {it.values[a]=+(it.values[a]+d).toFixed(4)}}
+    for(let a=0;a<3;a++){const d=q.position[a]-old[a]; if(d){it.values[a]=+(it.values[a]+d).toFixed(4); if(Math.abs(it.values[a]-it.original[a])<2e-4) it.values[a]=it.original[a]}}
     refreshMark(it)}
   mark()}
 function numberInput(item,idx,rows){
@@ -593,7 +567,7 @@ function drawSounds(main){
 
 function draw(){
   const main=$("#main"), was=main.scrollTop; main.textContent="";
-  if(riderOpen||STUDIO_SECTION==="music"||STUDIO_SECTION==="sounds") queueMicrotask(()=>{main.scrollTop=was});             // a change on a rider's page stays where it was
+  if(riderOpen||riderNew||STUDIO_SECTION==="music"||STUDIO_SECTION==="sounds") queueMicrotask(()=>{main.scrollTop=was});             // a change on a rider's page stays where it was
   if(group===-1&&!$("#find").value.trim()) return drawTune(main);
   if(group===GROUPS.length&&!$("#find").value.trim()) return drawLayout(main);
   if(group===TIRE_GROUP&&!$("#find").value.trim()) return drawTires(main);
@@ -629,99 +603,6 @@ const UNUSED={saddlecentre:"The game does not read this point: the rider sits wh
   rhandlecentre:"The game does not read this point. Move the Handlebars part instead: the hands follow the bars."};
 async function loadLayout(){layout=await api("/api/layout/"+encodeURIComponent(current)); V3.model=null; layoutDirty=false; if(pick>=layout.points.length) pick=0}
 let layoutDirty=false;
-const VIEWS=[["Side (front is right)",p=>[p[2],p[1]],(q,a,b)=>{q[2]=a;q[1]=b}],["From above (front is up)",p=>[p[0],-p[2]],(q,a,b)=>{q[0]=a;q[2]=-b}],["From the front",p=>[p[0],p[1]],(q,a,b)=>{q[0]=a;q[1]=b}]];
-function drawLayout(main){
-  if(!layout){loadLayout().then(draw); return}
-  const h=document.createElement("h2"); h.textContent="Parts and layout"; main.append(h);
-  const p=document.createElement("p"); p.className="note";
-  p.textContent="The dots are the vehicle's points: wheels, handlebars, seat, foot pegs, lights, suspension. Drag one in any view or type its numbers. The parts are drawn where the points put them (a few small parts, like mudguards, are not drawn). Save, then quit to the menu in the game and start a race.";
-  main.append(p);
-  const bar=document.createElement("div"); bar.style.cssText="display:flex;gap:8px;margin:6px 0 10px";
-  const s=document.createElement("button"); s.className="primary"; s.textContent="Save layout"; s.onclick=saveLayout;
-  const r=document.createElement("button"); r.textContent="Back to the game's layout"; r.onclick=()=>{layout.points.forEach(q=>{const old=[...q.position]; q.position=[...q.original]; wheelPointMoved(q,old)}); layoutDirty=true; say("Not saved yet"); draw()};
-  bar.append(s,r,syncBox()); main.append(bar);
-  const rb=document.createElement("div"); rb.className="f"; const rn=document.createElement("div"); rn.className="n"; rn.textContent="Rider position";
-  const rv=document.createElement("div"); const ro=[...(layout.rider||[0,0,0])]; const rin=[];
-  [["side (+ right)",0],["up",1],["forward",2]].forEach(([t,k])=>{const l=document.createElement("label"); l.style.marginRight="10px"; const i=document.createElement("input"); i.type="number"; i.step="0.05"; i.style.width="70px"; i.value=ro[k]; i.oninput=()=>{ro[k]=parseFloat(i.value)||0}; l.append(t+" ",i); rv.append(l); rin.push(i)});
-  const ra=document.createElement("button"); ra.textContent="Move rider"; ra.onclick=async()=>{ if(layoutDirty){say("Save the layout first."); return} try{await api("/api/rider/"+encodeURIComponent(current),{offset:ro}); await loadLayout(); say("Rider moved. Quit to the menu and start a race."); draw()}catch(e){say("Not done: "+e.message)}};
-  const rh=document.createElement("div"); rh.className="h"; rh.textContent="Metres from where the game puts the rider (0, 0, 0 = normal). The game cannot move the rider itself, so this moves the whole vehicle the other way: its model, points and wheel positions. The rider keeps the same pose, so far from the seat the arms and legs will stretch or float."; rv.append(ra,rh);
-  rb.append(rn,rv); main.append(rb);
-  main.append(make3dBox());
-  const row=document.createElement("div"); row.style.cssText="display:flex;flex-wrap:wrap;gap:10px"; main.append(row);
-  const cvs=[];
-  for(const [title,proj,setter] of VIEWS){
-    const box=document.createElement("div"), t=document.createElement("div"); t.textContent=title; t.style.color="#8d96a0";
-    const c=document.createElement("canvas"); c.width=400; c.height=290; c.style.cursor="crosshair"; box.append(t,c); row.append(box); cvs.push([c,proj,setter]);
-    c.dataset.n=cvs.length-1}
-  const sc=165, ox=200;                                  // pixels per metre, and where the origin sits
-  const oyOf=proj=>proj===VIEWS[1][1]?150:250;
-  const toPx=(proj,pt)=>{const [a,b]=proj(pt); return [ox+a*sc, oyOf(proj)-b*sc]};
-  function paint(){
-    draw3d();
-    for(const [c,proj] of cvs){
-      const g=c.getContext("2d"); g.clearRect(0,0,c.width,c.height); g.fillStyle="#0a0c0e"; g.fillRect(0,0,c.width,c.height);
-      g.strokeStyle="#1d2228"; g.lineWidth=1; g.beginPath(); g.moveTo(0,oyOf(proj)); g.lineTo(c.width,oyOf(proj)); g.moveTo(ox,0); g.lineTo(ox,c.height); g.stroke();
-      const at=Object.fromEntries(layout.points.map(q=>[q.name,q.position]));
-      g.strokeStyle="rgba(240,128,32,.35)"; g.lineWidth=.6;
-      for(const part of layout.parts){
-        const o=part.point&&at[part.point]?at[part.point]:[0,0,0];
-        for(const m of part.meshes){
-          g.beginPath();
-          for(let i=0;i<m.length;i+=9){
-            const a=toPx(proj,[m[i]+o[0],m[i+1]+o[1],m[i+2]+o[2]]), b=toPx(proj,[m[i+3]+o[0],m[i+4]+o[1],m[i+5]+o[2]]), d=toPx(proj,[m[i+6]+o[0],m[i+7]+o[1],m[i+8]+o[2]]);
-            g.moveTo(a[0],a[1]); g.lineTo(b[0],b[1]); g.lineTo(d[0],d[1]); g.closePath()}
-          g.stroke()}}
-      layout.points.forEach((q,k)=>{const [x,y]=toPx(proj,q.position);
-        g.fillStyle=k===pick?"#f08020":(moved(q)?"#ffd060":"#7fb4ff"); g.beginPath(); g.arc(x,y,k===pick?5:3.5,0,7); g.fill();
-        if(k===pick){g.fillStyle="#fff"; g.font="11px sans-serif"; g.fillText(q.name,x+8,y-6)}})}}
-  cvs.forEach(([c,proj,setter])=>{
-    let down=false;
-    const hit=e=>{const b=c.getBoundingClientRect(), mx=(e.clientX-b.left)*c.width/b.width, my=(e.clientY-b.top)*c.height/b.height;
-      let best=-1, bd=12*12; layout.points.forEach((q,k)=>{const [x,y]=toPx(proj,q.position), d=(x-mx)**2+(y-my)**2; if(d<bd){bd=d; best=k}}); return [best,mx,my]};
-    c.onpointerdown=e=>{const [k]=hit(e); if(k>=0){pick=k; down=true; c.setPointerCapture(e.pointerId); paint(); fill()}};
-    c.onpointermove=e=>{if(!down) return; const b=c.getBoundingClientRect(), mx=(e.clientX-b.left)*c.width/b.width, my=(e.clientY-b.top)*c.height/b.height;
-      const old=[...layout.points[pick].position];
-      setter(layout.points[pick].position,+((mx-ox)/sc).toFixed(2),+((oyOf(proj)-my)/sc).toFixed(2));
-      wheelPointMoved(layout.points[pick],old);
-      layoutDirty=true; say("Not saved yet"); paint(); fill()};
-    c.onpointerup=()=>{down=false; drawNav()}});
-  // the numbers of the chosen point, and the list
-  const side=document.createElement("div"); side.style.cssText="margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:900px"; main.append(side);
-  const list=document.createElement("div"); list.style.cssText="max-height:260px;overflow:auto;border:1px solid #23272d;border-radius:4px"; side.append(list);
-  const nums=document.createElement("div"); side.append(nums);
-  function fill(){
-    list.textContent="";
-    layout.points.forEach((q,k)=>{const b=document.createElement("button"); b.style.cssText="display:block;width:100%;text-align:left;border:0;border-radius:0"+(k===pick?";background:#f08020;color:#111":"");
-      b.textContent=(moved(q)?"● ":"")+q.name+(UNUSED[q.name]?" (not used)":""); b.onclick=()=>{pick=k; paint(); fill()}; list.append(b)});
-    nums.textContent=""; const q=layout.points[pick]; const t=document.createElement("div"); t.innerHTML=`<b>${q.name}</b> (metres: side, up, forward)`; nums.append(t);
-    if(UNUSED[q.name]){const u=document.createElement("div"); u.className="note"; u.textContent=UNUSED[q.name]; nums.append(u)}
-    const rowx=document.createElement("div"); rowx.style.cssText="display:flex;gap:6px;margin:6px 0";
-    q.position.forEach((v,k)=>{const i=document.createElement("input"); i.type="number"; i.step="0.01"; i.style.width="90px"; i.value=(+v).toFixed(3);
-      i.oninput=()=>{const n=parseFloat(i.value); if(!Number.isNaN(n)){const old=[...q.position]; q.position[k]=n; wheelPointMoved(q,old); layoutDirty=true; say("Not saved yet"); paint()}}; rowx.append(i)});
-    nums.append(rowx);
-    const rb=document.createElement("button"); rb.textContent="↺ this point"; rb.onclick=()=>{const old=[...q.position]; q.position=[...q.original]; wheelPointMoved(q,old); layoutDirty=true; paint(); fill()}; nums.append(rb);
-    // part models
-    const ph=document.createElement("div"); ph.style.cssText="margin-top:16px"; ph.innerHTML="<b>Part models</b><div class='h' style='color:#7d8791;font-size:12px'>Use another vehicle's model for a part.</div>"; nums.append(ph);
-    for(const part of layout.parts){
-      const l=document.createElement("label"); l.style.cssText="display:flex;justify-content:space-between;margin:4px 0"; l.textContent=part.part+(part.own?" (changed)":"");
-      const sel=document.createElement("select"); sel.innerHTML="<option value=''>"+(part.own?"back to this vehicle's own":"its own")+"</option>"+vehicleNames.filter(n=>n!==current).map(n=>`<option>${n}</option>`).join("");
-      sel.onchange=async()=>{try{await api("/api/swap-part",{name:current,part:part.part,source:sel.value}); await loadLayout(); draw(); say("Part model changed. Save is not needed for parts.")}catch(e){say(e.message)}};
-      l.append(sel); ph.append(l)}
-    const ih=document.createElement("div"); ih.style.cssText="margin-top:14px"; ih.innerHTML="<b>Import a model</b><div class='h' style='color:#7d8791;font-size:12px'>Replace a part's shape with a model from Blender (.obj, .glb or .gltf). Export with Blender's defaults (Y up, -Z forward). The model is painted from this vehicle's picture (see Paint), so UV-unwrap it on that. A body is modelled around the middle of the vehicle, other parts around their own point. You can choose several files at once: name each after its part (my_quad_Body.glb, my_quad_FLMudguard.glb) and each goes to its own part; a single file with no part in its name goes to the part picked here.</div>";
-    const ipart=document.createElement("select"); ipart.innerHTML=layout.parts.map(p=>`<option>${p.part}</option>`).join("");
-    {const row=el("div","row"), one=el("a","btn","This part"), all=el("a","btn","Every part");
-     const aim=()=>{one.href="/api/export/part/"+encodeURIComponent(current)+"/"+ipart.value; one.download=current+"_"+ipart.value+".zip"};
-     all.href="/api/export/vehicle/"+encodeURIComponent(current); all.download=current+"_parts.zip";
-     ipart.addEventListener("change",aim); queueMicrotask(aim);
-     row.append("Download for Blender (models, pictures, sizes):",one,all); ih.append(row)}
-    const iscale=document.createElement("input"); iscale.type="number"; iscale.step="0.1"; iscale.value="1"; iscale.style.width="60px";
-    const ifile=document.createElement("input"); ifile.type="file"; ifile.accept=".obj,.glb,.gltf"; ifile.multiple=true;
-    ifile.title="Choose one file, or several at once: a file whose name contains a part's name (Body, FLMudguard...) goes to that part";
-    ifile.onchange=()=>importParts([...ifile.files],ipart.value,parseFloat(iscale.value)||1,layout.parts.map(p=>p.part));
-    const il=document.createElement("div"); il.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px"; const libPart=libPick.select("model","From library...",n=>fromLibrary(n,
-      {type:"part",vehicle:current,part:ipart.value,scale:parseFloat(iscale.value)||1},loadLayout));
-    il.append("Part",ipart,"Scale",iscale,ifile,libPart); ih.append(il); nums.append(ih)}
-  paint(); fill()}
 // Which part a file is for, by its name: the longest part name found in it (letters and digits only, any case).
 function partForFile(file,parts){const plain=t=>t.toLowerCase().replace(/[^a-z0-9]/g,""), n=plain(file.replace(/\.[^.]*$/,""));
   return parts.filter(p=>n.includes(plain(p))).sort((a,b)=>b.length-a.length)[0]}
@@ -736,84 +617,17 @@ async function importParts(files,picked,scale,parts){
     catch(e){failed.push(f.name+" as "+part+": "+e.message)}}
   await loadLayout(); drawNav(); draw();
   say((done.length?"Imported: "+done.join(", ")+". Quit to the menu and start a race. ":"")+(failed.length?"Not imported: "+failed.join("; "):""))}
-async function saveLayout(){
-  try{if(dirty) await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))}); // the wheel numbers that moved with the points
-    await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))});
-    if(dirty){dirty=false; const v=await api("/api/vehicle/"+encodeURIComponent(current)); items=v.items}
-    await loadLayout(); drawNav(); draw(); say("Layout saved. In the game, quit to the menu and start a race to use it.")}catch(e){say("Not saved: "+e.message)}}
 // ---- rider pose: how the rider sits and leans (the same for every vehicle) -------------------
-let poseCvs=[], poseAnim=0; let pose=null, poseSel={file:"sit_up",key:0,bone:4}, poseDelta={}, poseAll=true, poseView="side", poseScope=null; // poseScope: "" every vehicle, else one vehicle
-const POSE_TITLE={sit_up:"Sitting up",leen_back:"Leaning back",leen_forward:"Leaning forward"};
-let animList=null, keyAnim=0; // every other animation of the game (tricks, crashes, celebrations ...), and the key player
-function padOriginal(F){ // a saved animation can have more keys than the game's own: its extra keys count as changed
-  F.original=F.original.map((r,b)=>{const o=r.slice(); while(o.length<F.quaternions[b].length) o.push([0,0,0,2]); return o})}
-async function loadAnim(name){ // fetch one animation and add it to the pose files
-  if(pose.files[name]) return;
-  const info=await api("/api/pose?vehicle="+encodeURIComponent(poseScope||"")+"&file="+encodeURIComponent(name)); const F=info.files[name];
-  padOriginal(F);
-  F.base=F.quaternions.map(r=>r.map(q=>[...q])); poseDelta[name]=F.quaternions.map(r=>r.map(()=>[0,0,0])); pose.files[name]=F}
-function keyOps(f,fn){ // fn(rows) is applied to every [bone][key] table of the animation f
-  const F=pose.files[f]; for(const T of [F.quaternions,F.positions,F.base,F.original,poseDelta[f]]) T.forEach((row,b)=>fn(row,b)); F.sizeChanged=true; F.changedNow=true}
-function insertKey(f,k){ keyOps(f,row=>row.splice(k+1,0,JSON.parse(JSON.stringify(row[k])))); const F=pose.files[f]; F.keys++; F.frames++; poseSel.key=k+1}
-function deleteKey(f,k){ const F=pose.files[f]; if(F.keys<=2) return; keyOps(f,row=>row.splice(k,1)); F.keys--; F.frames--; poseSel.key=Math.min(k,F.keys-1)}
-function stopKeyAnim(){if(keyAnim){clearInterval(keyAnim); keyAnim=0}}
 const BONE_NAME={0:"Pelvis",1:"Lower back",2:"Chest",3:"Neck base",4:"Head",5:"Helmet",6:"Helmet top",7:"Left shoulder",8:"Left upper arm",9:"Left elbow",10:"Left forearm",11:"Left wrist",12:"Left hand",13:"Left shoulder blade",14:"Left blade end",15:"Right shoulder",16:"Right upper arm",17:"Right elbow",18:"Right forearm",19:"Right wrist",20:"Right hand",21:"Right shoulder blade",22:"Right blade end",23:"Right hip",24:"Right knee",25:"Right ankle",26:"Right foot",27:"Left hip",28:"Left knee",29:"Left ankle",30:"Left foot"};
 const qmulP=(a,b)=>[a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1], a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0], a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3], a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
 const eulerQ=(x,y,z)=>{const h=d=>[Math.sin(d*Math.PI/360),Math.cos(d*Math.PI/360)]; const [sx,cx]=h(x),[sy,cy]=h(y),[sz,cz]=h(z);
   return qmulP([0,0,sz,cz],qmulP([0,sy,0,cy],[sx,0,0,cx]))};
 const qrot=(q,v)=>{const [x,y,z,w]=q; const t=[2*(y*v[2]-z*v[1]),2*(z*v[0]-x*v[2]),2*(x*v[1]-y*v[0])];
   return [v[0]+w*t[0]+(y*t[2]-z*t[1]), v[1]+w*t[1]+(z*t[0]-x*t[2]), v[2]+w*t[2]+(x*t[1]-y*t[0])]};
-async function loadPose(){
-  if(poseScope===null) poseScope=current||""; pose=await api("/api/pose?vehicle="+encodeURIComponent(poseScope)); poseDelta={}; if(!POSE_TITLE[poseSel.file]) poseSel.file="sit_up";
-  for(const f in pose.files){const F=pose.files[f]; padOriginal(F); F.base=F.quaternions.map(r=>r.map(q=>[...q])); poseDelta[f]=F.quaternions.map(r=>r.map(()=>[0,0,0]))}}
-function poseApply(f,b,k){
-  const F=pose.files[f], d=poseDelta[f][b][k]; F.quaternions[b][k]=qmulP(eulerQ(d[0],d[1],d[2]),F.base[b][k])}
-function poseJoints(f,k,Q){ // world position of every bone (Q: optional quaternions per bone instead of the file's)
-  const F=pose.files[f], n=F.quaternions.length, P=[], R=[];
-  // Every animation with the flag (the lean files, Kick, the crashes' small ones...) is a change on top of its own last key (the base riding pose): a rotation is turned by the key
-  // first, then by the base (R = parent * key * base); a position is the base's plus the key's. Key 0 is no change at all.
-  // (Tested against the hands: all four of key 0 and 1 of both files keep the hands on the bars this way.)
-  const last=F.keys-1, lean=(F.flag&1)===1&&k<last; // every file with the flag: key 0 is no change, the last key is the base pose
-  for(let b=0;b<n;b++){const par=pose.parents[b], q=Q?Q[b]:(lean?qmulP(F.quaternions[b][k],F.quaternions[b][F.keys-1]):F.quaternions[b][k]); let pos=par>=0?pose.rest[b]:(lean?[0,1,2].map(i=>F.positions[b][last][i]+F.positions[b][k][i]):F.positions[b][k]); /* bone offsets are the skeleton's own; the lean files hold small other numbers there */
-    if(par<0){P[b]=pos; R[b]=q} else {const o=qrot(R[par],pos); P[b]=[P[par][0]+o[0],P[par][1]+o[1],P[par][2]+o[2]]; R[b]=qmulP(R[par],q)}}
-  lastRot=R; return P}
-let lastRot=null;
-function drawFigure(cv,view,P0){
-  const g=cv.getContext("2d"), W=cv.width, H=cv.height; g.clearRect(0,0,W,H); g.fillStyle="#1b1f24"; g.fillRect(0,0,W,H);
-  const P=P0||poseJoints(poseSel.file,poseSel.key), side=view!=="front"&&view!=="top";
-  const X=p=>view==="front"?p[0]:view==="top"?p[0]:p[2], Y=p=>view==="top"?p[2]:p[1];
-  const xs=P.map(X), ys=P.map(Y), cx=(Math.min(...xs)+Math.max(...xs))/2, cy=(Math.min(...ys)+Math.max(...ys))/2, s=Math.min(W,H)/1.6;
-  const sx=p=>W/2+(X(p)-cx)*s*(side?-1:1)*(side?1:1), sy=p=>H/2-(Y(p)-cy)*s;
-  g.setLineDash([]); g.strokeStyle="#3a4350"; g.beginPath(); g.moveTo(0,sy([0,-0.9,0])); g.lineTo(W,sy([0,-0.9,0])); g.stroke();
-  P.forEach((p,b)=>{const par=pose.parents[b]; if(par<0) return; const helper=b===13||b===14||b===21||b===22; g.strokeStyle=b===poseSel.bone?"#ffb020":(helper?"#7a8a7a":(b>=23?"#6aa8ff":(b>=7&&b<=22?"#7be07b":"#cfd6dd"))); g.lineWidth=b===poseSel.bone?4:(helper?1.2:2.5); g.setLineDash(helper?[3,3]:[]);
-    g.beginPath(); g.moveTo(sx(P[par]),sy(P[par])); g.lineTo(sx(p),sy(p)); g.stroke()});
-  P.forEach((p,b)=>{g.fillStyle=b===poseSel.bone?"#ffb020":"#fff"; g.beginPath(); g.arc(sx(p),sy(p),b===poseSel.bone?6:3,0,7); g.fill()});
-  g.fillStyle="#7d8791"; g.font="12px sans-serif"; g.fillText(view==="front"?"from the front":view==="top"?"from above":"side (front of the bike is left)",8,16)}
-function drawFigures(Pover){for(const cv of poseCvs) drawFigure(cv,cv.dataset.view,Pover);
-  if(V3.cv&&V3.cv.isConnected&&V3.model&&V3.cv.dataset.rider){{const PP=Pover||poseJoints(poseSel.file,poseSel.key); V3.rider={P:PP,R:lastRot,shift:riderShift}}; draw3d()}}
 // Where the game puts the rider's skeleton origin in the vehicle's own space. It does not follow the saddle point (the game
 // ignores that point); found by fitting the sitting pose's hands and ankles to the grip and peg points: on all 11 vehicles
 // (their points are identical) the hands land within 6 cm of the grips and the ankles 6 to 8 cm above the pegs.
 const RIDER_ANCHOR=[0,1.034,-0.357];
-// how far each of these bones sits from its target point in the game's own setup (y, z), so a fit of 0 means "as the game has it"
-const RIDER_FIT=[[12,"lhandlecentre",-.058,-.007],[20,"rhandlecentre",-.048,.009],[29,"lfootpegcentre",.076,-.024],[25,"rfootpegcentre",.057,-.034]];
-function riderFit(){ // how far (up, forward) the rider must move for this pose's hands and ankles to meet the points like the game's own
-  const R=V3.rider; if(!R||!layout) return null; const at=Object.fromEntries(layout.points.map(q=>[q.name,q.position])); let sy=0,sz=0,n=0;
-  for(const [b,name,ry,rz] of RIDER_FIT){const t=at[name]; if(!t) return null; sy+=t[1]+ry-R.P[b][1]; sz+=t[2]+rz-R.P[b][2]; n++}
-  const s=[0,sy/n-RIDER_ANCHOR[1],sz/n-RIDER_ANCHOR[2]];
-  const err=(names)=>Math.max(...RIDER_FIT.filter(f=>names.includes(f[1])).map(([b,name,ry,rz])=>Math.hypot(RIDER_ANCHOR[1]+s[1]+R.P[b][1]-at[name][1]-ry, RIDER_ANCHOR[2]+s[2]+R.P[b][2]-at[name][2]-rz)));
-  return {s,hands:err(["lhandlecentre","rhandlecentre"]),feet:err(["lfootpegcentre","rfootpegcentre"])}}
-let riderShift=[0,0,0];
-function stopPoseAnim(){if(poseAnim){cancelAnimationFrame(poseAnim); poseAnim=0}}
-function startPoseAnim(){ // blend leaning back (its second key) and leaning forward over and over
-  const A=pose.files.leen_back, B=pose.files.leen_forward, n=A.quaternions.length, t0=performance.now();
-  const step=now=>{ if(!poseCvs.length||!poseCvs[0].isConnected){poseAnim=0; return}
-    const t=.5-.5*Math.cos((now-t0)/1000*2.4), Q=[];
-    for(let b=0;b<n;b++){let a=A.quaternions[b][1], q=B.quaternions[b][1]; const d=a[0]*q[0]+a[1]*q[1]+a[2]*q[2]+a[3]*q[3], s=d<0?-1:1;
-      const r=a.map((v,i)=>v*(1-t)+s*q[i]*t), l=Math.hypot(...r)||1; Q.push(qmulP(r.map(v=>v/l),A.quaternions[b][2]))}
-    const P=poseJoints("leen_back",1,Q); drawFigures(P); poseAnim=requestAnimationFrame(step)};
-  poseAnim=requestAnimationFrame(step)}
-// ---- the animation picker: one searchable list of every animation, grouped by set, with what is changed marked --------
 const SET_TITLE={Generic:"Generic",Stunts:"Stunts",Crashes:"Crashes",Celebrations:"Celebrations",Defeats:"Defeats",selection_screen:"Rider select screen"};
 let pickerOnly=false;
 function makePicker(onPick){
@@ -852,7 +666,7 @@ function makePicker(onPick){
   return wrap}
 // ---- the timeline: one diamond per key, a playhead, drag to scrub or to move a key, keyboard shortcuts ----------------
 const KEYS_PER_SECOND=30; // observed; the game's own key timing is not decoded
-let tlKeys=null, sideNow=()=>{};
+let tlKeys=null;
 function makeTimeline(onKey){
   const F=pose.files[poseSel.file], file=poseSel.file;
   const wrap=document.createElement("div"); wrap.style.cssText="background:#12171c;border:1px solid #333b44;border-radius:8px;padding:8px 10px;margin:6px 0 12px";
@@ -875,9 +689,9 @@ function makeTimeline(onKey){
     const px=xOf(poseSel.key); g.strokeStyle="#f5821f"; g.lineWidth=2; g.beginPath(); g.moveTo(px,30); g.lineTo(px,74); g.stroke(); g.lineWidth=1;
     g.fillStyle="#f5821f"; g.beginPath(); g.moveTo(px-6,28); g.lineTo(px+6,28); g.lineTo(px,36); g.closePath(); g.fill();
     label.textContent="Key "+(poseSel.key+1)+" of "+F.keys+(poseSel.key>=F.frames?" (base)":" · "+(poseSel.key/KEYS_PER_SECOND).toFixed(2)+" s of "+(F.frames/KEYS_PER_SECOND).toFixed(2)+" s")+(F.sizeChanged?" · length changed, not saved":"")};
-  const select=(k,quiet)=>{k=Math.max(0,Math.min(F.keys-1,k)); poseSel.key=k; paint(); drawFigures(); if(!quiet) onKey()};
+  const select=(k,quiet)=>{k=Math.max(0,Math.min(F.keys-1,k)); if(k!==poseSel.key&&!poseEvery) bakePose(); poseSel.key=k; paint(); drawFigures(); if(!quiet) onKey()};
   const stop=()=>{stopKeyAnim(); play.textContent="▶"};
-  const play=mk("▶","Play / pause (Space). About 30 keys a second.",()=>{if(keyAnim){stop(); return} stopPoseAnim(); play.textContent="■";
+  const play=mk("▶","Play / pause (Space). About 30 keys a second.",()=>{if(keyAnim){stop(); return} stopPoseAnim(); if(!poseEvery) bakePose(); play.textContent="■";
     keyAnim=setInterval(()=>{if(!cv.isConnected){stopKeyAnim(); return} poseSel.key=(poseSel.key+1)%F.frames; paint(); drawFigures()},1000/KEYS_PER_SECOND)});
   top.insertBefore(play,top.firstChild); if(keyAnim) play.textContent="■";
   const first=mk("⏮","First key (Home)",()=>{stop(); select(0)}), prev=mk("◀","Previous key (←)",()=>{stop(); select(poseSel.key-1)}),
@@ -910,68 +724,8 @@ function makeTimeline(onKey){
     else if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault(); delK()}};
   addEventListener("keydown",tlKeys);
   paint(); return wrap}
-function drawPose(main){
-  if(!pose||!layout){Promise.all([pose?0:loadPose(),layout?0:loadLayout()]).then(draw); return}
-  const F=()=>pose.files[poseSel.file], n=pose.parents.length;
-  const h=document.createElement("h2"); h.textContent="Rider pose"; main.append(h);
-  const p=document.createElement("p"); p.className="note"; p.textContent="How the rider sits and leans on the bike. The game blends between three poses (sitting up, leaning back, leaning forward), so change all three to keep it smooth. Choose below whether a pose is for one vehicle or for every vehicle (a vehicle's own pose wins in a race where it is the one you ride; the other riders in that race copy it). Pick a bone and turn it with the three sliders. Quit to the menu and start a race to see it.";
-  main.append(p);
-  const bar=document.createElement("div"); bar.style.cssText="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0";
-  if(!animList){api("/api/anims?vehicle="+encodeURIComponent(poseScope||"")).then(l=>{animList=l; draw()})}
-  const picker=makePicker(async name=>{stopPoseAnim(); stopKeyAnim();
-    if(!POSE_TITLE[name]){try{await loadAnim(name)}catch(e){say(e.message); return}}
-    poseSel.file=name; poseSel.key=POSE_TITLE[name]?Math.min(poseSel.key,pose.files[name].keys-1):0; if(!POSE_TITLE[name]) poseAll=false; draw()});
-  const al=document.createElement("label"); const ck=document.createElement("input"); ck.type="checkbox"; ck.checked=poseAll; ck.onchange=()=>{poseAll=ck.checked}; al.append(ck," change every key of this pose");
-  const pl=document.createElement("button"); pl.textContent=poseAnim?"■ Stop":"▶ Play lean loop"; pl.title="Plays leaning back and forward, blending the two poses, so you see how the rider moves";
-  pl.onclick=()=>{if(poseAnim){stopPoseAnim()} else {startPoseAnim()} draw()};
-  const sc=document.createElement("select"); sc.title="Whose pose you are editing";
-  for(const n of [""].concat(vehicleNames)){const o=document.createElement("option"); o.value=n; o.textContent=n?"Vehicle: "+n:"Every vehicle"; if(n===poseScope)o.selected=true; sc.append(o)}
-  sc.onchange=async()=>{if(poseAnim)stopPoseAnim(); stopKeyAnim(); const keep=poseSel.file; poseScope=sc.value; animList=null; await loadPose(); if(!POSE_TITLE[keep]){try{await loadAnim(keep); poseSel.file=keep; poseSel.key=0}catch(e){}} draw()};
-  bar.append(sc,picker,al,pl); main.append(bar);
-  let refreshSide=()=>{}; main.append(makeTimeline(()=>refreshSide()));
-  const views=document.createElement("div"); views.style.cssText="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px"; poseCvs=[];
-  for(const v of ["side","front","top"]){const cv=document.createElement("canvas"); cv.width=v==="side"?400:290; cv.height=340; cv.style.cssText="border:1px solid #444;border-radius:6px;max-width:100%"; cv.dataset.view=v; views.append(cv); poseCvs.push(cv)}
-  main.append(views);
-  const b3=make3dBox(); b3.firstChild.textContent="The rider on this vehicle (the game's own body model in plain colours; drag to turn, scroll to zoom). Orange marks are the handlebar grips and foot pegs, to check the pose reaches them. Click a joint dot on the rider to pick that bone and drag it to swing it (the key you are on changes). Fit the rider to see where it must sit for the hands and feet to meet the grips and pegs (the rider starts where the game puts it):"; V3.cv.dataset.rider="1";
-  const mv=document.createElement("div"); mv.style.cssText="margin:4px 0"; for(const [i,lab] of [[1,"up"],[2,"forward"]]){const l=document.createElement("label"); l.style.marginRight="14px"; l.append(lab+" "); const r=document.createElement("input"); r.type="range"; r.min=-1; r.max=1; r.step=.01; r.value=riderShift[i]; r.oninput=()=>{riderShift[i]=+r.value; fr.textContent=""; drawFigures()}; l.append(r); mv.append(l)}
-  const fr=document.createElement("span"); fr.style.cssText="color:#aab3bd;font-size:13px;margin-left:8px";
-  const fb=document.createElement("button"); fb.textContent="Fit rider to vehicle"; fb.title="Finds where the rider must sit for this pose's hands and feet to meet the handlebar grips and foot pegs the way the game's own does";
-  fb.onclick=()=>{const f=riderFit(); if(!f){say("The pose is not ready yet."); return} riderShift[1]=+f.s[1].toFixed(3); riderShift[2]=+f.s[2].toFixed(3); mv.querySelectorAll("input")[0].value=riderShift[1]; mv.querySelectorAll("input")[1].value=riderShift[2];
-    drawFigures(); const g=riderFit(); fr.textContent="Rider moved "+Math.abs(f.s[1]*100).toFixed(0)+" cm "+(f.s[1]>=0?"up":"down")+" and "+Math.abs(f.s[2]*100).toFixed(0)+" cm "+(f.s[2]>=0?"forward":"back")+" from where the game puts it. Off by "+(f.hands*100).toFixed(0)+" cm at the hands, "+(f.feet*100).toFixed(0)+" cm at the feet."; ap.disabled=Math.abs(f.s[1])<.005&&Math.abs(f.s[2])<.005};
-  const ap=document.createElement("button"); ap.textContent="Apply in the game"; ap.title="Uses Move rider: the game cannot move the rider, so the whole vehicle moves the other way"; ap.disabled=true;
-  ap.onclick=async()=>{if(layoutDirty){say("Save the layout first."); return} const off=[...(layout.rider||[0,0,0])]; off[1]=+(off[1]+riderShift[1]).toFixed(3); off[2]=+(off[2]+riderShift[2]).toFixed(3);
-    try{await api("/api/rider/"+encodeURIComponent(current),{offset:off}); await loadLayout(); riderShift=[0,0,0]; say("Rider moved in the game files (the vehicle moved the other way). Quit to the menu and start a race."); draw()}catch(e){say("Not done: "+e.message)}};
-  mv.append(fb,ap,fr);
-  b3.insertBefore(mv,V3.cv.parentNode); main.append(b3); load3d().then(()=>{loadRiderModel(); drawFigures()});
-  const row=document.createElement("div"); row.style.cssText="display:flex;gap:16px;flex-wrap:wrap";
-  const list=document.createElement("div"); list.style.cssText="max-height:460px;overflow:auto;min-width:200px";
-  const depth=b=>pose.parents[b]<0?0:1+depth(pose.parents[b]);
-  for(let b=0;b<n;b++){const o=document.createElement("button"); o.style.cssText="display:block;width:100%;text-align:left;padding-left:"+(8+depth(b)*8)+"px"; o.className=b===poseSel.bone?"on":"";
-    const moved=F().quaternions[b].some((q,k)=>q.some((v,i)=>Math.abs(v-F().original[b][k][i])>1e-6)); o.textContent=(moved?"● ":"")+(BONE_NAME[b]||"Bone "+b); o.onclick=()=>{poseSel.bone=b; draw()}; list.append(o)}
-  row.append(list);
-  const side=document.createElement("div"); side.style.minWidth="260px";
-  const buildSide=()=>{ side.innerHTML=""; const b=poseSel.bone, k=poseSel.key; side.innerHTML="<b>"+(BONE_NAME[b]||"Bone "+b)+"</b><div style='color:#7d8791;font-size:12px;margin-bottom:6px'>Turn this bone (degrees, on top of the game's pose)</div>";
-  ["X (tilt forward / back)","Y (twist)","Z (tilt sideways)"].forEach((lab,i)=>{
-    const l=document.createElement("div"); l.textContent=lab; const r=document.createElement("input"); r.type="range"; r.min=-180; r.max=180; r.step=1; r.style.width="100%";
-    const num=document.createElement("input"); num.type="number"; num.style.width="60px";
-    const val=poseDelta[poseSel.file][b][k][i]; r.value=val; num.value=val;
-    const set=v=>{const keys=poseAll?[...Array(F().keys).keys()]:[k]; keys.forEach(kk=>{poseDelta[poseSel.file][b][kk][i]=v; poseApply(poseSel.file,b,kk)}); r.value=v; num.value=v; F().changedNow=true; drawFigures(); say("Not saved yet")};
-    r.oninput=()=>set(+r.value); num.onchange=()=>set(+num.value); l.append(" ",num); side.append(l,r)});
-  const rb=document.createElement("button"); rb.textContent="↺ this bone"; rb.onclick=()=>{for(let kk=0;kk<F().keys;kk++){poseDelta[poseSel.file][b][kk]=[0,0,0]; poseApply(poseSel.file,b,kk)} draw()}; side.append(rb)};
-  buildSide(); refreshSide=buildSide; sideNow=buildSide;
-  row.append(side); main.append(row); drawFigures();
-  const act=document.createElement("div"); act.style.marginTop="12px";
-  const sv=document.createElement("button"); sv.className="primary"; sv.textContent="Save pose"; sv.onclick=savePose;
-  const rs=document.createElement("button"); rs.textContent=!POSE_TITLE[poseSel.file]?(poseScope?"Use the shared version of this animation for "+poseScope:"Back to the game's version of this animation"):poseScope?"Use the shared pose for "+poseScope:"Back to the game's poses"; rs.onclick=async()=>{if(!POSE_TITLE[poseSel.file]){await api("/api/pose",{reset:true,vehicle:poseScope,file:poseSel.file}); const keep=poseSel.file; await loadPose(); await loadAnim(keep); animList=null; say(poseScope?"This vehicle uses the shared animation again.":"The game's animation is back."); drawNav(); draw(); return} await api("/api/pose",{reset:true,vehicle:poseScope}); await loadPose(); say(poseScope?"This vehicle uses the shared pose again.":"The game's poses are back."); drawNav(); draw()};
-  act.append(sv," ",rs); main.append(act)}
-async function savePose(){
-  try{const files={}, others={}; for(const f in pose.files){const F=pose.files[f]; (POSE_TITLE[f]?files:others)[f]=F.sizeChanged?{quaternions:F.quaternions,positions:F.positions}:F.quaternions}
-    await api("/api/pose",{files,vehicle:poseScope});
-    if(Object.keys(others).length) await api("/api/pose",{files:others,vehicle:poseScope}); // tricks and the like: for the chosen vehicle, or shared
-    animList=null; const keep=poseSel.file, keyAt=poseSel.key; await loadPose(); if(!POSE_TITLE[keep]){await loadAnim(keep); poseSel.file=keep; poseSel.key=Math.min(keyAt,pose.files[keep].keys-1)} drawNav(); draw(); say("Pose saved. Quit to the menu and start a race to see it.")}catch(e){say(e.message)}}
-
 // ---- 3D view of the whole vehicle (textured, parts at their points) ---------------------------
-const V3={yaw:2.6,pitch:0.3,dist:3.4,model:null,name:"",meshes:null,tex:{},gl:null,cv:null};
+const V3={yaw:-.75,pitch:0.3,dist:3.4,model:null,name:"",meshes:null,tex:{},gl:null,cv:null};
 const b64f32=s=>{const b=atob(s), u=new Uint8Array(b.length); for(let i=0;i<b.length;i++) u[i]=b.charCodeAt(i); return new Float32Array(u.buffer)};
 // Curved surfaces: bicubic Bezier patches of 16 control points (x[16] y[16] z[16]); neighbours share their edge points.
 const bern=t=>{const u=1-t; return [u*u*u,3*t*u*u,3*t*t*u,t*t*t]};
@@ -995,6 +749,9 @@ function buffer3d(gl,arr,tex,part,color){ // x y z u v nx ny nz per corner (the 
     let nx=u[1]*v[2]-u[2]*v[1], ny=u[2]*v[0]-u[0]*v[2], nz=u[0]*v[1]-u[1]*v[0]; const l=Math.hypot(nx,ny,nz)||1; nx/=l;ny/=l;nz/=l;
     for(let k=0;k<3;k++){const o=(t+k)*8; out.set([P[k][0],P[k][1],P[k][2],arr[(t+k)*5+3],arr[(t+k)*5+4],nx,ny,nz],o)}}
   const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,out,gl.STATIC_DRAW); return {buf,n,tex,part,color}}
+function buffer8(gl,arr,tex){ // the same with its own normals
+  for(let i=0;i<arr.length;i+=8){arr[i]=-arr[i]; arr[i+5]=-arr[i+5]}
+  const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,arr,gl.STATIC_DRAW); return {buf,n:arr.length/8,tex}}
 function build3d(V3){
   const gl=V3.gl, mk=(arr,tex,part,color)=>buffer3d(gl,arr,tex,part,color);
   const list=[];
@@ -1019,7 +776,7 @@ function draw3d(){ if(V3.cv&&V3.model&&layout) renderVehicle(V3,layout.points) }
 // Draw V3.model with its points into V3.cv: the live view, and the still pictures (which pass their own V3).
 function renderVehicle(V3,points){
   const at=Object.fromEntries(points.map(q=>[q.name,q.position]));
-  const view=begin3d(V3,V3.only?[0,0,0]:[0,.45,0]); if(!view) return;
+  const view=begin3d(V3,V3.only?[0,0,0]:[0,V3.cv.dataset.rider==="1"?.8:.45,0]); if(!view) return;
   const {gl,drawMesh,textured}=view;
   if(!V3.meshes) build3d(V3);
   drawVehicle(V3,at,gl,drawMesh,textured)}
@@ -1077,10 +834,10 @@ function drawVehicle(V3,at,gl,drawMesh,textured){
   if(V3.rider) for(const grp of riderGroups(V3.rider,at)){const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,grp.data,gl.STREAM_DRAW);
     drawMesh({buf,n:grp.data.length/8},[0,0,0],false,grp.col); gl.deleteBuffer(buf)}
   if(V3.after&&!V3.still) V3.after(gl,drawMesh);
-  if(V3.ov) paintJoints()}
+  }
 // ---- still pictures: the same drawing on a hidden canvas, one at a time ------------------------
 const studio={cv:document.createElement("canvas"),gl:null,still:true,back:[.24,.27,.31],   // lighter, so black tyres show
-  dist:3.4,yaw:2.5,pitch:.32,tex:{}};
+  dist:3.4,yaw:-.75,pitch:.32,tex:{}};
 let studioTurn=Promise.resolve();
 function free3d(V){ // the buffers and pictures of the model last drawn
   if(!V.gl) return;
@@ -1089,7 +846,7 @@ function free3d(V){ // the buffers and pictures of the model last drawn
   V.meshes=V.plain=V.tyres=null; V.tex={}}
 function shot(setup,render){
   const turn=studioTurn.then(async()=>{
-    Object.assign(studio,{yaw:2.5,pitch:.32,dist:3.4,only:null,texUrl:null,texData:null,meshes:null,tex:{}},setup);
+    Object.assign(studio,{yaw:-.75,pitch:.32,dist:3.4,only:null,texUrl:null,texData:null,at:null,meshes:null,tex:{}},setup);
     studio.cv.width=setup.width; studio.cv.height=setup.height;
     render(studio);                                     // asks for the textures
     await Promise.all(Object.values(studio.tex).map(t=>t.done));
@@ -1102,46 +859,23 @@ const still=(name,model,points,view)=>shot({...view,name,model},V=>renderVehicle
 // ---- a standing rider, with its pictures -----------------------------------------------------
 const RIDER_VIEW={texUrl:"/api/rider-tex/",yaw:.45,pitch:.08,dist:2.5};
 function renderRider(V){
-  const view=begin3d(V,[0,-.14,0]); if(!view) return;
+  const view=begin3d(V,V.at||[0,-.14,0]); if(!view) return;
   const {gl,textured}=view;
-  if(!V.meshes) V.meshes=V.model.meshes.filter(m=>m.tex).map(m=>buffer3d(gl,b64f32(m.data),m.tex,null,null));
+  if(!V.meshes) V.meshes=V.model.meshes.filter(m=>m.tex).map(m=>m.smooth?buffer8(gl,b64f32(m.data),m.tex):buffer3d(gl,b64f32(m.data),m.tex,null,null));
   for(const m of V.meshes) textured(m,[0,0,0])}
 const riderStill=async name=>{const model=await api("/api/rider-view/"+encodeURIComponent(name));
   return shot({...RIDER_VIEW,name,model,width:480,height:600},renderRider)};
 // The turnable one: a single canvas moved into whichever rider's page is open (a page allows few 3D contexts).
-const RV={...RIDER_VIEW,cv:null,gl:null,tex:{},model:null,name:"",redraw:()=>{if(RV.model) renderRider(RV)}};
+const RV={...RIDER_VIEW,back:[.2,.225,.26],cv:null,gl:null,tex:{},model:null,name:"",redraw:()=>{if(RV.model) renderRider(RV)}};
+function stageCanvas(){
+  if(!RV.cv){const cv=RV.cv=el("canvas","riderview"); cv.width=760; cv.height=950; turnable(cv,RV,()=>RV.redraw(),.4,5)}
+  return RV.cv}
 function riderStage(name){
-  if(!RV.cv){const cv=RV.cv=el("canvas","riderview"); cv.width=760; cv.height=950; let from=null;
-    cv.onpointerdown=e=>{from=[e.clientX,e.clientY]; cv.setPointerCapture(e.pointerId)}; cv.onpointerup=()=>{from=null};
-    cv.onpointermove=e=>{if(!from) return; RV.yaw-=(e.clientX-from[0])*.01; RV.pitch=Math.max(-1,Math.min(1.2,RV.pitch+(e.clientY-from[1])*.008)); from=[e.clientX,e.clientY]; RV.redraw()};
-    cv.onwheel=e=>{e.preventDefault(); RV.dist=Math.max(.8,Math.min(5,RV.dist*(e.deltaY>0?1.1:.9))); RV.redraw()}}
-  if(RV.name!==name){free3d(RV); RV.model=null; Object.assign(RV,RIDER_VIEW); RV.name=name; if(RV.gl){RV.gl.clearColor(.04,.05,.06,1); RV.gl.clear(RV.gl.COLOR_BUFFER_BIT)}}
+  stageCanvas();
+  if(RV.name!==name){free3d(RV); RV.model=null; Object.assign(RV,RIDER_VIEW,{at:null}); RV.name=name; if(RV.gl){RV.gl.clearColor(...RV.back,1); RV.gl.clear(RV.gl.COLOR_BUFFER_BIT)}}
   // fetched again on every redraw of the page: a new skin or shape changes it
   api("/api/rider-view/"+encodeURIComponent(name)).then(model=>{if(RV.name!==name) return; free3d(RV); RV.model=model; RV.redraw()}).catch(e=>say(e.message));
   return RV.cv}
-// ---- choosing a vehicle: every one as a picture ------------------------------------------------
-const pictures=new Map();               // the last picture of each, shown while a fresh one is drawn
-async function showGallery(){
-  await fillCars(current||undefined);
-  document.body.classList.add("plain");
-  const main=$("#main"); main.textContent=""; say("");
-  const h=document.createElement("h2"); h.textContent="Vehicles"; main.append(h);
-  const p=document.createElement("p"); p.className="note"; p.textContent="Choose one to change it. To make a new vehicle, open the one to start from and press Copy this vehicle."; main.append(p);
-  const grid=document.createElement("div"); grid.className="cars"; main.append(grid);
-  for(const car of vehicles){
-    const b=document.createElement("button"), img=document.createElement("img"), n=document.createElement("b"), s=document.createElement("small");
-    b.className="car"; n.textContent=car.name; img.alt=car.name; if(pictures.has(car.name)) img.src=pictures.get(car.name);
-    s.textContent=car.base?"Copy of "+car.base:"From the game";
-    if(car.changed){const i=document.createElement("i"); i.textContent=" \u25cf changed"; s.append(i)}
-    b.append(img,n,s); b.onclick=()=>openCar(car.name).catch(e=>say(e.message)); grid.append(b);
-    Promise.all([api("/api/model/"+encodeURIComponent(car.name)),api("/api/layout/"+encodeURIComponent(car.name))])
-      .then(([model,l])=>still(car.name,model,l.points,{width:840,height:540,dist:2.5}))
-      .then(url=>{pictures.set(car.name,url); img.src=url})
-      .catch(()=>{img.alt="no picture"})}}
-async function openCar(name){
-  document.body.classList.remove("plain"); group=-1; $("#find").value=""; $("#car").value=name; V3.model=null; pose=null;
-  await load(name); showCopyButtons()}
-// the rider as plain limbs: each bone a box from its parent. joints P are in the rider's own space (+x right, +z forward), placed on the saddle point
 function boxTris(a,b,th,out){
   const d=[b[0]-a[0],b[1]-a[1],b[2]-a[2]], l=Math.hypot(...d)||1e-6, n=d.map(v=>v/l);
   let r=Math.abs(n[1])<.9?[0,1,0]:[1,0,0]; let u=[n[1]*r[2]-n[2]*r[1],n[2]*r[0]-n[0]*r[2],n[0]*r[1]-n[1]*r[0]]; const ul=Math.hypot(...u)||1; u=u.map(v=>v/ul*th);
@@ -1181,33 +915,7 @@ function riderSkin(R,W){ // [torso, head, arms, legs] triangles, x y z u v nx ny
 const HELPER_BONES=new Set([13,14,21,22]);
 function projectW(w){const c=V3.cam, M=c.M, cw=M[3]*w[0]+M[7]*w[1]+M[11]*w[2]+M[15]; if(cw<=0) return null;
   const x=(M[0]*w[0]+M[4]*w[1]+M[8]*w[2]+M[12])/cw, y=(M[1]*w[0]+M[5]*w[1]+M[9]*w[2]+M[13])/cw; return [(x*.5+.5)*V3.cv.width,(.5-y*.5)*V3.cv.height]}
-function jointScreen(){const R=V3.rider; if(!R||!R.W||!V3.cam||!V3.cv.dataset.rider) return null; return R.P.map((p,b)=>HELPER_BONES.has(b)?null:projectW(R.W(p)))}
-function pickJoint(e){const sc=jointScreen(); if(!sc) return -1; const r=V3.cv.getBoundingClientRect(), k=V3.cv.width/r.width, x=(e.clientX-r.left)*k, y=(e.clientY-r.top)*k; let best=-1, d=14*14;
-  sc.forEach((q,b)=>{if(!q) return; const e2=(q[0]-x)**2+(q[1]-y)**2; if(e2<d){d=e2;best=b}}); return best}
-function paintJoints(){const ov=V3.ov; if(!ov) return; const g=ov.getContext("2d"); g.clearRect(0,0,ov.width,ov.height); const sc=jointScreen(); if(!sc) return;
-  g.strokeStyle="rgba(255,255,255,.35)"; g.lineWidth=2; g.beginPath(); sc.forEach((q,b)=>{const par=pose.parents[b]; if(!q||par<0||!sc[par]) return; g.moveTo(sc[par][0],sc[par][1]); g.lineTo(q[0],q[1])}); g.stroke();
-  sc.forEach((q,b)=>{if(!q) return; const sel=b===poseSel.bone, hov=b===V3.hover; g.beginPath(); g.arc(q[0],q[1],sel?7:hov?6:4.5,0,7); g.fillStyle=sel?"#f5821f":hov?"#ffe08a":"rgba(255,255,255,.85)"; g.fill(); g.lineWidth=1.5; g.strokeStyle="#0b0f13"; g.stroke()});
-  const lab=V3.hover>=0?V3.hover:poseSel.bone, q=sc[lab]; if(q){const t=BONE_NAME[lab]||"Bone "+lab; g.font="13px sans-serif"; const w=g.measureText(t).width+10; const x=Math.min(ov.width-w-4,q[0]+10), y=Math.max(16,q[1]-12);
-    g.fillStyle="rgba(10,14,18,.85)"; g.fillRect(x,y-13,w,19); g.fillStyle="#fff"; g.fillText(t,x+5,y+1)}}
 const qconj=q=>[-q[0],-q[1],-q[2],q[3]];
-function quatToEuler(q){const [x,y,z,w]=q, m20=2*(x*z-y*w), m21=2*(y*z+x*w), m22=1-2*(x*x+y*y), m10=2*(x*y+z*w), m00=1-2*(y*y+z*z), d=180/Math.PI;
-  return [Math.atan2(m21,m22)*d, Math.asin(Math.max(-1,Math.min(1,-m20)))*d, Math.atan2(m10,m00)*d].map(v=>Math.round(v*10)/10)}
-function dragJoint(e,b){ // swing bone b so that the middle of everything below it follows the mouse
-  const R=V3.rider, cam=V3.cam, F=pose.files[poseSel.file]; if(!R||!R.W) return;
-  const kids=[]; const below=i=>{for(let c=0;c<pose.parents.length;c++) if(pose.parents[c]===i&&!HELPER_BONES.has(c)){kids.push(c); below(c)}}; below(b);
-  const piv=R.W(R.P[b]); let tip;
-  if(kids.length){tip=[0,0,0]; for(const c of kids){const w=R.W(R.P[c]); for(let i=0;i<3;i++) tip[i]+=w[i]/kids.length}}
-  else {const par=pose.parents[b]; if(par<0) return; const pw=R.W(R.P[par]); tip=[piv[0]+(piv[0]-pw[0]),piv[1]+(piv[1]-pw[1]),piv[2]+(piv[2]-pw[2])]}
-  const r=V3.cv.getBoundingClientRect(), nx=((e.clientX-r.left)/r.width)*2-1, ny=1-((e.clientY-r.top)/r.height)*2;
-  const dir=[0,1,2].map(i=>cam.f[i]+cam.s[i]*nx*cam.tn*cam.asp+cam.u[i]*ny*cam.tn), depth=[0,1,2].reduce((a,i)=>a+(tip[i]-cam.eye[i])*cam.f[i],0);
-  const tgt=[0,1,2].map(i=>cam.eye[i]+dir[i]*depth), sx=v=>[-v[0],v[1],v[2]];
-  let a=sx([0,1,2].map(i=>tip[i]-piv[i])), c=sx([0,1,2].map(i=>tgt[i]-piv[i])); const la=Math.hypot(...a), lc=Math.hypot(...c); if(la<1e-4||lc<1e-4) return; a=a.map(v=>v/la); c=c.map(v=>v/lc);
-  const dot=a[0]*c[0]+a[1]*c[1]+a[2]*c[2]; if(dot<-.999) return;
-  let q=[a[1]*c[2]-a[2]*c[1],a[2]*c[0]-a[0]*c[2],a[0]*c[1]-a[1]*c[0],1+dot]; const ql=Math.hypot(...q); q=q.map(v=>v/ql);
-  const par=pose.parents[b], Rp=par>=0?R.R[par]:[0,0,0,1], k=poseSel.key, file=poseSel.file;
-  const local=qmulP(qmulP(qconj(Rp),q),Rp), cur=poseDelta[file][b][k], eu=quatToEuler(qmulP(local,eulerQ(cur[0],cur[1],cur[2])));
-  for(const kk of (poseAll?[...Array(F.keys).keys()]:[k])){poseDelta[file][b][kk]=[...eu]; poseApply(file,b,kk)}
-  F.changedNow=true; drawFigures(); sideNow(); say("Not saved yet")}
 function riderGroups(R,at){
   const o=[RIDER_ANCHOR[0]+R.shift[0],RIDER_ANCHOR[1]+R.shift[1],RIDER_ANCHOR[2]+R.shift[2]];
   const W=p=>[-(o[0]+p[0]),o[1]+p[1],o[2]+p[2]]; R.W=W; const body=[],legs=[],arms=[],mark=[];
@@ -1217,23 +925,6 @@ function riderGroups(R,at){
   for(const n of ["lhandlecentre","rhandlecentre","lfootpegcentre","rfootpegcentre"]) if(at[n]){const q=[-at[n][0],at[n][1],at[n][2]]; boxTris([q[0],q[1]-.02,q[2]],[q[0],q[1]+.02,q[2]],.03,mark)}
   if(skin) return [{data:new Float32Array(skin[0]),col:[.78,.33,.2]},{data:new Float32Array(skin[1]),col:[.9,.76,.62]},{data:new Float32Array(skin[2]),col:[.78,.42,.25]},{data:new Float32Array(skin[3]),col:[.25,.4,.75]},{data:new Float32Array(mark),col:[1,.45,.1]}];
   return [{data:new Float32Array(body),col:[.85,.8,.7]},{data:new Float32Array(legs),col:[.25,.4,.75]},{data:new Float32Array(arms),col:[.85,.6,.4]},{data:new Float32Array(mark),col:[1,.45,.1]}]}
-function make3dBox(){
-  const box=document.createElement("div"); box.style.cssText="margin:8px 0 14px";
-  const t=document.createElement("div"); t.style.color="#8d96a0"; t.textContent="3D view: drag to turn, scroll to zoom. The body and wheels are drawn from the game's own models with their pictures; the tyre rubber is plain."; box.append(t);
-  const cv=document.createElement("canvas"); cv.width=820; cv.height=430; cv.style.cssText="cursor:grab;max-width:100%;display:block";
-  const ov=document.createElement("canvas"); ov.width=820; ov.height=430; ov.style.cssText="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;background:transparent;border:0";
-  const hold=document.createElement("div"); hold.style.cssText="position:relative;display:inline-block;max-width:100%"; hold.append(cv,ov); box.append(hold);
-  V3.cv=cv; V3.ov=ov; V3.back=null; V3.gl=null; V3.meshes=null; V3.tex={}; V3.rider=null; V3.hover=-1;
-  let down=null, jd=null;
-  cv.onpointerdown=e=>{try{cv.setPointerCapture(e.pointerId)}catch(_){} const j=pickJoint(e); if(j>=0){stopKeyAnim(); stopPoseAnim(); poseSel.bone=j; jd={b:j,moved:false}; cv.style.cursor="grabbing"; sideNow(); paintJoints()} else down=[e.clientX,e.clientY]};
-  cv.onpointerup=()=>{down=null; if(jd){const m=jd.moved; jd=null; cv.style.cursor="grab"; if(m) draw(); else paintJoints()}};
-  cv.onpointermove=e=>{if(jd){jd.moved=true; dragJoint(e,jd.b); return}
-    if(!down){const h=pickJoint(e); if(h!==V3.hover){V3.hover=h; cv.style.cursor=h>=0?"pointer":"grab"; paintJoints()} return}
-    V3.yaw-=(e.clientX-down[0])*.01; V3.pitch=Math.max(-1.2,Math.min(1.4,V3.pitch+(e.clientY-down[1])*.01)); down=[e.clientX,e.clientY]; draw3d()};
-  cv.onpointerleave=()=>{if(V3.hover>=0&&!jd){V3.hover=-1; paintJoints()}};
-  cv.onwheel=e=>{e.preventDefault(); V3.dist=Math.max(1.2,Math.min(10,V3.dist*(e.deltaY>0?1.1:.9))); draw3d()};
-  load3d().then(()=>draw3d()); return box}
-
 // ---- tires: this vehicle's own, made from a type and a few sliders (tools/tires.py) ---------
 const TIRE_GROUP=GROUPS.length+6;
 let tires=null, tireSpec=null, tireDirty=false, tireAsk=0, tireTimer=0; const tirePics={};
@@ -1310,15 +1001,15 @@ async function saveTires(){
   catch(e){say("Not saved: "+e.message)}}
 // ---- parts: bolted on, made from a kind and a few sliders (tools/parts.py) -----------------
 const PARTS_GROUP=GROUPS.length+7;
-let bolts=null, boltSpec=null, boltsDirty=false, boltPick=-1, boltAsk=0, boltBusy=false, boltAgain=false, boltUndo=[], boltAdd=null; const boltPics={};
-const HIDE_NAME={frontFenders:"Front fenders",rearFenders:"Rear fenders",exhaust:"Exhaust",bodywork:"Painted bodywork"};
-const PART_NAME={bumper:"Bumper",rack:"Rack",seat:"Seat",exhaust:"Exhaust",fender:"Fenders",lights:"Lights",screen:"Windshield",cage:"Roll cage",steps:"Side steps",box:"Cargo box",wing:"Wing",flag:"Flag",nose:"Nose",tank:"Tank",shape:"Shape"};
-const COUNT_NAME={bumper:"Uprights",rack:"Bars",lights:"Lamps",cage:"Roof bars",steps:"Bars",box:"Boards or bands",nose:"Bars",tank:"Bands"};
-const partLabel=p=>{const same=boltSpec.parts.filter(q=>q.kind===p.kind), name=(["bumper","rack","fender"].includes(p.kind)?(p.z>=0?"Front ":"Rear ")+PART_NAME[p.kind].toLowerCase():PART_NAME[p.kind]), like=same.filter(q=>(q.z>=0)===(p.z>=0)||!["bumper","rack","fender"].includes(p.kind)); return like.length>1?name+" "+(like.indexOf(p)+1):name};
+let bolts=null, boltSpec=null, boltsDirty=false, boltPick=-1, boltAsk=0, boltBusy=false, boltAgain=false, boltUndo=[], boltAdd=null, boltBend=false;
+const HIDE_NAME={frontFenders:"Front fenders",rearFenders:"Rear fenders",exhaust:"Exhaust",bodywork:"Painted bodywork",body:"The whole body",handlebars:"Handlebars",arms:"Suspension arms"};
+const PART_NAME={bumper:"Bumper",rack:"Rack",seat:"Seat",exhaust:"Exhaust",fender:"Fenders",lights:"Lights",screen:"Windshield",cage:"Roll cage",steps:"Side steps",box:"Cargo box",wing:"Wing",flag:"Flag",nose:"Nose",tank:"Tank",shape:"Shape",body:"Body",steering:"Steering",own:"Your model"};
+const COUNT_NAME={bumper:"Uprights",rack:"Bars",lights:"Lamps",cage:"Roof bars",steps:"Bars",box:"Boards or bands",nose:"Bars",tank:"Bands",body:"Boards or slats"};
+const partLabel=p=>{const same=boltSpec.parts.filter(q=>q.kind===p.kind), name=p.kind==="own"?((bolts.models.find(m=>m.key===p.model)||{}).label||"Your model"):(["bumper","rack","fender"].includes(p.kind)?(p.z>=0?"Front ":"Rear ")+PART_NAME[p.kind].toLowerCase():PART_NAME[p.kind]), like=same.filter(q=>(q.z>=0)===(p.z>=0)||!["bumper","rack","fender"].includes(p.kind)); return like.length>1?name+" "+(like.indexOf(p)+1):name};
 const copyOf=v=>JSON.parse(JSON.stringify(v));
 async function loadParts(){bolts=await api("/api/parts/"+encodeURIComponent(current)); boltSpec=bolts.spec?copyOf(bolts.spec):{parts:[],hide:[]}; boltsDirty=false; boltPick=-1; boltUndo=[]; V3.model=null; V3.mixed=false; await load3d()}
 function boltModel(){ // the vehicle without what is hidden; the parts are added by showParts
-  const gone=new Set(boltSpec.hide.filter(h=>h!=="bodywork").flatMap(h=>bolts.hide[h]||[])), bare=boltSpec.hide.includes("bodywork");
+  const gone=new Set(boltSpec.hide.filter(h=>h!=="bodywork"&&bolts.hide[h]).flatMap(h=>bolts.hide[h]||[])), bare=boltSpec.hide.includes("bodywork");
   return bolts.plain.filter(p=>!gone.has(p.part)).map(p=>bare&&p.part==="Body"?{...p,meshes:p.meshes.filter(m=>!m.tex||m.tex.startsWith("GEN_"))}:p)}
 function freeMeshes(){if(V3.gl) for(const m of [...(V3.meshes||[]),...(V3.plain||[]),...Object.values(V3.tyres||{}).flatMap(w=>[...w.meshes,...(w.rubber?[w.rubber]:[])])]) V3.gl.deleteBuffer(m.buf); V3.meshes=null}
 function boltPicture(png){V3.texData={PT_:"data:image/png;base64,"+png}; const t=V3.tex.PT_; if(t&&V3.gl) V3.gl.deleteTexture(t.gl); delete V3.tex.PT_}
@@ -1329,7 +1020,7 @@ async function showParts(whole){ // the parts as they are set now, before they a
   boltBusy=true;
   try{do{boltAgain=false; const name=current, r=await api("/api/parts-preview",{...boltSpec,vehicle:name});
       if(name!==current||!V3.mixed||group!==PARTS_GROUP) return;
-      V3.bolts=r.parts.map((d,i)=>({part:"bolt",number:i,point:null,data:b64f32(d)}));
+      V3.boxes=r.boxes; V3.smoke=r.smoke; V3.partMove=r.move; V3.bolts=r.parts.map((d,i)=>({part:"bolt",number:i,point:null,data:b64f32(d)}));
       if(r.picture!==boltPng||!V3.tex.PT_){boltPng=r.picture; boltPicture(r.picture)}
       if(V3.meshes){for(const m of V3.meshes) if(m.part.part==="bolt") V3.gl.deleteBuffer(m.buf); V3.meshes=V3.meshes.filter(m=>m.part.part!=="bolt"); addBolts()}
       const n=$("#partcount"); if(n) n.textContent=boltSpec.parts.length+" of "+bolts.most;
@@ -1354,31 +1045,26 @@ function boltRay(e){ // the part under the pointer: [its number, how far, whethe
   return best}
 function boltKeep(){boltUndo.push(JSON.stringify(boltSpec)); if(boltUndo.length>60) boltUndo.shift()}   // before a change
 function boltChanged(whole){boltsDirty=true; say("Not saved yet"); const b=$("#saveparts"), u=$("#undopart"); if(b) b.disabled=false; if(u) u.disabled=!boltUndo.length; showParts(whole)}
-async function partPicture(key){ // a picture of one kind for its tile
-  if(boltPics[key]) return boltPics[key];
-  const p=bolts.presets[key].part, r=await api("/api/parts-preview",{parts:[{...p,x:0,y:0,z:0,pair:false}],hide:[]}), big=Math.max(p.w,p.h,p.l*.8,p.kind==="exhaust"?.4:0);
-  return boltPics[key]=await still(current,{parts:[{part:"bolt",point:null,meshes:[{tex:"PT_",data:r.parts[0]}]}],wheels:[0,1,2,3].map(()=>({offset:[0,0,0],radius:.2,width:.2})),wheelPatches:{},wheelMeshes:{}},[],
-    {width:200,height:160,dist:Math.max(.35,big*1.9),yaw:-.75,pitch:.35,only:"none",texData:{PT_:"data:image/png;base64,"+r.picture}})}
 function drawParts(main){
   if(!bolts){loadParts().then(draw).catch(e=>say(e.message)); return}
   if(!layout){loadLayout().then(async()=>{V3.mixed=false; await load3d(); draw()}).catch(e=>say(e.message)); return}
-  main.append(el("h2","","Add parts"),el("p","note","Bolt parts onto "+current+". Pick one, then click it in the picture and drag it where you want it. The sliders change its size and shape. Parts are for looks: they do not change how it drives."));
+  main.append(el("h2","","Parts"),el("p","note","Add parts to "+current+", or a whole new body in place of the game's. Click a part in the picture and drag it where you want it. Parts are for looks: they do not change how it drives."));
   const page=el("div","tirepage"), left=el("div","tireview"), right=el("div","tireset"); page.append(left,right); main.append(page);
-  const cv=el("canvas"); cv.width=1000; cv.height=750; left.append(cv);
-  const looks=el("div","row"); left.append(looks);
-  for(const [label,yaw,pitch] of [["Corner",-.75,.3],["Left side",Math.PI/2,0],["Right side",-Math.PI/2,0],["Front",0,0],["Back",Math.PI,0],["Top",0,1.4]]){const b=el("button","",label); b.onclick=()=>{V3.yaw=yaw; V3.pitch=pitch; draw3d()}; looks.append(b)}
-  left.append(el("div","note","Drag a part to move it, drag anywhere else to turn, scroll to zoom. From the side a part moves up, down, forward and back; from the front also sideways."));
-  Object.assign(V3,{cv,ov:null,gl:null,meshes:null,tex:{},rider:null,hover:-1,back:[.2,.225,.26],dist:Math.min(V3.dist,3)});
+  const cv=el("canvas"); cv.width=1000; cv.height=750; left.append(cv); const over=overlay(cv);
+  left.append(viewButtons(V3,()=>draw3d()));
+  left.append(el("div","note","Drag a part to move it, drag anywhere else to turn, scroll to zoom. From the side a part moves up, down, forward and back; from the front also sideways. The small rings show where exhaust smoke comes out."));
+  Object.assign(V3,{cv,ov:null,gl:null,meshes:null,tex:{},rider:null,hover:-1,back:[.2,.225,.26],dist:Math.min(V3.dist,3),cageOver:over}); cageHover=-1;
   const within=(v,key)=>Math.max(bolts.ranges[key][0],Math.min(bolts.ranges[key][1],v));
-  let turn=null, move=null;
-  cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId); const hit=boltRay(e);
+  let turn=null, move=null, grab=null;
+  cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId); const at=cageHit(e); if(at>=0){grab=cageGrab(e,at); return} const hit=boltRay(e);
     if(!hit){turn=[e.clientX,e.clientY]; return}
     const p=boltSpec.parts[hit[0]]; if(!p) return; move={p,from:[e.clientX,e.clientY],at:[p.x,p.y,p.z],far:hit[1],flip:p.pair&&p.x!==0&&Math.sign(hit[2])!==Math.sign(p.x)?-1:1,going:false};
     if(boltPick!==hit[0]){boltPick=hit[0]; panels(); draw3d()}};
-  cv.onpointerup=cv.onpointercancel=()=>{if(move&&move.going) panels(); turn=move=null};
+  cv.onpointerup=cv.onpointercancel=()=>{if((move&&move.going)||(grab&&grab.going)) panels(); turn=move=grab=null};
   cv.onpointermove=e=>{
+    if(grab){if(!grab.going){if(Math.hypot(e.clientX-grab.from[0],e.clientY-grab.from[1])<3) return; grab.going=true; boltKeep()} cagePull(grab,e); boltChanged(); return}
     if(turn){V3.yaw-=(e.clientX-turn[0])*.01; V3.pitch=Math.max(-1.2,Math.min(1.45,V3.pitch+(e.clientY-turn[1])*.01)); turn=[e.clientX,e.clientY]; draw3d(); return}
-    if(!move){cv.style.cursor=boltRay(e)?"move":""; return}
+    if(!move){const c=cageHit(e); if(c!==cageHover){cageHover=c; paintCage()} cv.style.cursor=c>=0?"grab":boltRay(e)?"move":""; return}
     const dx=e.clientX-move.from[0], dy=e.clientY-move.from[1]; if(!move.going){if(Math.hypot(dx,dy)<4) return; move.going=true; boltKeep()}
     const r=cv.getBoundingClientRect(), c=V3.cam, a=dx/r.width*2*c.tn*c.asp*move.far, b=-dy/r.height*2*c.tn*move.far, w=[0,1,2].map(k=>c.s[k]*a+c.u[k]*b), deep=[0,1,2].reduce((m,k)=>Math.abs(c.f[k])>Math.abs(c.f[m])?k:m,0);
     w[deep]=0; w[0]*=-move.flip; const n=move.at.map((v,k)=>Math.round((v+w[k])*200)/200), p=move.p;
@@ -1390,39 +1076,46 @@ function drawParts(main){
   const tick=(p,label,on,set)=>{const l=el("label","row"), b=el("input"); b.type="checkbox"; b.checked=on; b.onchange=()=>{boltKeep(); set(b.checked)}; l.append(b,label); p.append(l); return l};
   const cm=v=>Math.round(v*100)+" cm", deg=v=>Math.round(v)+"\u00b0", mm=v=>Math.round(v*1000)+" mm";
   const hideFor=(key,on)=>{if(!key||!bolts.hide[key]||boltSpec.hide.includes(key)===on) return false; boltSpec.hide=on?[...boltSpec.hide,key]:boltSpec.hide.filter(h=>h!==key); return true};
-  const hideOf=p=>p.kind==="exhaust"?"exhaust":p.kind==="fender"?(p.z>=0?"frontFenders":"rearFenders"):null;
-  const ref=key=>()=>{ // one more part
+  const hideOf=p=>p.kind==="exhaust"?["exhaust"]:p.kind==="fender"?[p.z>=0?"frontFenders":"rearFenders"]:p.kind==="body"?["body","frontFenders","rearFenders","exhaust"]:p.kind==="steering"?["handlebars"]:[];
+  const adding=part=>{ // one more part; what it stands in for goes
     if(boltSpec.parts.length>=bolts.most){say("That is the most parts one vehicle can have ("+bolts.most+")."); return}
-    boltKeep(); const n=bolts.presets[key], p=copyOf(n.part); boltSpec.parts.push(p); boltPick=boltSpec.parts.length-1; boltAdd=false; const whole=hideFor(n.hide,true); panels(); boltChanged(whole)};
-  const remove=i=>{boltKeep(); const [p]=boltSpec.parts.splice(i,1), key=hideOf(p), whole=key&&!boltSpec.parts.some(q=>hideOf(q)===key)?hideFor(key,false):false; boltPick=-1; panels(); boltChanged(whole)};
+    boltKeep(); const p=copyOf(part); boltSpec.parts.push(p); boltPick=boltSpec.parts.length-1; boltAdd=false; let whole=false; for(const key of hideOf(p)) whole=hideFor(key,true)||whole; panels(); boltChanged(whole)};
+  const remove=i=>{boltKeep(); const [p]=boltSpec.parts.splice(i,1); let whole=false; for(const key of hideOf(p)) if(!boltSpec.parts.some(q=>hideOf(q).includes(key))) whole=hideFor(key,false)||whole; boltPick=-1; panels(); boltChanged(whole)};
   function panels(){
     const top=$("#main").scrollTop; right.textContent="";
-    const add=el("details","panel"), head=el("summary","","Add a part..."), tiles=el("div","parttiles"); head.style.cursor="pointer"; add.append(head,tiles); right.append(add);
-    if(boltAdd===null) boltAdd=!boltSpec.parts.length; add.open=boltAdd; add.ontoggle=()=>{boltAdd=add.open};
-    for(const [key,n] of Object.entries(bolts.presets)){const b=el("button","tirecard"), img=el("img"); img.alt=""; b.append(img,el("b","",n.label)); b.title=n.about; b.onclick=ref(key); tiles.append(b); partPicture(key).then(u=>img.src=u).catch(()=>{})}
+    const add=el("details","panel"), head=el("summary","","Add a part..."), tiles=el("div","parttiles"), whole=el("div","parttiles"); add.append(head,el("div","lab","Whole bodies and steering"),whole,el("div","lab","Parts"),tiles); ownTiles(add,adding,panels); right.append(add);
+    if(boltAdd===null) boltAdd=!boltSpec.parts.length; add.open=boltAdd; add.ontoggle=()=>{boltAdd=add.open; if(add.open) fill()}; let filled=false;
+    const fill=()=>{if(filled) return; filled=true;
+    for(const [key,n] of Object.entries(bolts.presets)){const b=el("button","tirecard"), img=el("img"); img.alt=""; b.append(img,el("b","",n.label)); b.title=n.about; b.onclick=()=>adding(n.part); (["body","steering"].includes(n.part.kind)?whole:tiles).append(b); partStill(n.part).then(u=>img.src=u).catch(()=>{})}};
+    if(boltAdd) fill();
     const mine=panel("On this vehicle"), count=el("small",""); count.id="partcount"; count.textContent=boltSpec.parts.length+" of "+bolts.most; mine.firstChild.append(" ",count);
     const chips=el("div","row"); mine.append(chips);
     if(!boltSpec.parts.length) chips.append(el("span","note","Nothing added yet."));
     boltSpec.parts.forEach((p,i)=>{const b=el("button",i===boltPick?"on":"",partLabel(p)); b.setAttribute("aria-pressed",i===boltPick); b.onclick=()=>{boltPick=i===boltPick?-1:i; panels(); draw3d()}; chips.append(b)});
     const p=boltSpec.parts[boltPick];
-    if(p){const box=panel(partLabel(p)), R=bolts.ranges, S=bolts.sizes[p.kind], styles=bolts.styles[p.kind], uses=styles[p.style].uses;
-      const l=el("label","slide"), s=el("select"); s.style.gridColumn="2 / 4"; for(const [k,v] of Object.entries(styles)){const o=el("option","",v.label); o.value=k; s.append(o)} s.value=p.style; s.onchange=()=>{boltKeep(); p.style=s.value; panels(); boltChanged()}; l.append(el("span","","Style"),s); box.append(l);
+    if(p){const box=panel(partLabel(p)), R=bolts.ranges, S=bolts.sizes[p.kind], mine=p.kind==="own", styles=mine?{}:bolts.styles[p.kind], uses=mine?"":styles[p.style].uses;
+      if(!mine){const l=el("label","slide"), s=el("select"); s.style.gridColumn="2 / 4"; for(const [k,v] of Object.entries(styles)){const o=el("option","",v.label); o.value=k; s.append(o)} s.value=p.style; s.onchange=()=>{boltKeep(); p.style=s.value; panels(); boltChanged()}; l.append(el("span","","Style"),s); box.append(l)}
+      if(mine){const all={k:1}, was=[p.w,p.h,p.l], lo=Math.max(...was.map((v,i)=>S[i][0]/v)), hi=Math.min(...was.map((v,i)=>S[i][1]/v)); slide(box,"Size",{get k(){return all.k},set k(v){all.k=v; [p.w,p.h,p.l]=was.map(q=>+(q*v).toFixed(4))}},"k",[Math.max(lo,.1),Math.min(hi,5)],.01,v=>Math.round(v*100)+"%")}
       slide(box,"Width",p,"w",S[0],.01,cm); slide(box,"Height",p,"h",S[1],.01,cm); slide(box,"Length",p,"l",S[2],.01,cm);
       if(uses.includes("t")) slide(box,"Thickness",p,"thick",R.thick,.001,mm);
       if(uses.includes("n")) slide(box,COUNT_NAME[p.kind]||"How many",p,"count",R.count,1,v=>String(v));
       const cols=el("div","swatches"); box.append(cols);
-      for(const [key,label] of [["main","Color"],["second","Second color"]]){const c=el("label","",label), i=el("input"); i.type="color"; i.value=p[key]; let held=false; i.oninput=()=>{if(!held){held=true; boltKeep()} p[key]=i.value; boltChanged()}; i.onchange=()=>{held=false}; c.append(i); cols.append(c)}
+      if(mine) tick(box,"Give it a color",p.tint,on=>{p.tint=on; panels(); boltChanged()});
+      if(!mine){const l=el("label","slide"), s=el("select"); s.style.gridColumn="2 / 4"; for(const [k,v] of Object.entries(bolts.finishes)) s.append(new Option(v,k)); s.value=p.finish||"plain"; s.onchange=()=>{boltKeep(); if(s.value==="plain") delete p.finish; else p.finish=s.value; boltChanged()}; l.append(el("span","","Finish"),s); box.append(l)}
+      for(const [key,label] of mine?(p.tint?[["main","Color"]]:[]):[["main","Color"],["second","Second color"]]){const c=el("label","",label), i=el("input"); i.type="color"; i.value=p[key]; let held=false; i.oninput=()=>{if(!held){held=true; boltKeep()} p[key]=i.value; boltChanged()}; i.onchange=()=>{held=false}; c.append(i); cols.append(c)}
+      const bend=el("details","panel"); bend.append(el("summary","","Shape it")); bend.open=caging||boltBend; bend.ontoggle=()=>{boltBend=bend.open; if(!bend.open&&caging){caging=false; draw3d()}}; right.append(bend); shapePanel(bend,panels);
       const place=panel("Where it goes"); slide(place,p.pair?"Out from middle":"Sideways",p,"x",R.x,.005,cm); slide(place,"Up from ground",p,"y",R.y,.005,cm); slide(place,"Forward",p,"z",R.z,.005,cm);
       slide(place,"Tilt",p,"tilt",R.tilt,1,deg); slide(place,"Turn",p,"turn",R.turn,1,deg);
       tick(place,"One on each side",p.pair,on=>{p.pair=on; if(on&&Math.abs(p.x)<.05) p.x=.3; panels(); boltChanged()});
-      const acts=el("div","row"), twin=el("button","","Make a second one"), off=el("button","","Take it off"); twin.disabled=boltSpec.parts.length>=bolts.most;
-      twin.onclick=()=>{boltKeep(); const q=copyOf(p); q.y=within(q.y+.06,"y"); boltSpec.parts.push(q); boltPick=boltSpec.parts.length-1; panels(); boltChanged()}; off.onclick=()=>remove(boltPick); acts.append(twin,off); place.append(acts)}
+      tick(place,"Exhaust smoke comes out of it",p.smoke===undefined?p.kind==="exhaust":p.smoke,on=>{if(on===(p.kind==="exhaust")) delete p.smoke; else p.smoke=on; boltChanged()});
+      const acts=el("div","row"), twin=el("button","","Make a second one"), keep=el("button","","Keep for other vehicles..."), off=el("button","","Take it off"); keep.onclick=()=>keepPart(p).then(ok=>{if(ok) panels()}).catch(e=>say(e.message)); twin.disabled=boltSpec.parts.length>=bolts.most;
+      twin.onclick=()=>{boltKeep(); const q=copyOf(p); q.y=within(q.y+.06,"y"); boltSpec.parts.push(q); boltPick=boltSpec.parts.length-1; panels(); boltChanged()}; off.onclick=()=>remove(boltPick); acts.append(twin,keep,off); place.append(acts)}
     const hide=panel("Hide the game's own"); for(const key of Object.keys(bolts.hide)) tick(hide,HIDE_NAME[key],boltSpec.hide.includes(key),on=>{hideFor(key,on); boltChanged(true)});
     const acts=el("div","row"), save=el("button","primary","Save parts"), undo=el("button","","Undo"), none=el("button","","Take everything off"); save.id="saveparts"; save.disabled=!boltsDirty; save.onclick=saveParts;
     undo.id="undopart"; undo.disabled=!boltUndo.length; undo.onclick=()=>{const was=boltSpec.hide.join(); boltSpec=JSON.parse(boltUndo.pop()); if(boltPick>=boltSpec.parts.length) boltPick=-1; panels(); boltChanged(boltSpec.hide.join()!==was)};
     none.disabled=!boltSpec.parts.length&&!boltSpec.hide.length; none.onclick=()=>{boltKeep(); boltSpec={parts:[],hide:[]}; boltPick=-1; panels(); boltChanged(true)};
     acts.append(save,undo,none); right.append(acts); $("#main").scrollTop=top}
-  V3.after=(gl,drawMesh)=>{const b=(V3.bolts||[])[boltPick]; if(!b||group!==PARTS_GROUP) return; const m=buffer3d(gl,boltFrame(b),"",null,null); drawMesh(m,[0,0,0],false,[1,.55,.15]); gl.deleteBuffer(m.buf)};
+  V3.after=(gl,drawMesh)=>{const b=(V3.bolts||[])[boltPick]; if(group!==PARTS_GROUP) return; if(!b) return paintCage(); if(!caging){const m=buffer3d(gl,boltFrame(b),"",null,null); drawMesh(m,[0,0,0],false,[1,.55,.15]); gl.deleteBuffer(m.buf)} paintCage()};
   panels(); load3d().then(()=>showParts(true)).catch(e=>say(e.message))}
 async function sendParts(){const own=boltSpec.parts.length||boltSpec.hide.length; await api("/api/parts/"+encodeURIComponent(current),own?{spec:boltSpec}:{reset:true}); boltsDirty=false; return own}
 async function saveParts(){
@@ -1591,13 +1284,16 @@ async function save(){
     await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))});
     if(tireDirty) await api("/api/tires/"+encodeURIComponent(current),tireSpec?{spec:tireSpec}:{reset:true});
     if(boltsDirty) await sendParts();
-    await load(current); say("Saved. In the game, quit to the menu and start a race to use it.")}
+    if(poseUnsaved()){await sendPose(); pose=null}
+    if(layoutDirty&&riderWant){await api("/api/rider/"+encodeURIComponent(current),{offset:riderWant}); riderWant=null} layoutDirty=false; layout=null; layoutUndo=[];
+    await load(current); if(group===PARTS_GROUP) await loadParts(); else if(group===TIRE_GROUP) await loadTires(); drawNav(); draw(); say("Saved. In the game, quit to the menu and start a race to use it."); return true}
   catch(e){say("Not saved: "+e.message)}}
 $("#save").onclick=save;
+$("#trydrive").onclick=async()=>{if(window.studioUnsaved()&&!await save()) return; try{await api("/api/drive/"+encodeURIComponent(current),{}); say("The game is starting with "+current+".")}catch(e){say(e.message)}};
 $("#revert").onclick=async()=>{ if(!confirm("Put back everything of the game's own for "+current+": numbers, layout and parts?")) return;
   try{await api("/api/vehicle-reset/"+encodeURIComponent(current),{}); await load(current); say("Back to the game's numbers.")}catch(e){say(e.message)}};
 $("#back").onclick=async()=>{ if(window.studioUnsaved()&&!confirm("Discard unsaved changes?")) return;
-  dirty=false; layoutDirty=false; pose=null; stopPoseAnim(); stopKeyAnim(); await showGallery()};
+  forget(); await showGallery()};
 $("#find").oninput=draw;
 $("#from").onchange=async()=>{const n=$("#from").value; if(!n) return;
   try{const v=await api("/api/vehicle/"+encodeURIComponent(n)); const by=Object.fromEntries(v.items.map(i=>[i.id,i]));
@@ -1605,19 +1301,18 @@ $("#from").onchange=async()=>{const n=$("#from").value; if(!n) return;
     mark(); drawNav(); draw(); say("Copied the numbers from "+n+". Save to keep them.")}catch(e){say(e.message)}
   $("#from").value=""};
 onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==="s"){e.preventDefault(); if(STUDIO_SECTION==="vehicles"&&!document.body.classList.contains("plain")) save()}};
-window.studioUnsaved=()=>Object.keys(ratingDraft).length>0||dirty||layoutDirty||tireDirty||boltsDirty||!!(pose&&Object.values(pose.files).some(f=>f.changedNow));
-onbeforeunload=e=>{if(dirty||tireDirty||boltsDirty||Object.keys(ratingDraft).length){e.preventDefault(); e.returnValue=""}};
+window.studioUnsaved=()=>Object.keys(ratingDraft).length>0||dirty||layoutDirty||tireDirty||boltsDirty||poseUnsaved()||makerDirty();
+onbeforeunload=e=>{if(window.studioUnsaved()){e.preventDefault(); e.returnValue=""}};
 async function fillCars(pick){
   const v=(await api("/api/vehicles")).vehicles; vehicles=v; copies=Object.fromEntries(v.filter(x=>x.base).map(x=>[x.name,x.base]));
   for(const id of ["#car","#from"]) $(id).innerHTML=id==="#from"?'<option value="">choose...</option>':"";
   for(const x of v){for(const id of ["#car","#from"]){const o=document.createElement("option"); o.value=x.name; o.textContent=x.name+(x.base?" (copy of "+x.base+")":"")+(x.changed&&id==="#car"?" (changed)":""); $(id).append(o)}}
   vehicleNames=v.map(x=>x.name); return pick&&vehicleNames.includes(pick)?pick:v[0].name}
 let copies={}, vehicles=[];
-const showCopyButtons=()=>{$("#delcopy").hidden=!copies[current]; $("#carname").textContent=current+(copies[current]?" (copy of "+copies[current]+")":"")};
-$("#copy").onclick=async()=>{ if(dirty&&!confirm("Discard unsaved changes?")) return;
-  const name=prompt("Name of the new vehicle (letters and numbers, up to 16):",current+"2"); if(!name) return;
-  try{const from=current; await api("/api/vehicle-copy",{base:from,name}); const n=await fillCars(name.trim()); await load(n); $("#car").value=n; showCopyButtons();
-    say(n+" is a copy of "+from+". Change its numbers, then in the game it is the last vehicle on the vehicle select screen.")}catch(e){say(e.message)}};
+const showCopyButtons=()=>{$("#delcopy").hidden=!copies[current]; $("#carname").textContent=current+(copies[current]?" (from "+copies[current]+")":""); $("#more").open=false};
+$("#copy").onclick=()=>{ if(window.studioUnsaved()&&!confirm("Leave without saving the changes to "+current+"?")) return; forget(); showNew(current).catch(e=>say(e.message))};
+addEventListener("pointerdown",e=>{const m=$("#more"); if(m.open&&!m.contains(e.target)) m.open=false});
+const forget=()=>{dirty=false; layoutDirty=false; boltsDirty=false; tireDirty=false; pose=null; layout=null; bolts=null; tires=null; riderWant=null; stopPoseAnim(); stopKeyAnim()};
 $("#delcopy").onclick=async()=>{ if(!confirm("Delete "+current+" and all its files? This cannot be undone.")) return;
   try{await api("/api/vehicle-delete/"+encodeURIComponent(current),{}); const gone=current; current=""; await showGallery(); say("Deleted "+gone+".")}catch(e){say(e.message)}};
 (async()=>{

@@ -110,7 +110,8 @@ class StudioTest(unittest.TestCase):
                 self.assertTrue(left and all(not parts.bodywork(p[3]) for p in left))
                 menu = editor.menu_model(name).read_bytes()
                 hidden = 0
-                for h in spec["hide"]:
+                spec["hide"] = [h for h in parts.HIDE if h != "arms" or name != "ATC"]     # its fork is held otherwise there
+                for h in set(spec["hide"]) - {"bodywork"}:  # "body" is the same file, all of it
                     for part in parts.HIDE[h]:
                         f = editor.disc(name, part + ".rom")
                         if f.is_file():

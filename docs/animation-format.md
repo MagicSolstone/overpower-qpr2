@@ -285,3 +285,12 @@ pose (hands under the bars, feet under the pegs). They are changes on top of the
 `R = parent * key * base`, position = base + key, **and the root too** (base root + key; the earlier rule used the
 sitting pose's root, which is 0.13 m lower than the base pose's). With that, key 0 of every flag-1 file equals the base
 pose and the ankles stay at the pegs (-0.64 m in the skeleton's frame) in all keys. The server now sends `flag` per file.
+
+## Which riding keys the game uses (December 2026, tested in races)
+
+Of the three riding files only keys 1 and 2 of `leen_back` and `leen_forward` show in a race. Key 1 is the seat and is the same in both files; key 2 is
+the full lean. Their last key and `sit_up` changed nothing we could see. So the Studio's Rider pose page (`tools/posing.js`) has three poses, Sitting,
+Leaning back and Leaning forward, and keeps the seat the same in both files. Hands and feet stay where they are put; the arms and legs are worked out.
+
+A vehicle's own animations (`Animations/Vehicle/<Vehicle>/...`) used to be ignored for added vehicles: `vehicle_pose.c` stopped at the game's eleven.
+It now takes the count from the game's name table, which holds the added ones too.

@@ -38,7 +38,7 @@ For split screen, plug in every controller before pressing Play.
   (haze, glow, colour grading, richer sky). Each is explained in the launcher.
 - New sound mixer, volume sliders, button pictures for Xbox, PlayStation or Nintendo pads.
 - Controller deadzone, steering feel and trigger settings; button remapping (Pads page); keyboard play.
-- Optional **mods**, made with the built-in **Studio** (beta; the launcher's Map editor button opens it in
+- Optional **mods**, made with the built-in **Studio** (beta; the launcher's home page opens it in
   your web browser; it runs only on your PC): your own maps (large ones too), vehicle changes and paint,
   new riders, your own songs and sound clips, and a Library for your models and pictures. Wheels and vehicle parts can
   be downloaded for Blender as a starting point.

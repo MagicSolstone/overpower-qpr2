@@ -21,7 +21,7 @@
 #define SETUP_OBJECT  0x1D8634u
 #define VEHICLE_ARRAY 0x1DA128u
 #define RECORD_SIZE   0x478u
-#define VEHICLES      11u
+#define VEHICLE_COUNT 0x1CE4B8u     /* how many names the game's table holds: eleven, and the ones vehicles_ext.c adds */
 
 void xbox_set_vehicle_resolver(const char *(*resolver)(void));
 
@@ -39,7 +39,7 @@ const char *VehiclePose_Name(void)
     if (!plausible(setup) || !plausible(base))
         return NULL;
     index = G32(setup + 0x38);
-    if (index >= VEHICLES)
+    if (index >= G32(VEHICLE_COUNT))
         return NULL;
     p = G32(base + index * RECORD_SIZE + 0x1C);
     if (!plausible(p))

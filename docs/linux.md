@@ -60,13 +60,13 @@ thread at least a 2 MB stack.
 `tools/menu_drive_linux.py` runs the game on a virtual display (Xvfb) and drives
 its menus by key presses, taking screenshots. See `docs/menus.md`.
 
-## Map editor on Linux
+## The Studio on Linux
 
-The download carries the map editor (`tools/track_editor.py` and its helpers) and
+The download carries the Studio (`tools/track_editor.py` and its helpers) and
 the MIT-licensed unpacker it needs (`tools/bahhhd_extract.py`, from the recomp,
-licence beside it). The first time you press **MAP EDITOR** the launcher unpacks the
+licence beside it). The first time you open it from the home page the launcher unpacks the
 game's `ATV.BAD` into `game/ATV` in your data folder (about ten seconds, 200 MB),
 then opens the editor in your browser. Tracks it makes go to `mods/tracks` in the
-data folder, where the game and the Mods tab look. Checked headless on a copy of the
+data folder, where the game and the Mods page look. Checked headless on a copy of the
 data folder: unpack, editor page and track list. Not checked: editing and saving a
 track from a real browser on Linux.

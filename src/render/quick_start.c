@@ -288,7 +288,7 @@ int QuickStart_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t 
         place[3] = 0.64f * (4.0f / 3.0f) * (float)h / (float)w;
     } else {
         snprintf(line, sizeof line, "%.22s", s_map);
-        Overlay_Text(pixels, w, h, 24, 78, "OPENING YOUR MAP", DIM, 1);
+        Overlay_Text(pixels, w, h, 24, 78, getenv("QPR2_VEHICLE_PICK") ? "OPENING YOUR VEHICLE" : getenv("QPR2_RIDER_PICK") ? "OPENING YOUR RIDER" : "OPENING YOUR MAP", DIM, 1);
         Overlay_Text(pixels, w, h, 24, 92, line, PICK, 2);
         Overlay_Text(pixels, w, h, 24, 180, "B: STOP, AND SHOW THE MENUS", DIM, 1);
         place[0] = place[1] = 0;

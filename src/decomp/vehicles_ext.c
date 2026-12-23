@@ -393,3 +393,70 @@ const char *Vehicles_NameOf(int index)
     uint32_t n = table_name((uint32_t)index);
     return n ? (const char *)XBOX_PTR(n) : "";
 }
+
+/* QPR2_VEHICLE_PICK=<name>, the Studio's "Try it in the game": the vehicle the menus have chosen (the player's race
+ * setup, +0x38) becomes that one while the quick start goes through them. */
+void Vehicles_QuickPick(void)
+{
+    const char *wanted = getenv("QPR2_VEHICLE_PICK");
+    uint32_t setup = MEM32(0x001D8634u);
+    int i;
+
+    if (!wanted || !*wanted || setup < 0x10000u || setup > 0x3FFFB00u)
+        return;
+    for (i = 0; i < Vehicles_Count(); i++)
+        if (!strcmp(Vehicles_NameOf(i), wanted)) {
+            if (MEM32(setup + 0x38u) != (uint32_t)i)
+                fprintf(stderr, "[VEHICLES] %s chosen in place of number %u\n", wanted, MEM32(setup + 0x38u));
+            MEM32(setup + 0x38u) = (uint32_t)i;
+        }
+}
+
+/* sub_0001A590: where a quad's (ecx) exhaust smoke comes from, in the quad's own space: the record's
+ * "exhauston" place while its engine pushes (engine +0x1A18), "exhaustoff" otherwise. The game asks once
+ * for each puff and for each burst of flame.
+ *
+ * A PC addition: a vehicle with more exhausts has more points in its .pts, "exhaustonsmoke2centre" and
+ * "exhaustoffsmoke2centre" and on (the vehicle Studio writes them, vehicles.with_smoke), and each puff
+ * takes one of the places by chance: taking turns would give two quads in step one exhaust each. The
+ * added points already have the game's +0x54 (0, -0.42, 0) in them, so they are used as they are. */
+#define POINT 0x50u
+#define GAME_POINTS 29u
+#define MOST_PLACES 8u
+
+static uint32_t added_place(uint32_t record, int on)
+{
+    static uint32_t chance = 0x2545F491u;       /* its own, so that the game's random numbers stay as they were */
+    uint32_t points = MEM32(record + 4u), first, count, i, places[MOST_PLACES], found = 1;
+    const char *like = on ? "exhaustonsmoke" : "exhaustoffsmoke";
+    size_t length = strlen(like);
+
+    if (!points)
+        return 0;
+    first = MEM32(points);
+    count = MEM32(points + 4u);
+    if (!first || count <= GAME_POINTS || count > 200u)
+        return 0;
+    places[0] = 0;
+    for (i = GAME_POINTS; i < count && found < MOST_PLACES; i++) {
+        uint32_t at = first + i * POINT;
+        const char *name = (const char *)XBOX_PTR(at);
+
+        if (!strncmp(name, like, length) && name[length] >= '2' && name[length] <= '9')
+            places[found++] = at + 0x20u;
+    }
+    chance ^= chance << 13;
+    chance ^= chance >> 17;
+    chance ^= chance << 5;
+    return places[(chance >> 8) % found];
+}
+
+void decomp_0001A590(void)
+{
+    uint32_t quad = g_ecx, record = MEM32(quad + 0xEE0u);
+    int on = MEM32(MEM32(quad + 0xAB0u) + 0x1A18u) != 0;
+    uint32_t added = added_place(record, on);
+
+    g_eax = added ? added : record + (on ? 0x60u : 0x6Cu);
+    g_esp += 4u;                            /* ret */
+}

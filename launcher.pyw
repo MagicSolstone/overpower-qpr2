@@ -9,6 +9,7 @@ game files are used or shipped.
 import ctypes
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -62,11 +63,13 @@ def release_version():
 
 
 VERSION = release_version()
+NAME = "Overpower Racing"
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 TRACKS_DIR = os.path.join(DATA, "mods", "tracks")      # where installed tracks live
 SAVE_DIR = os.path.join(RECOMP, "hdd")                 # the game runs from there
 
 BACK, PANEL, FIELD = "#101218", "#171a22", "#232834"
+SIDE, HOVER = "#0b0d12", "#2e3443"                      # the menu at the left; what the mouse is over
 TEXT, DIM, FAINT = "#eef0f5", "#9aa3b6", "#5b6374"
 ACCENT, ACCENT_HI = "#ff7a1a", "#ff9a4d"
 
@@ -87,6 +90,14 @@ def simple(name, *pairs):
     return [(text, value, {name: value}) for text, value in pairs]
 
 
+# The three buttons at the top of Graphics: each sets these at once (the frame rate stays as it is).
+NO_EFFECTS = {"atmos": "0", "bloom": "0", "grade": "0", "fxaa": "0", "sharpen": "0", "skylook": "0"}
+LOOKS = (("Like the console", dict(NO_EFFECTS, size="1", view="1", aniso="0", aspect="4:3")),
+         ("Sharp", dict(NO_EFFECTS, size="auto", view="2", aniso="16")),
+         ("Sharp with effects", {"size": "auto", "view": "2", "aniso": "16", "atmos": "1", "bloom": "1", "grade": "1",
+                                 "fxaa": "1", "sharpen": "1", "skylook": "1"}))
+
+
 def rate(value):
     # The race steps once per frame, so both move together to keep its speed.
     return (value if value.isdigit() else "Match my screen", value, {"QPR2_FRAME_RATE": value, "QPR2_PHYSICS_RATE": value})
@@ -104,6 +115,9 @@ def buffers(text, value, count, samples):
 
 PAGES = (
     ("Graphics", (
+        {"kind": "looks", "key": "h_looks", "label": "Quick choice", "default": None,
+         "hint": "Sets resolution, view distance, texture sharpness and the Effects page in one go. The two sharp ones "
+                 "also pick 16:9 on a wide screen. Everything can still be changed on its own."},
         # Linux has only Vulkan, so the choice is hidden there (and the old Original renderer is gone).
         dict(choice("renderer", "Renderer", "ours",
                "Vulkan is the main renderer and the only one with the extra effects and "
@@ -150,7 +164,7 @@ PAGES = (
     )),
     ("Effects", (
         choice("atmos", "Atmosphere", "0", "Extra haze and light drawn over the finished picture; it changes "
-               "nothing in the game itself. Subtle fades the far distance into the sky's colour, "
+               "nothing in the game itself. Subtle fades the far distance into the sky's color, "
                "so big maps feel deeper. Rich also adds soft light shafts coming from the bright "
                "parts of the sky. Can wash out very bright tracks. A small cost in speed.",
                *simple("QPR2_ATMOSPHERE", ("Off", "0"), ("Subtle", "1"), ("Rich", "2"))),
@@ -158,7 +172,7 @@ PAGES = (
                "glow, like a camera lens. Strong looks dramatic but can blow out sunny tracks. "
                "Races only; the sky and the on-screen display are left alone.",
                *simple("QPR2_BLOOM", ("Off", "0"), ("Soft", "1"), ("Strong", "2"))),
-        choice("grade", "Colour and contrast", "0", "A little more contrast and colour, "
+        choice("grade", "Color and contrast", "0", "A little more contrast and color, "
                "and slightly darker corners (vignette), the way a film is graded. Subtle is a "
                "gentle lift; Strong is a bolder look. Races only. Almost free.",
                *simple("QPR2_GRADE", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
@@ -171,7 +185,7 @@ PAGES = (
                "dirt, grass and decals, that smoothing and scaling soften. Subtle is natural; "
                "Strong can show halos around edges. Races only. Pairs well with Edge smoothing.",
                *simple("QPR2_SHARPEN", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
-        choice("skylook", "Sky", "0", "Makes the sky richer: clouds stand out more, colours "
+        choice("skylook", "Sky", "0", "Makes the sky richer: clouds stand out more, colors "
                "deepen, and the blue darkens toward the top. Strong can look grainy on some skies. "
                "Races only.",
                *simple("QPR2_SKY", ("Off", "0"), ("Subtle", "1"), ("Strong", "2"))),
@@ -192,14 +206,14 @@ PAGES = (
          "hint": "How loud the whole game is. Takes effect the next time you press "
                  "Play.", "env": "RECOMP_AUDIO_VOLUME"},
         choice("engine", "Sound effects", "new",
-               "New plays engines, tyres and crashes with this project's own "
+               "New plays engines, tires and crashes with this project's own "
                "mixer. Original is the console's sound chip. Music is the same.",
                ("Original", "original", {"QPR2_SOUND": "original"}),
                ("New", "new", {"QPR2_SOUND": "new"})),
         {"kind": "slider", "key": "music_volume", "label": "Music",
          "default": 100, "hint": "Only with the new sound.",
          "env": "QPR2_MUSIC_VOLUME"},
-        {"kind": "slider", "key": "engine_volume", "label": "Engines and tyres",
+        {"kind": "slider", "key": "engine_volume", "label": "Engines and tires",
          "default": 100, "hint": "Only with the new sound effects.",
          "env": "QPR2_ENGINE_VOLUME"},
         {"kind": "slider", "key": "effects_volume", "label": "Hits and crashes",
@@ -603,6 +617,8 @@ class Launcher:
         self.editor = None              # (process, port) once it was opened
         self.pick = {}                  # the Studio's test: what to add to the game's settings
         self.testing = None             # the game it started, while that runs
+        self.editor_path = "/"          # the Studio page to open
+        self.unpacking = False
         window.after(700, self.watch_requests)
         self.read_to = 0
         self.choices = load_choices()
@@ -611,9 +627,14 @@ class Launcher:
         if self.choices["renderer"] != "ours":
             self.choices["rate"] = "60"
         self.scale = window.winfo_fpixels("1i") / 96.0
+        # a screen too small for the window (a phone's remote screen, a TV at 150%): all of it smaller, texts too
+        room = min(window.winfo_screenwidth() / 928.0, (window.winfo_screenheight() - 80) / 648.0)
+        if room < self.scale:
+            self.scale = max(.6, room)
+            window.tk.call("tk", "scaling", self.scale * 96 / 72)
         px = self.px
 
-        window.title(("Overpower Racing " + VERSION).strip())
+        window.title((NAME + " " + VERSION).strip())
         self.set_icon(window)
         window.configure(bg=BACK)
         window.resizable(True, True)
@@ -624,76 +645,101 @@ class Launcher:
                         bordercolor=BACK, lightcolor=ACCENT, darkcolor=ACCENT,
                         thickness=px(4))
 
-        self.banner(window).pack()
-        tabs = tk.Frame(window, bg=BACK)
-        tabs.pack(fill="x", padx=px(20))
-        body = tk.Frame(window, bg=PANEL, height=px(356), width=px(520))
-        body.pack(padx=px(20), fill="both", expand=True)
-        body.pack_propagate(False)
-        self.hint = tk.Label(window, bg=BACK, fg=DIM, font=("Segoe UI", 9), height=4,
-                             wraplength=px(516), justify="left", anchor="nw")
-        self.hint.pack(fill="x", padx=px(20), pady=(px(6), 0))
-        # the help text wraps at the window's width, and has room for the longest of them
-        window.bind("<Configure>", lambda e: self.hint.configure(
-            wraplength=max(px(300), window.winfo_width() - px(44))) if e.widget is window else None,
-            add="+")
+        # the menu at the left: the pages, and Play always in reach
+        side = tk.Frame(window, bg=SIDE, width=px(196))
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        tk.Label(side, text="OVERPOWER\nRACING", bg=SIDE, fg=TEXT, justify="left", anchor="w",
+                 font=("Segoe UI Black", 15, "italic")).pack(fill="x", padx=px(18), pady=(px(16), 0))
+        tk.Label(side, text=("version " + VERSION) if VERSION else "", bg=SIDE, fg=FAINT, anchor="w",
+                 font=("Segoe UI", 8)).pack(fill="x", padx=px(18), pady=(0, px(10)))
+        self.play_button = self.flat(side, "PLAY", self.play, bg=ACCENT, fg="#160a00",
+                                     hover=ACCENT_HI, font=("Segoe UI", 16, "bold italic"), pady=px(6))
+        self.play_button.pack(side="bottom", fill="x", padx=px(14), pady=px(14))
 
-        self.pages, self.tabs = {}, {}
-        for name in [name for name, _ in PAGES] + ["Mods", "Game files"]:
-            tab = tk.Frame(tabs, bg=BACK)
-            tab.pack(side="left", padx=(0, px(4)))
-            button = self.flat(tab, name.upper(), lambda n=name: self.show(n),
-                               font=("Segoe UI Semibold", 10), padx=px(14), pady=px(6))
-            button.pack()
-            line = tk.Frame(tab, height=px(3), bg=BACK)
-            line.pack(fill="x")
-            self.tabs[name] = (button, line)
-            self.pages[name] = tk.Frame(body, bg=PANEL)
+        # beside it: the page's name, the page, what the row under the mouse does, and what is going on
+        right = tk.Frame(window, bg=BACK)
+        right.pack(side="left", fill="both", expand=True)
+        head = self.head = tk.Frame(right, bg=BACK)
+        head.pack(fill="x", padx=px(22), pady=(px(16), px(10)))
+        self.title = tk.Label(head, bg=BACK, fg=TEXT, font=("Segoe UI Semibold", 16), anchor="w")
+        self.title.pack(side="left")
+        self.reset_button = self.flat(head, "Reset this page", self.reset_page, bg=FIELD, fg=TEXT, hover=HOVER,
+                                      font=("Segoe UI", 9), padx=px(12), pady=px(2))
+        foot = tk.Frame(right, bg=BACK)
+        foot.pack(side="bottom", fill="x", padx=px(22), pady=(px(4), px(12)))
+        strip = tk.Frame(foot, bg=BACK, height=px(6))
+        strip.pack(side="bottom", fill="x")
+        strip.pack_propagate(False)        # keeps its place while the bar is hidden
+        self.bar = ttk.Progressbar(strip, mode="indeterminate",
+                                   style="Q.Horizontal.TProgressbar")
+        self.status = tk.Label(foot, bg=BACK, fg=TEXT, font=("Segoe UI", 10),
+                               wraplength=px(640), anchor="w", justify="left")
+        self.status.pack(side="bottom", fill="x", pady=(0, px(4)))
+        self.hint = tk.Label(foot, bg=BACK, fg=DIM, font=("Segoe UI", 9), height=3,
+                             wraplength=px(640), justify="left", anchor="nw")
+        body = self.body = tk.Frame(right, bg=PANEL, height=px(452), width=px(684))
+        body.pack(padx=px(22), fill="both", expand=True)
+        body.pack_propagate(False)
+        # the texts wrap at the window's width
+        right.bind("<Configure>", lambda e: [label.configure(wraplength=max(px(300), e.width - px(48)))
+                                             for label in (self.hint, self.status)] if e.widget is right else None)
+
+        self.pages, self.tabs, self.page = {}, {}, ""
+        for title, names in (("", ["Home"]), ("SETTINGS", sorted((name for name, _ in PAGES), key=lambda n: n in ("Advanced", "System"))), ("YOUR GAME", ["Mods", "Game files"])):
+            if title:
+                tk.Label(side, text=title, bg=SIDE, fg=FAINT, anchor="w", font=("Segoe UI Semibold", 8)).pack(
+                    fill="x", padx=px(18), pady=(px(11), px(3)))
+            for name in names:
+                tab = tk.Frame(side, bg=SIDE)
+                tab.pack(fill="x")
+                line = tk.Frame(tab, width=px(4), bg=SIDE)
+                line.pack(side="left", fill="y")
+                button = self.flat(tab, name, lambda n=name: self.show(n), bg=SIDE, anchor="w",
+                                   font=("Segoe UI Semibold", 10), padx=px(13), pady=px(3))
+                button.pack(side="left", fill="x", expand=True)
+                self.lit(button, lambda n=name: PANEL if n == self.page else SIDE, "#151922")
+                self.tabs[name] = (button, line)
+                self.pages[name] = tk.Frame(body, bg=BACK if name == "Home" else PANEL)
+        self.home_page(self.pages["Home"])
         self.files_page(self.pages["Game files"])
         self.mods_page(self.pages["Mods"])
         for name, settings in PAGES:
             shown = [s for s in settings if not s.get("hidden")]
             inner = self.pages[name]
-            if len(shown) > 9:              # more rows than the page is tall: scroll
+            if len(shown) > 11 or self.scale < .8:      # more rows than the page is tall (small texts round up): scroll
                 inner = self.scrolling(self.pages[name])
             inner.columnconfigure(1, weight=1)
+            inner.rowconfigure(99, minsize=px(8))
             for row, setting in enumerate(shown):
                 self.add_row(inner, row, setting)
 
-        self.status = tk.Label(window, bg=BACK, fg=TEXT, font=("Segoe UI", 10),
-                               wraplength=px(516), anchor="w", justify="left")
-        self.status.pack(fill="x", padx=px(20))
-        strip = tk.Frame(window, bg=BACK, height=px(6), width=px(520))
-        strip.pack(padx=px(20), pady=px(4))
-        strip.pack_propagate(False)        # keeps its place while the bar is hidden
-        self.bar = ttk.Progressbar(strip, mode="indeterminate",
-                                   style="Q.Horizontal.TProgressbar")
-        buttons = tk.Frame(window, bg=BACK)
-        buttons.pack(fill="x", padx=px(20), pady=(px(2), px(16)))
-        self.editor_button = self.flat(buttons, "MAP EDITOR (BETA)", self.open_editor, bg=FIELD,
-                                       fg=TEXT, hover="#2e3443",
-                                       font=("Segoe UI Semibold", 10), padx=px(16))
-        self.editor_button.pack(side="right", fill="y", padx=(px(8), 0))
-        self.play_button = self.flat(buttons, "PLAY", self.play, bg=ACCENT, fg="#160a00",
-                                     hover=ACCENT_HI, font=("Segoe UI", 16, "bold italic"),
-                                     pady=px(5))
-        self.play_button.pack(side="left", fill="x", expand=True)
-
-        self.show(PAGES[0][0] if installed() else "Game files")
+        self.show("Home" if installed() else "Game files")
         self.refresh()
-        window.update_idletasks()           # the least it can shrink to: the size it opened at
-        window.minsize(window.winfo_reqwidth(), window.winfo_reqheight())
+        # one size for every page; the least it can shrink to, on a small screen less
+        size = min(px(928), window.winfo_screenwidth()), min(px(648), window.winfo_screenheight() - 80)
+        window.geometry("%dx%d" % size)
+        window.minsize(*size)
 
     def px(self, n):
         return int(round(n * self.scale))
 
     def flat(self, parent, text, command, bg=BACK, fg=DIM, hover=None, **options):
-        return tk.Button(parent, text=text, command=command, bg=bg, fg=fg, bd=0,
-                         relief="flat", activebackground=hover or bg,
-                         activeforeground=TEXT if bg == BACK else fg,
-                         disabledforeground=FAINT, cursor="hand2",
-                         highlightthickness=1, highlightbackground=parent["bg"],
-                         highlightcolor=ACCENT_HI, **options)
+        button = tk.Button(parent, text=text, command=command, bg=bg, fg=fg, bd=0,
+                           relief="flat", activebackground=hover or bg,
+                           activeforeground=TEXT if bg in (BACK, SIDE) else fg,
+                           disabledforeground=FAINT, cursor="hand2",
+                           highlightthickness=1, highlightbackground=parent["bg"],
+                           highlightcolor=ACCENT_HI, **options)
+        if hover:
+            self.lit(button, lambda: (ACCENT if button is getattr(self, "play_button", None) else bg), hover)
+        return button
+
+    @staticmethod
+    def lit(widget, rest, over):
+        """Lights a button up while the mouse is on it; rest(): its colour otherwise."""
+        widget.bind("<Enter>", lambda _: widget["state"] == "normal" and widget.configure(bg=over), add="+")
+        widget.bind("<Leave>", lambda _: widget["state"] == "normal" and widget.configure(bg=rest()), add="+")
 
     def set_icon(self, window):
         """Our mark in the title bar and the taskbar, instead of the default feather."""
@@ -707,33 +753,190 @@ class Launcher:
         except Exception:           # no icon is better than no launcher
             pass
 
-    def banner(self, window):
-        """The title strip, drawn here: a dusk sky, dunes and speed stripes."""
-        px, width, height = self.px, self.px(560), self.px(108)
-        art = tk.Canvas(window, width=width, height=height, bg=BACK, highlightthickness=0)
+    def home_page(self, page):
+        """The way in: the picture, and the Studio's sections."""
+        px = self.px
+        art = tk.Canvas(page, height=px(168), width=px(300), bg=BACK, highlightthickness=0)
+        art.pack(fill="both", expand=True)
+        art.bind("<Configure>", lambda e: self.banner(art, e.width, e.height))
+        tk.Label(page, text="MAKE YOUR OWN", bg=BACK, fg=ACCENT_HI, anchor="w",
+                 font=("Segoe UI Semibold", 9)).pack(fill="x", pady=(px(14), px(6)))
+        cards = tk.Frame(page, bg=BACK)
+        cards.pack(fill="x")
+        self.cards = {}
+        for i, (name, path, text) in enumerate((
+                ("Maps", "/", "Race tracks and free-roam maps, up to 10 km wide"),
+                ("Vehicles", "/vehicles", "Quads, mowers, karts: body, parts, tires, handling"),
+                ("Riders", "/riders", "Build a character from bodies, clothes and hats"),
+                ("Music and sounds", "/music", "Your own songs, engines and voices"))):
+            card = tk.Frame(cards, bg=PANEL, cursor="hand2", highlightthickness=1, highlightbackground=PANEL,
+                            highlightcolor=ACCENT_HI, takefocus=1)
+            card.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else px(5), px(5) if i % 2 == 0 else 0),
+                      pady=(0, px(10)))
+            picture = tk.Canvas(card, width=px(56), height=px(56), bg=PANEL, highlightthickness=0)
+            picture.pack(side="left", padx=(px(14), px(12)), pady=px(14))
+            self.card_picture(picture, name)
+            words = tk.Frame(card, bg=PANEL)
+            words.pack(side="left", fill="both", expand=True, pady=px(12), padx=(0, px(10)))
+            top = tk.Frame(words, bg=PANEL)
+            top.pack(fill="x")
+            title = tk.Label(top, text=name, bg=PANEL, fg=TEXT, anchor="w", font=("Segoe UI Semibold", 12))
+            title.pack(side="left")
+            count = tk.Label(top, bg=PANEL, fg=ACCENT_HI, anchor="e", font=("Segoe UI Semibold", 9))
+            count.pack(side="right")
+            about = tk.Label(words, text=text, bg=PANEL, fg=DIM, anchor="nw", justify="left", wraplength=px(212),
+                             font=("Segoe UI", 9))
+            about.pack(fill="both", expand=True)
+            parts = (card, picture, words, top, title, count, about)
+            for part in parts:
+                part.bind("<Button-1>", lambda _, p=path: self.open_editor(p))
+            for event in ("<Return>", "<space>"):
+                card.bind(event, lambda _, p=path: self.open_editor(p))
+
+            def tint(colour, parts=parts):
+                for part in parts:
+                    part.configure(bg=colour)
+            card.bind("<Enter>", lambda _, t=tint: t("#1f2430"))
+
+            def left(event, card=card, tint=tint):          # onto one of its own words is not leaving it
+                under = card.winfo_containing(event.x_root, event.y_root)
+                if not str(under or "").startswith(str(card)):
+                    tint(PANEL)
+            card.bind("<Leave>", left)
+            self.cards[name] = count
+        for k in (0, 1):
+            cards.columnconfigure(k, weight=1, uniform="cards")
+            cards.rowconfigure(k, weight=1, uniform="cards")
+
+    def card_picture(self, art, name):
+        """A small drawing for a card, on a 56 by 56 canvas."""
+        k = self.px(56) / 56.0
+        at = lambda *numbers: [n * k for n in numbers]
+        dark = "#160a00"
+        art.create_polygon(*at(6, 0, 50, 0, 56, 6, 56, 50, 50, 56, 6, 56, 0, 50, 0, 6), fill="#3a2414", outline="")
+        if name == "Maps":
+            art.create_polygon(*at(6, 44, 20, 20, 30, 34, 38, 26, 50, 44), fill=ACCENT, outline="")
+            art.create_oval(*at(36, 10, 45, 19), fill="#ffd08a", outline="")
+            art.create_line(*at(14, 50, 24, 42, 32, 46, 42, 38), fill=TEXT, width=2.4 * k, smooth=True)
+        elif name == "Vehicles":
+            art.create_polygon(*at(10, 32, 18, 24, 34, 24, 40, 18, 44, 18, 42, 26, 48, 32, 44, 36, 12, 36), fill=ACCENT, outline="")
+            for x in (16, 41):
+                art.create_oval(*at(x - 9, 28, x + 9, 46), fill=dark, outline=TEXT, width=2 * k)
+                art.create_oval(*at(x - 3, 34, x + 3, 40), fill=TEXT, outline="")
+        elif name == "Riders":
+            art.create_polygon(*at(10, 52, 14, 38, 24, 33, 32, 33, 42, 38, 46, 52), fill=ACCENT, outline="")
+            art.create_oval(*at(17, 8, 39, 32), fill="#d9a27c", outline="")
+            art.create_arc(*at(15, 5, 41, 33), start=0, extent=180, fill=ACCENT, outline="")
+            art.create_rectangle(*at(15, 17, 41, 21), fill=TEXT, outline="")
+        else:
+            art.create_line(*at(22, 41, 22, 14, 42, 10, 42, 36), fill=TEXT, width=3 * k)
+            for x, y in ((17, 42), (37, 37)):
+                art.create_oval(*at(x - 6, y - 5, x + 6, y + 5), fill=ACCENT, outline="")
+
+    def count_made(self):
+        """What there is of your own, on the cards."""
+        def lines(name):
+            try:
+                with open(os.path.join(DATA, "mods", "files", name), encoding="utf-8") as f:
+                    return sum("=" in line and not line.lstrip().startswith("#") for line in f)
+            except OSError:
+                return 0
+        maps = len(glob.glob(os.path.join(TRACKS_DIR, "*", "track.json")))
+        for name, n in (("Maps", maps), ("Vehicles", lines("vehicles.txt")), ("Riders", lines("riders.txt"))):
+            self.cards[name]["text"] = "%d of yours" % n if n else ""
+
+    def banner(self, art, width, height):
+        """The home page's picture, drawn here: a dusk sky, dunes, a quad jumping and speed stripes."""
+        k = max(.5, min(height / 168.0, width / 684.0))
+        drop = height - 168 * k                             # a taller picture has more sky
+        art.delete("all")
         for y in range(height):
             t = y / height
             art.create_line(0, y, width, y, fill="#%02x%02x%02x" % (
-                int(22 + 80 * t * t), int(20 + 22 * t * t), int(34 - 6 * t)))
-        art.create_oval(px(392), px(58), px(462), px(128), fill="#ff8a2a", outline="")
-        art.create_polygon(0, height, 0, px(92), px(130), px(78), px(300), px(102),
-                           px(430), px(80), width, px(96), width, height,
-                           fill="#1d1216", outline="")
-        art.create_polygon(px(180), height, px(330), px(90), px(470), height,
-                           fill="#140e13", outline="")
+                int(22 + 96 * t * t), int(20 + 28 * t * t), int(40 - 10 * t)))
+        right = width - 684 * k                             # what stands at the right moves with the width
+        at = lambda *numbers: [n * k + (drop if i % 2 else right) for i, n in enumerate(numbers)]
+        art.create_oval(*at(438, 62, 558, 182), fill="#ff8a2a", outline="")
+        art.create_oval(*at(450, 74, 546, 170), fill="#ffa24d", outline="")
+        art.create_polygon(0, height, 0, drop + 128 * k, 150 * k, drop + 112 * k, *at(330, 146, 470, 122, 700, 150, 700, 168), fill="#2a171a", outline="", smooth=False)
+        art.create_polygon(0, height, 0, drop + 150 * k, *at(200, 160, 400, 128, 452, 136, 500, 168), fill="#140e13", outline="")
         for i, colour in enumerate((ACCENT, "#ffb067", ACCENT)):
-            x = px(494 + i * 22)
-            art.create_polygon(x + px(34), 0, x + px(46), 0, x - px(10), height,
-                               x - px(22), height, fill=colour, outline="")
-        art.create_polygon(0, height, width, height, width, height - px(5), 0,
-                           height - px(2), fill=BACK, outline="")
-        art.create_text(px(22), px(16), text="O V E R P O W E R   R A C I N G", anchor="nw", fill=ACCENT_HI,
-                        font=("Segoe UI", 10, "bold"))
-        for dx, colour in ((px(3), "#000000"), (0, TEXT)):
-            art.create_text(px(20) + dx, px(32) + dx, text="QUAD POWER RACING 2",
-                            anchor="nw", fill=colour,
-                            font=("Segoe UI Black", 20, "italic"))
-        return art
+            x = 612 + i * 24
+            lean = drop / k * 50 / 168                      # on up to the picture's top
+            art.create_polygon(*at(x + 40 + lean, -drop / k, x + 54 + lean, -drop / k, x - 10, 168, x - 24, 168), fill=colour, outline="")
+        # the quad and its rider against the sun, nose up
+        a, (cx, cy) = -.24, (498, 98)
+
+        def turned(*numbers):
+            out = []
+            for x, y in zip(numbers[::2], numbers[1::2]):
+                out += [cx + x * math.cos(a) - y * math.sin(a), cy + x * math.sin(a) + y * math.cos(a)]
+            return at(*out)
+        ink = "#0d0a10"
+        art.create_polygon(*turned(-40, 2, -26, -8, 4, -8, 16, -16, 26, -16, 40, -2, 34, 8, -30, 10), fill=ink, outline="")
+        art.create_line(*turned(18, -14, 12, -30), fill=ink, width=4 * k)
+        art.create_line(*turned(5, -31, 17, -27), fill=ink, width=4 * k, capstyle="round")
+        art.create_line(*turned(-16, -12, -4, -36), fill=ink, width=12 * k, capstyle="round")
+        art.create_line(*turned(-3, -36, 4, -25, 13, -29), fill=ink, width=5 * k, capstyle="round", joinstyle="round")
+        art.create_line(*turned(-14, -10, 6, -8, 2, 6), fill=ink, width=8 * k, capstyle="round", joinstyle="round")
+        x, y = turned(2, -49)
+        art.create_oval(x - 9 * k, y - 9 * k, x + 9 * k, y + 9 * k, fill=ink, outline="")
+        art.create_line(*turned(8, -53, 17, -55), fill=ink, width=4 * k, capstyle="round")
+        for wheel in (-28, 30):
+            x, y = turned(wheel, 12)
+            art.create_oval(x - 15 * k, y - 15 * k, x + 15 * k, y + 15 * k, fill=ink, outline="")
+            art.create_oval(x - 5 * k, y - 5 * k, x + 5 * k, y + 5 * k, fill="#5a3420", outline="")
+        for x, y, r in ((426, 126, 5), (414, 134, 7), (400, 131, 4), (388, 140, 6), (434, 138, 4)):       # dust
+            art.create_oval(*at(x - r, y - r, x + r, y + r), fill="#5a3420", outline="")
+        for d, colour in ((3, "#000000"), (0, TEXT)):
+            art.create_text((22 + d) * k, (44 + d) * k, text="QUAD POWER\nRACING 2", anchor="nw", fill=colour,
+                            font=("Segoe UI Black", 26, "italic"))
+        art.create_text(24 * k, 22 * k, text="O V E R P O W E R", anchor="nw", fill=ACCENT_HI, font=("Segoe UI", 10, "bold"))
+
+    def reset_page(self):
+        """Every setting of the open page as it first was."""
+        for setting in dict(PAGES)[self.page]:
+            if setting["default"] is not None and setting["kind"] in ("choice", "switch", "slider", "key"):
+                self.choices[setting["key"]] = setting["default"]
+        self.repaint()
+        self.save()
+        self.status["text"] = "%s is back to how it first was." % self.page
+
+    def repaint(self):
+        for paint in self.repaints:
+            try:
+                paint()
+            except tk.TclError:
+                pass
+
+    def add_looks(self, holder, setting):
+        """The quick choices of the Graphics page."""
+        buttons = []
+
+        def wanted(values):
+            values = dict(values)
+            if "aspect" not in values and self.window.winfo_screenwidth() > 1.5 * self.window.winfo_screenheight():
+                values["aspect"] = "16:9"
+            return values
+
+        def pick(values):
+            self.choices.update(wanted(values))
+            self.repaint()
+            self.save()
+
+        def paint():
+            for button, values in buttons:
+                on = all(self.choices[k] == v for k, v in wanted(values).items())
+                button.configure(bg=ACCENT if on else FIELD, fg="#160a00" if on else TEXT,
+                                 activebackground=ACCENT_HI if on else HOVER)
+        for text, values in LOOKS:
+            button = self.flat(holder, text, lambda v=values: pick(v), bg=FIELD, font=("Segoe UI Semibold", 9),
+                               padx=self.px(12), pady=self.px(2))
+            button.pack(side="left", padx=(self.px(4), 0))
+            self.explain(button, setting["hint"])
+            buttons.append((button, values))
+        self.repaints.append(paint)
+        paint()
 
     def explain(self, widget, text):
         for event in ("<Enter>", "<FocusIn>"):
@@ -754,7 +957,7 @@ class Launcher:
         holder.grid(row=row, column=1, sticky="e", padx=(0, px(14)))
         {"choice": self.add_choice, "switch": self.add_switch, "slider": self.add_slider,
          "key": self.add_key, "action": self.add_reset_keys,
-         "heading": self.add_heading}[setting["kind"]](holder, setting)
+         "heading": self.add_heading, "looks": self.add_looks}[setting["kind"]](holder, setting)
 
     def add_heading(self, holder, setting):
         pass
@@ -979,6 +1182,7 @@ class Launcher:
         for event in ("<Button-1>", "<space>", "<Return>"):
             pill.bind(event, flip)
         self.explain(pill, setting["hint"])
+        self.repaints.append(paint)
         paint()
 
     def add_slider(self, holder, setting):
@@ -1022,6 +1226,7 @@ class Launcher:
         track.bind("<Left>", lambda _: nudge(-5))
         track.bind("<Right>", lambda _: nudge(5))
         self.explain(track, setting["hint"])
+        self.repaints.append(paint)
         paint()
 
     def files_page(self, page):
@@ -1053,7 +1258,7 @@ class Launcher:
                       font=("Segoe UI", 9), padx=px(10)).pack(side="left", padx=(0, px(8)))
 
         self.log = tk.Text(page, bg=BACK, fg=DIM, bd=0, font=("Consolas", 8),
-                           wrap="char", state="disabled", width=10, height=5,
+                           wrap="char", state="disabled", width=10, height=5, highlightthickness=0,
                            padx=px(8), pady=px(6))
         self.log.pack(fill="both", expand=True, padx=px(16), pady=(0, px(16)))
 
@@ -1061,7 +1266,7 @@ class Launcher:
         px = self.px
         tk.Label(page, bg=PANEL, fg=TEXT, font=("Segoe UI", 10), justify="left", anchor="w",
                  wraplength=px(484),
-                 text="Tracks made in the map editor. Share one as a single file, or install "
+                 text="Maps made in the Studio. Share one as a single file, or install "
                       "one someone sent you. In the game, your race tracks follow the "
                       "originals on the track screen.").pack(fill="x", padx=px(16), pady=(px(14), px(8)))
         row = tk.Frame(page, bg=PANEL)
@@ -1098,7 +1303,7 @@ class Launcher:
             who = "  by " + t["author"] if t["author"] else ""
             self.mod_list.insert("end", "%s   (%s, %.1f MB)%s" % (t["name"], t["mode"], t["megabytes"], who))
         self.mod_note["text"] = ("" if self.mod_rows else
-                                 "No custom tracks yet. Make one in the map editor, or press Install.")
+                                 "No maps of your own yet. Make one in the Studio, or press Install.")
 
     def mod_chosen(self):
         picked = self.mod_list.curselection()
@@ -1113,15 +1318,15 @@ class Launcher:
         try:
             name = modpack.install(path, TRACKS_DIR)
         except modpack.PackError as e:
-            if "already installed" in str(e) and messagebox.askyesno("QPR2", str(e) + "\n\nReplace it?"):
+            if "already installed" in str(e) and messagebox.askyesno(NAME, str(e) + "\n\nReplace it?"):
                 try:
                     name = modpack.install(path, TRACKS_DIR, replace=True)
                 except modpack.PackError as e2:
-                    messagebox.showerror("QPR2", str(e2))
+                    messagebox.showerror(NAME, str(e2))
                     return
             else:
                 if "already installed" not in str(e):
-                    messagebox.showerror("QPR2", str(e))
+                    messagebox.showerror(NAME, str(e))
                 return
         self.mod_refresh()
         self.status["text"] = "Installed \"%s\". Restart the game to see it." % name
@@ -1140,22 +1345,22 @@ class Launcher:
                 modpack.pack(os.path.join(TRACKS_DIR, t["folder"]), path)
                 self.status["text"] = "Saved " + os.path.normpath(path)
             except (modpack.PackError, OSError) as e:
-                messagebox.showerror("QPR2", str(e))
+                messagebox.showerror(NAME, str(e))
 
     def mod_remove(self):
         import modpack
         t = self.mod_chosen()
-        if t and messagebox.askyesno("QPR2", "Remove \"%s\"? You can get it back in the Studio's Map library." % t["name"]):
+        if t and messagebox.askyesno(NAME, "Remove \"%s\"? You can get it back in the Studio's Map library." % t["name"]):
             try:
                 modpack.remove(TRACKS_DIR, t["folder"])
             except (modpack.PackError, OSError) as e:
-                messagebox.showerror("QPR2", str(e))
+                messagebox.showerror(NAME, str(e))
             self.mod_refresh()
 
     def busy_for_mods(self):
         """A running game or editor holds files open and would write over an import."""
         if self.task or (self.editor and self.editor[0].poll() is None):
-            messagebox.showinfo("QPR2", "Close the game first. If you have opened the map editor, "
+            messagebox.showinfo(NAME, "Close the game first. If the Studio is open, "
                                         "save there, then close this launcher and open it again.")
             return True
         return False
@@ -1165,7 +1370,7 @@ class Launcher:
         import threading
         import modpack
         box = tk.Toplevel(self.window, bg=PANEL)
-        box.title("QPR2")
+        box.title(NAME)
         box.resizable(False, False)
         box.transient(self.window)
         box.protocol("WM_DELETE_WINDOW", lambda: None)
@@ -1189,7 +1394,7 @@ class Launcher:
             box.destroy()
             value, error = result[0]
             if error:
-                messagebox.showerror("QPR2", error)
+                messagebox.showerror(NAME, error)
             else:
                 done(value)
 
@@ -1209,7 +1414,7 @@ class Launcher:
 
         def done(value):
             out, count = value
-            messagebox.showinfo("QPR2", "Saved %d files to\n%s\n\nIt holds some of the game's own data "
+            messagebox.showinfo(NAME, "Saved %d files to\n%s\n\nIt holds some of the game's own data "
                                         "with your changes, so keep it to your own computers."
                                 % (count, os.path.normpath(out)))
 
@@ -1223,14 +1428,14 @@ class Launcher:
                                           filetypes=[("Everything", "*" + modpack.SETUP_EXTENSION),
                                                      ("All files", "*.*")])
         if not path or not messagebox.askyesno(
-                "QPR2", "This replaces the maps, vehicles, riders, music, sounds, records and game "
+                NAME, "This replaces the maps, vehicles, riders, music, sounds, records and game "
                         "save you have here with those in the file. What you have now is moved to a "
                         "\"mods-backups\" folder, not deleted.\n\nImport?"):
             return
 
         def done(backup):
             self.mod_refresh()
-            messagebox.showinfo("QPR2", "Imported." + ("\n\nWhat you had is in\n%s"
+            messagebox.showinfo(NAME, "Imported." + ("\n\nWhat you had is in\n%s"
                                         % os.path.normpath(backup) if backup else ""))
 
         self.working("Importing...", lambda: modpack.import_setup(path, os.path.join(DATA, "mods"), SAVE_DIR), done)
@@ -1274,13 +1479,27 @@ class Launcher:
         return inner
 
     def show(self, name):
+        self.page = name
         for other, page in self.pages.items():
             page.pack_forget()
             button, line = self.tabs[other]
-            button.configure(fg=TEXT if other == name else DIM)
-            line.configure(bg=ACCENT if other == name else BACK)
+            button.configure(fg=TEXT if other == name else DIM, bg=PANEL if other == name else SIDE)
+            line.configure(bg=ACCENT if other == name else SIDE)
+        settings = name in dict(PAGES)
+        self.head.pack_forget()
+        self.hint.pack_forget()
+        self.reset_button.pack_forget()
+        if name != "Home":                      # its picture is its title
+            self.title["text"] = name
+            self.head.pack(fill="x", padx=self.px(22), pady=(self.px(16), self.px(10)), before=self.body)
+        self.body.pack_configure(pady=(self.px(20) if name == "Home" else 0, 0))
+        if settings:
+            self.reset_button.pack(side="right")
+            self.hint.pack(side="bottom", fill="x", pady=(self.px(8), self.px(2)))
         self.pages[name].pack(fill="both", expand=True)
-        self.hint.configure(text="")
+        self.hint.configure(text="Point at a setting to see what it does." if settings else "")
+        if name == "Home":
+            self.count_made()
 
     def save(self):
         self.choices["iso"] = self.iso.get().strip()
@@ -1300,8 +1519,7 @@ class Launcher:
         self.status["text"] = message
         for button, on in ((self.setup_button, not busy),
                            (self.choose_button, not busy),
-                           (self.play_button, ready and not busy),
-                           (self.editor_button, unpacked())):
+                           (self.play_button, ready and not busy)):
             button["state"] = "normal" if on else "disabled"
         self.play_button["bg"] = ACCENT if ready and not busy else FIELD
 
@@ -1314,9 +1532,9 @@ class Launcher:
         try:
             packed, frame = bundle(path)
         except OSError as error:
-            return messagebox.showinfo("QPR2", "Saved to %s\nand copied to the clipboard. It could not be packed "
+            return messagebox.showinfo(NAME, "Saved to %s\nand copied to the clipboard. It could not be packed "
                                                "together with the log (%s)." % (path, error))
-        messagebox.showinfo("QPR2", "Saved to %s\n(%.1f MB: the report, the game's log%s). Send that file if something "
+        messagebox.showinfo(NAME, "Saved to %s\n(%.1f MB: the report, the game's log%s). Send that file if something "
                                     "does not work. The report alone is also on the clipboard."
                                     % (packed, os.path.getsize(packed) / 1048576,
                                        " and the picture you saved with F8" if frame else
@@ -1400,7 +1618,7 @@ class Launcher:
     def set_up(self):
         iso = self.iso.get().strip()
         if not os.path.isfile(iso):
-            messagebox.showinfo("QPR2", "Choose your disc image first.")
+            messagebox.showinfo(NAME, "Choose your disc image first.")
             return
         self.save()
         if not WINDOWS:
@@ -1417,7 +1635,7 @@ class Launcher:
         refresh_path()
         missing = setup_from_iso.missing_tools()
         if missing:
-            if messagebox.askyesno("QPR2", "Building the game needs these free tools "
+            if messagebox.askyesno(NAME, "Building the game needs these free tools "
                                    "first:\n\n" + "\n".join(missing) + "\n\nInstall them now?"):
                 os.startfile(os.path.join(ROOT, "install-tools.cmd"))
                 self.status["text"] = "When the install window says Done, press Set up again."
@@ -1435,6 +1653,10 @@ class Launcher:
                 self.end_test()
                 if self.task is None or self.task[0].poll() is not None:
                     self.pick = {"QPR2_TRACK_PICK": wanted.get("track", "").lstrip("@"), "QPR2_TRACK_GO": "1"}
+                    if wanted.get("vehicle"):           # the Vehicle Studio's button
+                        self.pick = {"QPR2_VEHICLE_PICK": wanted["vehicle"]}
+                    if wanted.get("rider"):             # and the one on a rider's page
+                        self.pick = {"QPR2_RIDER_PICK": wanted["rider"]}
                     if wanted.get("tracks"):
                         self.pick["QPR2_TRACKS"] = wanted["tracks"]
                     self.clear_rides(wanted.get("tracks", ""))
@@ -1477,7 +1699,7 @@ class Launcher:
     def play(self):
         if game_running():
             messagebox.showinfo(
-                "QPR2",
+                NAME,
                 "The game is already running.\n\nA track you saved in the editor is read again when you "
                 "leave the race (Pause, Quit) and choose the track again. Restart alone keeps the old one.")
             return
@@ -1487,7 +1709,7 @@ class Launcher:
             env.update(self.pick)
             problem = linux.missing_pieces(env)
             if problem:
-                messagebox.showerror("QPR2", problem)
+                messagebox.showerror(NAME, problem)
                 return
             self.start("play", [str(linux.program())],
                        "Playing. The first start on a PC is slow for a few minutes.",
@@ -1511,10 +1733,17 @@ class Launcher:
                     + message)
         return message
 
-    def open_editor(self):
-        """Starts the map editor's own small web server and opens its page."""
+    def open_editor(self, path="/"):
+        """Starts the Studio's own small web server and opens a page of it."""
+        self.editor_path = path
+        if not unpacked():
+            self.show("Game files")
+            self.status["text"] = "The Studio needs the game's files first: choose your disc image, then press Set up."
+            return
+        if self.unpacking:
+            return
         if self.editor and self.editor[0].poll() is None:
-            webbrowser.open("http://127.0.0.1:%d" % self.editor[1])
+            webbrowser.open("http://127.0.0.1:%d%s" % (self.editor[1], path))
             return
         game = os.path.join(RECOMP, "game")
         if not os.path.isdir(os.path.join(game, "ATV")):
@@ -1527,7 +1756,7 @@ class Launcher:
         while building. Done once, from ATV.BAD, the first time the editor opens."""
         script = os.path.join(ROOT, "tools", "bahhhd_extract.py")
         if not os.path.exists(script):
-            self.status["text"] = "This download has no unpacker for the editor."
+            self.status["text"] = "This download has no unpacker for the Studio."
             return
         target = os.path.join(game, "ATV")
         partial = target + ".unpacking"
@@ -1537,15 +1766,15 @@ class Launcher:
             process = subprocess.Popen(
                 [python(), "-u", script, os.path.join(game, "ATV.bad"), "-o", partial],
                 stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=HIDDEN)
-        self.editor_button["state"] = "disabled"
-        self.status["text"] = "Unpacking the game's files for the editor (once, a minute or two)..."
+        self.unpacking = True
+        self.status["text"] = "Unpacking the game's files for the Studio (once, a minute or two)..."
         self.await_unpack(process, partial, target)
 
     def await_unpack(self, process, partial, target):
         if process.poll() is None:
             self.window.after(500, self.await_unpack, process, partial, target)
             return
-        self.editor_button["state"] = "normal"
+        self.unpacking = False
         if process.returncode == 0 and os.path.isdir(partial):
             os.rename(partial, target)
             self.start_editor()
@@ -1565,19 +1794,19 @@ class Launcher:
                          QPR2_GAME=os.path.join(RECOMP, "game"),
                          QPR2_PLAY_REQUEST=PLAY_REQUEST), creationflags=HIDDEN)
         self.editor = (process, port)
-        self.status["text"] = "Opening the map editor in your web browser..."
+        self.status["text"] = "Opening the Studio in your web browser..."
         self.await_editor(50)
 
     def await_editor(self, tries):
         process, port = self.editor
         if answers(port):
-            webbrowser.open("http://127.0.0.1:%d" % port)
-            self.status["text"] = ("Map editor open at http://127.0.0.1:%d. Keep this "
+            webbrowser.open("http://127.0.0.1:%d%s" % (port, self.editor_path))
+            self.status["text"] = ("The Studio is open at http://127.0.0.1:%d. Keep this "
                                    "window open while you use it." % port)
         elif process.poll() is None and tries:
             self.window.after(200, self.await_editor, tries - 1)
         else:
-            self.status["text"] = "The map editor did not start. See " + EDITOR_LOG
+            self.status["text"] = "The Studio did not start. See " + EDITOR_LOG
 
     def watch(self):
         process, what = self.task
@@ -1623,20 +1852,16 @@ class Launcher:
         iso = self.choices.get("iso", "")
         self.choices.update(load_choices())
         self.choices["iso"] = iso
-        for paint in self.repaints:
-            try:
-                paint()
-            except tk.TclError:
-                pass
+        self.repaint()
 
     def close(self):
         editing = self.editor and self.editor[0].poll() is None
         if editing and not messagebox.askokcancel(
-                "QPR2", "This also closes the map editor. Unsaved changes there are "
+                NAME, "This also closes the Studio. Unsaved changes there are "
                         "lost.\n\nClose?"):
             return
         if self.task and self.task[1] == "setup":
-            if not messagebox.askyesno("QPR2", "Stop setting up?"):
+            if not messagebox.askyesno(NAME, "Stop setting up?"):
                 return
             if WINDOWS:
                 subprocess.run(["taskkill", "/f", "/t", "/pid", str(self.task[0].pid)],

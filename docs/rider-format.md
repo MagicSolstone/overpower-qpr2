@@ -207,7 +207,7 @@ twice: `Characters\GEN\rider_<Name>.bog` and `FrontEnd\Characters\rider_<Name>.b
 
 ### Import
 
-`.obj`, `.glb` or `.gltf`, up to 4000 triangles, one picture (the model's own PNG, or one chosen for the whole
+`.obj`, `.glb` or `.gltf`, up to 6500 triangles (our own caution, `rider_mesh.LIMIT`; 5984 raced fine), one picture (the model's own PNG, or one chosen for the whole
 model) or plain material colours (made into a picture of colour squares). The picture becomes 512x512 DXT1.
 
 * **Bones** are chosen by nearest bone line, less the body's thickness there. A separate piece under 0.4 m stays
@@ -236,8 +236,24 @@ in a race.
 **Not tested**: Windows; a real Blender export (the test files were written by a script in Blender's layout); a
 `.obj` with a picture or a `.glb` with an embedded picture in the game (unit tests only); trick and celebration
 animations; replays; the podium (it has its own models); the dirt building up on an imported shape over a long race;
-two imported riders at once; more than 3890 triangles. The strip picture at the bottom of Rider Select is still the
+two imported riders at once; more than 5984 triangles. The strip picture at the bottom of Rider Select is still the
 base's, as are the rider's stats.
+
+## The rider creator (December 2026)
+
+The Riders page's **New rider** builds a character from choices. `tools/rider_maker.py` turns a description (`spec`: a choice for the
+head, hair, beard, hat, glasses, top, bottom, shoes and gloves, a list of extras, colours, and sliders) into one mesh in the arms-out pose with one bone per
+vertex, and paints its 512x512 picture; `rider_mesh.py` writes the same files an import does. The page is `tools/riders.js`.
+
+- `check(spec)` fills in what is missing and refuses what it does not know; `make(spec)` refuses more than 6500 triangles.
+- The description is kept in `rider_looks.json` in the mods home (and goes with Export all), so a rider can be opened and changed later.
+  Importing a shape or resetting it drops the description.
+- Painting by hand goes on top of the made picture. Saving the look again paints over it.
+- `QPR2_RIDER_PICK=<name>` chooses the rider in the quick start ("Try in game"): the player's race setup (`[0x001D8634]`) holds the rider's
+  number at `+0x40`, as it holds the vehicle's at `+0x38`. An added rider's number is 24 and up.
+
+Tests: `tools/test_rider_maker.py` (every choice, extra, slider end and character), `tools/test_workshop.py` (the files).
+Raced on Linux: a wizard with a robe, a knight of 5984 triangles with a cape, a bear. **Not tested**: Windows; the three on Rider Select; tricks, crashes and the podium.
 
 ## A new rider (not shown as a copy)
 

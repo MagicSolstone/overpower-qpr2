@@ -13,8 +13,11 @@ import math
 import random
 import re
 import struct
+import sys
 
+import bodies
 import models
+import own_parts
 import romwalk
 import tires
 import vehicles
@@ -28,7 +31,8 @@ SHADES = ("main", "second", "dark", "light")                # dark and light are
 RANGES = {"x": (-1.0, 1.0), "y": (0.0, 2.2), "z": (-1.6, 1.6),
           "tilt": (-90, 90), "turn": (-180, 180), "thick": (.006, .06), "count": (1, 12)}
 HIDE = {"frontFenders": ("FLMudguard", "FRMudguard"), "rearFenders": ("RLMudguard", "RRMudguard"),
-        "exhaust": ("Exhaust",), "bodywork": ("Body",)}
+        "exhaust": ("Exhaust",), "bodywork": ("Body",), "body": ("Body",), "handlebars": ("Handlebars",),
+        "arms": ("FLWishbone", "FRWishbone", "RearTrailArm", "RearShock")}
 
 # kind: styles, which of thick and count do something in each ("t", "n"), and which are wood
 KINDS = {
@@ -47,6 +51,7 @@ KINDS = {
     "nose": {"wedge": ("Wedge", ""), "round": ("Round", ""), "grille": ("Grille", "n")},
     "tank": {"round": ("Tank", ""), "drum": ("Drum", "n"), "boiler": ("Boiler", "n")},
     "shape": {"box": ("Box", ""), "wedge": ("Wedge", ""), "tube": ("Tube", ""), "ball": ("Ball", ""), "cone": ("Cone", "")},
+    **bodies.STYLES,
 }
 # the smallest and largest w, h and l of each kind; one number twice: it does nothing there
 SIZES = {
@@ -55,9 +60,13 @@ SIZES = {
     "screen": ((.15, 1.2), (.1, 1.0), (.02, .3)), "cage": ((.3, 1.4), (.3, 1.6), (.3, 2.0)), "steps": ((.08, .6), (.02, .4), (.2, 1.4)),
     "box": ((.1, 1.4), (.08, 1.2), (.1, 1.8)), "wing": ((.15, 1.6), (.06, 1.0), (.06, .6)), "flag": ((.02, .02), (.3, 2.0), (.06, .8)),
     "nose": ((.1, 1.2), (.08, 1.0), (.06, 1.0)), "tank": ((.06, 1.0), (.06, 1.0), (.1, 1.8)), "shape": ((.02, 1.6), (.02, 1.6), (.02, 2.2)),
+    **bodies.SIZES,
 }
-WOOD = {("box", "crate"), ("box", "tray"), ("box", "barrel")}
+WOOD = {("box", "crate"), ("box", "tray"), ("box", "barrel"), ("body", "wagon")}
 PAIRS = {"fender", "steps"}                                 # one on each side unless told otherwise
+OWN = "own"                                                 # a model of the user's (own_parts.py): the part names it in "model"
+SIZES[OWN] = ((.01, 2.4), (.01, 2.4), (.01, 2.4))
+FINISHES = {"plain": "Plain", "stripes": "Stripes", "checker": "Checker", "camo": "Camo", "carbon": "Carbon", "rust": "Rusty", "worn": "Worn paint"}
 
 
 def _preset(label, about, kind, style, size, at, main, second, hide=None, **more):
@@ -65,6 +74,10 @@ def _preset(label, about, kind, style, size, at, main, second, hide=None, **more
            "tilt": 0, "turn": 0, "thick": .016, "count": 4, "pair": kind in PAIRS, "main": main, "second": second}
     out.update(more)
     return {"label": label, "about": about, "hide": hide, "part": out}
+
+
+def _body(label, about, style, size, main, second, y=.62, **more):
+    return _preset(label, about, "body", style, size, (0, y, -.04), main, second, "body", **more)
 
 
 PRESETS = {
@@ -86,6 +99,17 @@ PRESETS = {
     "nose": _preset("Nose", "A wedge, a dome or a truck grille.", "nose", "grille", (.40, .34, .16), (0, .82, .80), "#3c5a3a", "#c9ccd1", count=7),
     "tank": _preset("Tank", "Fuel tank, drum or boiler.", "tank", "round", (.26, .20, .38), (0, .94, .10), "#b3261e", "#d8dde3", count=3),
     "shape": _preset("Plain shape", "Box, wedge, tube, ball or cone: build your own.", "shape", "box", (.20, .20, .20), (0, 1.0, 0), "#8b9097", "#26282c"),
+    "mower": _body("Lawn mower", "A hood, a cutting deck and a tractor seat.", "mower", (.64, .54, 1.5), "#2f7a34", "#e0c020"),
+    "wagon": _body("Wagon", "Planks, low sides and a bench.", "wagon", (.66, .60, 1.6), "#8a5f34", "#3b3e44", count=5),
+    "kart": _body("Go-kart", "A flat floor, side pods and an engine behind.", "kart", (.80, .56, 1.6), "#1f5fae", "#c9ccd1", thick=.016),
+    "truck": _body("Pickup", "Hood, doors and a bed.", "truck", (.72, .58, 1.8), "#b3261e", "#c9ccd1", count=6),
+    "rod": _body("Hot rod", "Grille, long hood and eight pipes.", "rod", (.70, .58, 1.8), "#141416", "#d8661a", count=7),
+    "buggy": _body("Tube buggy", "An open frame with a floor and panels.", "buggy", (.74, .62, 1.7), "#d8a21c", "#26282c", thick=.018),
+    "boat": _body("Boat", "A hull with a motor at the back.", "boat", (.84, .64, 2.0), "#e9e6dc", "#1f5fae"),
+    "tub": _body("Bathtub", "Taps at one end, claws below.", "tub", (.76, .62, 1.6), "#e9e6dc", "#f4f6f8"),
+    "couch": _body("Couch", "Arms, cushions, legs.", "couch", (1.0, .62, 1.1), "#7a2f4a", "#9c4a63", count=3),
+    "steeringWheel": _preset("Steering wheel", "A wheel, bars, levers or a yoke.", "steering", "wheel", (.50, .42, .26), (0, 1.03, .13), "#17181a", "#c9ccd1", "handlebars", thick=.014),
+    "levers": _preset("Levers", "One for each hand.", "steering", "tiller", (.56, .50, .10), (0, 1.05, .13), "#26282c", "#b9bdc4", "handlebars", thick=.012),
 }
 
 
@@ -100,12 +124,24 @@ def check(sent):
 
 def check_part(sent):
     kind = str(sent.get("kind"))
-    if kind not in KINDS:
+    if kind == OWN:
+        base = PRESETS["shape"]["part"]
+        out = {"kind": OWN, "style": "model", "model": own_parts.known(sent.get("model")), "tint": bool(sent.get("tint"))}
+    elif kind not in KINDS:
         raise ValueError("no such part")
-    base = next(p["part"] for p in PRESETS.values() if p["part"]["kind"] == kind)
-    out = {"kind": kind, "style": str(sent.get("style", base["style"]))}
-    if out["style"] not in KINDS[kind]:
-        raise ValueError("no such kind of " + kind)
+    else:
+        base = next(p["part"] for p in PRESETS.values() if p["part"]["kind"] == kind)
+        out = {"kind": kind, "style": str(sent.get("style", base["style"]))}
+        if out["style"] not in KINDS[kind]:
+            raise ValueError("no such kind of " + kind)
+        if sent.get("finish", "plain") != "plain":              # only what is not as usual is kept: older files stay as they are
+            if sent["finish"] not in FINISHES:
+                raise ValueError("no such finish")
+            out["finish"] = sent["finish"]
+    if bool(sent.get("smoke", kind == "exhaust")) != (kind == "exhaust"):
+        out["smoke"] = kind != "exhaust"                        # an exhaust without smoke, or something else that smokes
+    if any(any(p) for p in sent.get("shape") or []):
+        out["shape"] = own_parts.check_cage(sent["shape"])
     for key, (low, high) in {**RANGES, **dict(zip("whl", SIZES[kind]))}.items():
         value = float(sent.get(key, base[key]))
         if not (low - 1e-6 <= value <= high + 1e-6):            # also refuses NaN
@@ -121,37 +157,108 @@ def check_part(sent):
 
 
 # ---- the picture ---------------------------------------------------------------------------------------------------
+BLOBS = [(random.Random(5 + i).uniform(0, 32), random.Random(50 + i).uniform(0, 32), random.Random(500 + i).uniform(3, 6)) for i in range(14)]
+
+
+def _pattern(finish, colour, other, x, y):
+    """The colour of one point of a cell. A face shows the middle of its cell, 14 points across."""
+    dark = [v * .5 for v in colour]
+    if finish == "stripes":
+        return other if (x + y) % 10 < 4 else colour
+    if finish == "checker":
+        return other if (x // 4 + y // 4) % 2 else colour
+    if finish == "camo":
+        near = [i % 2 for i, (bx, by, r) in enumerate(BLOBS) if (x - bx) ** 2 + (y - by) ** 2 < r * r]
+        return colour if not near else other if near[0] else dark
+    if finish == "carbon":
+        return tires._mix(colour, [0, 0, 0], .45 if (x // 2 + y // 2) % 2 else .1)
+    if finish in ("rust", "worn"):
+        blob = sum(max(0, 1 - ((x - bx) ** 2 + (y - by) ** 2) / (r * r)) for bx, by, r in BLOBS)
+        under = [122, 62, 28] if finish == "rust" else [148, 150, 152]
+        return tires._mix(colour, under, min(1, blob * 1.6) if finish == "rust" else (1 if blob > .55 else 0))
+    return colour
+
+
 @functools.lru_cache(maxsize=400)
-def _cell(colour, grain, wood, row):
+def _cell(colour, grain, wood, row, finish="plain", other=(0, 0, 0)):
     """One cell's rows of r g b bytes; row: where it is in the picture, for the grain of wood."""
     dice, out = random.Random(11), []
     for y in range(CELL):
         line = bytearray()
         for x in range(CELL):
-            now = tires._mix(colour, [0, 0, 0], .24 * (.5 + .5 * math.sin((row + y) * 1.5 + math.sin(x * .3)))) if wood else colour
+            now = tires._mix(colour, [0, 0, 0], .24 * (.5 + .5 * math.sin((row + y) * 1.5 + math.sin(x * .3)))) if wood else _pattern(finish, colour, other, x, y)
             shift = dice.uniform(-grain, grain)
             line += bytes(max(0, min(255, int(c + shift))) for c in now)
         out.append(bytes(line))
     return out
 
 
+def layout(spec):
+    """How the picture is laid out: (its side, [(across, down, scale) for each part's texture places], [the tiles]).
+    Only made parts: the SHEET of cells and nothing else. With models of your own, the cells are the top left corner of a
+    picture of four or sixteen tiles, and each model (in each tint) has a tile: (its key, tint or None, left, top, side)."""
+    wanted = []
+    for p in spec["parts"]:
+        if p["kind"] == OWN and (p["model"], p["main"] if p["tint"] else None) not in wanted:
+            wanted.append((p["model"], p["main"] if p["tint"] else None))
+    if not wanted:
+        return SHEET, [(0.0, 0.0, 1.0)] * len(spec["parts"]), []
+    side = 2 * SHEET
+    if len(wanted) <= 3:
+        spots = [(SHEET, 0, SHEET), (0, SHEET, SHEET), (SHEET, SHEET, SHEET)]
+    else:                                                       # twelve small ones round the cells
+        half = SHEET // 2
+        spots = [(x * half, y * half, half) for y in range(4) for x in range(4) if x > 1 or y > 1]
+        if len(wanted) > len(spots):
+            raise ValueError("up to %d different models of your own on one vehicle" % len(spots))
+    tiles = [(*want, *spot) for want, spot in zip(wanted, spots)]
+    places = []
+    for p in spec["parts"]:
+        if p["kind"] != OWN:
+            places.append((0.0, 0.0, SHEET / side))
+            continue
+        _, _, x, y, size = tiles[wanted.index((p["model"], p["main"] if p["tint"] else None))]
+        places.append((x / side, y / side, size / side))
+    return side, places, tiles
+
+
 def picture(spec):
-    """The parts' picture as rows of r g b bytes, SHEET x SHEET: a cell for each shade of each part."""
+    """The parts' picture as rows of r g b bytes, as layout() has it."""
+    side, _, tiles = layout(spec)
+    cells = _cells(spec)
+    if side == SHEET:
+        return cells
+    out, row = bytearray(side * side * 3), SHEET * 3
+    for y in range(SHEET):
+        out[y * side * 3:y * side * 3 + row] = cells[y * row:(y + 1) * row]
+    for key, tint, left, top, size in tiles:
+        rgb = own_parts.picture(key, size, tint)
+        for y in range(size):
+            at = ((top + y) * side + left) * 3
+            out[at:at + size * 3] = rgb[y * size * 3:(y + 1) * size * 3]
+    return bytes(out)
+
+
+def _cells(spec):
+    """SHEET x SHEET: a cell for each shade of each part."""
     black, white, cells = [0, 0, 0], [255, 255, 255], []
     for part in spec["parts"]:
         main, second = tires._rgb(part["main"]), tires._rgb(part["second"])
         wood = (part["kind"], part["style"]) in WOOD
-        cells += [(main, 6, wood), (second, 5, False), (tires._mix(main, black, .45), 5, wood), (tires._mix(second, white, .35), 3, False)]
-    cells += [([128, 128, 128], 0, False)] * (CELLS * CELLS - len(cells))
+        finish = part.get("finish", "plain")
+        cells += [(main, 6, wood, finish, tuple(second)), (second, 5, False, "plain", (0, 0, 0)),
+                  (tires._mix(main, black, .45), 5, wood, finish, tuple(tires._mix(second, black, .45))), (tires._mix(second, white, .35), 3, False, "plain", (0, 0, 0))]
+    cells += [([128, 128, 128], 0, False, "plain", (0, 0, 0))] * (CELLS * CELLS - len(cells))
     out = []
     for high in range(CELLS):
-        row = [_cell(tuple(colour), grain, wood, high * CELL) for colour, grain, wood in cells[high * CELLS:(high + 1) * CELLS]]
+        row = [_cell(tuple(colour), grain, wood, high * CELL, finish, other) for colour, grain, wood, finish, other in cells[high * CELLS:(high + 1) * CELLS]]
         out += [cell[y] for y in range(CELL) for cell in row]
     return b"".join(out)
 
 
 def texture(spec):
-    return models.write_bog(picture(spec), SHEET, SHEET)
+    side = layout(spec)[0]
+    return models.write_bog(picture(spec), side, side)
 
 
 def texture_name(vehicle):
@@ -782,34 +889,78 @@ def shape(m, p):
 
 
 MAKERS = {"bumper": bumper, "rack": rack, "seat": seat, "exhaust": exhaust, "fender": fender, "lights": lights, "screen": screen,
-          "cage": cage, "steps": steps, "box": box, "wing": wing, "flag": flag, "nose": nose, "tank": tank, "shape": shape}
+          "cage": cage, "steps": steps, "box": box, "wing": wing, "flag": flag, "nose": nose, "tank": tank, "shape": shape,
+          "body": lambda m, p: bodies.body(m, p, sys.modules[__name__]), "steering": lambda m, p: bodies.steering(m, p, sys.modules[__name__])}
 
 
-def make(part, number=0):
-    """One part where it goes on the vehicle: (positions, normals, uvs, triangles). number: whose colours it has."""
+def in_place(part, number=0):
+    """One part round its own middle, before it is pulled into shape, tilted and moved: (positions, normals, uvs, triangles)."""
+    if part["kind"] == OWN:
+        return own_parts.sized(part["model"], part["w"], part["h"], part["l"])
     m = Maker(number)
     MAKERS[part["kind"]](m, part)
-    tilt, turn = math.radians(part["tilt"]), math.radians(part["turn"])
-    ct, st, cy, sy = math.cos(tilt), math.sin(tilt), math.cos(turn), math.sin(turn)
+    return m.pos, m.nor, m.uv, m.tri
 
-    def turned(v):
-        x, y, z = v
-        y, z = y * ct + z * st, z * ct - y * st                 # tilt: a front that rises
-        return (x * cy + z * sy, y, z * cy - x * sy)
-    at = (part["x"], part["y"], part["z"])
-    pos, nor = [_add(turned(v), at) for v in m.pos], [turned(v) for v in m.nor]
-    mesh = pos, nor, m.uv, m.tri
+
+def bounds(part):
+    """The corners of the box round a part as in_place() has it: where the shape cage's outer points start."""
+    pos = in_place(part)[0]
+    return [min(p[k] for p in pos) for k in range(3)], [max(p[k] for p in pos) for k in range(3)]
+
+
+def make(part, number=0, place=(0.0, 0.0, 1.0)):
+    """One part where it goes on the vehicle: (positions, normals, uvs, triangles). number: whose colours it has;
+    place: where its colours are in the picture (layout)."""
+    mesh = in_place(part, number)
+    if part.get("shape"):
+        mesh = own_parts.pulled(mesh, part["shape"])
+    if place != (0.0, 0.0, 1.0):
+        mesh = mesh[0], mesh[1], [(place[0] + u * place[2], place[1] + v * place[2]) for u, v in mesh[2]], mesh[3]
+    pos, nor = _placed(part, mesh[0]), _placed(part, mesh[1], False)
+    mesh = pos, nor, mesh[2], mesh[3]
     if part["pair"]:                                            # the same on the other side
         other = tires.mirrored(mesh)
         first = len(pos)
-        mesh = (pos + other[0], nor + other[1], m.uv + other[2], m.tri + [tuple(i + first for i in t) for t in other[3]])
+        mesh = (pos + other[0], nor + other[1], mesh[2] + other[2], mesh[3] + [tuple(i + first for i in t) for t in other[3]])
     return mesh
 
 
+def smoke_places(spec):
+    """Where the exhausts end, in order: smoke comes out there (dress() in track_editor.py)."""
+    out = []
+    for part in spec["parts"]:
+        if not part.get("smoke", part["kind"] == "exhaust"):
+            continue
+        w, h, l = part["w"], part["h"], part["l"]
+        if part["kind"] != "exhaust":
+            ends = [(0, 0, -l / 2)]
+        elif part["style"] == "stack":
+            ends = [(0, max(h * 5, .3) * 1.06, -.05)]
+        else:
+            ends = [(x, 0, -l / 2) for x in ((-w * .55, w * .55) if part["style"] == "dual" else (0,))]
+        if part.get("shape"):
+            low, high = bounds(part)
+            ends = [own_parts.moved_place(p, low, high, part["shape"]) for p in ends]
+        ends = _placed(part, ends)
+        out += ends + ([(-x, y, z) for x, y, z in ends] if part["pair"] else [])
+    return out[:MOST_SMOKES]
+
+
+def _placed(part, points, at=True):
+    """Points of a part tilted, turned and, for places, put where the part goes."""
+    tilt, turn = math.radians(part["tilt"]), math.radians(part["turn"])
+    ct, st, cy, sy = math.cos(tilt), math.sin(tilt), math.cos(turn), math.sin(turn)
+    out, move = [], (part["x"], part["y"], part["z"]) if at else (0, 0, 0)
+    for x, y, z in points:
+        y, z = y * ct + z * st, z * ct - y * st                 # tilt: a front that rises
+        out.append((x * cy + z * sy + move[0], y + move[1], z * cy - x * sy + move[2]))
+    return out
+
+
 def make_all(spec):
-    every = [[], [], [], []]
+    every, places = [[], [], [], []], layout(spec)[1]
     for number, part in enumerate(spec["parts"]):
-        mesh = make(part, number)
+        mesh = make(part, number, places[number])
         first = len(every[0])
         for k in range(3):
             every[k] += mesh[k]
@@ -823,6 +974,7 @@ def moved(mesh, by):
 
 # ---- into the game's files --------------------------------------------------------------------------------------------
 MOST_TRIANGLES = 24000
+MOST_SMOKES = 8                                             # as many as src/decomp/vehicles_ext.c looks for
 
 
 def check_size(triangles):
