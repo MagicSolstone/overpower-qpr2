@@ -436,3 +436,17 @@ Also:
   place (`find_standing`). 900 objects of one model, on the machine this was written on: 3.9 to 1.5 ms for each game frame, and
   1.4 to 0.9 ms for each picture.
 - Every 5 seconds the log says what the graphics card took and how many frames the game made (`[LIVE] the graphics card took`).
+
+## The rest of the picture gone after the ground (2026-12-23)
+
+Reported from tests 13 and 16, on custom maps only: palm trees without leaves, riders invisible once put back on the track, no race
+display and no pause menu. The ground of a large map (`ground.tiles`) is drawn by index since test 11 and bound its own buffer of indices.
+The game's is bound once, as a picture begins, so all that the game drew by index after our ground took its points from the ground's list.
+Solid things come before the ground and were right. `draw_scenery` now binds the game's again. The passes of ours that go in there must
+leave the command buffer as they found it: what `bound` covers is cleared, the index buffer is not in it.
+
+The tests missed it because their made-up scenes drew nothing by index. `tools/test_after_ground.py` draws a view with leaves, a card
+and a display by index and without, with water, lamps, a light of the map's own and the effects: the pictures must be the same to the pixel.
+
+Found on the way with Vulkan's own checks on: with the effects on, the first picture made its images inside a render pass, and their
+framebuffers for a pass that did not exist yet (`atmo_snapshot`).

@@ -397,6 +397,7 @@ static void atmo_clear(void)
 }
 
 static void atmo_images(uint32_t width, uint32_t height);
+static void atmo_make(void);
 
 /* Copies the screen target as it is now: all of it, then of further views (split screen)
  * their own part, as the first's display is on the rest by then. Ends the game's render pass; the next draw
@@ -405,8 +406,12 @@ static void atmo_snapshot(Target *r)
 {
     VkImageCopy copy;
 
+    if (!atmo.pipeline)                 /* the images are drawn into with its render pass */
+        atmo_make();
+    if (atmo.failed)
+        return;
+    end_pass();                         /* first: the images' layouts cannot be set inside it */
     atmo_images(r->width, r->height);
-    end_pass();
     wait_for_earlier();
     memset(&copy, 0, sizeof copy);
     copy.srcSubresource.aspectMask = copy.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;

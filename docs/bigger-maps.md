@@ -493,5 +493,4 @@ is in view: 991 draws take 0.9 ms a picture, 4091 take 5.5. Not tried: a race wi
 29 MB free without them, and the game asks for one block of 16 MB while it loads the riders' quads. It does not look whether
 it got it. On your own maps an object is now made solid only while 18 MB stay free in one piece (`LEFT_FOR_THE_GAME`, measured with
 `xbox_HeapRoom`, `patches/xboxrecomp-heap-room.patch`), and the Studio stops at 90,000. The log says what is free after a
-map's objects are made. That this was behind the missing leaves, text and riders of tests 13 to 15 is a guess from the sums:
-it was not seen here.
+map's objects are made. The missing leaves, text and riders of tests 11 to 16 had another cause: the ground's indices, `vulkan.md`.

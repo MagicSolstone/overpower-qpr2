@@ -31,9 +31,6 @@ game. The Studio, for making maps, vehicles, riders and music, is in **beta**.
 - Studio: **one panel for every setting**, on the right, with three tabs: Tool, Layers (**L**) and Map (**M**). The bar along
   the top and the windows over the view are gone, so there is more to see of the map. Add is with the tools on the left, and
   deleting a map is done in the Map library alone.
-- Fixed: on a map with much in it, palm leaves, all text of the race display and the pause menu, and riders put back on the
-  track could be missing: more model data was sent for each picture than there was room for. Solid objects could also take the
-  memory the game needs for the riders and their quads.
 - **F8** in the game saves the picture you see together with everything it was drawn from. If something looks wrong, press it,
   then Save a report in the launcher: it makes one file, `logs/report.zip`, with the log and that picture in it.
 - Studio: the view is never blank without a word. Where a browser cannot show 3D, or stops doing so, you get the flat map and a

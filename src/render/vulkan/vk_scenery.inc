@@ -760,6 +760,9 @@ static void draw_scenery(void)
                 vkCmdBindIndexBuffer(now->cb, extra.heights[n][extra.shown[n]].buffer.buffer,
                                      extra.heights[n][extra.shown[n]].vertices * sizeof(GroundVertex), VK_INDEX_TYPE_UINT32);
                 vkCmdDrawIndexed(now->cb, extra.heights[n][extra.shown[n]].indices, 1, 0, 0, 0);
+                /* The game's own again: it is bound once a picture, and all the game draws by index after the ground (leaves,
+                 * riders just put back, the display) was drawn from ours, which is to say not at all (tests 11 to 16). */
+                vkCmdBindIndexBuffer(now->cb, index_buffer.buffer, 0, VK_INDEX_TYPE_UINT16);
             }
             extra.ground_used_in[n] = s_frame;
         }

@@ -144,6 +144,7 @@ static double middle_of_9(double *t)
     return t[4];
 }
 
+#ifndef NOT_THE_WHOLE_TEST
 int main(int argc, char **argv)
 {
     static Place wood[WOOD];
@@ -276,3 +277,4 @@ int main(int argc, char **argv)
     printf("complaints from Vulkan's checks: %u\n", VkRenderer_Complaints());
     return wrong_places || VkRenderer_Complaints() ? 1 : 0;
 }
+#endif
