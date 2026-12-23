@@ -48,7 +48,9 @@ kilometre) and only draw what is within 450 to 700 m.
 | Box search | 128 tree leaves | `0x001DAF08`, `0x000D2C80` | ground left out of the answer (now logged; not seen) |
 
 The **world grid** (`0x001DA004`) was not known before. It is built from the collision
-file's root box, with cells of about 30 x 30 m (120 x 60 in one game mode), and the
+file's root box, with cells of about 30 x 30 m (120 x 60 in one game mode;
+an object is only in the cell its middle is in, so parts more than some 30 m from there are driven through: seen
+2026-12-23 with a boardwalk of 150 m), and the
 physics step uses it to pair objects (`0x000709B0`). Dunes1 has a 36 x 29 grid with 626
 objects in it, so a bigger map with proportionally more trees meets 1024 quickly. A
 4 km map is 136 x 136 cells, an 8 km one 273 x 273; both ran. Both limits are raised by
@@ -117,7 +119,7 @@ objects outside), one change at a time:
 | **nothing moved, only the outer box enlarged to hold every object** | **races** |
 
 All 19 disc tracks keep every object inside their box. Why an object outside the grid
-stops the step, and why only those without a solid surface, is **not known**.
+stops the step, and why only those without a solid surface, was not known; see "The freeze off the map" below.
 
 **Fix (Studio).** Every Save grows the collision file's outer box sideways to hold
 every placed object (`track_data.cover`, `track_editor.cover_objects`), with 30 m to
@@ -518,3 +520,11 @@ is in view: 991 draws take 0.9 ms a picture, 4091 take 5.5. Not tried: a race wi
 it got it. On your own maps an object is now made solid only while 18 MB stay free in one piece (`LEFT_FOR_THE_GAME`, measured with
 `xbox_HeapRoom`, `patches/xboxrecomp-heap-room.patch`), and the Studio stops at 90,000. The log says what is free after a
 map's objects are made. The missing leaves, text and riders of tests 11 to 16 had another cause: the ground's indices, `vulkan.md`.
+
+**The freeze off the map (2026-12-23).** The grid is asked for the square a thing is in (`0x00071670`), each time it moves. For a place
+outside, the answer was none, and the caller (`0x00071900`) then forgot the thing's place in the list without taking it out of the square it had been
+in. The list later led back into itself and the race step (`0x000709B0`) never ended: caught with a debugger in a race where a
+quad was thrown off the map. A place outside now gets the square at the edge nearest to it (`keep_on_the_grid` in `object_room.c`).
+
+What threw it were our boost pads: they took the direction a quad points in (`+0xA0`, 1 long) for its speed, and its speed (`+0x18` -> `+0x60`,
+m/s) for the direction, so the push grew with the speed and had no end. All eight riders started on pads were thrown; now they are boosted.

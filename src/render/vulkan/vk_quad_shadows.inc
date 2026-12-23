@@ -763,6 +763,10 @@ static void find_casters(const float rows[16], const double eye[3], const uint32
         Draw_Area(&d->target, d->viewport, mine);
         if ((!solid_views[i] && memcmp(mine, area, sizeof mine)) || !constants->data || constants->bytes < CAPTURE_CONSTANTS)
             continue;
+        /* The sheet laid over the screen in a boost is drawn as solid as a quad is. Taken for a part of one, two metres
+         * wide and right at the camera, it cast a square shadow at the bottom of the screen. */
+        if (!solid_views[i] && is_flat(d, (const float (*)[4])constants->data))
+            continue;
         vs = find_shader(d->vertex_shader);
         if (vs < 0 || !build_vertex_shader(&shaders[vs]) || !shaders[vs].world)
             continue;

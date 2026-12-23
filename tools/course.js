@@ -12,6 +12,8 @@ function courseChanged() {
   if (courseTrail()) coursePending = setTimeout(() => layCourse().catch(err => say("The race was not laid out: " + err.message)), 150);
 }
 
+const DRUM = 1.5;                   // how much bigger than the game's own barrel
+const isDrum = b => b.kind === "object" && /^oildrum\.clm$/i.test(b.name);
 async function layCourse() {
   const trail = courseTrail();
   if (!trail) return say("Tick Race route on a trail with three or more points.");
@@ -35,6 +37,12 @@ async function layCourse() {
     turn(box, place.degrees);
   };
   const of = kind => track.boxes.filter(b => b.kind === kind);
+  // the smoking barrels of the race as it was laid before
+  const gates = [...of("start line"), ...of("checkpoint")];
+  for (const drum of track.boxes.filter(isDrum)) if (gates.some(g => {
+    const dx = drum.position[0] - g.position[0], dz = drum.position[2] - g.position[2], r = g.rotation;
+    return Math.abs(dx * r[6] + dz * r[8]) < 2.5 && Math.abs(dx * r[0] + dz * r[2]) < g.size[0] / 2 + 6;
+  })) forget(drum);
 
   // the start: the line at the first point, the grid behind it in the shape it had
   const start = of("start line")[0], grid = of("grid");
@@ -49,6 +57,16 @@ async function layCourse() {
   stand(start, spot(0), 10);
   start.size = [spot(0).width + 8, 30, start.size[2]];
 
+  // As on the original tracks a smoking barrel stands at each side of every checkpoint. The smoke is the model's own.
+  function drums(s, width) {
+    const size = (library.get("oildrum")?.size || [1, 1, 1]).map(v => v * DRUM);
+    for (const side of [-1, 1]) {
+      const at = spot(s, side * (width / 2 + 2.5));
+      track.boxes.push({kind: "object", model: true, name: "oildrum.clm", position: [at.x, groundAt(at.x, at.z) + 0.78 * size[0], at.z], size: [...size], rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1]});
+    }
+  }
+  drums(0, spot(0).width);
+
   // as many of a kind as are wanted: spare ones go, missing ones are copied
   const exactly = (kind, count) => {
     const have = of(kind);
@@ -61,7 +79,19 @@ async function layCourse() {
   const count = Math.max(3, Math.min(30, Math.round(length / 100) - 1));
   const checkpoints = exactly("checkpoint", count);
   checkpoints.forEach((c, i) => {
-    const place = spot((i + 1) * length / (count + 1));
+    // near where it falls due, off any jump or cliff: riders are put back at it, and its barrels stand level
+    const due = (i + 1) * length / (count + 1), rough = s => {
+      let most = 0;
+      for (let k = -18; k < 18; k += 6) { const a = spot(s + k), b = spot(s + k + 6); most = Math.max(most, Math.abs(groundAt(a.x, a.z) - groundAt(b.x, b.z)) / 6) }
+      return most;
+    };
+    let at = due, least = Infinity;
+    for (let d = 0; d <= Math.min(40, length / (count + 1) * 0.35); d += 8) for (const s of d ? [due - d, due + d] : [due]) {
+      const cost = Math.max(0.12, rough(s)) + d / 400;
+      if (cost < least) { least = cost; at = s }
+    }
+    const place = spot(at);
+    drums(at, place.width);
     c.name = c.name.replace(/\d+/, i + 2);
     stand(c, place, 10);
     c.size = [Math.max(16, place.width + 8), 30, c.size[2]];

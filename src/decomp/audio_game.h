@@ -24,12 +24,17 @@ void AudioGame_SetPosition(void);
 /* Around the game's own setting of an engine's sound (0x000B1690). */
 void AudioGame_EngineEnter(void);
 void AudioGame_EngineLeave(void);
+/* Around its setting of one tyre's (0x000B1940). */
+void AudioGame_TyreEnter(void);
+void AudioGame_TyreLeave(void);
 
 void AudioGame_SetMusicLevel(float level);       /* 0 to 1, from the in-game options screen */
 
 /* Music: three of the game's own functions and the stream's creation. */
 void AudioGame_StreamCreate(void);
 void AudioGame_StreamPump(void);
+void AudioGame_StreamNextSong(void);
+void AudioGame_StreamPitch(void);
 void AudioGame_StreamPacket(void);
 void AudioGame_StreamDestroy(void);
 

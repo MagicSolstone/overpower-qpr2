@@ -5,10 +5,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "recomp/gen/recomp_types.h"
 #include "audio_game.h"
 #include "audio_mixer.h"
+#include "../render/custom_tracks.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -344,6 +346,83 @@ void AudioGame_EngineLeave(void)
     s_engine_now = 0;
 }
 
+/* The sound of tyres. 0x000B1940 (ecx: one wheel's sound) works out each step how loud a wheel is, by the surface under
+ * it: 28 records of 16 bytes at the start of the sound settings, from Setup\Sound.xml (sample, kind, volume, pitch).
+ * Two surfaces are common on our maps that the game's own tracks hardly have, and sound wrong there:
+ *  - gravel is as loud as the suspension is pressed together, which it is by the vehicle's own weight: 0.6 of the most
+ *    while it stands still, for ever. Here every tyre is heard by how fast the vehicle moves as well, and gravel is softer;
+ *  - wood is the screech of tarmac, an octave up and at full volume each time the suspension is pressed to its end, on
+ *    every track but the Stadium. Here it is a soft rumble with the sample the Stadium's boards have.
+ * The game's own tracks are left as they are. */
+#define SOUND_SETTINGS 0x001DA86Cu
+#define GRAVEL 8u
+#define WOOD 21u
+#define KIND_RUMBLE 0u
+#define KIND_SCREECH 3u
+#define FULL_SPEED 6.0f                 /* m/s from which a tyre is as loud as the game says */
+static uint32_t s_wheel;
+static float s_tyre_part = 1.0f;        /* of the loudness 0x000B1940 is about to set; 1 outside it */
+
+static void tyre_surfaces(uint32_t settings)
+{
+    static uint32_t was[5], changed;    /* the game's own values, and the settings they belong to */
+    uint32_t wood = settings + 16u * WOOD, gravel = settings + 16u * GRAVEL, i;
+    int ours = CustomTracks_Files() != NULL;
+
+    if (changed != settings || !ours) {
+        if (changed == settings && MEM32(wood + 4) == KIND_RUMBLE) {
+            for (i = 0; i < 4; i++)
+                MEM32(wood + 4 * i) = was[i];
+            MEM32(gravel + 8) = was[4];
+        }
+        changed = 0;
+    }
+    if (ours && MEM32(wood + 4) == KIND_SCREECH) {      /* read afresh for this track, or not changed yet */
+        for (i = 0; i < 4; i++)
+            was[i] = MEM32(wood + 4 * i);
+        was[4] = MEM32(gravel + 8);
+        MEM32(wood) = MEM32(settings);  /* the first surface, None, names that sample */
+        MEM32(wood + 4) = KIND_RUMBLE;
+        MEMF(wood + 8) = 0.6f;
+        MEMF(wood + 12) = 1.0f;
+        MEMF(gravel + 8) = 0.45f;
+        changed = settings;
+    }
+}
+
+void AudioGame_TyreEnter(void)
+{
+    uint32_t settings = MEM32(SOUND_SETTINGS), holder = MEM32(g_ecx + 0x50u), quad = holder ? MEM32(holder + 0x50u) : 0;
+
+    s_wheel = g_ecx;
+    s_tyre_part = 1.0f;
+    if (!settings || !quad || !enabled())
+        return;
+    tyre_surfaces(settings);
+    if (CustomTracks_Files()) {
+        float along = MEMF(quad + 0x688u), across = MEMF(quad + 0x680u);
+        float speed = (float)sqrt(along * along + across * across);
+        s_tyre_part = speed < FULL_SPEED ? speed / FULL_SPEED : 1.0f;       /* what is no number changes nothing */
+    }
+}
+
+void AudioGame_TyreLeave(void)
+{
+    static int log = -1;
+    static unsigned n;
+    uint32_t holder = MEM32(s_wheel + 0x50u), quad = holder ? MEM32(holder + 0x50u) : 0;
+
+    if (log < 0)
+        log = getenv("QPR2_TYRE_LOG") != NULL;
+    if (log && quad && n++ % 37 == 0) {
+        uint32_t wheel = MEM32(quad + 0x650u) + 0x114u * MEM32(s_wheel + 0x54u);
+        fprintf(stderr, "[TYRE] %08x wheel %u surface %d heard as %d: loudness %.3f x %.3f; pressed %.3f of %.3f, speed %.2f\n",
+                quad, MEM32(s_wheel + 0x54u), (int)MEM32(wheel + 0xE4u), (int)MEM32(s_wheel + 0x58u),
+                MEMF(s_wheel + 0x5Cu), s_tyre_part, MEMF(wheel + 8u), MEMF(wheel + 0x64u), MEMF(quad + 0x688u));
+    }
+    s_tyre_part = 1.0f;
+}
+
 static void stop(Buffer *b)
 {
     if (b->voice)
@@ -542,6 +621,8 @@ void AudioGame_SetVolume(void)
     if (!b)
         return;
     b->volume = (int)ARG(1);
+    if (s_tyre_part < 1.0f)             /* one of a tyre, set by 0x000B1940 */
+        b->volume = s_tyre_part > 0.001f ? b->volume + (int)(2000.0 * log10(s_tyre_part)) : SILENT;
     update(b);
     if (s_log && b->voice && ++b->updates % 120 == 0) {
         AudioSound s = sound_of(b);
@@ -636,18 +717,32 @@ void AudioGame_SetPosition(void)
 typedef struct {
     uint32_t slot;                      /* where the stream pointer is kept */
     uint32_t tag, channels, bits, rate;
-    uint32_t wfx;                       /* the WAVEFORMAT the game gave, for the log */
+    uint32_t wfx;                       /* the WAVEFORMAT the game gave */
+    uint32_t first_rate;                /* of the format the stream was created with */
+    uint32_t given;                     /* bytes a frame, times 64, of that format */
 } StreamFormat;
 
 typedef struct {
     uint32_t object;                    /* the game's music object */
     int stream;                         /* in the mixer */
-    uint32_t channels;                  /* the stream was opened with */
+    uint32_t tag, channels, rate;       /* of the song it was handed last */
+    int pace;                           /* the pitch the game's stream has now */
+    int ended;                          /* the packet being filled has only the end of a song, of these: */
+    StreamFormat last;
 } Music;
+
+uint32_t Vehicles_GuestCall(void (*function)(void), uint32_t self, int count, const uint32_t *args);
+void sub_0013E30A(void);                /* IDirectSoundStream_SetPitch */
 
 static StreamFormat s_formats[16];
 static Music s_music[AUDIO_STREAMS];
 static int s_format_next;
+
+/* Bytes of 64 frames: ADPCM has 36 for each channel, 16-bit PCM 128. */
+static uint32_t bytes_of_64(const StreamFormat *f)
+{
+    return (f->tag == TAG_XBOX_ADPCM ? 36u : 128u) * f->channels;
+}
 
 void AudioGame_StreamCreate(void)
 {
@@ -673,6 +768,8 @@ void AudioGame_StreamCreate(void)
     f->channels = MEM32(format) >> 16;
     f->rate = MEM32(format + 4);
     f->bits = MEM32(format + 14) & 0xFFFF;
+    f->first_rate = f->rate;
+    f->given = bytes_of_64(f);
     UNLOCK();
 }
 
@@ -706,17 +803,89 @@ static Music *music_of(uint32_t object)
     return NULL;
 }
 
+/* Frames a second of a song. The game's pitch for its music has the rate of the first
+ * song of the playlist in it (0 is 48000 Hz, about -500 for 44100), and stays for the
+ * others: what counts is how far it is from that rate. */
+static float music_rate(const StreamFormat *f, int pitch)
+{
+    return pitch && f->first_rate ? (float)(48000.0 * pow(2.0, pitch / 4096.0) / f->first_rate * f->rate) : (float)f->rate;
+}
+
 static void set_music(const Music *m, const StreamFormat *f)
 {
     int volume = (int)MEM32(m->object + MUSIC_VOLUME);
-    int pitch = (int)MEM32(m->object + MUSIC_PITCH);
     float gain = volume <= SILENT ? 0.0f
                  /* 12 dB under the game's figure, as the old path played it */
                  : (float)pow(10.0, (volume - 1200) / 2000.0) * s_music_level;
-    float rate = pitch ? (float)(48000.0 * pow(2.0, pitch / 4096.0))
-                       : (float)f->rate;
-    AudioMixer_StreamSet(m->stream, gain, rate,
+    AudioMixer_StreamSet(m->stream, gain, music_rate(f, (int)MEM32(m->object + MUSIC_PITCH)),
                          MEM32(m->object + MUSIC_STATE) == 3);
+}
+
+/* The game's stream keeps the format of the first song for the whole playlist. It asks for the next packet when it
+ * has played one, so after a song in PCM it asked for the ADPCM of the game's own
+ * 3.6 times as fast as that is heard: the mixer's queue ran over and the song
+ * raced by in shreds. Its pitch is what sets its pace (it plays silence), so it is
+ * given the one with which it takes as many bytes a second as the song has.
+ * That pitch, for the one the game wants; the same when all songs are the game's own. */
+static int pace_of(const StreamFormat *f, int own)
+{
+    double pitch;
+
+    if (!f->given || !bytes_of_64(f) || !f->rate || (bytes_of_64(f) == f->given && f->rate == f->first_rate))
+        return own;
+    pitch = 4096.0 * log2(music_rate(f, own) / 48000.0 * bytes_of_64(f) / f->given);
+    return (int)floor((pitch < -32767.0 ? -32767.0 : pitch > 8191.0 ? 8191.0 : pitch) + 0.5);
+}
+
+/* IDirectSoundStream_SetPitch: the game calls it with its own pitch, often. */
+void AudioGame_StreamPitch(void)
+{
+    const StreamFormat *f;
+    uint32_t stream = ARG(0);
+    int i;
+
+    if (!enabled() || !stream)
+        return;
+    LOCK();
+    for (i = 0; i < AUDIO_STREAMS; i++)
+        if (s_music[i].stream && MEM32(s_music[i].object + MUSIC_STREAM) == stream) {
+            f = format_of(s_music[i].object);
+            if (f)
+                MEM32(g_esp + 8u) = (uint32_t)(s_music[i].pace = pace_of(f, (int)ARG(1)));
+            break;
+        }
+    UNLOCK();
+}
+
+/* The next song of a playlist is about to be opened, in the middle of filling a
+ * packet (0x00089500) if the last one did not end with one. The game would fill
+ * the rest from the new song, but a packet has one format; and its reader, which
+ * takes whole ADPCM blocks only, then found the new song "at its end" as well and
+ * went on to the one after. So the rest is left silent, and the new song starts
+ * with the next packet. */
+#define FILL_NEXT_SONG 0x00089584u      /* where 0x00089500 calls this from */
+void AudioGame_StreamNextSong(void)
+{
+    uint32_t object = g_ecx, frame = g_esp + 4u, to, left;
+    const StreamFormat *f;
+    Music *m;
+
+    if (!enabled() || MEM32(g_esp) != FILL_NEXT_SONG)
+        return;
+    to = MEM32(frame + 0x0C);
+    left = MEM32(frame + 0x10);
+    if (!to || !left || left >= PACKET_BYTES)
+        return;                         /* it ended with a packet */
+    LOCK();
+    m = music_of(object);
+    f = format_of(object);
+    if (m && f) {
+        m->last = *f;                   /* the game is about to write over its record */
+        m->ended = 1;
+        memset((void *)XBOX_PTR(to), 0, left);
+        MEM32(frame + 0x10) = 0;
+    }
+    UNLOCK();
 }
 
 /* Called with the music object in ecx. */
@@ -724,7 +893,7 @@ void AudioGame_StreamPump(void)
 {
     Music *m;
     const StreamFormat *f;
-    uint32_t object = g_ecx, state;
+    uint32_t object = g_ecx, state, args[2] = {0, 0};
 
     if (!enabled())
         return;
@@ -733,11 +902,33 @@ void AudioGame_StreamPump(void)
     f = format_of(object);
     if (m && f) {
         state = MEM32(object + MUSIC_STATE);
-        set_music(m, f);
+        if (m->tag == f->tag && m->channels == f->channels && m->rate == f->rate)
+            set_music(m, f);            /* else the packet of the next song is yet to come */
         if (state == 4 || state == 5)
             AudioMixer_StreamFlush(m->stream);
+        else if (state == 1 && m->pace != pace_of(f, (int)MEM32(object + MUSIC_PITCH))) {
+            args[0] = MEM32(object + MUSIC_STREAM);     /* another song: AudioGame_StreamPitch does the rest */
+            args[1] = MEM32(object + MUSIC_PITCH);
+        }
     }
     UNLOCK();
+    if (args[0])
+        Vehicles_GuestCall(sub_0013E30A, 0, 2, args);   /* the stream's SetPitch */
+}
+
+/* The packets of the last song still with the game's stream are too short or too
+ * long for the pace of this one, which can leave next to nothing queued for the
+ * whole song. A moment of silence before it makes up for that. */
+#define SONG_AHEAD 0.45f                /* seconds queued as a song starts */
+static void next_song(int stream, uint32_t channels, float rate)
+{
+    static const int16_t silence[512];
+    float missing = SONG_AHEAD - AudioMixer_StreamQueued(stream);
+    int frames = missing > 0.0f ? (int)(missing * rate) : 0;
+
+    AudioMixer_StreamTurn(stream, channels, rate);
+    for (; frames > 0; frames -= 256)
+        AudioMixer_StreamPush(stream, silence, frames < 256 ? (uint32_t)frames : 256u);
 }
 
 /* Called with the music object in ecx and the packet's number. */
@@ -754,6 +945,11 @@ void AudioGame_StreamPacket(void)
         return;
     LOCK();
     f = format_of(object);
+    m = music_of(object);
+    if (m && f && m->ended) {
+        m->ended = 0;
+        f = &m->last;
+    }
     if (!f || (f->channels != 1 && f->channels != 2)) {
         UNLOCK();
         return;                          /* unknown: the original plays it */
@@ -766,18 +962,15 @@ void AudioGame_StreamPacket(void)
         memcpy(samples, packet, PACKET_BYTES);
         frames = PACKET_BYTES / (2 * f->channels);
     }
-    m = music_of(object);
-    if (m && frames && m->channels != f->channels) {    /* the next song has another layout */
-        AudioMixer_StreamClose(m->stream);
-        m->stream = 0;
-        m = NULL;
-    }
+    if (m && frames && (m->channels != f->channels || m->rate != f->rate))   /* the next song has another layout */
+        next_song(m->stream, f->channels, music_rate(f, (int)MEM32(object + MUSIC_PITCH)));
     if (!m && frames)
         for (i = 0; i < AUDIO_STREAMS && !m; i++)
             if (!s_music[i].stream) {
                 s_music[i].object = object;
                 s_music[i].stream = AudioMixer_StreamOpen(f->channels);
-                s_music[i].channels = f->channels;
+                s_music[i].ended = 0;
+                s_music[i].pace = (int)MEM32(object + MUSIC_PITCH);
                 if (s_music[i].stream)
                     m = &s_music[i];
                 if (m && s_log)
@@ -788,14 +981,20 @@ void AudioGame_StreamPacket(void)
         if (s_log) {                    /* what the game's reader handed over (docs/music-format.md) */
             int peak = 0;
             uint32_t n = frames * f->channels, k;
+            struct timespec t;
+            timespec_get(&t, TIME_UTC);
             for (k = 0; k < n; k++)
                 if (abs(samples[k]) > peak)
                     peak = abs(samples[k]);
             fprintf(stderr, "[SOUND] music %08x packet %u: tag %x, %u frames, peak %d;"
-                            " the game's format record now says tag %x, %u channel(s), %u Hz\n",
+                            " the game's format record now says tag %x, %u channel(s), %u Hz; clock %.2f, queued %.2f s, pitch %d\n",
                     object, index, f->tag, frames, peak, MEM32(f->wfx) & 0xFFFF,
-                    MEM32(f->wfx) >> 16, MEM32(f->wfx + 4));
+                    MEM32(f->wfx) >> 16, MEM32(f->wfx + 4), (double)(t.tv_sec % 10000) + t.tv_nsec * 1e-9,
+                    AudioMixer_StreamQueued(m->stream), m->pace);
         }
+        m->tag = f->tag;
+        m->channels = f->channels;
+        m->rate = f->rate;
         set_music(m, f);
         AudioMixer_StreamPush(m->stream, samples, frames);
         /* zero bytes are silence in both formats */

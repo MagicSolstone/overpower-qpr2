@@ -26,5 +26,7 @@ void CustomTracks_Mode(void);
 void CustomTracks_ObjectStretch(void);
 /* A custom free-roam map has no route to stray from. */
 void CustomTracks_OffRoute(void);
+/* Whether the map in hand is a free-roam one of your own. */
+int CustomTracks_FreeRoam(void);
 
 #endif

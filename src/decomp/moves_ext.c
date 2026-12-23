@@ -35,6 +35,7 @@
 #include "guest.h"
 #include "../render/cameras.h"
 #include "moves_ext.h"
+#include "dry_ground.h"
 
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))
 #define ANIMS 0x001D3ED0u           /* global: the animation database (count, slots) */
@@ -470,6 +471,36 @@ static void big_hop(uint32_t quad, float step)
     }
 }
 
+/* QPR2_RACE_LOG=1: once a second in a race (3: ten times), where each vehicle is and what drives it: does a made map let the computer
+ * riders round (tools/watch_race.py reads it). */
+static void race_log(uint32_t quad, float step)
+{
+    static struct { uint32_t quad; float left, time; } seen[RIDERS];
+    static int on = -1;
+    uint32_t race = G32(quad + 0x48);
+    int i;
+
+    if (on < 0)
+        on = getenv("QPR2_RACE_LOG") ? atoi(getenv("QPR2_RACE_LOG")) : 0;
+    race = on && guest_object(race) ? G32(race + 0x48) : 0;
+    if (!(step > 0 && step < 0.5f) || !guest_object(race) || G32(race + 0x254) != 2)
+        return;
+    for (i = 0; i < RIDERS && seen[i].quad && seen[i].quad != quad; i++)
+        ;
+    if (i == RIDERS)
+        return;
+    seen[i].quad = quad;
+    seen[i].time += step;
+    if (on > 1 && quad == player_quad())        /* 2: each step of the player's, with its speed */
+        fprintf(stderr, "[STEP] %.3f %.2f %.2f %.2f points %.2f %.2f %.2f speed %.1f\n", seen[i].time, GFLOAT(quad + 0x54),
+                GFLOAT(quad + 0x58), GFLOAT(quad + 0x5C), GFLOAT(quad + 0xA0), GFLOAT(quad + 0xA4), GFLOAT(quad + 0xA8), GFLOAT(quad + 0x688));
+    if ((seen[i].left -= step) > 0)
+        return;
+    seen[i].left = on == 3 ? 0.1f : 1;
+    fprintf(stderr, "[RACE] %.1f %d%s %.1f %.1f %.1f wheels %d\n", seen[i].time, i, quad == player_quad() ? "p" : "", GFLOAT(quad + 0x54),
+            GFLOAT(quad + 0x58), GFLOAT(quad + 0x5C), wheels_down(quad));
+}
+
 /* 0x0001C150, once a step for each quad: is it boosting? */
 void Moves_QuadStep(void)
 {
@@ -480,6 +511,10 @@ void Moves_QuadStep(void)
         hop(quad, GFLOAT(g_esp + 8));
     if (guest_object(quad) && quad == player_quad())
         big_hop(quad, GFLOAT(g_esp + 8));
+    if (guest_object(quad)) {
+        race_log(quad, GFLOAT(g_esp + 8));
+        DryGround_Step(quad, GFLOAT(g_esp + 8), wheels_down(quad));
+    }
     if (!s_there || !guest_object(quad) || !guest_object(controls))
         return;
     for (i = 0; i < RIDERS && s_boost[i].quad != quad; i++)

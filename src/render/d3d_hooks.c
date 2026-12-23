@@ -201,6 +201,8 @@ void sub_0013EE59_enter(void) { AudioGame_SetPosition(); }
 void sub_0013FAFF_enter(void) { AudioGame_StreamCreate(); }
 void sub_000897C0_enter(void) { AudioGame_StreamPump(); }
 void sub_000895C0_enter(void) { AudioGame_StreamPacket(); }
+void sub_00089980_enter(void) { AudioGame_StreamNextSong(); }
+void sub_0013E30A_enter(void) { AudioGame_StreamPitch(); }
 void sub_00089130_enter(void) { AudioGame_StreamDestroy(); }
 
 /* the game's music functions, for the log of how it chooses songs */

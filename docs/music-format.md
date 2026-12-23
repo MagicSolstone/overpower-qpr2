@@ -96,6 +96,8 @@ in the lifted code:
   locked until it is found in the career (the strings "New Music Track Found",
   "mMusicTracksLockedOut" in the program, and the profile saves `Track%d`,
   `PlaylistOption%d`). *(step 4 logged the mask: it is the locked one, see 3e)*
+- **With the player's own songs** (`music_extra.c`) a race opens with one of theirs that has not opened a race since the game was started;
+  when all have, with any song that has not. So a player with one song hears it first once, not at every start.
 - **Playback.** The stream object reads the file in packets of `0x4800` bytes
   into three buffers and hands each to a DirectSound stream
   (`DirectSoundCreateStream` at `0x13FAFF`, which gets the file's own WAVEFORMAT).
@@ -138,13 +140,27 @@ creation, so a playlist that changed format played the later songs wrongly
 (ADPCM bytes read as PCM: full-scale noise; another rate: wrong pitch). That
 never showed with the licensed songs, which are all 48 kHz stereo ADPCM. The
 mixer now reads the record again at each packet (`format_of` in
-`audio_game.c`) and reopens its stream if the channel count changes. Measured:
-in one race a PCM 44.1 kHz stereo song, a PCM 48 kHz stereo song and the
-licensed ADPCM song followed each other; each packet's decoded format matched
-the record (1065 of 1065 packets), no noise, no crash. *Not measured:* what is
-heard at the exact switch (the game reads ahead up to three packets; a format
-change could mis-decode part of a packet at the boundary; the log shows normal
-peaks there).
+`audio_game.c`), and a song keeps its own channels and rate in the mixer's queue
+(`AudioMixer_StreamTurn`).
+
+That was not enough: until 2026-12-23 the song after one of the player's raced
+by in shreds. Measured with a 15 s PCM song followed by a licensed one:
+
+- **Pace.** The game's DirectSound stream keeps the first song's format for the
+  whole playlist. The pitch the game gives it has the first song's rate in it (0 is 48000 Hz, -500 is 44100)
+  and also stays, so later songs are played at their own rate times how far that pitch is from the first song's. It asks for a packet when it has played one, so after PCM it asked for
+  ADPCM about 3.6 times too fast (434 packets in some 40 s where 120 are right), the
+  mixer's queue of 5.9 s ran over and dropped what it had not played. The other way round the packets come too late. `pace_of` works out the pitch at which that stream takes as many bytes a
+  second as the song has, and `AudioGame_StreamPitch` puts it in place of the game's in each call of the stream's SetPitch (`0x0013E30A`; the game makes them all the time). With licensed songs
+  only it is the game's own and nothing is called.
+- **The end of a song.** The game fills the rest of a packet from the next song. A
+  packet has one format, and the reader takes whole ADPCM blocks only, so it found
+  the new song at its end as well and opened the one after: a song was skipped. `AudioGame_StreamNextSong` (at `0x00089980`) leaves the
+  rest silent, at most a third of a second, and the new song starts its own packet. The packets of the old song still
+  waiting leave little queued at the new pace, so up to 0.45 s of silence goes before a song of another format (`next_song`).
+
+Measured after that, two races with own songs of 44.1 kHz stereo and 22.05 kHz mono first: 2.95 packets a second for the licensed song
+  after them (2.93 is exact), no song skipped. Not heard by anyone on Linux: the harness has no sound card.
 
 ## 3b. Music packs: the format (step 1, built)
 

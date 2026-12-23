@@ -15,8 +15,9 @@ const char *CustomTracks_Files(void) { return files; }
 static int failed;
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); failed = 1; } } while (0)
 
-enum { RACE = 0x18000, LINK = 0x19000, CONTROLS = 0x1A000, PLACE = 0x1B000, STACK = 0x1C000, MASS = 300 };
+enum { RACE = 0x18000, LINK = 0x19000, CONTROLS = 0x1A000, STACK = 0x1C000, MASS = 300 };
 #define QUAD(n) (0x40000u + (n) * 0x2000u)
+#define SPEED(quad, k) GFLOAT((quad) + 0x1800 + 0x60 + 4 * (k))
 
 static int boosted;                     /* did the game see the button in the last step */
 
@@ -24,9 +25,10 @@ static void new_quad(uint32_t quad, float x, float y, float z, float speed, floa
 {
     memset((char *)memory + quad, 0, 0x2000);
     G32(quad + 0x48) = LINK; G32(LINK + 0x48) = RACE; G32(RACE + 0x254) = 2;
-    G32(quad + 0x18) = PLACE; GFLOAT(PLACE + 0x68) = 1;
+    G32(quad + 0x18) = quad + 0x1800;       /* the body, with the speed; the quad itself points along z */
+    GFLOAT(quad + 0xA8) = 1;
     GFLOAT(quad + 0x54) = x; GFLOAT(quad + 0x58) = y; GFLOAT(quad + 0x5C) = z;
-    GFLOAT(quad + 0xA8) = speed;
+    SPEED(quad, 2) = speed;
     GFLOAT(quad + 0x4C + 0x110) = MASS;
     GFLOAT(quad + 0x1114) = tank;
 }
@@ -45,9 +47,9 @@ static void step(uint32_t quad, float dt, uint32_t pressed)
     CHECK(BoostPads_Leave(0x0001C150));
     CHECK(G32(CONTROLS + 0x2C) == pressed);
     for (k = 0; k < 3; k++) {
-        GFLOAT(quad + 0xA0 + 4 * k) += GFLOAT(quad + 0x12C + 4 * k) / MASS * dt;
+        SPEED(quad, k) += GFLOAT(quad + 0x12C + 4 * k) / MASS * dt;
         GFLOAT(quad + 0x12C + 4 * k) = 0;
-        GFLOAT(quad + 0x54 + 4 * k) += GFLOAT(quad + 0xA0 + 4 * k) * dt;
+        GFLOAT(quad + 0x54 + 4 * k) += SPEED(quad, k) * dt;
     }
     if (boosted)
         GFLOAT(quad + 0x1114) = fmaxf(0, GFLOAT(quad + 0x1114) - 0.2f * dt);
@@ -64,7 +66,7 @@ static float drive(float x, float y, float speed, float tank, float dt, float *t
         step(QUAD(0), dt, 0);
         *time += boosted ? dt : 0;
     }
-    return GFLOAT(QUAD(0) + 0xA8) - speed;
+    return SPEED(QUAD(0), 2) - speed;
 }
 
 int main(int argc, char **argv)
@@ -93,9 +95,9 @@ int main(int argc, char **argv)
     CHECK(won > 2 && won < 5 && drive(0, 0.5f, 45, 1, 1 / 60.0f, &time) == 0 && time > 1.5f);
     /* a turned, tilted pad at 100, 7, 0 going up x at 30 degrees; twice as strong */
     new_quad(QUAD(1), 100, 7.6f, 0, 0, 0.5f);
-    GFLOAT(QUAD(1) + 0xA0) = 10; GFLOAT(QUAD(1) + 0xA4) = 5.77f;
+    SPEED(QUAD(1), 0) = 10; SPEED(QUAD(1), 1) = 5.77f;
     step(QUAD(1), 1 / 60.0f, 0);
-    CHECK(boosted && GFLOAT(QUAD(1) + 0xA0) > 10.3f && GFLOAT(QUAD(1) + 0xA4) > 5.9f && GFLOAT(QUAD(1) + 0xA8) == 0);
+    CHECK(boosted && SPEED(QUAD(1), 0) > 10.3f && SPEED(QUAD(1), 1) > 5.9f && SPEED(QUAD(1), 2) == 0);
     new_quad(QUAD(16), 102, 7.0f, 0, 10, 0.5f);             /* flat it would be over it; as tilted it is under */
     step(QUAD(16), 1 / 60.0f, 0);
     CHECK(!boosted);
@@ -103,10 +105,10 @@ int main(int argc, char **argv)
     new_quad(QUAD(2), 0, 0.5f, 0, 0, 0);
     G32(RACE + 0x254) = 1;
     step(QUAD(2), 1 / 60.0f, 0);
-    CHECK(!boosted && GFLOAT(QUAD(2) + 0xA8) == 0);
+    CHECK(!boosted && SPEED(QUAD(2), 2) == 0);
     G32(RACE + 0x254) = 2;
     step(QUAD(2), 1 / 60.0f, 0);
-    CHECK(boosted && GFLOAT(QUAD(2) + 0xA8) > 0.1f);
+    CHECK(boosted && SPEED(QUAD(2), 2) > 0.1f);
     /* the rider presses too: their own tank pays; a trick pays in */
     new_quad(QUAD(3), 0, 0.5f, 0, 1, 0.5f);
     step(QUAD(3), 0.1f, 1); step(QUAD(3), 0.1f, 1);

@@ -245,6 +245,8 @@ typedef struct {
     uint64_t written;                  /* frames pushed since opening */
     double at;                         /* frames played, same count */
     float gain, target, rate, fade;
+    uint64_t turn;                     /* before this frame: the song before, at rate_before */
+    float rate_before;
     int started;
 } Stream;
 
@@ -332,6 +334,40 @@ void AudioMixer_StreamSet(int stream, float gain, float rate, int paused)
     UNLOCK();
 }
 
+void AudioMixer_StreamTurn(int stream, uint32_t channels, float rate)
+{
+    Stream *s;
+    LOCK();
+    s = stream_of(stream);
+    if (s && (channels == 1 || channels == 2)) {
+        if (s->at >= (double)s->turn)   /* else a song shorter than the queue: keep the oldest rate */
+            s->rate_before = s->rate;
+        s->turn = s->written;
+        s->channels = channels;
+        s->rate = rate;
+    }
+    UNLOCK();
+}
+
+float AudioMixer_StreamQueued(int stream)
+{
+    Stream *s;
+    double seconds = 0.0, from;
+    LOCK();
+    s = stream_of(stream);
+    if (s) {
+        from = s->at;
+        if (from < (double)s->turn && s->rate_before > 0.0f) {
+            seconds = ((double)s->turn - from) / s->rate_before;
+            from = (double)s->turn;
+        }
+        if (s->rate > 0.0f && (double)s->written > from)
+            seconds += ((double)s->written - from) / s->rate;
+    }
+    UNLOCK();
+    return (float)seconds;
+}
+
 void AudioMixer_StreamFlush(int stream)
 {
     Stream *s;
@@ -355,7 +391,6 @@ static float stream_sample(const Stream *s, int64_t i, int channel)
 
 static void render_stream(Stream *s, float (*out)[2], int frames)
 {
-    double step = (double)s->rate / AUDIO_RATE;
     float next, delta;
     int i, c;
 
@@ -388,7 +423,7 @@ static void render_stream(Stream *s, float (*out)[2], int frames)
             out[i][c] += y * s->gain * s->fade;
         }
         s->gain += delta;
-        s->at += step;
+        s->at += (double)(s->at < (double)s->turn ? s->rate_before : s->rate) / AUDIO_RATE;
     }
 }
 

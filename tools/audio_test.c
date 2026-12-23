@@ -182,6 +182,19 @@ int main(void)
         AudioMixer_StreamSet(m, 0.5f, 48000.0f, 0);
         render(480);
         CHECK("stream resumes", peak(0, 480, 0) > 3000);
+        /* the next song at half the rate: what is queued keeps its own */
+        AudioMixer_Reset();
+        m = AudioMixer_StreamOpen(1);
+        AudioMixer_StreamSet(m, 0.5f, 48000.0f, 0);
+        AudioMixer_StreamPush(m, tone, 9600);
+        AudioMixer_StreamTurn(m, 1, 24000.0f);
+        AudioMixer_StreamPush(m, tone, 9600);
+        AudioMixer_StreamSet(m, 0.5f, 24000.0f, 0);
+        render(9600);
+        CHECK("the end of a song keeps its rate", abs(rising_crossings(9600) - 96) <= 1);
+        render(9600);
+        CHECK("the next song has its own", abs(rising_crossings(9600) - 48) <= 1);
+        AudioMixer_StreamPush(m, tone, 9600);
         AudioMixer_StreamFlush(m);
         render(4800);
         CHECK("flush fades", peak(0, 480, 0) > 2000 && biggest_step(0, 4800) < 300);

@@ -540,7 +540,7 @@ static int boost(void)
     static const Mat unit = { { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 } };
     static float points[ACROSS * ACROSS * 13];
     double wrong_flame = 0, thin = 1e9, thick = 0, jump = 0, aside = 0;
-    int n, k, i, layer, moved = 0, bad, flame_draw = 0, net_draw = 0, needle = 0;
+    int n, k, i, layer, moved = 0, slid = 0, bad, flame_draw = 0, sheet = 0, net_draw = 0, needle = 0;
     static float last[3][ACROSS * ACROSS][2];
 
     s_speed = 45; s_turning = .3; s_side = 1.3; s_origin = 0; s_hiding = s_cut = s_world_skin = s_restyled = 0; s_views = 1;
@@ -585,6 +585,15 @@ static int boost(void)
             d->stream_stride[0] = 0x34; d->vertices = ACROSS * ACROSS; d->blend = 1; d->depth_write = 0; d->vertex_shader = 9;
             d->texture[0] = 70 + n % 2;         /* its memory is another every frame */
         }
+        sheet = s_draws;                /* the last picture laid over this one, in eight strips: there, then not */
+        for (layer = 0; layer < 8 && n % 23 > 7; layer++) {
+            float strip[18 * 13] = { 0 };
+            for (i = 0; i < 18; i++) { strip[i * 13] = i / 2 / 4.f - 1; strip[i * 13 + 1] = 1 - (layer + (i & 1)) / 4.f; }
+            i = blob(strip, sizeof strip);
+            add(0, 0, 0, unit, unit, i, NULL);
+            d = last_draw();
+            d->stream_stride[0] = 0x34; d->count = d->vertices = 18; d->primitive = 6; d->blend = 1; d->texture[0] = 80 + n % 2;
+        }
         {   /* a program that takes its points as they are: one instruction, no constants */
             struct { CaptureShader head; uint32_t words[4]; } s = { { 9, 4, 0 }, { 0, 0x0020001B, 0x0836106C, 0x2070F800 } };
             if (!n) put(CAPTURE_SHADER, &s, sizeof s, NULL, 0);
@@ -604,6 +613,13 @@ static int boost(void)
             for (i = 0; i < 2; i++)
                 moved += memcmp(data_of(f, nth_draw(f, needle + i)->stream_blob[0]),
                                 data_of(&s_frame, nth_draw(&s_frame, needle + i)->stream_blob[0]), 8 * 16) != 0;
+            for (layer = 0; layer < 8 && n % 23 > 7; layer++) {
+                const CaptureDraw *o = nth_draw(f, sheet + layer), *g = nth_draw(&s_frame, sheet + layer);
+                const float *a = (const float *)data_of(f, o->constants_blob) + 384, *b = (const float *)data_of(&s_frame, g->constants_blob) + 384;
+                double off = 0;
+                for (i = 0; i < 16; i++) off = fmax(off, fabs(a[i] - b[i]));
+                slid += off > 1e-4 || memcmp(data_of(f, o->stream_blob[0]), data_of(&s_frame, g->stream_blob[0]), 18 * 0x34);
+            }
             for (layer = 0; layer < 3; layer++) {
                 double mean = 0, spread = 0;
                 v = (const float *)data_of(f, nth_draw(f, net_draw + layer)->stream_blob[0]);
@@ -621,9 +637,9 @@ static int boost(void)
             }
         }
     }
-    bad = wrong_flame > .08 || moved || thin < .0008 || jump > .0013 || aside > .008;
-    printf("a boost: its flame %.3f m off; the display moved %d times; the screen trembles by %.5f to %.5f, in steps of up to %.5f, never past %.4f%s\n",
-           wrong_flame, moved, thin, thick, jump, aside, bad ? "  TOO FAR" : "");
+    bad = wrong_flame > .08 || moved || slid || thin < .0008 || jump > .0013 || aside > .008;
+    printf("a boost: its flame %.3f m off; the display moved %d times, the sheet over it %d; the screen trembles by %.5f to %.5f, in steps of up to %.5f, never past %.4f%s\n",
+           wrong_flame, moved, slid, thin, thick, jump, aside, bad ? "  TOO FAR" : "");
     return bad;
 }
 

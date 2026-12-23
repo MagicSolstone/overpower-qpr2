@@ -293,6 +293,7 @@ static int pulls(const uint8_t *points, uint32_t vertices, uint32_t stride, floa
 }
 
 static uint32_t data_of(const Held *held, uint32_t id, uint32_t bytes);
+static const float *rows_of(const Held *held, const CaptureDraw *d);
 
 /* Whether a draw is such a net. Known by its points, whatever its program is. */
 static int is_a_net(const Held *held, const CaptureDraw *d)
@@ -302,6 +303,15 @@ static int is_a_net(const Held *held, const CaptureDraw *d)
 
     return d->stream_stride[0] == SCREEN_STRIDE && d->vertices >= 16 && d->blend && !d->depth_write
            && (at = data_of(held, d->stream_blob[0], bytes)) && pulls(held->copy.data + at, d->vertices, SCREEN_STRIDE, mean);
+}
+
+/* Whether a draw is placed on the screen by a matrix without perspective: the display, and the sheet laid over it all in
+ * a boost. That has a depth like things of the track, so it was taken for one near a quad, and slid with it. */
+static int is_flat(const Held *held, const CaptureDraw *d)
+{
+    const float *rows = d->target.width == 640 && d->target.height == 480 ? rows_of(held, d) : NULL;
+
+    return rows && rows[12] * rows[12] + rows[13] * rows[13] + rows[14] * rows[14] < 1e-6f && rows[15] != 0;
 }
 
 static void read_frame(Held *held)
@@ -357,7 +367,7 @@ static void read_frame(Held *held)
             uint32_t *words = s->words, hash = 2166136261u, bucket;
 
             s->d = (const CaptureDraw *)body;
-            s->flat = on_the_screen(s->d->vertex_shader) || is_a_net(held, s->d);
+            s->flat = on_the_screen(s->d->vertex_shader) || is_a_net(held, s->d) || is_flat(held, s->d);
             s->whole_picture = seen;
             if (is_quad_picture(s->d))
                 note_quad_picture(s->d->target.color);

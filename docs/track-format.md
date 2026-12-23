@@ -114,8 +114,11 @@ Limits and things to know:
   puts them back (a countdown shows first). On a race map keep the AI line
   along your track. Your own free-roam maps have no such limit: the game skips
   that timer on them, and the Studio does not show the line, which the game
-  still uses to place a rider after a crash (read off `sub_000AC190`; the line
+  has no use for there (read off `sub_000AC190`; the line
   widths are its `+0x34` and `+0x38`).
+  On your own free-roam maps `src/decomp/dry_ground.c` answers instead (it wraps `sub_000AC420`, which says where a rider goes: place and
+  axes): the last place where all four wheels stood on level, dry ground, at least 0.8 s ago; put back again within 12 s, three places further back
+  along the way ridden; with none left, the start. Without it the game takes the nearest `Respot` box or the start.
 - Computer riders drive the driving line, not the checkpoints: after moving the
   route or making new ground, change the **AI line** to match, or they keep to
   the old one. A line made from the checkpoints goes straight across bends.
@@ -346,9 +349,10 @@ custom track, raced.
 |---|---|
 | Header, 0x48 bytes | `ROM 1.26`, `0x77F50100`, counts (textures at `0x0C`, mesh parts at `0x20`), bounding box at `0x30` |
 | Texture records | 140 bytes each, name first |
+| Named points | 124 bytes each, count at `0x10`: a name (`CHECKSMOKE`, ...), then where on the model something hangs |
 | Each mesh part | 48-byte header (triangle count at +20, vertex count at +32), 32-bit indices, 56 bytes per vertex (position, normal, coordinates, BGRA colour at +48) |
 
-133 of the disc's 154 models read exactly this way. `.ink` is the solid surface
+141 of the disc's 154 models read exactly this way; the big trees, the swamp's logs, five of Industrial's buildings and pipes, the pickup and the barrel have more before their parts, or parts packed otherwise. `.ink` is the solid surface
 of a model: `0x00CEFDAB`, a triangle count, 9 floats per triangle. `.hsc` is
 the shape of knockable things (copied, not decoded). Some `.bog` files hold
 plain 32-bit pixels instead of a DDS file (the baked shadows).

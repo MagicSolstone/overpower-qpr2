@@ -97,7 +97,8 @@ for address, name in (("0013EDD5", "SetFormat"), ("0013F5A5", "SetData"),
                       # music: stream creation, then the game's own pump,
                       # packet hand-over and destructor
                       ("0013FAFF", "StreamCreate"), ("000897C0", "StreamPump"),
-                      ("000895C0", "StreamPacket"), ("00089130", "StreamDestroy")):
+                      ("000895C0", "StreamPacket"), ("00089980", "StreamNextSong"),
+                      ("0013E30A", "StreamPitch"), ("00089130", "StreamDestroy")):
     out.append(f"void sub_{address}_enter(void) {{ AudioGame_{name}(); }}")
 
 # The game's music code, logged with QPR2_MUSIC_DEBUG=1 (music_debug.c).

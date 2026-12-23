@@ -16,6 +16,7 @@ import struct
 from pathlib import Path
 
 RECORD, PART, VERTEX = 140, 48, 56
+POINT = 124                             # a named point smoke or a light hangs on, such as CHECKSMOKE
 INK_TAG = 0x00CEFDAB
 MAX_COLLISION = 6000                    # triangles in one new model
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,22}")
@@ -29,8 +30,8 @@ def read_parts(data, normals=False):
     of the disc's models have one)."""
     if len(data) < 0x48 or data[:4] != b"ROM ":
         return []
-    count, total = struct.unpack_from("<I", data, 0x0C)[0], struct.unpack_from("<I", data, 0x20)[0]
-    at, found = 0x48 + RECORD * count, []
+    (count, points), total = struct.unpack_from("<2I", data, 0x0C), struct.unpack_from("<I", data, 0x20)[0]
+    at, found = 0x48 + RECORD * count + POINT * points, []
     for _ in range(total):
         if at + PART > len(data):
             break
@@ -123,7 +124,8 @@ def most_solid(data):
     """The most triangles solid_triangles can make of a model, read from its parts' headers alone."""
     if len(data) < 0x48 or data[:4] != b"ROM ":
         return 0
-    at, made = 0x48 + RECORD * struct.unpack_from("<I", data, 0x0C)[0], 0
+    count, points = struct.unpack_from("<2I", data, 0x0C)
+    at, made = 0x48 + RECORD * count + POINT * points, 0
     for _ in range(struct.unpack_from("<I", data, 0x20)[0]):
         if at + PART > len(data):
             break
@@ -197,14 +199,20 @@ def supply(disc, folder, files, env, names):
                     put(path, textures)
             continue
         entry = library.get(name)
-        if not entry or home(entry, env) in (env, "Generic"):
+        if not entry or home(entry, env) == env:
             continue
         source = entry["envs"][home(entry, env)]
-        for path in [source] + companions(source):
-            put(path, models)
+        if home(entry, env) != "Generic":
+            for path in [source] + companions(source):
+                put(path, models)
+        # (some models every track has, like the fir and the palm, have their textures with one environment only:
+        # without them they are flat boards)
+        folders = [source.parent.parent] + [path.parent.parent for path in entry["envs"].values()]
         for texture in texture_names(source.read_bytes()):
-            bog = source.parent.parent / "Textures" / (texture + ".bog")
-            if texture and bog.is_file() and not present(texture):
+            if not texture or present(texture):
+                continue
+            bog = next((f / "Textures" / (texture + ".bog") for f in folders if (f / "Textures" / (texture + ".bog")).is_file()), None)
+            if bog:
                 put(bog, textures)
 
 

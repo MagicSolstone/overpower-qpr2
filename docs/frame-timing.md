@@ -247,6 +247,22 @@ frame (`00117210`). With made-up frames of the same kind (`boost` in `tools/smoo
 - **The nets trembled in 60 steps a second** over a track that moved in 144. Halfway between two random pulls would be a
   weaker one, so it would throb; the one is turned into the other instead (`warp`), as strong at every moment.
 
+## The last picture over this one (2026-12-23)
+
+Reported: at times a double display in a boost, and at times a square shadow at the bottom of the screen. One cause. In a boost the
+game also lays its last finished picture over the whole screen, as a see-through sheet of eight strips. A matrix without perspective
+places it, and unlike the display it is tested against depth and writes it, as a part of a quad does.
+
+- **The square shadow.** The quads' shadows (`vk_quad_shadows.inc`) took the sheet for a part of a quad when the camera was
+  within 4 m of one: a plate two metres wide, a metre before the eye. Its shadow fell at the bottom of the screen.
+- **The double display.** The last picture has the display on it, and the smoothing took the sheet for a thing near a quad and
+  slid it along. The sheet now stays as the game drew it, and shows the scene without the display (`scene_for` in `vk_renderer.c`).
+- On a large map our ground goes in before the first see-through draw. The sheet did not count as one, so without dust or
+  smoke before it the ground would have been hidden. It counts now.
+
+`is_flat` tells such draws, here and in `smooth.c`. The old code fails `boost` in `tools/smooth_test.c` and "under a boost's sheet" in
+`tools/quad_shadow_test.c`.
+
 ## Smoke that skipped (2026-12-22)
 
 Smoke and dust stood still for a game frame and then jumped, above 60 fps. The game draws many puffs as one draw, four

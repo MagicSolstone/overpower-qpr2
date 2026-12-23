@@ -32,9 +32,39 @@ static int guest_object(uint32_t at)
     return at >= 0x10000u && at < 0x03F00000u;
 }
 
+/* Which square of the grid is this place in? The game answers none for a place outside the map, and then forgets the
+ * thing without taking it out of the square it was in. That square's list later leads back into itself and the race step
+ * never ends: the game froze when a vehicle left the map, or when an object stood outside it. A place outside gets the
+ * square at the edge nearest to it instead. Only the grid's own functions ask (0x00071880, 0x00071900). */
+static void keep_on_the_grid(uint32_t grid, volatile uint32_t *place)
+{
+    uint32_t copy = g_esp - 0x400;          /* under the stack, deeper than this function goes */
+    float x, z, wide, deep, in;
+
+    if (!guest_object(grid) || !guest_object(*place))
+        return;
+    x = GFLOAT(*place) - GFLOAT(grid + 0x20);
+    z = GFLOAT(*place + 8) - GFLOAT(grid + 0x28);
+    wide = GFLOAT(grid + 0x48);
+    deep = GFLOAT(grid + 0x4C);
+    if (x > 0 && x < wide && z > 0 && z < deep)
+        return;
+    in = GFLOAT(grid + 0x50) / 2;           /* half a square in from the edge; what is no number goes to the first */
+    x = x < wide - in ? (x > in ? x : in) : x > in ? wide - in : in;
+    in = GFLOAT(grid + 0x54) / 2;
+    z = z < deep - in ? (z > in ? z : in) : z > in ? deep - in : in;
+    GFLOAT(copy) = x + GFLOAT(grid + 0x20);
+    GFLOAT(copy + 4) = GFLOAT(*place + 4);
+    GFLOAT(copy + 8) = z + GFLOAT(grid + 0x28);
+    *place = copy;
+}
+
 int ObjectRoom_Enter(uint32_t va)
 {
     switch (va) {
+    case 0x00071670u:                       /* Grid::SquareAt(place, make) */
+        keep_on_the_grid(g_ecx, &G32(g_esp + 4));
+        return 1;
     case 0x000EEC10u:                       /* DrawList(room) */
         if (G32(g_esp) == FROM_BOOT && G32(g_esp + 4) < DRAWN_ROOM)
             G32(g_esp + 4) = DRAWN_ROOM;
@@ -90,6 +120,7 @@ int ObjectRoom_Leave(uint32_t va)
     }
     case 0x000EEC10u:
     case 0x00071530u:
+    case 0x00071670u:
         return 1;
     }
     return 0;

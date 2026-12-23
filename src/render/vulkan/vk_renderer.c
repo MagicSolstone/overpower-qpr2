@@ -926,6 +926,94 @@ static void keep_screen(void)
     wait_for_earlier();
 }
 
+/* ---- the picture laid over the next one ----
+ * In a boost the game lays the last finished picture over the whole screen as a see-through sheet, for a blur. That
+ * picture has the display on it, so the display was seen twice. The sheet is given the scene instead, copied as the display
+ * begins (or as the sheet is drawn, if the picture before had none). */
+static struct {
+    Image image;
+    uint32_t width, height;
+    struct { uint32_t area[4], frame; } part[4];    /* the views in it: split screen has several */
+} scenes[2];                                        /* this frame's and the last one's */
+static uint32_t sheet_area[4];
+static Target *sheet_on;                            /* a sheet was laid, and the scene is still to be copied */
+
+/* Drawn flat on the screen: placed by a matrix without perspective, so not a thing of the track. */
+static int is_flat(const CaptureDraw *d, const float (*constants)[4])
+{
+    const float *w = constants[99];
+    return d->target.width == 640 && d->target.height == 480
+           && w[0] * w[0] + w[1] * w[1] + w[2] * w[2] < 1e-6f && w[3] != 0;
+}
+
+static void copy_scene(int which, Target *r, const uint32_t area[4])
+{
+    VkImageCopy copy;
+    int i, slot = 0;
+
+    end_pass();
+    if (scenes[which].width != r->width || scenes[which].height != r->height) {
+        if (scenes[which].image.image)
+            discard_image(&scenes[which].image);
+        memset(&scenes[which], 0, sizeof scenes[which]);
+        scenes[which].width = r->width;
+        scenes[which].height = r->height;
+        make_image(&scenes[which].image, r->width, r->height, 1, VK_FORMAT_R8G8B8A8_UNORM,
+                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+        change_layout(scenes[which].image.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1,
+                      VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    }
+    memset(&copy, 0, sizeof copy);
+    copy.srcSubresource.aspectMask = copy.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    copy.srcSubresource.layerCount = copy.dstSubresource.layerCount = 1;
+    copy.srcOffset.x = copy.dstOffset.x = (int32_t)(area[0] * r->width / 640);
+    copy.srcOffset.y = copy.dstOffset.y = (int32_t)(area[1] * r->height / 480);
+    copy.extent.width = area[2] * r->width / 640;
+    copy.extent.height = area[3] * r->height / 480;
+    copy.extent.depth = 1;
+    wait_for_earlier();
+    vkCmdCopyImage(now->cb, r->color.image, VK_IMAGE_LAYOUT_GENERAL, scenes[which].image.image,
+                   VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+    wait_for_earlier();
+    for (i = 0; i < 4; i++) {
+        if (!memcmp(scenes[which].part[i].area, area, sizeof scenes[which].part[i].area)) {
+            slot = i;
+            break;
+        }
+        if (scenes[which].part[i].frame < scenes[which].part[slot].frame)
+            slot = i;
+    }
+    memcpy(scenes[which].part[slot].area, area, sizeof scenes[which].part[slot].area);
+    scenes[which].part[slot].frame = s_frame;
+}
+
+/* What the sheet `d` shows. */
+static VkImageView scene_for(const CaptureDraw *d, Target *target)
+{
+    int which = (s_frame - 1) & 1, i;
+    uint32_t area[4];
+
+    Draw_Area(&d->target, d->viewport, area);
+    memcpy(sheet_area, area, sizeof area);
+    sheet_on = target;
+    for (i = 0; i < 4; i++)         /* the frame before's, or this one's if that had none */
+        if (scenes[which].width == target->width && scenes[which].height == target->height && scenes[which].part[i].frame
+            && s_frame - scenes[which].part[i].frame < 2 && !memcmp(scenes[which].part[i].area, area, sizeof area))
+            return scenes[which].image.view;
+    copy_scene(which, target, area);
+    return scenes[which].image.view;
+}
+
+/* The first draw after a sheet that is on the screen too, or the end of the frame: the scene is finished. */
+static void scene_done(void)
+{
+    Target *r = sheet_on;
+
+    sheet_on = NULL;
+    if (r)
+        copy_scene(s_frame & 1, r, sheet_area);
+}
+
 /* ---- model data and textures ------------------------------------------ */
 
 static Blob *blob_of(uint32_t id)
@@ -1618,6 +1706,17 @@ static void tell_left_out(void)
     frames_since = 0;
 }
 
+/* Whether a draw shows the last finished picture. */
+static int shows_the_last(const CaptureDraw *d, const Target *target)
+{
+    float uv[4];
+    VkImageView view;
+    VkImageLayout layout;
+
+    texture_of(d->texture[0], target, uv, &view, &layout);
+    return previous.image.view && view == previous.image.view;
+}
+
 /* One draw. `over`, if given, stands for the draw's constants, and the draw is one of ours
  * (a quad's shadow: vk_quad_shadows.inc), not of the game's own picture. */
 static void draw_one(const CaptureDraw *d, const float (*over)[4])
@@ -1627,7 +1726,7 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
     Blob patched;
     const Blob *indices = d->index_blob ? blob_of(d->index_blob) : NULL;
     static char code[256 * 1024];
-    int vs_index = -1, ps_index = -1, k;
+    int vs_index = -1, ps_index = -1, k, sheet;
     VkPipeline pipeline;
     VkDescriptorSet set;
     SetKey key;
@@ -1684,9 +1783,15 @@ static void draw_one(const CaptureDraw *d, const float (*over)[4])
             goto skip;
     }
 
+    sheet = !over && !drawing_a_rider && d->blend && d->vertices > 6 && is_flat(d, (const float (*)[4])constants->data);
+    if (sheet_on && !over && !(sheet && shows_the_last(d, target)) && (is_flat(d, (const float (*)[4])constants->data)
+                                                              || (!d->depth_test && d->target.width == 640)))
+        scene_done();
     memset(&key, 0, sizeof key);
     for (k = 0; k < 4; k++) {
         texture_of(d->texture[k], target, uv[k], &key.view[k], &key.layout[k]);
+        if (sheet && previous.image.view && key.view[k] == previous.image.view)
+            key.view[k] = scene_for(d, target);
         key.sampler[k] = sampler_of((const uint32_t *)state->data + 32 * k);
     }
     if (dbg.draws <= 4 && frame_log()) {
@@ -2301,6 +2406,7 @@ void VkRenderer_EndFrame(void)
 {
     static int log = -1;
 
+    scene_done();
     if (log < 0)
         log = getenv("QPR2_FRAME_LOG") != NULL;
     if (log && dbg.draws < 80 && s_frame > 100) {

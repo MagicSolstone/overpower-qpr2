@@ -111,7 +111,7 @@ static int place_of(uint32_t quad)
 
 int BoostPads_Enter(uint32_t va)
 {
-    uint32_t quad = g_ecx, controls, race;
+    uint32_t quad = g_ecx, controls, race, moving;
     float at[3], speed = 0, way[3], step, power;
     int i, k;
 
@@ -160,19 +160,20 @@ int BoostPads_Enter(uint32_t va)
     if (!(s_tank > 0.5f))
         GFLOAT(quad + 0x1114) = 0.5f;           /* the game boosts from a tank that holds something */
 
+    /* its body at +18 has the speed it goes at, in metres a second; +A0 is only the way it points, 1 long. (Until 1.0.16
+     * the two were taken for each other: the push then grew with the speed and had no end, and threw quads off the map.) */
+    moving = G32(quad + 0x18);
+    if (!guest_object(moving))
+        return 1;
     for (k = 0; k < 3; k++) {
-        way[k] = GFLOAT(quad + 0xA0 + 4 * k);
+        way[k] = GFLOAT(moving + 0x60 + 4 * k);
         speed += way[k] * way[k];
     }
     speed = sqrtf(speed);
     if (s_quads[i].left > BOOST_TIME - PUSH_TIME && speed < PUSH_SPEED * (0.7f + 0.3f * power) && G32(quad + 0x4C + 0x1E8) != 2) {
-        uint32_t ahead = G32(quad + 0x18);
-
         if (speed < 3) {                        /* hardly moving: the way it points */
-            if (!guest_object(ahead))
-                return 1;
             for (k = 0; k < 3; k++)
-                way[k] = GFLOAT(ahead + 0x60 + 4 * k);
+                way[k] = GFLOAT(quad + 0xA0 + 4 * k);
             speed = 1;
         }
         for (k = 0; k < 3; k++)                 /* the body's sum of forces; its mass is at +110 */

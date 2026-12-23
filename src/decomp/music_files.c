@@ -217,7 +217,7 @@ static uint32_t fnv(uint32_t h, const void *data, size_t n)
 static int decode(const char *source, const char *name, const char *cache_dir,
                   char *cache_path, size_t size, char *why, size_t why_size)
 {
-    struct stat st;
+    struct stat st, cached;
     FILE *in = NULL;
     uint8_t *data = NULL;
     const char *dot = strrchr(source, '.');
@@ -244,7 +244,8 @@ static int decode(const char *source, const char *name, const char *cache_dir,
     key = fnv(key, &mtime, sizeof mtime);
     key = fnv(key, &(unsigned){CACHE_VERSION}, sizeof(unsigned));
     snprintf(cache_path, size, "%s%c%s-%08x.wav", cache_dir, SEP, name, key);
-    if (stat(cache_path, &st) == 0 && st.st_size > 44)
+    /* not into st: where there is no such file, Windows clears what it is given */
+    if (stat(cache_path, &cached) == 0 && cached.st_size > 44)
         return 1;                                   /* decoded before */
 
     in = fopen(source, "rb");

@@ -8,7 +8,12 @@
 
 #define RATE 48000.0
 #define TURN 6.283185307179586
-#define LOUDNESS 5200.0                 /* the level of the game's own engine loop, in 16-bit units */
+/* The game's own engine loops, in 16-bit units: 12000 to 19000 as they are, 10000 to 12600 without what lies too deep to be
+ * heard well. This is between the two, and a made engine is measured the same way: by its plain level alone a deep engine
+ * came out a quarter as loud as it should. */
+#define LOUDNESS 13000.0
+#define DEEP 158.5                      /* Hz under which the ear hears less and less */
+#define MOST 80000.0                    /* past 16 bits: in the game it is turned down to a tenth or so before it is mixed */
 
 static const struct { const char *name; size_t at; double usual, low, high, unit; } s_dials[] = {
 #define DIAL(field, usual, low, high, unit) { #field, offsetof(EngineDials, field), usual, low, high, unit }
@@ -157,8 +162,7 @@ void EngineSound_Render(EngineSound *s, const EngineDials *d, double revs, doubl
         y += d->air * 0.55 * (0.1 + 0.9 * s->revs) * (0.25 + 0.75 * s->load) * hiss;
         s->dc += (y - s->dc) * 0.003;
         y = (y - s->dc) * d->level;
-        /* never harder than the output takes */
-        out[i] = (float)(26000.0 * tanh(y / 26000.0));
+        out[i] = (float)(MOST * tanh(y / MOST));
     }
 }
 
@@ -167,7 +171,7 @@ void EngineSound_Prepare(EngineDials *d)
     static const double revs[3] = { 0.08, 0.35, 0.8 };
     EngineSound s;
     float out[256];
-    double sum = 0.0;
+    double sum = 0.0, heard = 0.0, keep = exp(-TURN * DEEP / RATE);
     size_t i;
     int pass, k, n = 0;
 
@@ -179,15 +183,23 @@ void EngineSound_Prepare(EngineDials *d)
         d->top = d->idle * 1.2;
     d->level = 10.0;                      /* low, so that the limit below has no part in it */
     for (pass = 0; pass < 3; pass++) {
+        double high = 0.0, before = 0.0;
         EngineSound_Begin(&s);
         for (k = 0; k < 40; k++) {              /* a fifth of a second at each */
             EngineSound_Render(&s, d, revs[pass], 0.8, out, 256);
-            for (i = 0; k >= 8 && i < 256; i++, n++)
+            for (i = 0; i < 256; i++) {
+                high = keep * (high + out[i] - before);
+                before = out[i];
+                if (k < 8)
+                    continue;
                 sum += (double)out[i] * out[i];
+                heard += high * high;
+                n++;
+            }
         }
     }
-    sum = sqrt(sum / n);
+    sum = sqrt(sqrt(sum / n) * sqrt(heard / n));
     d->level = sum > .01 ? 10.0 * LOUDNESS / sum : 0.0;
-    if (d->level > 60000.0)                     /* everything turned down stays quiet */
-        d->level = 60000.0;
+    if (d->level > 200000.0)                     /* everything turned down stays quiet */
+        d->level = 200000.0;
 }

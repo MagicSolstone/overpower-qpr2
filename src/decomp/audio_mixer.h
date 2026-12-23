@@ -61,6 +61,10 @@ int AudioMixer_StreamOpen(uint32_t channels);
 void AudioMixer_StreamClose(int stream);
 void AudioMixer_StreamPush(int stream, const int16_t *samples, uint32_t frames);
 void AudioMixer_StreamSet(int stream, float gain, float rate, int paused);
+/* What is pushed from now on is the next song, with its own channels and rate; what is
+ * still queued keeps the rate it had. */
+void AudioMixer_StreamTurn(int stream, uint32_t channels, float rate);
+float AudioMixer_StreamQueued(int stream);     /* seconds pushed and not played yet */
 void AudioMixer_StreamFlush(int stream);       /* fades, then drops the rest */
 
 /* Add `frames` stereo frames to `mix`. Called from the audio thread. */

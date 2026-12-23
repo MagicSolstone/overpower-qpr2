@@ -14,6 +14,7 @@
 #include "../render/cameras.h"
 #include "object_room.h"
 #include "boost_pads.h"
+#include "dry_ground.h"
 #include "moves_ext.h"
 #include "audio_game.h"
 
@@ -314,9 +315,13 @@ void qpr2_trace_enter(uint32_t va)
         AudioGame_EngineEnter();
         return;
     }
+    if (va == 0x000B1940u) {
+        AudioGame_TyreEnter();
+        return;
+    }
     if (va == 0x0001C150u)
         Moves_QuadStep();
-    if (Moves_Enter(va) || ObjectRoom_Enter(va) || BoostPads_Enter(va))
+    if (Moves_Enter(va) || ObjectRoom_Enter(va) || BoostPads_Enter(va) || DryGround_Enter(va))
         return;
     if (va == 0x000FD000u) {
         whole_riders();
@@ -356,7 +361,11 @@ void qpr2_trace_leave(uint32_t va)
         AudioGame_EngineLeave();
         return;
     }
-    if (Moves_Leave(va) || ObjectRoom_Leave(va) || BoostPads_Leave(va))
+    if (va == 0x000B1940u) {
+        AudioGame_TyreLeave();
+        return;
+    }
+    if (Moves_Leave(va) || ObjectRoom_Leave(va) || BoostPads_Leave(va) || DryGround_Leave(va))
         return;
     Riders_ReturnSlot(va);
     if (!tracing() || va != 0x0007EC80u || s_object < 0x10000u || s_object > 0x03F00000u)

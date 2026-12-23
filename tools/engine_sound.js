@@ -39,18 +39,19 @@ class EngineSynth{
         y+=d.whine*.42*(.06+.94*this.revs)*(.35+.65*this.load)*sing}
       y+=d.air*.55*(.1+.9*this.revs)*(.25+.75*this.load)*band(this.hiss,wide,tuned(900+2600*this.revs),.9);
       this.dc+=(y-this.dc)*.003; y=(y-this.dc)*d.level;
-      out[i]=26000*Math.tanh(y/26000)}}
+      out[i]=80000*Math.tanh(y/80000)}}
   // the dials as the page keeps them (percent) to what the sound is made with
   static prepare(sent){
     const d={}; for(const [key,usual,low,high,unit] of ENGINE_DIALS) d[key]=Math.min(high,Math.max(low,Number(sent[key]??usual)))*unit;
     d.cylinders=Math.floor(d.cylinders+.5); d.strokes=d.strokes<3?2:4; if(d.top<d.idle*1.2) d.top=d.idle*1.2; d.level=10;
-    let sum=0,n=0; const out=new Float32Array(256);
-    for(const revs of [.08,.35,.8]){const s=new EngineSynth(); for(let k=0;k<40;k++){s.render(d,revs,.8,out); if(k>=8) for(const v of out){sum+=v*v; n++}}}
-    sum=Math.sqrt(sum/n); d.level=sum>.01?Math.min(60000,10*5200/sum):0; return d}
+    let sum=0,heard=0,n=0; const out=new Float32Array(256), keep=Math.exp(-6.283185307179586*158.5/48000);
+    for(const revs of [.08,.35,.8]){const s=new EngineSynth(); let high=0,before=0;
+      for(let k=0;k<40;k++){s.render(d,revs,.8,out); for(const v of out){high=keep*(high+v-before); before=v; if(k>=8){sum+=v*v; heard+=high*high; n++}}}}
+    sum=Math.sqrt(Math.sqrt(sum/n)*Math.sqrt(heard/n)); d.level=sum>.01?Math.min(200000,10*13000/sum):0; return d}
 }
 if(typeof registerProcessor==="function") registerProcessor("engine",class extends AudioWorkletProcessor{
   constructor(){super(); this.synth=new EngineSynth(); this.d=null; this.revs=0; this.load=0;
     this.port.onmessage=e=>{const m=e.data; if(m.dials) this.d=EngineSynth.prepare(m.dials); if(m.revs!==undefined){this.revs=m.revs; this.load=m.load}}}
-  process(_,outputs){const out=outputs[0][0]; if(this.d){this.synth.render(this.d,this.revs,this.load,out); for(let i=0;i<out.length;i++) out[i]*=this.d.volume/32768} return true}
+  process(_,outputs){const out=outputs[0][0]; if(this.d){this.synth.render(this.d,this.revs,this.load,out); for(let i=0;i<out.length;i++) out[i]=Math.tanh(out[i]*this.d.volume/70000)} return true}
 });
 if(typeof module!=="undefined") module.exports={EngineSynth,ENGINE_DIALS};

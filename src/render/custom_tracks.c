@@ -1166,6 +1166,11 @@ void CustomTracks_OffRoute(void)
         MEM32(g_ecx + 0x2F8u) = 0;
 }
 
+int CustomTracks_FreeRoam(void)
+{
+    return applied != NONE && tracks[applied].mode == FREESTYLE;
+}
+
 /* The number of the original track a name stands for, or -1. */
 static int track_number(const char *name)
 {

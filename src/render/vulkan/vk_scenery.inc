@@ -816,7 +816,8 @@ static void scenery_before(const CaptureDraw *d, Target *target, const float (*c
     /* Before the first see-through draw: an effect, or else the display, which
      * the game draws depth-tested as well. Ground put in after the display
      * covers it (the speedometer went in the air, where no draw of the game's
-     * brought the camera and ours waited for one to the end of the view). */
-    if (!d->depth_test || (!d->depth_write && d->blend))
+     * brought the camera and ours waited for one to the end of the view). The sheet of a boost is see-through
+     * too, though it writes its depth: nothing put in after it would be seen. */
+    if (!d->depth_test || (d->blend && (!d->depth_write || is_flat(d, constants))))
         draw_scenery();
 }

@@ -36,7 +36,7 @@ int main(int argc, char **argv)
         for (i = 0; i < 48000 * 2; i += 128)            /* up through the revs and back, on and off the throttle */
             EngineSound_Render(&s, &d, fabs(1.0 - i / 48000.0), i % 24000 < 12000, out + i, 128);
         for (i = 0; i < 48000 * 2; i++) {
-            if (!(fabs(out[i]) < 26001.0)) {
+            if (!(fabs(out[i]) < 80001.0)) {
                 printf("FAIL %s: sample %d is %f\n", kinds[k], i, out[i]);
                 return 1;
             }
@@ -45,7 +45,7 @@ int main(int argc, char **argv)
         }
         sum = sqrt(sum / (48000 * 2));
         printf("%-60s loudness %6.0f peak %6.0f\n", kinds[k], sum, peak);
-        if (k == 5 ? sum > 1 : sum < 1500 || sum > 9000) {
+        if (k == 5 ? sum > 1 : sum < 5000 || sum > 40000) {
             printf("FAIL: loudness\n");
             failed = 1;
         }

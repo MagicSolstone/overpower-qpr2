@@ -223,7 +223,7 @@ static void put_quad(const View *v, const uint32_t area[4], const Quad *q, int b
     put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
 }
 
-typedef struct { int quads_last, ground_of_the_games, prop, bones, sign, unseen, posts, carded, pieces; } How;
+typedef struct { int quads_last, ground_of_the_games, prop, bones, sign, unseen, posts, carded, pieces, sheet; } How;
 static double between[3];                /* how far the quads have gone on from where the game drew them */
 
 /* A rider the game shows on a card: the quad is drawn close up on the screen's own target, as wide as the view, which is
@@ -321,6 +321,22 @@ static void put_view(const View *v, const uint32_t area[4], const Quad *q, int q
             d.blend = 1; d.blend_source = 0; d.blend_dest = 1;
             put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
         }
+    if (how.sheet) {                    /* a boost's: over the whole screen, as solid as a quad, in eight strips; all clear here */
+        static const View flat = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
+        for (i = 0; i < 8; i++) {
+            float strip[18 * 3];
+            int c;
+            for (c = 0; c < 18; c++) {
+                strip[c * 3] = (float)(c / 2) / 4 - 1;
+                strip[c * 3 + 1] = 1 - (float)(i + (c & 1)) / 4;
+                strip[c * 3 + 2] = 0;
+            }
+            d = put_draw(&flat, area, PLACED, put_blob(0, BLOB_VERTICES, strip, sizeof strip), 18, &no_place, green);
+            d.primitive = 6;
+            d.blend = 1; d.blend_source = 0; d.blend_dest = 1;
+            put(CAPTURE_DRAW, &d, sizeof d, NULL, 0);
+        }
+    }
 }
 
 static void begin_records(int first)
@@ -994,6 +1010,9 @@ int main(int argc, char **argv)
     sun_behind_the_ground(q, argv[2]);
     light_of_the_ground(q);
     one("a sign over its head", look_at(503, 3.4, -306, 500, 0.2, -300, 640.0 / 480), q, 1, 0, sign, 1);
+    soft = 5;                           /* the camera is within 4 m of the quad, where the sheet cast a shadow */
+    one("under a boost's sheet", look_at(501.2, 2.6, -302.4, 500, 0.2, -300, 640.0 / 480), q, 1, 0, (How){ .sheet = 1 }, 1);
+    soft = 2.5;
     one("quads drawn last", look_at(495, 2.4, -303, 500, 0.2, -300, 640.0 / 480), q, 1, 0, last, 1);
     carded("shown on a card", look_at(499, 5, -294, 500, 0.2, -299.5, 640.0 / 480), q, 0, 0, 0);
     carded("on a card, between two frames", look_at(499, 5, -294, 500, 0.2, -299.5, 640.0 / 480), q, 0, 0, 0.4);

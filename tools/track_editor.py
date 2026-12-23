@@ -51,6 +51,7 @@ import terrain
 import tiled
 import track_data
 import water
+import world_pieces
 import track_view
 import tires
 import vehicles
@@ -83,6 +84,7 @@ SCRIPT = Path(__file__).with_name("editor3d.js")
 TILED_SCRIPT = Path(__file__).with_name("tiled.js")
 ROADS_SCRIPT = Path(__file__).with_name("roads.js")
 COURSE_SCRIPT = Path(__file__).with_name("course.js")
+MAKER_SCRIPTS = {"/map_maker.js": Path(__file__).with_name("map_maker.js"), "/map_maker_page.js": Path(__file__).with_name("map_maker_page.js")}
 WATER_SCRIPT = Path(__file__).with_name("water.js")
 LAYERS_SCRIPT = Path(__file__).with_name("layers.js")
 LAMPS_SCRIPT = Path(__file__).with_name("lamps.js")
@@ -391,8 +393,23 @@ def mesh_groups(parts, names):
 def model_mesh(name):
     data = model_file(name).read_bytes()
     low, high = models.bounds(data)
-    return {"low": low, "high": high,
-            "groups": mesh_groups(models.read_parts(data), models.texture_names(data))}
+    groups = mesh_groups(models.read_parts(data), models.texture_names(data))
+    if re.fullmatch(r"oildrum(_rust)?", name, re.I) and not any(groups.values()):
+        groups = {models.texture_names(data)[0]: barrel(low, high)}       # packed in a way of its own: a plain one stands in
+    return {"low": low, "high": high, "groups": groups}
+
+
+def barrel(low, high, sides=14):
+    """Corners [x, y, z, u, v, ...] of a barrel that fills the space from low to high."""
+    out, middle, half = [], [(a + b) / 2 for a, b in zip(low, high)], [min(high[i] - low[i] for i in (0, 2)) / 2] * 2
+    ring = [(middle[0] + half[0] * math.cos(a), middle[2] + half[1] * math.sin(a)) for a in (2 * math.pi * i / sides for i in range(sides + 1))]
+    for i, (a, b) in enumerate(zip(ring, ring[1:])):
+        u, v = i / sides, (i + 1) / sides
+        for (x, z), y, across, up in ((a, low[1], u, 1), (a, high[1], u, 0), (b, high[1], v, 0), (a, low[1], u, 1), (b, high[1], v, 0), (b, low[1], v, 1)):
+            out += [round(x, 4), round(y, 4), round(z, 4), round(across, 4), up]
+        for (x, z) in ((middle[0], middle[2]), b, a):
+            out += [round(x, 4), round(high[1], 4), round(z, 4), .5, .1]
+    return out
 
 
 def sky_mesh(name):
@@ -4546,6 +4563,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(PROFILE_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/shape.js":
             return self.reply(SHAPE_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path in MAKER_SCRIPTS:
+            return self.reply(MAKER_SCRIPTS[self.path].read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/course.js":
             return self.reply(COURSE_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/water.js":
@@ -4705,6 +4724,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(library_delete(str(changes["name"])))
             if self.path == "/api/pads":
                 return self.reply({"made": water.make_pads(DISC, MODELS)})
+            if self.path == "/api/world":
+                return self.reply({"made": world_pieces.make(DISC, MODELS)})
             if self.path == "/api/model":
                 return self.reply({"name": new_model(changes)})
             if self.path == "/api/prefab":

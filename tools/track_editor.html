@@ -488,7 +488,7 @@
 </div>
 <div id="library" style="display:none">
   <div id="libpanel">
-    <div id="libhead"><h2>Map library</h2><span><button id="libnew" class="primary" title="A new map of your own: blank, or a copy to build on">New track</button> <button id="libclose">Close</button></span></div>
+    <div id="libhead"><h2>Map library</h2><span><button id="libmake" class="primary" title="Choose a setting and get a whole map: land, road, jumps and scenery">Make me a map</button> <button id="libnew" class="primary" title="A new map of your own: blank, or a copy to build on">New track</button> <button id="libclose">Close</button></span></div>
     <div id="libbody"></div>
   </div>
 </div>
@@ -1831,8 +1831,9 @@ function lineIcon(){
 // a track with no picture of its own shows the copied track's card in the game: make one from the view
 async function autoCard(){
   if(!track||!track.custom||track.custom.picture) return;
+  const of=track;
   await new Promise(done=>setTimeout(done,2500));       // let the textures arrive
-  if(!View3D.visible()) return;
+  if(!View3D.visible()||track!==of||track.custom.picture||MakerPage.busy) return;       // (a made map brings its own)
   const shot=View3D.capture(), px=shot.getContext("2d").getImageData(0,0,256,256).data; let sum=0;
   for(let i=0;i<px.length;i+=16) sum+=px[i]+px[i+1]+px[i+2];
   if(sum>px.length/16*3*4) await setCard(shot);       // an all-black picture (view not drawn yet) is not kept
@@ -2799,6 +2800,7 @@ $("#libnew").onclick=()=>{ // over the library, with "Blank map" chosen; Cancel 
   if($("#newmode").value==="challenge") $("#newmode").value="race";   // no blank challenge
   showSources(); $("#newfrom").value=BLANK; showBlank(); $("#newmap").style.display="flex"; $("#newname").focus()};
 $("#newclose").onclick=closeNew;
+$("#libmake").onclick=()=>MakerPage.open();
 $("#newmode").onchange=showSources;
 $("#newfrom").onchange=showBlank;
 $("#create").onclick=async()=>{
@@ -2822,6 +2824,8 @@ $("#create").onclick=async()=>{
 <script src="/lamps.js"></script>
 <script src="/layers.js"></script>
 <script src="/shape.js"></script>
+<script src="/map_maker.js"></script>
+<script src="/map_maker_page.js"></script>
 <script src="/profile.js"></script>
 <script>Profile.init()</script>
 <script src="/editor3d.js"></script>

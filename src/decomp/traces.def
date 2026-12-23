@@ -28,6 +28,7 @@ TRACE(000AD890, Quad_LightsReady)
 /* wrapped for room for more objects on a map (object_room.c) */
 TRACE(000EEC10, DrawList_Construct)
 TRACE(00071530, Grid_Construct)
+TRACE(00071670, Grid_SquareAt)
 TRACE(00031480, Objects_Make)
 TRACE(000F9FF0, Object_MakeSolid)
 /* wrapped for your own animations (moves_ext.c) */
@@ -38,5 +39,9 @@ TRACE(000FA610, Clip_SetHowFar)
 TRACE(000A3480, Pad_WhichTrick)
 /* wrapped for the boost pads of custom maps (boost_pads.c) */
 TRACE(0001C150, Quad_Step)
+/* wrapped so that a rider goes back to dry ground on free-roam maps (dry_ground.c) */
+TRACE(000AC420, Rider_WherePutBack)
 /* wrapped for vehicles with an engine sound of their own (audio_game.c) */
 TRACE(000B1690, Quad_EngineSound)
+/* wrapped for wood on custom maps, and its log (audio_game.c) */
+TRACE(000B1940, Tyre_Sound)

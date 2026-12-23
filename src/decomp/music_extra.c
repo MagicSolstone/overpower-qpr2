@@ -9,7 +9,8 @@
  * are added and the list is put in the order music.txt asks for: the player's
  * songs first (as it is without an "order" line), all mixed, or only theirs.
  * A race hears about one song, so each opens with one that has not opened a
- * race yet since the game was started, as long as there is one.
+ * race yet since the game was started: theirs first, and when all of those have,
+ * the others, so that a player with one song does not hear it at every start.
  *
  * The longer list replaces the game's in the object and is made with the game's
  * own allocator, so the game frees it (sub_000AF110) when it builds the next
@@ -194,7 +195,9 @@ void MusicExtra_Race(void)
         } else {
             shuffle(array, theirs);
             shuffle(array + 4u * theirs, total - theirs);
-            choose_opening(array, theirs);
+            for (i = 0; i < theirs && has_opened(MEM32(array + 4u * i)); i++)
+                ;
+            choose_opening(array, i < theirs || order == 'o' ? theirs : total);
         }
         if (order == 'o')
             while (total > theirs) {
