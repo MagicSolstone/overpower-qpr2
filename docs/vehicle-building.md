@@ -17,7 +17,7 @@ Some parts cannot be replaced ("this part's model cannot be replaced yet"): thei
 
 ## The frame
 
-A vehicle is a set of part models, each placed at a named point of `<Name>.pts`, plus `WHEELOFFSET` for the wheels. There is no separate frame object: the body model is the frame as far as looks go. So a from-scratch vehicle is a new body model plus moved points, which the Studio already does. What it does not have is a way to preview a whole new set of parts before importing them, or to add a part the game has no slot for.
+A vehicle is a set of part models, each placed at a named point of `<Name>.pts`, plus `WHEELOFFSET` for the wheels. There is no separate frame object: the body model is the frame as far as looks go. So a from-scratch vehicle is a new body model plus moved points, which the Studio already does. What it does not have is a way to preview a whole new set of parts before importing them. Adding a part the game has no slot for is solved: the Studio's Add parts page ("Parts made in the Studio" in vehicle-format.md).
 
 ## Wheels: what blocks odd layouts
 

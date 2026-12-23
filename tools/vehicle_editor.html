@@ -45,6 +45,10 @@ button.primary:hover{border-color:#fff}
 .tirecard.on{border-color:#f08020;box-shadow:inset 0 0 0 1px #f08020}
 .tirecard img{width:100%;aspect-ratio:1;border-radius:5px;background:#3d4550;display:block}
 .tirecard small{color:#8d96a0}
+.parttiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px;margin-top:8px}
+.parttiles .tirecard{padding:5px}.parttiles .tirecard img{aspect-ratio:5/4}.parttiles .tirecard b{font-size:12px;font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+.tireset button.on{border-color:#f08020;color:#f0a050}
 .tirepage{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}
 .tireview{position:sticky;top:0;flex:1 1 380px;min-width:0;max-width:620px}
 .tireview canvas{width:100%;aspect-ratio:4/3;cursor:grab;touch-action:none}.tireview canvas:active{cursor:grabbing}
@@ -189,7 +193,7 @@ const isChanged=i=>!same(i.values,i.original);
 function mark(){dirty=true; say("Not saved yet")}
 
 async function load(name){
-  const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false; V3.model=null; layout=null; layoutDirty=false; card=null; paint=null; tires=null; tireDirty=false;
+  const v=await api("/api/vehicle/"+encodeURIComponent(name)); current=name; items=v.items; dirty=false; V3.model=null; layout=null; layoutDirty=false; card=null; paint=null; tires=null; tireDirty=false; bolts=null; boltsDirty=false;
   say(v.changed?"This vehicle has your changes.":"As the game has it."); drawNav(); draw()}
 function drawNav(){
   if(STUDIO_SECTION!=="vehicles") return;
@@ -207,6 +211,9 @@ function drawNav(){
   const ti=document.createElement("button"); ti.className=group===TIRE_GROUP?"on":"";
   ti.innerHTML=`Tires<small>${tires&&tires.spec?"its own":""}</small>`;
   ti.onclick=async()=>{group=TIRE_GROUP; $("#find").value=""; await loadTires(); drawNav(); draw()}; nav.append(ti);
+  const pa=document.createElement("button"); pa.className=group===PARTS_GROUP?"on":"";
+  pa.innerHTML=`Add parts<small>${bolts&&bolts.spec?bolts.spec.parts.length+" added":""}</small>`;
+  pa.onclick=async()=>{group=PARTS_GROUP; $("#find").value=""; if(!boltsDirty) await loadParts(); drawNav(); draw()}; nav.append(pa);
   const m=document.createElement("button"); m.className=group===GROUPS.length+1?"on":"";
   m.innerHTML=`Menu card<small>${card&&(card.name!==card.nameOriginal||RATING_KEYS.some(k=>card.ratings[k]!==card.ratingsOriginal[k]))?"changed":""}</small>`;
   m.onclick=async()=>{group=GROUPS.length+1; $("#find").value=""; await loadCard(); drawNav(); draw()}; nav.append(m);
@@ -590,6 +597,7 @@ function draw(){
   if(group===-1&&!$("#find").value.trim()) return drawTune(main);
   if(group===GROUPS.length&&!$("#find").value.trim()) return drawLayout(main);
   if(group===TIRE_GROUP&&!$("#find").value.trim()) return drawTires(main);
+  if(group===PARTS_GROUP&&!$("#find").value.trim()) return drawParts(main);
   if(group===GROUPS.length+1&&!$("#find").value.trim()) return drawCard(main);
   if(group===GROUPS.length+2&&!$("#find").value.trim()) return drawPaint(main);
   if(group===GROUPS.length+3&&!$("#find").value.trim()) return drawPose(main);
@@ -976,7 +984,8 @@ function patchTris5(b64,mirror){ // all the patches of a part as x y z u v per c
   const f=patchList(b64), out=[], tmp=[]; for(let p=0;p+48<=f.length;p+=48){const c=Array.from(f.subarray(p,p+48)); if(mirror) for(let k=0;k<16;k++) c[k]=-c[k]; patchCorners(c,6,tmp)}
   for(let i=0;i<tmp.length;i+=3) out.push(tmp[i],tmp[i+1],tmp[i+2],0,0); return new Float32Array(out)}
 async function load3d(){
-  if(V3.model&&V3.name===current) return;
+  if(V3.model&&V3.name===current&&(!V3.mixed||group===PARTS_GROUP)) return;
+  V3.mixed=false; V3.bolts=null;
   V3.texData=null; V3.name=current; V3.model=await api("/api/model/"+encodeURIComponent(current)); V3.meshes=null; V3.tex={}}
 function mat4mul(a,b){const o=new Float32Array(16); for(let i=0;i<4;i++)for(let j=0;j<4;j++){let s=0; for(let k=0;k<4;k++) s+=a[k*4+j]*b[i*4+k]; o[i*4+j]=s} return o}
 function buffer3d(gl,arr,tex,part,color){ // x y z u v nx ny nz per corner (the game's x is flipped so the picture is not mirrored)
@@ -990,7 +999,7 @@ function build3d(V3){
   const gl=V3.gl, mk=(arr,tex,part,color)=>buffer3d(gl,arr,tex,part,color);
   const list=[];
   for(const part of V3.model.parts) for(const m of part.meshes) if(m.tex) list.push(mk(b64f32(m.data),m.tex,part,null));
-  V3.meshes=list;
+  V3.meshes=list; if(V3.bolts&&V3.mixed) addBolts();
   // each wheel: its rubber (curved patches, plain dark) and its textured sidewall and hub
   V3.tyres={}; const wp=V3.model.wheelPatches||{}, wm=V3.model.wheelMeshes||{};
   for(const [key,src,mir] of [["fl","fl",false],["fr","fl",true],["rl","rl",false],["rr","rr",false]]){
@@ -1067,6 +1076,7 @@ function drawVehicle(V3,at,gl,drawMesh,textured){
     for(const m of wheel.meshes) textured(m,pos)});
   if(V3.rider) for(const grp of riderGroups(V3.rider,at)){const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,grp.data,gl.STREAM_DRAW);
     drawMesh({buf,n:grp.data.length/8},[0,0,0],false,grp.col); gl.deleteBuffer(buf)}
+  if(V3.after&&!V3.still) V3.after(gl,drawMesh);
   if(V3.ov) paintJoints()}
 // ---- still pictures: the same drawing on a hidden canvas, one at a time ------------------------
 const studio={cv:document.createElement("canvas"),gl:null,still:true,back:[.24,.27,.31],   // lighter, so black tyres show
@@ -1298,6 +1308,128 @@ async function saveTires(){
     const top=$("#main").scrollTop; draw(); $("#main").scrollTop=top;
     say(own?"Tires saved. In the game, quit to the menu and start a race.":"The game's tires are back on this vehicle.")}
   catch(e){say("Not saved: "+e.message)}}
+// ---- parts: bolted on, made from a kind and a few sliders (tools/parts.py) -----------------
+const PARTS_GROUP=GROUPS.length+7;
+let bolts=null, boltSpec=null, boltsDirty=false, boltPick=-1, boltAsk=0, boltBusy=false, boltAgain=false, boltUndo=[], boltAdd=null; const boltPics={};
+const HIDE_NAME={frontFenders:"Front fenders",rearFenders:"Rear fenders",exhaust:"Exhaust",bodywork:"Painted bodywork"};
+const PART_NAME={bumper:"Bumper",rack:"Rack",seat:"Seat",exhaust:"Exhaust",fender:"Fenders",lights:"Lights",screen:"Windshield",cage:"Roll cage",steps:"Side steps",box:"Cargo box",wing:"Wing",flag:"Flag",nose:"Nose",tank:"Tank",shape:"Shape"};
+const COUNT_NAME={bumper:"Uprights",rack:"Bars",lights:"Lamps",cage:"Roof bars",steps:"Bars",box:"Boards or bands",nose:"Bars",tank:"Bands"};
+const partLabel=p=>{const same=boltSpec.parts.filter(q=>q.kind===p.kind), name=(["bumper","rack","fender"].includes(p.kind)?(p.z>=0?"Front ":"Rear ")+PART_NAME[p.kind].toLowerCase():PART_NAME[p.kind]), like=same.filter(q=>(q.z>=0)===(p.z>=0)||!["bumper","rack","fender"].includes(p.kind)); return like.length>1?name+" "+(like.indexOf(p)+1):name};
+const copyOf=v=>JSON.parse(JSON.stringify(v));
+async function loadParts(){bolts=await api("/api/parts/"+encodeURIComponent(current)); boltSpec=bolts.spec?copyOf(bolts.spec):{parts:[],hide:[]}; boltsDirty=false; boltPick=-1; boltUndo=[]; V3.model=null; V3.mixed=false; await load3d()}
+function boltModel(){ // the vehicle without what is hidden; the parts are added by showParts
+  const gone=new Set(boltSpec.hide.filter(h=>h!=="bodywork").flatMap(h=>bolts.hide[h]||[])), bare=boltSpec.hide.includes("bodywork");
+  return bolts.plain.filter(p=>!gone.has(p.part)).map(p=>bare&&p.part==="Body"?{...p,meshes:p.meshes.filter(m=>!m.tex||m.tex.startsWith("GEN_"))}:p)}
+function freeMeshes(){if(V3.gl) for(const m of [...(V3.meshes||[]),...(V3.plain||[]),...Object.values(V3.tyres||{}).flatMap(w=>[...w.meshes,...(w.rubber?[w.rubber]:[])])]) V3.gl.deleteBuffer(m.buf); V3.meshes=null}
+function boltPicture(png){V3.texData={PT_:"data:image/png;base64,"+png}; const t=V3.tex.PT_; if(t&&V3.gl) V3.gl.deleteTexture(t.gl); delete V3.tex.PT_}
+let boltPng="";
+async function showParts(whole){ // the parts as they are set now, before they are saved; one question at a time
+  if(whole){freeMeshes(); V3.model={...V3.model,parts:boltModel()}; V3.mixed=true}
+  if(boltBusy){boltAgain=true; return}
+  boltBusy=true;
+  try{do{boltAgain=false; const name=current, r=await api("/api/parts-preview",{...boltSpec,vehicle:name});
+      if(name!==current||!V3.mixed||group!==PARTS_GROUP) return;
+      V3.bolts=r.parts.map((d,i)=>({part:"bolt",number:i,point:null,data:b64f32(d)}));
+      if(r.picture!==boltPng||!V3.tex.PT_){boltPng=r.picture; boltPicture(r.picture)}
+      if(V3.meshes){for(const m of V3.meshes) if(m.part.part==="bolt") V3.gl.deleteBuffer(m.buf); V3.meshes=V3.meshes.filter(m=>m.part.part!=="bolt"); addBolts()}
+      const n=$("#partcount"); if(n) n.textContent=boltSpec.parts.length+" of "+bolts.most;
+      draw3d()} while(boltAgain)}
+  catch(e){say(e.message)} finally{boltBusy=false}}
+function addBolts(){for(const b of V3.bolts||[]) V3.meshes.push(buffer3d(V3.gl,b.data,"PT_",b,null))}
+function boltFrame(b){ // thin bars along the edges of the box round a part, as corners
+  const lo=[9,9,9], hi=[-9,-9,-9]; for(let i=0;i<b.data.length;i+=5) for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],b.data[i+k]); hi[k]=Math.max(hi[k],b.data[i+k])}
+  const out=[], t=.003; for(let k=0;k<3;k++){lo[k]-=.012; hi[k]+=.012}
+  for(let a=0;a<3;a++) for(const u of [0,1]) for(const v of [0,1]){const p=[0,0,0], q=[0,0,0], U=(a+1)%3, W=(a+2)%3; p[a]=lo[a]; q[a]=hi[a]; p[U]=q[U]=u?hi[U]:lo[U]; p[W]=q[W]=v?hi[W]:lo[W];
+    for(const [du,dw] of [[t,0],[0,t]]){const c=(o,s)=>{const r=[...o]; r[U]+=s*du; r[W]+=s*dw; return [...r,0,0]}; out.push(...c(p,-1),...c(p,1),...c(q,1),...c(p,-1),...c(q,1),...c(q,-1))}}
+  return new Float32Array(out)}
+function boltRay(e){ // the part under the pointer: [its number, how far, whether it is the right-hand one]
+  const c=V3.cam; if(!c||!V3.bolts) return null; const r=V3.cv.getBoundingClientRect(), x=(((e.clientX-r.left)/r.width)*2-1)*c.tn*c.asp, y=(1-((e.clientY-r.top)/r.height)*2)*c.tn;
+  const d=[0,1,2].map(k=>c.f[k]+c.s[k]*x+c.u[k]*y), o=c.eye; let best=null;
+  for(const b of V3.bolts){const a=b.data; for(let i=0;i<a.length;i+=15){
+    const p=[-a[i],a[i+1],a[i+2]], e1=[-a[i+5]-p[0],a[i+6]-p[1],a[i+7]-p[2]], e2=[-a[i+10]-p[0],a[i+11]-p[1],a[i+12]-p[2]];
+    const h=[d[1]*e2[2]-d[2]*e2[1],d[2]*e2[0]-d[0]*e2[2],d[0]*e2[1]-d[1]*e2[0]], det=e1[0]*h[0]+e1[1]*h[1]+e1[2]*h[2]; if(Math.abs(det)<1e-12) continue;
+    const s=[o[0]-p[0],o[1]-p[1],o[2]-p[2]], u=(s[0]*h[0]+s[1]*h[1]+s[2]*h[2])/det; if(u<-.05||u>1.05) continue;
+    const q=[s[1]*e1[2]-s[2]*e1[1],s[2]*e1[0]-s[0]*e1[2],s[0]*e1[1]-s[1]*e1[0]], v=(d[0]*q[0]+d[1]*q[1]+d[2]*q[2])/det; if(v<-.05||u+v>1.05) continue;
+    const t=(e2[0]*q[0]+e2[1]*q[1]+e2[2]*q[2])/det; if(t>.05&&(!best||t<best[1])) best=[b.number,t,-(o[0]+d[0]*t)]}}
+  return best}
+function boltKeep(){boltUndo.push(JSON.stringify(boltSpec)); if(boltUndo.length>60) boltUndo.shift()}   // before a change
+function boltChanged(whole){boltsDirty=true; say("Not saved yet"); const b=$("#saveparts"), u=$("#undopart"); if(b) b.disabled=false; if(u) u.disabled=!boltUndo.length; showParts(whole)}
+async function partPicture(key){ // a picture of one kind for its tile
+  if(boltPics[key]) return boltPics[key];
+  const p=bolts.presets[key].part, r=await api("/api/parts-preview",{parts:[{...p,x:0,y:0,z:0,pair:false}],hide:[]}), big=Math.max(p.w,p.h,p.l*.8,p.kind==="exhaust"?.4:0);
+  return boltPics[key]=await still(current,{parts:[{part:"bolt",point:null,meshes:[{tex:"PT_",data:r.parts[0]}]}],wheels:[0,1,2,3].map(()=>({offset:[0,0,0],radius:.2,width:.2})),wheelPatches:{},wheelMeshes:{}},[],
+    {width:200,height:160,dist:Math.max(.35,big*1.9),yaw:-.75,pitch:.35,only:"none",texData:{PT_:"data:image/png;base64,"+r.picture}})}
+function drawParts(main){
+  if(!bolts){loadParts().then(draw).catch(e=>say(e.message)); return}
+  if(!layout){loadLayout().then(async()=>{V3.mixed=false; await load3d(); draw()}).catch(e=>say(e.message)); return}
+  main.append(el("h2","","Add parts"),el("p","note","Bolt parts onto "+current+". Pick one, then click it in the picture and drag it where you want it. The sliders change its size and shape. Parts are for looks: they do not change how it drives."));
+  const page=el("div","tirepage"), left=el("div","tireview"), right=el("div","tireset"); page.append(left,right); main.append(page);
+  const cv=el("canvas"); cv.width=1000; cv.height=750; left.append(cv);
+  const looks=el("div","row"); left.append(looks);
+  for(const [label,yaw,pitch] of [["Corner",-.75,.3],["Left side",Math.PI/2,0],["Right side",-Math.PI/2,0],["Front",0,0],["Back",Math.PI,0],["Top",0,1.4]]){const b=el("button","",label); b.onclick=()=>{V3.yaw=yaw; V3.pitch=pitch; draw3d()}; looks.append(b)}
+  left.append(el("div","note","Drag a part to move it, drag anywhere else to turn, scroll to zoom. From the side a part moves up, down, forward and back; from the front also sideways."));
+  Object.assign(V3,{cv,ov:null,gl:null,meshes:null,tex:{},rider:null,hover:-1,back:[.2,.225,.26],dist:Math.min(V3.dist,3)});
+  const within=(v,key)=>Math.max(bolts.ranges[key][0],Math.min(bolts.ranges[key][1],v));
+  let turn=null, move=null;
+  cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId); const hit=boltRay(e);
+    if(!hit){turn=[e.clientX,e.clientY]; return}
+    const p=boltSpec.parts[hit[0]]; if(!p) return; move={p,from:[e.clientX,e.clientY],at:[p.x,p.y,p.z],far:hit[1],flip:p.pair&&p.x!==0&&Math.sign(hit[2])!==Math.sign(p.x)?-1:1,going:false};
+    if(boltPick!==hit[0]){boltPick=hit[0]; panels(); draw3d()}};
+  cv.onpointerup=cv.onpointercancel=()=>{if(move&&move.going) panels(); turn=move=null};
+  cv.onpointermove=e=>{
+    if(turn){V3.yaw-=(e.clientX-turn[0])*.01; V3.pitch=Math.max(-1.2,Math.min(1.45,V3.pitch+(e.clientY-turn[1])*.01)); turn=[e.clientX,e.clientY]; draw3d(); return}
+    if(!move){cv.style.cursor=boltRay(e)?"move":""; return}
+    const dx=e.clientX-move.from[0], dy=e.clientY-move.from[1]; if(!move.going){if(Math.hypot(dx,dy)<4) return; move.going=true; boltKeep()}
+    const r=cv.getBoundingClientRect(), c=V3.cam, a=dx/r.width*2*c.tn*c.asp*move.far, b=-dy/r.height*2*c.tn*move.far, w=[0,1,2].map(k=>c.s[k]*a+c.u[k]*b), deep=[0,1,2].reduce((m,k)=>Math.abs(c.f[k])>Math.abs(c.f[m])?k:m,0);
+    w[deep]=0; w[0]*=-move.flip; const n=move.at.map((v,k)=>Math.round((v+w[k])*200)/200), p=move.p;
+    p.x=within(Math.abs(n[0])<.03&&!p.pair?0:n[0],"x"); p.y=within(n[1],"y"); p.z=within(n[2],"z"); boltChanged()};
+  cv.onwheel=e=>{e.preventDefault(); V3.dist=Math.max(.8,Math.min(10,V3.dist*(e.deltaY>0?1.1:.9))); draw3d()};
+  const panel=t=>{const p=el("div","panel"); if(t) p.append(el("h4","",t)); right.append(p); return p};
+  const slide=(p,label,at,key,limits,step,show)=>{if(limits[0]===limits[1]) return; const l=el("label","slide"), r=el("input"), o=el("output"); r.type="range"; r.min=limits[0]; r.max=limits[1]; r.step=step; r.value=at[key];
+    let held=false; const paint=()=>{o.textContent=show(at[key])}; r.oninput=()=>{if(!held){held=true; boltKeep()} at[key]=parseFloat(r.value); paint(); boltChanged()}; r.onchange=()=>{held=false}; paint(); l.append(el("span","",label),r,o); p.append(l)};
+  const tick=(p,label,on,set)=>{const l=el("label","row"), b=el("input"); b.type="checkbox"; b.checked=on; b.onchange=()=>{boltKeep(); set(b.checked)}; l.append(b,label); p.append(l); return l};
+  const cm=v=>Math.round(v*100)+" cm", deg=v=>Math.round(v)+"\u00b0", mm=v=>Math.round(v*1000)+" mm";
+  const hideFor=(key,on)=>{if(!key||!bolts.hide[key]||boltSpec.hide.includes(key)===on) return false; boltSpec.hide=on?[...boltSpec.hide,key]:boltSpec.hide.filter(h=>h!==key); return true};
+  const hideOf=p=>p.kind==="exhaust"?"exhaust":p.kind==="fender"?(p.z>=0?"frontFenders":"rearFenders"):null;
+  const ref=key=>()=>{ // one more part
+    if(boltSpec.parts.length>=bolts.most){say("That is the most parts one vehicle can have ("+bolts.most+")."); return}
+    boltKeep(); const n=bolts.presets[key], p=copyOf(n.part); boltSpec.parts.push(p); boltPick=boltSpec.parts.length-1; boltAdd=false; const whole=hideFor(n.hide,true); panels(); boltChanged(whole)};
+  const remove=i=>{boltKeep(); const [p]=boltSpec.parts.splice(i,1), key=hideOf(p), whole=key&&!boltSpec.parts.some(q=>hideOf(q)===key)?hideFor(key,false):false; boltPick=-1; panels(); boltChanged(whole)};
+  function panels(){
+    const top=$("#main").scrollTop; right.textContent="";
+    const add=el("details","panel"), head=el("summary","","Add a part..."), tiles=el("div","parttiles"); head.style.cursor="pointer"; add.append(head,tiles); right.append(add);
+    if(boltAdd===null) boltAdd=!boltSpec.parts.length; add.open=boltAdd; add.ontoggle=()=>{boltAdd=add.open};
+    for(const [key,n] of Object.entries(bolts.presets)){const b=el("button","tirecard"), img=el("img"); img.alt=""; b.append(img,el("b","",n.label)); b.title=n.about; b.onclick=ref(key); tiles.append(b); partPicture(key).then(u=>img.src=u).catch(()=>{})}
+    const mine=panel("On this vehicle"), count=el("small",""); count.id="partcount"; count.textContent=boltSpec.parts.length+" of "+bolts.most; mine.firstChild.append(" ",count);
+    const chips=el("div","row"); mine.append(chips);
+    if(!boltSpec.parts.length) chips.append(el("span","note","Nothing added yet."));
+    boltSpec.parts.forEach((p,i)=>{const b=el("button",i===boltPick?"on":"",partLabel(p)); b.setAttribute("aria-pressed",i===boltPick); b.onclick=()=>{boltPick=i===boltPick?-1:i; panels(); draw3d()}; chips.append(b)});
+    const p=boltSpec.parts[boltPick];
+    if(p){const box=panel(partLabel(p)), R=bolts.ranges, S=bolts.sizes[p.kind], styles=bolts.styles[p.kind], uses=styles[p.style].uses;
+      const l=el("label","slide"), s=el("select"); s.style.gridColumn="2 / 4"; for(const [k,v] of Object.entries(styles)){const o=el("option","",v.label); o.value=k; s.append(o)} s.value=p.style; s.onchange=()=>{boltKeep(); p.style=s.value; panels(); boltChanged()}; l.append(el("span","","Style"),s); box.append(l);
+      slide(box,"Width",p,"w",S[0],.01,cm); slide(box,"Height",p,"h",S[1],.01,cm); slide(box,"Length",p,"l",S[2],.01,cm);
+      if(uses.includes("t")) slide(box,"Thickness",p,"thick",R.thick,.001,mm);
+      if(uses.includes("n")) slide(box,COUNT_NAME[p.kind]||"How many",p,"count",R.count,1,v=>String(v));
+      const cols=el("div","swatches"); box.append(cols);
+      for(const [key,label] of [["main","Color"],["second","Second color"]]){const c=el("label","",label), i=el("input"); i.type="color"; i.value=p[key]; let held=false; i.oninput=()=>{if(!held){held=true; boltKeep()} p[key]=i.value; boltChanged()}; i.onchange=()=>{held=false}; c.append(i); cols.append(c)}
+      const place=panel("Where it goes"); slide(place,p.pair?"Out from middle":"Sideways",p,"x",R.x,.005,cm); slide(place,"Up from ground",p,"y",R.y,.005,cm); slide(place,"Forward",p,"z",R.z,.005,cm);
+      slide(place,"Tilt",p,"tilt",R.tilt,1,deg); slide(place,"Turn",p,"turn",R.turn,1,deg);
+      tick(place,"One on each side",p.pair,on=>{p.pair=on; if(on&&Math.abs(p.x)<.05) p.x=.3; panels(); boltChanged()});
+      const acts=el("div","row"), twin=el("button","","Make a second one"), off=el("button","","Take it off"); twin.disabled=boltSpec.parts.length>=bolts.most;
+      twin.onclick=()=>{boltKeep(); const q=copyOf(p); q.y=within(q.y+.06,"y"); boltSpec.parts.push(q); boltPick=boltSpec.parts.length-1; panels(); boltChanged()}; off.onclick=()=>remove(boltPick); acts.append(twin,off); place.append(acts)}
+    const hide=panel("Hide the game's own"); for(const key of Object.keys(bolts.hide)) tick(hide,HIDE_NAME[key],boltSpec.hide.includes(key),on=>{hideFor(key,on); boltChanged(true)});
+    const acts=el("div","row"), save=el("button","primary","Save parts"), undo=el("button","","Undo"), none=el("button","","Take everything off"); save.id="saveparts"; save.disabled=!boltsDirty; save.onclick=saveParts;
+    undo.id="undopart"; undo.disabled=!boltUndo.length; undo.onclick=()=>{const was=boltSpec.hide.join(); boltSpec=JSON.parse(boltUndo.pop()); if(boltPick>=boltSpec.parts.length) boltPick=-1; panels(); boltChanged(boltSpec.hide.join()!==was)};
+    none.disabled=!boltSpec.parts.length&&!boltSpec.hide.length; none.onclick=()=>{boltKeep(); boltSpec={parts:[],hide:[]}; boltPick=-1; panels(); boltChanged(true)};
+    acts.append(save,undo,none); right.append(acts); $("#main").scrollTop=top}
+  V3.after=(gl,drawMesh)=>{const b=(V3.bolts||[])[boltPick]; if(!b||group!==PARTS_GROUP) return; const m=buffer3d(gl,boltFrame(b),"",null,null); drawMesh(m,[0,0,0],false,[1,.55,.15]); gl.deleteBuffer(m.buf)};
+  panels(); load3d().then(()=>showParts(true)).catch(e=>say(e.message))}
+async function sendParts(){const own=boltSpec.parts.length||boltSpec.hide.length; await api("/api/parts/"+encodeURIComponent(current),own?{spec:boltSpec}:{reset:true}); boltsDirty=false; return own}
+async function saveParts(){
+  try{say("Saving..."); const own=await sendParts(), pick=boltPick; await loadParts(); boltPick=pick; drawNav();
+    const top=$("#main").scrollTop; draw(); $("#main").scrollTop=top;
+    say(own?"Parts saved. In the game, quit to the menu and start a race.":"The vehicle is back to its own parts.")}
+  catch(e){say("Not saved: "+e.message)}}
 // ---- wheels: the tyre shape (shared by every vehicle) --------------------------------------
 let wheels=null;
 function drawWheels(main){
@@ -1458,6 +1590,7 @@ async function save(){
   try{if(layout&&layoutDirty) await api("/api/layout/"+encodeURIComponent(current),{points:layout.points.map(p=>({name:p.name,position:p.position}))}); // the wheel points that moved with the numbers
     await api("/api/vehicle/"+encodeURIComponent(current),{items:items.map(i=>({id:i.id,values:i.values}))});
     if(tireDirty) await api("/api/tires/"+encodeURIComponent(current),tireSpec?{spec:tireSpec}:{reset:true});
+    if(boltsDirty) await sendParts();
     await load(current); say("Saved. In the game, quit to the menu and start a race to use it.")}
   catch(e){say("Not saved: "+e.message)}}
 $("#save").onclick=save;
@@ -1472,8 +1605,8 @@ $("#from").onchange=async()=>{const n=$("#from").value; if(!n) return;
     mark(); drawNav(); draw(); say("Copied the numbers from "+n+". Save to keep them.")}catch(e){say(e.message)}
   $("#from").value=""};
 onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==="s"){e.preventDefault(); if(STUDIO_SECTION==="vehicles"&&!document.body.classList.contains("plain")) save()}};
-window.studioUnsaved=()=>Object.keys(ratingDraft).length>0||dirty||layoutDirty||tireDirty||!!(pose&&Object.values(pose.files).some(f=>f.changedNow));
-onbeforeunload=e=>{if(dirty||tireDirty||Object.keys(ratingDraft).length){e.preventDefault(); e.returnValue=""}};
+window.studioUnsaved=()=>Object.keys(ratingDraft).length>0||dirty||layoutDirty||tireDirty||boltsDirty||!!(pose&&Object.values(pose.files).some(f=>f.changedNow));
+onbeforeunload=e=>{if(dirty||tireDirty||boltsDirty||Object.keys(ratingDraft).length){e.preventDefault(); e.returnValue=""}};
 async function fillCars(pick){
   const v=(await api("/api/vehicles")).vehicles; vehicles=v; copies=Object.fromEntries(v.filter(x=>x.base).map(x=>[x.name,x.base]));
   for(const id of ["#car","#from"]) $(id).innerHTML=id==="#from"?'<option value="">choose...</option>':"";

@@ -216,6 +216,31 @@ tires too. `QPR2_VEHICLE_LOG=1` logs each. Pictures: the race also searches each
 - The vertex colour is doubled when drawn: 0x7F7F7F is the picture as it is.
 - Raced on Linux: all eight types on Bandit, and one race with a different type on every quad. Not tried: ATC in a race, two players.
 
+## Parts made in the Studio (tested, December 2026)
+
+The Studio's **Add parts** page bolts parts onto one vehicle: bumpers, racks, seats, exhausts, fenders, lights, windshields, cages, steps,
+boxes, wings, flags, noses, tanks and plain shapes, up to 16. `tools/parts.py` makes the shapes from the description kept in
+`vehicle_parts.json`; `track_editor.save_parts` writes the files. They are for looks only: nothing in the driving changes.
+
+| File | What |
+|---|---|
+| `Cars\<Name>\Body.rom` | The body with the parts added as more meshes, and one more picture in its list |
+| `Cars\<Name>\PT_<Name>.bog`, `FrontEnd\Cars\PT_<Name>.bog` | Their picture, 256 x 256: an 8 x 8 grid of plain colours, four to a part |
+| `Cars\<Name>\Exhaust.rom`, `*Mudguard.rom` | Emptied, where the game's own is hidden |
+| `FrontEnd\Cars\<Name>.rom` | The select-screen model with the same parts, and without what is hidden |
+| `Cars\<Name>\*.rom.plain` | Your own part file as it was before, where there was one. The game does not read it |
+
+- **A mesh of its own works.** Add a 140-byte entry to the picture list (count at 0x0C) and meshes at the end (count at 0x20), kind 0,
+  words 9 to 11 = -1. The game finds the picture by name in the vehicle's folder.
+- **One mesh can be too big.** 11,160 triangles in one mesh are drawn, 23,304 are not (nothing of it shows, and no error). The limit
+  itself was not looked for; ours are split at 6000.
+- **Hiding.** The select-screen model is one file; what belongs to an exhaust or a mudguard is found by picture and place, as the same
+  triangles and patches are in the race's part files (furthest apart: 4 cm, Charger).
+- What changes part files (moving the rider, a model from Blender, another vehicle's part) takes the parts off first and puts them
+  back on after (`track_editor.bare`).
+- Moving the rider used to leave the body's curved pieces behind; `vehicles.shift_part` now moves them too.
+- Raced on Linux: 18 kinds of start part over three races, a saved quad, and 23,304 triangles with monster tires. Not tried: ATC in a race, two players.
+
 ## Export: models to start from, and which wheels an import changes
 
 The Studio writes the current models (yours where replaced) as a `.zip`: an `.obj` for each, `materials.mtl`, the

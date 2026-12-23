@@ -150,6 +150,8 @@ def vehicles(cars):
 # ---- parts and layout ---------------------------------------------------------
 import struct
 
+import romwalk
+
 # a part's model, and the point in <Name>.pts it is placed at (the body sits at the origin)
 PART_POINT = {"Body": None, "Handlebars": "handlebarscentre", "Exhaust": "exhaustcentre",
               "FLWishbone": "flsuspcentre", "FRWishbone": "frsuspcentre", "RearTrailArm": "rsuspcentre",
@@ -320,8 +322,14 @@ def encode_bog(template, rgba, width, height):
 
 
 def shift_part(data, d):
-    """The part .rom with every vertex of every mesh moved by d = (x, y, z)."""
+    """The part .rom with every vertex and curved patch of every mesh moved by d = (x, y, z)."""
     out = bytearray(data)
+    for at, h, _ in romwalk.walk(data)[0]:
+        first = at + 48 + 12 * h[5] + 56 * h[8]
+        for b in range(h[6]):                           # 16 control points: x[16] y[16] z[16]
+            spot = first + 672 * b + 12
+            f = struct.unpack_from("<48f", data, spot)
+            struct.pack_into("<48f", out, spot, *[v + d[i // 16] for i, v in enumerate(f)])
     for at, tris, verts, end in part_spans(data):
         start = at + 48 + 12 * tris
         for i in range(verts):
