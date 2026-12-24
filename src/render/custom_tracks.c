@@ -25,6 +25,7 @@
 #include "cameras.h"
 #include "quick_start.h"
 #include "../decomp/challenges.h"
+#include "../decomp/prizes.h"
 
 /* from the runtime */
 #ifdef _WIN32
@@ -82,6 +83,7 @@ static struct {
     int lamp_count;
     int challenge;              /* a free-roam map with a challenge.txt: its type (challenges.h), or 0 */
     float seconds;              /* on its clock at the start */
+    int medal;                  /* the best anyone has there: 3 gold, 2 silver, 1 bronze */
 } tracks[MOST];
 static int track_count;
 
@@ -90,6 +92,12 @@ static int track_count;
 static int offered(int t, int m)
 {
     return tracks[t].mode == m || (m == CHALLENGE && tracks[t].challenge);
+}
+
+/* Whether a map is a prize still to be won, and where. */
+static int locked(int t, char *why, size_t size)
+{
+    return t != NONE && tracks[t].mode == FREESTYLE && Prizes_Locked(PRIZE_MAP, tracks[t].folder, why, size);
 }
 
 void Vehicles_QuickPick(void);
@@ -291,7 +299,7 @@ static DWORD WINAPI banner_thread(void *unused)
 #define DPAD_UP 0x01
 #define DPAD_DOWN 0x02
 #define PANEL_W 320
-#define PANEL_H 200
+#define PANEL_H 214
 #define THUMB 96
 #define ROWS 8
 
@@ -424,7 +432,7 @@ static int picker_pad(const uint8_t *report, uint8_t *dpad_before, uint8_t b_now
         picker_top = picker_at - ROWS + 1;
     if (picker_at >= count)
         picker_at = 0;
-    if (a_now && !a_was) {
+    if (a_now && !a_was && !locked(list[picker_at], NULL, 0)) {
         picker_close();
         return list[picker_at];
     }
@@ -545,14 +553,19 @@ int CustomTracks_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_
     Overlay_Text(pixels, PANEL_W, PANEL_H, 10, 9, line, PICK, 2);
     for (i = 0; i < ROWS && top + i < count; i++) {
         int t = list[top + i], y = 30 + i * 19;
-        uint32_t color = top + i == at ? PICK : TEXT;
+        uint32_t color = locked(t, NULL, 0) ? DIM : top + i == at ? PICK : TEXT;
 
         if (top + i == at)
             Overlay_Text(pixels, PANEL_W, PANEL_H, 6, y, ">", PICK, 2);
         clip_copy(line, sizeof line, t == NONE ? "ORIGINAL" : tracks[t].name, 14);
         Overlay_Text(pixels, PANEL_W, PANEL_H, 20, y, line, color, 2);
+        if (t != NONE && tracks[t].medal) {     /* the best medal anyone has there */
+            static const uint32_t METAL[4] = { 0, 0xFFC07840, 0xFFC4CCD4, 0xFFFFC830 };
+
+            Overlay_Rect(pixels, PANEL_W, PANEL_H, 191, y + 3, 7, 7, METAL[tracks[t].medal]);
+        }
         if (t == chosen[m])
-            Overlay_Text(pixels, PANEL_W, PANEL_H, 192, y, "*", DIM, 2);
+            Overlay_Text(pixels, PANEL_W, PANEL_H, 192 - (t != NONE && tracks[t].medal ? 12 : 0), y, "*", DIM, 2);
     }
     if (count > ROWS) {         /* where we are in a long list */
         int bar = (PANEL_H - 70) * ROWS / count;
@@ -574,10 +587,14 @@ int CustomTracks_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_
         if (!thumb && t == NONE)
             Overlay_Text(pixels, PANEL_W, PANEL_H, 224, 84, "OWN TRACKS", DIM, 1);
         if (t != NONE) {
-            char about[160];
-            int row, where = 0;
+            char about[160], why[96];
+            int row, where = 0, shut = locked(t, why, sizeof why);
 
-            if (tracks[t].challenge) {      /* what it is, and the best so far in place of the author */
+            if (shut) {
+                Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 130, "LOCKED. WIN", PICK, 1);
+                for (row = 0; row < 4 && wrap_line(why, 17, &where, line, sizeof line); row++)
+                    Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 142 + row * 9, line, TEXT, 1);
+            } else if (tracks[t].challenge) {      /* what it is, and the best so far in place of the author */
                 static const char *const MEDAL[4] = { "NO MEDAL", "BRONZE", "SILVER", "GOLD" };
                 char file[1200], value[32];
                 Best best[CHALLENGE_BEST];
@@ -592,12 +609,24 @@ int CustomTracks_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_
                     Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 160, line, TEXT, 1);
                     Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 169, MEDAL[best[row].medal], PICK, 1);
                 }
+                {                           /* what there is to win: one after the other when there are more */
+                    char medal[64], thing[64];
+                    int won, many = 0;
+
+                    while (Prizes_Tell(tracks[t].folder, many, medal, thing, sizeof thing, &won))
+                        many++;
+                    if (many && Prizes_Tell(tracks[t].folder, (int)(GetTickCount() / 2000) % many, medal, thing, sizeof thing, &won)) {
+                        Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 180, medal, won ? DIM : PICK, 1);
+                        snprintf(line, sizeof line, "%.17s", thing);
+                        Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 189, line, won ? DIM : TEXT, 1);
+                    }
+                }
             } else if (tracks[t].author[0]) {
                 snprintf(line, sizeof line, "BY %.15s", tracks[t].author);
                 Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 130, line, PICK, 1);
             }
             clip_copy(about, sizeof about, tracks[t].about, 120);
-            for (row = 0; !tracks[t].challenge && row < 4 && wrap_line(about, 17, &where, line, sizeof line); row++)
+            for (row = 0; !shut && !tracks[t].challenge && row < 4 && wrap_line(about, 17, &where, line, sizeof line); row++)
                 Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 142 + row * 9, line, TEXT, 1);
         }
     }
@@ -618,7 +647,7 @@ static void step(int direction)
     int m = mode, i, list[MOST + 1], count = 0, at = 0;
     list[count++] = NONE;
     for (i = 0; i < track_count; i++) {
-        if (!offered(i, m))
+        if (!offered(i, m) || locked(i, NULL, 0))
             continue;
         if (i == chosen[m])
             at = count;
@@ -1126,6 +1155,17 @@ static int challenge_file(int t, char *out, size_t size)
     return 1;
 }
 
+const char *CustomTracks_Folder(void)
+{
+    return applied == NONE ? NULL : tracks[applied].folder;
+}
+
+void CustomTracks_Medal(int medal)
+{
+    if (applied != NONE && medal > tracks[applied].medal)
+        tracks[applied].medal = medal;
+}
+
 int CustomTracks_ChallengeFile(char *out, size_t size)
 {
     return challenge_file(applied, out, size);
@@ -1506,6 +1546,18 @@ static void add_track(const char *folder, const char *name)
         snprintf(path, sizeof path, "%s/challenge.txt", tracks[track_count].files_name);
         tracks[track_count].challenge = m == FREESTYLE && Challenge_Read(&read, path) ? read.type : 0;
         tracks[track_count].seconds = read.time;
+        tracks[track_count].medal = 0;
+        if (tracks[track_count].challenge && challenge_file(track_count, path, sizeof path)) {
+            Best best[CHALLENGE_BEST];
+            int n = Challenge_ReadBest(path, best);
+
+            while (n--)
+                if (best[n].medal > tracks[track_count].medal)
+                    tracks[track_count].medal = best[n].medal;
+        }
+        if (m == FREESTYLE)
+            Prizes_AddMap(tracks[track_count].folder, tracks[track_count].name,
+                          tracks[track_count].challenge ? &read : NULL, tracks[track_count].medal);
     }
     fprintf(stderr, "[CUSTOM] found '%s' (%s%s)\n", tracks[track_count].name, MODE_NAME[m], tracks[track_count].challenge ? ", a challenge" : "");
     track_count++;

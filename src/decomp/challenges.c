@@ -17,12 +17,15 @@
 #include "recomp/gen/recomp_funcs.h"
 #include "guest.h"
 #include "challenges.h"
+#include "prizes.h"
 #include "../render/custom_tracks.h"
 
 #define QUAD_STEP 0x0001C150u
 #define RACE      0x001D9FB8u
 #define GAME      0x001D3F08u     /* +8 the name of who is playing */
 #define LINGER    4.0f          /* seconds the result stands before the game ends the run */
+#define TELL      2.5f          /* and this long besides for the news of a prize */
+#define COOLED    0.3f          /* how cool a boost that was too hot must be to work again */
 #define STUCK     3.0f          /* seconds of trying to get away, on a tower: hung on an edge, too high to have fallen */
 #define HELD      0.05f         /* on the first rider's clock while others still ride */
 
@@ -35,6 +38,7 @@ int Challenge_Read(Challenge *c, const char *path)
     char line[200], word[16];
     FILE *f = fopen(path, "r");
     float v[5];
+    Prize one = { 0 };
     int k;
 
     memset(c, 0, sizeof *c);
@@ -51,7 +55,14 @@ int Challenge_Read(Challenge *c, const char *path)
             memcpy(c->medal, v, sizeof c->medal);
         else if (sscanf(line, "fall %f %f", &v[0], &v[1]) == 2)
             c->fall = v[0], c->falls = v[1] >= 1 && v[1] < 1000 ? (int)v[1] : 0;
-        else if (c->gates < CHALLENGE_GATES && (v[4] = 0, sscanf(line, "gate %f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4]) >= 4)) {
+        else if (sscanf(line, "boost %f %f", &v[0], &v[1]) == 2 && v[0] > 0 && v[1] > 0)
+            c->burn = v[0], c->cool = v[1];
+        else if (sscanf(line, "prize %f %15s %63[^\r\n]", &v[0], word, one.name) == 3) {
+            one.medal = (int)v[0];
+            one.kind = !strcmp(word, "rider") ? PRIZE_RIDER : !strcmp(word, "vehicle") ? PRIZE_VEHICLE : !strcmp(word, "map") ? PRIZE_MAP : PRIZE_NONE;
+            if (one.medal >= 1 && one.medal <= 3 && one.kind != PRIZE_NONE && c->prizes < CHALLENGE_PRIZES)
+                c->prize[c->prizes++] = one;
+        } else if (c->gates < CHALLENGE_GATES && (v[4] = 0, sscanf(line, "gate %f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4]) >= 4)) {
             for (k = 0; k < 5 && isfinite(v[k]); k++)
                 ;
             if (k == 5 && v[3] > 0)
@@ -171,14 +182,30 @@ void Challenge_Step(const Challenge *c, Run *r, const float at[3], float step)
     }
 }
 
+void Challenge_Boost(const Challenge *c, Run *r, int boosting, float paid, float step)
+{
+    if (boosting && !r->hot)
+        r->heat += step / c->burn;
+    else
+        r->heat -= step / c->cool;
+    r->heat = fmaxf(r->heat - fmaxf(paid, 0), 0);
+    if (r->heat >= 1) {
+        r->heat = 1;
+        r->hot = 1;
+        flash(r, 1.5f, "BOOST TOO HOT");
+    } else if (r->hot && r->heat < COOLED) {
+        r->hot = 0;
+    }
+}
+
 void Challenge_Line(const Challenge *c, const Run *r, char *out, size_t size)
 {
     static const char *const MEDAL[4] = { "NO MEDAL", "BRONZE MEDAL", "SILVER MEDAL", "GOLD MEDAL" };
-    int g = next_gate(c, r);
-
     out[0] = 0;
     /* what came of it in two halves, as a line is only so wide: the second after two seconds */
-    if (r->state > RUN_ON && r->shown >= 2 && (r->state == RUN_DONE || c->type == CHALLENGE_DEATH)) {
+    if (r->state > RUN_ON && r->shown >= LINGER && r->prize[0]) {
+        snprintf(out, size, "YOU WON %s", r->prize);
+    } else if (r->state > RUN_ON && r->shown >= 2 && (r->state == RUN_DONE || c->type == CHALLENGE_DEATH)) {
         snprintf(out, size, "%s%s", MEDAL[r->medal], r->best ? "   NEW BEST" : "");
     } else if (r->state == RUN_DONE) {
         char value[24];
@@ -195,19 +222,40 @@ void Challenge_Line(const Challenge *c, const Run *r, char *out, size_t size)
         snprintf(out, size, "OUT OF TIME   %d PASSED", r->passed);
     } else if (r->flash_left > 0) {
         snprintf(out, size, "%s", r->flash);
-    } else if (r->state == RUN_ON && g >= 0) {
-        int far = (int)hypotf(c->gate[g][0] - r->last[0], c->gate[g][2] - r->last[2]);
-
-        if (c->type == CHALLENGE_HILL)
-            snprintf(out, size, "TOP %d M UP   %s %d M", (int)(c->gate[c->gates - 1][1] - r->last[1]),
-                     g == c->gates - 1 ? "GOAL" : "NEXT", far);
-        else if (c->type == CHALLENGE_TOWER && c->falls)
-            snprintf(out, size, "%s %d M   FALLS %d OF %d", g == c->gates - 1 ? "GOAL" : "NEXT", far, r->falls, c->falls);
-        else if (c->type == CHALLENGE_TOWER)
-            snprintf(out, size, "%d OF %d   %s %d M", r->passed, c->gates, g == c->gates - 1 ? "GOAL" : "NEXT", far);
-        else
-            snprintf(out, size, "%d PASSED   NEXT %d M", r->passed, far);
     }
+}
+
+int Challenge_Row(const Challenge *c, const Run *r, int n, const char **label, char *value, size_t size)
+{
+    int g = next_gate(c, r);
+
+    *value = 0;
+    if (n == 0 && c->type == CHALLENGE_HILL) {
+        int up = (int)(c->gate[c->gates - 1][1] - r->last[1]);
+
+        *label = "TOP";
+        if (r->state != RUN_WAIT)
+            snprintf(value, size, "%d M UP", up > 0 ? up : 0);
+    } else if (n == 0) {
+        *label = "GATES";
+        if (c->type == CHALLENGE_TOWER)
+            snprintf(value, size, "%d OF %d", r->passed, c->gates);
+        else
+            snprintf(value, size, "%d", r->passed);
+    } else if (n == 1) {
+        *label = (g < 0 || g == c->gates - 1) && c->type != CHALLENGE_DEATH ? "GOAL" : "NEXT";
+        if (r->state == RUN_ON && g >= 0)
+            snprintf(value, size, "%d M", (int)hypotf(c->gate[g][0] - r->last[0], c->gate[g][2] - r->last[2]));
+    } else if (n == 2 && c->type == CHALLENGE_TOWER && c->falls) {
+        *label = "FALLS";
+        snprintf(value, size, "%d OF %d", r->falls, c->falls);
+    } else if (c->burn > 0 && n == 2 + (c->type == CHALLENGE_TOWER && c->falls)) {
+        *label = "BOOST";
+        snprintf(value, size, "%s", r->hot ? "TOO HOT" : r->heat > 0.7f ? "HOT" : r->heat > 0.35f ? "WARM" : "COOL");
+    } else {
+        return 0;
+    }
+    return 1;
 }
 
 const char *Challenge_Name(int type)
@@ -395,7 +443,7 @@ static void keep_result(uint32_t player, Run *r)
     static const char *const MEDAL[4] = { "", "BRONZE ", "SILVER ", "GOLD " };
     char path[1200], value[24], text[32];
     Best best[CHALLENGE_BEST], one = { 0 };
-    int count, at = -1;
+    int count, at = -1, i;
 
     one.value = s_challenge.type != CHALLENGE_DEATH ? r->taken : (float)r->passed;
     one.medal = r->medal;
@@ -403,11 +451,18 @@ static void keep_result(uint32_t player, Run *r)
     if ((s_challenge.type != CHALLENGE_DEATH ? r->state == RUN_DONE : r->passed > 0) && CustomTracks_ChallengeFile(path, sizeof path)) {
         count = Challenge_ReadBest(path, best);
         at = Challenge_PutBest(s_challenge.type, best, &count, &one);
+        for (i = 0; at < 0 && i < count; i++)
+            if (!strcmp(best[i].name, one.name) && best[i].medal < one.medal) {
+                best[i].medal = one.medal;      /* no better than before, but the medal is easier to get now */
+                at = CHALLENGE_BEST;
+            }
         if (at >= 0 && !Challenge_WriteBest(path, best, count))
             fprintf(stderr, "[CHALLENGE] cannot write %s\n", path);
     }
-    fprintf(stderr, "[CHALLENGE] %s: %.2f, place %d\n", one.name, one.value, at + 1);
+    fprintf(stderr, "[CHALLENGE] %s: %.2f, place %d\n", one.name, one.value, at == CHALLENGE_BEST ? 0 : at + 1);
     r->best = at == 0;
+    if (r->medal && CustomTracks_Folder())
+        CustomTracks_Medal(r->medal), Prizes_Won(CustomTracks_Folder(), r->medal, r->prize, sizeof r->prize);
     if (player)
         return;
     if (r->state == RUN_DONE || s_challenge.type == CHALLENGE_DEATH) {
@@ -421,31 +476,85 @@ static void keep_result(uint32_t player, Run *r)
     name_lines(text, kind_name());
 }
 
-/* The box stands in the middle of the view (its place is at +0C: x, y, width, height, from the middle and y upwards, in views), which is
- * over the rider. For a line that is always there it goes up, clear of the helmet. */
-#define HIGHER 0.45f
-static void lift_box(uint32_t box)
+/* The game's message box stands in the middle of the view (its place is at +0C: x, y, width, height, from the middle and y
+ * upwards, in views), which is over the rider and what is ahead. On a challenge it is smaller, and at the upper edge, also for
+ * what the game itself has to say there ("BIGGEST AIR"). In split screen a view is half as high, and heights count double. */
+static void place_box(uint32_t box, int alone)
 {
-    static struct { uint32_t box; float put; } was[CHALLENGE_PLAYERS];
-    int i;
+    static const float AT[2][4] = { { -0.5f, 0.51f, 0.8f, 0.2f }, { -0.3f, 0.35f, 0.6f, 0.15f } };
+    int k;
 
-    if (!guest_object(box))
-        return;
-    for (i = 0; i < CHALLENGE_PLAYERS; i++)
-        if (was[i].box == box && was[i].put == GFLOAT(box + 0x10))
-            return;                     /* ours already */
-    for (i = 0; i < CHALLENGE_PLAYERS - 1 && was[i].box && was[i].box != box; i++)
-        ;
-    was[i].box = box;
-    GFLOAT(box + 0x10) += HIGHER;
-    was[i].put = GFLOAT(box + 0x10);
-    if (getenv("QPR2_RACE_LOG"))
-        fprintf(stderr, "[CHALLENGE] box %08X at %.2f %.2f, %.2f x %.2f\n", box, GFLOAT(box + 0xC), GFLOAT(box + 0x10),
-                GFLOAT(box + 0x14), GFLOAT(box + 0x18));
+    for (k = 0; guest_object(box) && k < 4; k++)
+        GFLOAT(box + 0xC + 4 * k) = AT[alone][k];
 }
 
-/* Into the message box of every view that is this rider's. */
-static void say(uint32_t race, uint32_t rider, const char *text)
+/* What there is to know all the time is in the game's own panel, under its clock. The panel is one of the view's display's
+ * things (a list from +78 on, each one's next at +08), known by its table 0x001C10A0. It has its rows at +70, the last one
+ * first (next at +1C), and how many at +74; 0x000C0290 puts one more under the others, and the panel, at +0C as above, is
+ * made higher here for it. A row (0x000C1BC0: whose it is, its label) has a table of four functions: free it, bring it up to
+ * date, its label, and its text, which is in it at +0C. Ours are the game's, but nothing is done to bring them up to date
+ * (0x00022ED0 only returns), as that is done here. */
+#define PANEL      0x001C10A0u
+#define PANEL_ROWS 4
+#define WORDS      12           /* bytes for each label */
+static uint32_t s_table, s_words;
+
+static void words_at(uint32_t at, const char *text, size_t size)
+{
+    snprintf((char *)((uintptr_t)at + g_xbox_mem_offset), size, "%s", text);
+}
+
+static void show_rows(uint32_t hud, uint32_t rider, const Run *r, int player)
+{
+    static const uint32_t OURS[4] = { 0x000C70E0u, 0x00022ED0u, 0x00013770u, 0x00019170u };
+    uint32_t panel, row, args[2], size, n, k, count;
+    const char *label;
+    char value[16];
+
+    for (panel = G32(hud + 0x78), k = 0; guest_object(panel) && G32(panel) != PANEL && k < 40; panel = G32(panel + 8), k++)
+        ;
+    if (!guest_object(panel) || G32(panel) != PANEL)
+        return;
+    if (!s_table) {
+        size = 16;
+        s_table = Vehicles_GuestCall(sub_0012B267, 0, 1, &size);
+        size = CHALLENGE_PLAYERS * PANEL_ROWS * WORDS;
+        s_words = Vehicles_GuestCall(sub_0012B267, 0, 1, &size);
+        for (k = 0; k < 4; k++)
+            G32(s_table + 4 * k) = OURS[k];
+    }
+    for (count = 0; Challenge_Row(&s_challenge, r, (int)count, &label, value, sizeof value); count++)
+        words_at(s_words + ((uint32_t)player * PANEL_ROWS + count) * WORDS, label, WORDS);
+    row = G32(panel + 0x70);
+    if (guest_object(row) && G32(row) != s_table) {
+        float each = GFLOAT(panel + 0x18) / (float)(G32(panel + 0x74) ? G32(panel + 0x74) : 1);
+
+        for (n = 0; n < count; n++) {
+            size = 0x20;
+            row = Vehicles_GuestCall(sub_0012B267, 0, 1, &size);
+            if (!guest_object(row))
+                return;
+            args[0] = rider;
+            args[1] = s_words + ((uint32_t)player * PANEL_ROWS + n) * WORDS;
+            Vehicles_GuestCall(sub_000C1BC0, row, 2, args);
+            G32(row) = s_table;
+            words_at(row + 0xC, "", 16);
+            Vehicles_GuestCall(sub_000C0290, panel, 1, &row);
+            GFLOAT(panel + 0x10) -= each;
+            GFLOAT(panel + 0x18) += each;
+        }
+        /* the points for the medals of freestyle, at the left: not what is ridden for here */
+        if (guest_object(G32(hud + 0xDC)))
+            GFLOAT(G32(hud + 0xDC) + 0x10) = 9;
+    }
+    for (n = count, row = G32(panel + 0x70); n-- && guest_object(row) && G32(row) == s_table; row = G32(row + 0x1C)) {
+        Challenge_Row(&s_challenge, r, (int)n, &label, value, sizeof value);
+        words_at(row + 0xC, value, 16);
+    }
+}
+
+/* On every view that is this rider's: the rows, and the news in the message box. */
+static void show(uint32_t race, uint32_t rider, const Run *r, int player, const char *text)
 {
     uint32_t views = G32(race + 0x54), list = G32(race + 0x58), size = ((uint32_t)strlen(text) + 4) & ~3u, keep = g_esp, args[2], v;
     float seconds = 0.1f;
@@ -457,7 +566,10 @@ static void say(uint32_t race, uint32_t rider, const char *text)
 
         if (!(G32(rider + 0x54) >> v & 1) || !guest_object(view) || !guest_object(hud = G32(view + 0xD4)))
             continue;
-        lift_box(G32(hud + 0xCC));
+        show_rows(hud, rider, r, player);
+        place_box(G32(hud + 0xCC), views < 2);
+        if (!*text)
+            continue;
         g_esp = keep - size;                    /* the game copies it out of there */
         memcpy((void *)((uintptr_t)g_esp + g_xbox_mem_offset), text, strlen(text) + 1);
         args[0] = g_esp;
@@ -522,8 +634,11 @@ void Challenges_Enter(uint32_t va)
         if (!i)
             Challenges_NameRide();
     }
-    if (G32(G32(rider + 0x48) + 0x254) != 2)
+    if (G32(G32(rider + 0x48) + 0x254) != 2) {
+        if (G32(G32(rider + 0x48) + 0x254) == 1)
+            show(race, rider, &s_runs[i], (int)i, "");      /* the countdown: what it is about */
         return;
+    }
     for (k = 0; k < 3; k++)
         at[k] = GFLOAT(quad + 0x54 + 4 * k);
     s_runs[i].trying = 0;
@@ -536,6 +651,15 @@ void Challenges_Enter(uint32_t va)
         fprintf(stderr, "[CHALLENGE] player %u: %s after %.2f s, %d passed, medal %d\n", i + 1,
                 s_runs[i].state == RUN_ON ? "off" : s_runs[i].state == RUN_DONE ? "goal" : "out of time",
                 s_runs[i].taken, s_runs[i].passed, s_runs[i].medal);
+    /* its tank (quad +1114, 0 to 1) is what the ring at the speedometer shows: full is cool here */
+    if (s_challenge.burn > 0) {
+        Run *r = &s_runs[i];
+
+        Challenge_Boost(&s_challenge, r, G32(quad + 0x1110) && r->state == RUN_ON, r->tank > 0 ? GFLOAT(quad + 0x1114) - r->tank : 0, step);
+        GFLOAT(quad + 0x1114) = r->tank = fmaxf(1 - r->heat, 0.02f);
+        if (r->hot && guest_object(controls))
+            G32(controls + 0x2C) = 0;
+    }
     if (s_runs[i].off && !G32(rider + 0x2C)) {
         uint32_t anyway = 0;            /* the game's own way: the view goes dark and he is put back */
 
@@ -548,8 +672,8 @@ void Challenges_Enter(uint32_t va)
             GFLOAT(controls + 4 * k) = 0;
     for (k = 0; k < players; k++) {
         on |= s_runs[k].state <= RUN_ON;
-        if (s_runs[k].shown < waited)
-            waited = s_runs[k].shown;
+        if (s_runs[k].shown - (s_runs[k].prize[0] ? TELL : 0) < waited)
+            waited = s_runs[k].shown - (s_runs[k].prize[0] ? TELL : 0);
     }
     /* the first rider's clock is the one that ends it for all */
     if (s_runs[i].state <= RUN_ON)
@@ -557,6 +681,5 @@ void Challenges_Enter(uint32_t va)
     else
         GFLOAT(rider + 0xB0) = on || waited < LINGER ? HELD : 0;
     Challenge_Line(&s_challenge, &s_runs[i], line, sizeof line);
-    if (line[0])
-        say(race, rider, line);
+    show(race, rider, &s_runs[i], (int)i, line);
 }

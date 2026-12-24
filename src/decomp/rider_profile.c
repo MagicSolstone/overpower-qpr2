@@ -16,6 +16,7 @@
 #include "recomp/gen/recomp_types.h"
 #include "recomp/gen/recomp_funcs.h"
 #include "guest.h"
+#include "prizes.h"
 
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))
 #define BASE_COUNT 24u
@@ -29,6 +30,7 @@
 
 int Riders_Count(void);
 int Riders_HasIcon(int extra);
+const char *Riders_ExtraName(int extra);
 uint32_t Riders_BaseNumber(int extra);
 uint32_t Riders_Widget(uint32_t rider);
 uint32_t Vehicles_GuestCall(void (*function)(void), uint32_t self, int count, const uint32_t *args);
@@ -136,6 +138,9 @@ void decomp_0005D3A0(void)
     }
     for (i = 0; i < n; i++) {
         uint32_t rider = i < ITEMS ? FIRST + i : BASE_COUNT + i - ITEMS, used = (taken >> rider) & 1u;
+
+        if (rider >= BASE_COUNT && Prizes_Locked(PRIZE_RIDER, Riders_ExtraName((int)rider - (int)BASE_COUNT), NULL, 0))
+            used = 1u;                  /* a challenge's prize, still to be won */
 
         g_esp -= 8u;                    /* the strip takes pointers to the item and to whether it is free */
         MEM32(g_esp) = i;

@@ -3861,6 +3861,9 @@ def write_challenge(target):
     if dare["type"] == "tower":
         lines.append("fall {:g} {:g}".format(*dare.get("fall", [5, 0])))
     lines.append("medals {:g} {:g} {:g}".format(*dare["medals"]))
+    if dare.get("boost"):
+        lines.append("boost {:g} {:g}".format(*dare["boost"]))
+    lines += [f"prize {prize['medal']} {prize['kind']} {prize['name']}" for prize in dare.get("prizes", [])]
     lines += ["gate {:g} {:g} {:g} {:g} {:g}".format(*(round(v, 2) for v in gate[:5])) for gate in dare["gates"]]
     path.write_text("\n".join(lines) + "\n", "utf-8")
 
@@ -3889,8 +3892,40 @@ def set_challenge(target, dare):
         if dare["type"] == "tower":
             low, most = numbers(dare.get("fall", [5, 0]), 2)
             info["challenge"]["fall"] = [max(1.0, min(100.0, low)), int(max(0, min(999, most)))]
+        if dare.get("boost"):
+            info["challenge"]["boost"] = [max(0.5, min(60.0, v)) for v in numbers(dare["boost"], 2)]
+        if dare.get("prizes"):
+            info["challenge"]["prizes"] = [clean_prize(target, prize) for prize in dare["prizes"][:PRIZES_MOST]]
     path.write_text(json.dumps(info, indent=1), "utf-8")
     write_challenge(target)
+
+
+PRIZES_MOST = 6     # src/decomp/challenges.h CHALLENGE_PRIZES
+
+
+def clean_prize(target, prize):
+    """What a medal (1 bronze to 3 gold) or a better one opens: a rider or vehicle that was added, or another map of your own by its folder."""
+    medal, kind, name = prize.get("medal"), prize.get("kind"), prize.get("name")
+    if medal not in (1, 2, 3) or kind not in ("rider", "vehicle", "map") or not isinstance(name, str) or not re.fullmatch(r"[^\x00-\x1f/\\]{1,63}", name):
+        raise ValueError("a prize is a medal, and a rider, a vehicle or a map")
+    if kind == "map" and name == target.folder.parent.name:
+        raise ValueError("a map cannot be its own prize")
+    return {"medal": medal, "kind": kind, "name": name}
+
+
+def prize_choices(target):
+    """What can be won: {kind: [[name in the files, name to show]]}. The game's own riders and vehicles have their own ways to be unlocked."""
+    cards = read_cards()
+    return {"rider": [[name, name.replace("_", " ")] for name in read_rider_copies()],
+            "vehicle": [[name, cards.get(name, {}).get("name") or name] for name in read_extra()],
+            "map": [[t["key"][1:], t["name"]] for t in custom_tracks() if t.get("mode") == "freestyle" and t["key"][1:] != target.folder.parent.name]}
+
+
+def clear_results(target):
+    """The best results of a map's challenge are gone, and with them its medals: what they opened has to be won again."""
+    if not target.custom:
+        raise ValueError("only your own maps have challenges")
+    (MODS_HOME / "records" / f"{target.folder.parent.name}.challenge.txt").unlink(missing_ok=True)
 
 
 def best_results(target):
@@ -4156,7 +4191,7 @@ def load(key):
             "env": environment(target.base), "terrain": ground,
             # your free-roam maps have no route: the line left in the files only places riders after a crash
             "line": [] if (target.custom or {}).get("mode") == "freestyle" else ai_line(target),
-            "best": best_results(target), "passable": sorted(models.passable(DISC)), "solid": (target.custom or {}).get("solid", []),
+            "best": best_results(target), "canWin": prize_choices(target) if target.custom else None, "passable": sorted(models.passable(DISC)), "solid": (target.custom or {}).get("solid", []),
             "triangles": [[round(v, 1) for p in corners for v in p] for corners, _, _ in mesh],
             "shades": ["#" + track_view.shade(normal, kind).hex() for _, normal, kind in mesh]}
 
@@ -4928,6 +4963,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"reverted": True})
             if self.key("/api/rename/"):
                 rename(self.key("/api/rename/"), changes.get("name"))
+                return self.reply({"ok": True})
+            if self.key("/api/clear-results/"):
+                clear_results(Target(self.key("/api/clear-results/")))
                 return self.reply({"ok": True})
             if self.key("/api/delete/"):
                 delete(self.key("/api/delete/"))

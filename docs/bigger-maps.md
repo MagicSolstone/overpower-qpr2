@@ -519,7 +519,8 @@ is in view: 991 draws take 0.9 ms a picture, 4091 take 5.5. Not tried: a race wi
 29 MB free without them, and the game asks for one block of 16 MB while it loads the riders' quads. It does not look whether
 it got it. On your own maps an object is now made solid only while 18 MB stay free in one piece (`LEFT_FOR_THE_GAME`, measured with
 `xbox_HeapRoom`, `patches/xboxrecomp-heap-room.patch`), and the Studio stops at 90,000. The log says what is free after a
-map's objects are made. The missing leaves, text and riders of tests 11 to 16 had another cause: the ground's indices, `vulkan.md`.
+map's objects are made. The game keeps those 16 MB from the first race on, so from the second map in a run only 3 MB must stay free (`LEFT_LATER`, when
+`xbox_HeapHeld` finds the block): until 1.0.17 all objects of such a map were drawn but not solid. The missing leaves, text and riders of tests 11 to 16 had another cause: the ground's indices, `vulkan.md`.
 
 **The freeze off the map (2026-12-23).** The grid is asked for the square a thing is in (`0x00071670`), each time it moves. For a place
 outside, the answer was none, and the caller (`0x00071900`) then forgot the thing's place in the list without taking it out of the square it had been

@@ -34,6 +34,7 @@
 #include "recomp/gen/recomp_funcs.h"
 #include "guest.h"
 #include "moves_ext.h"
+#include "prizes.h"
 
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))
 #define BASE_COUNT 11
@@ -54,6 +55,7 @@ const char *Riders_ExtraName(int extra);
 
 static uint32_t s_pictures[MAX_VEHICLES];   /* picture widgets of vehicles 11.. */
 static uint32_t unlocked_depth(uint32_t unlocks, uint32_t index, int depth);
+void Riders_LockedText(uint32_t page);
 
 static int debug_on(void)
 {
@@ -372,6 +374,8 @@ static uint32_t unlocked_depth(uint32_t unlocks, uint32_t index, int depth)
 {
     uint32_t bit = index < 32u ? (MEM32(unlocks + 0x14u) >> index) & 1u : 0u, record, args[3];
     int required;
+    if (index >= BASE_COUNT && Prizes_Locked(PRIZE_VEHICLE, Vehicles_NameOf((int)index), NULL, 0))
+        return 0u;                          /* a challenge's prize, still to be won */
     if (index < BASE_COUNT || bit)
         return bit;
     required = Vehicles_RequiredIndex((int)index - BASE_COUNT);
@@ -404,8 +408,10 @@ void Vehicles_LockedText(void)
 {
     uint32_t page, vehicle, index;
     int required;
-    char *text;
+    char *text, why[100];
     size_t k;
+    if (MEM32(g_esp) == 0x0005EB01u)
+        Riders_LockedText(g_ecx);           /* the Rider Select page, at the same function */
     if (MEM32(g_esp) != 0x00046B8Du)
         return;
     page = g_ecx;
@@ -413,6 +419,10 @@ void Vehicles_LockedText(void)
     index = vehicle ? MEM32(vehicle + 0x38u) : 0u;
     if (index < BASE_COUNT)
         return;
+    if (Prizes_Locked(PRIZE_VEHICLE, Vehicles_NameOf((int)index), why, sizeof why)) {
+        snprintf((char *)XBOX_PTR(page + 0x194u), 128, "WIN %s", why);
+        return;
+    }
     required = Vehicles_RequiredIndex((int)index - BASE_COUNT);
     if (required < 0)
         return;

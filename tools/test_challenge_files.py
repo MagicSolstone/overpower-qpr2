@@ -51,6 +51,24 @@ class Files(unittest.TestCase):
         with self.assertRaises(ValueError):
             track_editor.set_challenge(self.target, {**DARE, "type": "tower", "fall": [4]})
 
+    def test_boost_and_prizes(self):
+        prizes = [{"medal": 1, "kind": "rider", "name": "Big_Red"}, {"medal": 3, "kind": "map", "name": "next-one", "more": 1}]
+        track_editor.set_challenge(self.target, {**DARE, "boost": [4, 700], "prizes": prizes})
+        self.assertEqual(self.text()[4:7], ["boost 4 60", "prize 1 rider Big_Red", "prize 3 map next-one"])
+        self.assertNotIn("more", json.loads((self.track / "track.json").read_text("utf-8"))["challenge"]["prizes"][1])
+        for wrong in ({"medal": 4, "kind": "rider", "name": "A"}, {"medal": 1, "kind": "song", "name": "A"}, {"medal": 1, "kind": "map", "name": "peak"},
+                      {"medal": 1, "kind": "map", "name": "../x"}, {"medal": 1, "kind": "rider", "name": "a\nb"}):
+            with self.assertRaises(ValueError):
+                track_editor.set_challenge(self.target, {**DARE, "prizes": [wrong]})
+
+    def test_results_cleared(self):
+        with mock.patch.object(track_editor, "MODS_HOME", self.home):
+            (self.home / "records").mkdir()
+            for name in ("peak", "peak-2"):
+                (self.home / "records" / f"{name}.challenge.txt").write_text("11.72 3 ANN\n", "utf-8")
+            track_editor.clear_results(self.target)
+            self.assertEqual([p.name for p in (self.home / "records").iterdir()], ["peak-2.challenge.txt"])
+
     def test_what_is_refused(self):
         for wrong in ({"type": "race"}, {"time": float("nan")}, {"medals": [1, 2]}, {"gates": [[0, 0, 0, 0, 0]]}, {"gates": [[0, 0, 0, 5, 0]] * 65}):
             with self.assertRaises(ValueError):

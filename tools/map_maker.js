@@ -124,7 +124,7 @@ const MapMaker = (() => {
     },
   };
 
-  const DEFAULTS = {mode: "race", setting: "forest", size: 2048, hills: 55, water: 30, trees: 55, jumps: 70, tall: 60, feats: 60, peaks: 60, finds: 60, banks: 60, steps: 6, narrow: 45,
+  const DEFAULTS = {mode: "race", setting: "forest", size: 2048, hills: 55, water: 30, trees: 55, jumps: 70, tall: 60, feats: 60, peaks: 60, finds: 60, banks: 60, pads: 0, boost: "heat", steps: 6, narrow: 45,
     lap: 2400, twisty: 55, width: 14, clock: 50, road: "", look: "", land: 1, route: 1, scenery: 1,
     spots: 7, ramps: 60, areas: ["arena", "terraces", "tower", "bowl", "lines", "halfpipe", "park", "peak"]};
 
@@ -778,6 +778,7 @@ const MapMaker = (() => {
     }
     return out;
   }
+  const HEAT = [4, 7];                  // seconds of boost until it is too hot, and to cool down again (challenges.h)
   const sizeOf = tall => lerp(0.55, 1.45, tall / 100);
 
   // ---- all of it but the ground's grids -----------------------------------------------------------
@@ -818,7 +819,9 @@ const MapMaker = (() => {
     else if (c.mode === "tower") ground = towerRun(c, ground, rnd, out);
     else ground = freestyle(c, ground, rnd, kind, out);
 
-    out.pads = [...out.boosts || [], ...out.climbs || [], ...out.jumps.filter(j => j.pad).map(j => j.pad)].slice(0, 100);
+    // as many of the pads as wanted; those a launch ramp needs to be of any use stay
+    const some = random(c.route + 4711);
+    out.pads = [...out.boosts || [], ...[...out.climbs || [], ...out.jumps.filter(j => j.pad).map(j => j.pad)].filter(() => some() * 100 < c.pads)].slice(0, 100);
     out.height = shaped(ground.height, out);
     out.tone = ground.tone; out.raised = ground.raised;
     out.objects = scenery(c, s, out);
@@ -910,7 +913,7 @@ const MapMaker = (() => {
     out.gates.push({x: 0, y: top.y, z: 0, r: 16, s: total, half: 12, turn: Math.atan2(-top.x, -top.z)});
     const times = Object.values(GOOD).map(v => rideTime(line, 0, total, v) + 1.5), time = Math.ceil(times[1] * lerp(1.7, 1.12, c.clock / 100));
     out.climb = {long: total, tall: top.y - foot.y};
-    out.challenge = {type: "hill", time, medals: [+times[0].toFixed(1), +times[1].toFixed(1), +((times[1] + time) / 2).toFixed(1)]};
+    out.challenge = {type: "hill", ...(c.boost === "heat" ? {boost: [...HEAT]} : {}), time, medals: [+times[0].toFixed(1), +times[1].toFixed(1), +((times[1] + time) / 2).toFixed(1)]};
     const q = line[3], l = Math.hypot(q.x - foot.x, q.z - foot.z) || 1;
     out.start = {x: foot.x, z: foot.z, ahead: [(q.x - foot.x) / l, (q.z - foot.z) / l]};
     return land;

@@ -126,6 +126,18 @@ def browser():
         or next(filter(None, map(shutil.which, ("chromium", "google-chrome", "chromium-browser"))), None)
 
 
+PADS = """
+const wrong = [], count = {}, pads = count;
+for (const mode of ["race", "hill", "freestyle"]) {
+  pads[mode] = [0, 0, 0, 0];
+  for (let i = 1; i < 9; i++) for (const [at, many] of [0, 40, 100].entries()) {
+    const m = MapMaker.plan({mode, land: i, route: i, scenery: i, size: mode === "freestyle" ? 4096 : 2048, pads: many});
+    pads[mode][at] += m.pads.length; if (!at) pads[mode][3] += (m.boosts || []).length;
+  }
+}
+"""
+
+
 def run(script):
     """What the script leaves in `wrong` and `count`."""
     code = "\n".join((HERE / n).read_text("utf-8") for n in SCRIPTS) + "\n" + script
@@ -215,6 +227,16 @@ for (const mode of ["hill", "death"]) for (const [k, setting] of Object.keys(M.S
 
 @unittest.skipUnless(shutil.which("node") or browser(), "needs Node or a browser")
 class Challenges(unittest.TestCase):
+    def test_boost_pads_only_when_wanted(self):
+        found = run(PADS)["count"]
+        for mode in ("race", "hill", "freestyle"):
+            none, some, lots, launch = found[mode]
+            self.assertEqual(none, launch)              # only what a launch ramp needs
+            self.assertLess(none, some)
+            self.assertLess(some, lots)
+        self.assertEqual(found["race"][0] + found["hill"][0], 0)
+        self.assertGreater(found["freestyle"][0], 0)
+
     def test_hill_climbs_and_death_runs(self):
         found = run(DARE)
         self.assertEqual(found["wrong"], [])

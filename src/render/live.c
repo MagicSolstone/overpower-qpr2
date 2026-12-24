@@ -394,18 +394,19 @@ static void place(unsigned window_width, unsigned window_height, unsigned width,
     rect[3] = p.height;
 }
 
+#define PANEL_ROOM (320 * 214)     /* the largest is the list of maps (custom_tracks.c) */
 static void show_vulkan(void)
 {
-    static uint32_t panel[320 * 200];
+    static uint32_t panel[PANEL_ROOM];
     VkWindowPicture picture = { 0 };
     uint32_t width, height;
 
     picture.place = place;
     picture.sharp = s_window_filter != XBOX_PRESENT_LINEAR;
     /* The options screen (options_menu.c) first, then the F2 frame graph. */
-    if (Options_Panel(panel, 320 * 200, &width, &height, picture.panel_place) ||
-        CustomTracks_Panel(panel, 320 * 200, &width, &height, picture.panel_place) ||
-        xbox_FramebufferWindowPanel(panel, 320 * 200, &width, &height, picture.panel_place)) {
+    if (Options_Panel(panel, PANEL_ROOM, &width, &height, picture.panel_place) ||
+        CustomTracks_Panel(panel, PANEL_ROOM, &width, &height, picture.panel_place) ||
+        xbox_FramebufferWindowPanel(panel, PANEL_ROOM, &width, &height, picture.panel_place)) {
         picture.panel = panel;
         picture.panel_width = width;
         picture.panel_height = height;

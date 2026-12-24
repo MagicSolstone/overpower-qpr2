@@ -12,6 +12,9 @@
 /* Bytes the game must still find in one piece after them: loading the riders and their quads it asks for 16 MB at once, and
  * does not look whether it got it. */
 #define LEFT_FOR_THE_GAME (18u << 20)
+/* That block stays the game's from the first race on. On later maps it is not asked for again, and only the rest is kept. */
+#define RIDERS_BLOCK (12u << 20)
+#define LEFT_LATER   (3u << 20)
 
 /* From qpr2_trace_enter and qpr2_trace_leave, for every function they are called for. 1: it was one of these. */
 int ObjectRoom_Enter(uint32_t va);

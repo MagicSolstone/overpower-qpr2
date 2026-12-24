@@ -12,6 +12,8 @@ uint32_t g_ecx, g_esp;
 static int failed;
 static uint32_t heap = 48u << 20;
 static const char *playing = "a map";
+static uint32_t held;
+uint32_t xbox_HeapHeld(uint32_t least) { return held >= least ? held : 0; }
 uint32_t xbox_HeapRoom(uint32_t *largest) { if (largest) *largest = heap; return heap; }
 const char *CustomTracks_Files(void) { return playing; }
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); failed = 1; } } while (0)
@@ -100,6 +102,14 @@ int main(void)
     heap = LEFT_FOR_THE_GAME + 4000 * 116;
     CHECK(solid(0x30000, 0x40000, 4001) == 0);
     CHECK(solid(0x30000, 0x40000, 4000) == 4000);
+    /* a later map: the game holds the riders' block already, so less must stay free */
+    held = 16u << 20;
+    heap = LEFT_LATER + 4000 * 116;
+    CHECK(ObjectRoom_Enter(0x00031480));
+    CHECK(solid(0x30000, 0x40000, 4001) == 0);
+    CHECK(solid(0x30000, 0x40000, 4000) == 4000);
+    held = 0;
+    CHECK(ObjectRoom_Enter(0x00031480));
     heap = 16u << 20;
     CHECK(solid(0x30000, 0x40000, 1) == 0);
     playing = NULL;

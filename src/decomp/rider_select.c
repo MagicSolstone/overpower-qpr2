@@ -32,6 +32,7 @@
 #include "recomp/gen/recomp_types.h"
 #include "recomp/gen/recomp_funcs.h"
 #include "guest.h"
+#include "prizes.h"
 
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))
 #define BASE_COUNT 24
@@ -44,6 +45,7 @@
 int Riders_Count(void);
 uint32_t Riders_BaseNumber(int extra);
 int Riders_HasIcon(int extra);
+const char *Riders_ExtraName(int extra);
 void Riders_ProfileCount(uint32_t from, uint32_t *count);       /* rider_profile.c */
 uint32_t Riders_OfProfile(void);
 uint32_t Vehicles_GuestCall(void (*function)(void), uint32_t self, int count, const uint32_t *args);
@@ -84,6 +86,8 @@ static uint32_t rider_open(uint32_t index)
     uint32_t unlocks = MEM32(MEM32(0x001D3F08u) + 0x18u);
     if (index >= BASE_COUNT && index == Riders_OfProfile())
         return 1u;
+    if (index >= BASE_COUNT && Prizes_Locked(PRIZE_RIDER, Riders_ExtraName((int)index - BASE_COUNT), NULL, 0))
+        return 0u;
     if (index >= BASE_COUNT)
         index = Riders_BaseNumber((int)index - BASE_COUNT);
     return (MEM32(unlocks + 0x18u) >> index) & 1u;
@@ -92,6 +96,31 @@ static uint32_t rider_open(uint32_t index)
 uint32_t Riders_Widget(uint32_t rider)
 {
     return rider < BASE_COUNT ? MEM32(TABLE + rider * 4u) : rider < MAX_RIDERS ? s_widgets[rider] : 0;
+}
+
+/* Under a locked rider the page says how he is unlocked, line 0x279 of the game's text table or 0x27A (0x0005EC8E, after the
+ * call this hook is on). For a prize those two lines say where it is to be won, for as long as that rider is shown. */
+#define TEXT_TABLE 0x001DB454u
+void Riders_LockedText(uint32_t page)
+{
+    static uint32_t were[2], text, array;
+    uint32_t table = MEM32(MEM32(TEXT_TABLE) + 4u) + 0x279u * 4u, rider = MEM32(MEM32(page + 0x140u) + 0x40u), size = 128;
+    char why[100];
+
+    if (array == table && MEM32(table) == text && text) {
+        MEM32(table) = were[0];
+        MEM32(table + 4u) = were[1];
+    }
+    if (rider < BASE_COUNT || rider >= rider_count() || rider_open(rider)
+        || !Prizes_Locked(PRIZE_RIDER, Riders_ExtraName((int)rider - BASE_COUNT), why, sizeof why))
+        return;
+    if (!text && !(text = gcall(sub_0012B267, 0, 1, &size)))
+        return;
+    snprintf((char *)XBOX_PTR(text), size, "WIN %s", why);
+    array = table;
+    were[0] = MEM32(table);
+    were[1] = MEM32(table + 4u);
+    MEM32(table) = MEM32(table + 4u) = text;
 }
 
 /* The text at a guest address when it looks like a name, else NULL (for the log). */

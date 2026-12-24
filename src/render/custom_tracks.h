@@ -33,5 +33,9 @@ void CustomTracks_OffRoute(void);
 int CustomTracks_FreeRoam(void);
 /* Where the results of the challenge in hand are kept. Returns 0 if the map in hand has none. */
 int CustomTracks_ChallengeFile(char *out, size_t size);
+/* The folder of the map in hand, or NULL. */
+const char *CustomTracks_Folder(void);
+/* Somebody won a medal on it. */
+void CustomTracks_Medal(int medal);
 
 #endif

@@ -7,9 +7,10 @@ and dice, on your own computer. A 2 km map takes about 20 seconds to make, a 4 k
 
 - **How wild**: Easy, Racy, Wild or Insane sets hills, mountains, jumps, their size, set pieces, banks and corners at once; each can be changed after.
 - **Race**: one closed road with straights to jump on and hairpins between them, banked with a wall of dirt outside, jumps all along it, set
-  pieces (cliff climb and drop, giant jump, deep dip, row of jumps), boost pads, the game's own arrow boards at sharp corners, the start where it is straightest, checkpoints with a smoking barrel
+  pieces (cliff climb and drop, giant jump, deep dip, row of jumps), the game's own arrow boards at sharp corners, the start where it is straightest, checkpoints with a smoking barrel
   at each side, and the computer riders' line. One or two real **mountains** (45 to 190 m on top of the land) stand where the road goes over them; on the way
   down it leaps off cliffs (15 to 58 m from lip to foot) onto a ramp below.
+- **Boost pads**: none unless you ask, for every kind of map; the slider goes up to lots. Launch ramps to rock tables and ledges keep theirs, as nothing else gets up there.
 - **Freestyle**: stunt areas joined by tracks with jumps. Choose which kinds there may be: an arena after the game's own freestyle
   stadium (blocks with ramps on every side, walls along both sides), terraces on three levels, a hill on a
   hill, a bowl, rows of jumps, a half-pipe, a ramp park, and a run with big jumps down from the highest hill. Click an area

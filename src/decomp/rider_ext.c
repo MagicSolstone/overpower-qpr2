@@ -34,6 +34,7 @@
 #include "recomp/gen/recomp_types.h"
 #include "recomp/gen/recomp_funcs.h"
 #include "guest.h"
+#include "prizes.h"
 
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))
 #define BASE_COUNT 24
@@ -462,13 +463,19 @@ uint32_t Riders_ManagerSize(uint32_t size)
 uint32_t Riders_OfProfile(void);            /* rider_profile.c */
 
 /* 0x00013900: is rider `index` unlocked in the profile's unlock object (ecx; its mask is
- * at +0x18)? The game's 24 are their bit. A copy is unlocked when its base rider is. */
+ * at +0x18)? The game's 24 are their bit. A copy is unlocked when its base rider is, unless it
+ * is a challenge's prize still to be won (prizes.c). */
 void decomp_00013900(void)
 {
     uint32_t index = ARG(0);
     read_list();
     if (index >= BASE_COUNT && index == Riders_OfProfile()) {
         g_eax = 1u;                         /* the profile's own rider is always open */
+        g_esp += 8u;
+        return;
+    }
+    if (index >= BASE_COUNT && Prizes_Locked(PRIZE_RIDER, Riders_ExtraName((int)index - BASE_COUNT), NULL, 0)) {
+        g_eax = 0;
         g_esp += 8u;
         return;
     }

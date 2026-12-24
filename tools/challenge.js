@@ -21,7 +21,7 @@ const newGate = (n, x, y, z, radius, degrees) => {
 
 // as it is in track.json, and back
 function challengeFrom(saved) {
-  track.challenge = saved ? {type: saved.type, time: saved.time, add: saved.add || [...CHALLENGES.death.add], medals: [...saved.medals], ...(saved.fall ? {fall: [...saved.fall]} : {})} : null;
+  track.challenge = saved ? {type: saved.type, time: saved.time, add: saved.add || [...CHALLENGES.death.add], medals: [...saved.medals], ...(saved.fall ? {fall: [...saved.fall]} : {}), ...(saved.boost ? {boost: [...saved.boost]} : {}), prizes: structuredClone(saved.prizes || [])} : null;
   if (saved) for (const [i, [x, y, z, r, turned]] of saved.gates.entries()) track.boxes.push(newGate(i + 1, x, y, z, r, turned || 0));
 }
 function challengeForSaving() {
@@ -136,7 +136,7 @@ function showChallenge(el) {
   type.onchange = () => {
     const v = type.value;
     remember();
-    track.challenge = v ? {...structuredClone(CHALLENGES[v]), add: [...CHALLENGES.death.add]} : null;
+    track.challenge = v ? {...structuredClone(CHALLENGES[v]), add: [...CHALLENGES.death.add], ...(c?.boost ? {boost: c.boost} : {}), prizes: c?.prizes || []} : null;
     if (v) { delete track.challenge.name; delete track.challenge.about; track.challenge.type = v; if (gates().length) workOut() }
     dirty = true; showBox(); redraw();
   };
@@ -153,6 +153,13 @@ function showChallenge(el) {
     number("Metres down that is a fall", c.fall[0], v => c.fall[0] = Math.max(1, Math.min(100, v)), "Measured from the lower of the last checkpoint and the next one");
     number("Falls allowed (0: any)", c.fall[1], v => c.fall[1] = Math.min(999, Math.round(v)), "One more than this ends the run");
   }
+  const boost = add("select", {id: "challengeboost"}, add("label", {textContent: "Boost "}));
+  boost.add(new Option("Earned with tricks", "")); boost.add(new Option("Always there, but it overheats", "heat")); boost.value = c.boost ? "heat" : "";
+  boost.onchange = () => { remember(); if (boost.value) c.boost = [4, 7]; else delete c.boost; dirty = true; showBox() };
+  if (c.boost) {
+    number("Seconds until it is too hot", c.boost[0], v => c.boost[0] = Math.max(0.5, Math.min(60, v)));
+    number("Seconds to cool down", c.boost[1], v => c.boost[1] = Math.max(0.5, Math.min(60, v)), "From the hottest. Once too hot, it works again after two thirds of that");
+  }
   ["Gold", "Silver", "Bronze"].forEach((name, i) => number(`${name} (${timed(c.type) ? "seconds" : "checkpoints"})`, c.medals[i], v => c.medals[i] = v));
   const buttons = add("p", {}), button = (text, title, run) => { const b = add("button", {textContent: text, title}, buttons); b.onclick = run; buttons.append(" "); return b };
   button("Add checkpoints", "Then click the ground; Shift keeps placing", () => { openAdd(true); $("#group").value = SPECIAL; showPalette(); chooseSpecial(SPECIALS.find(s => s[0] === "gate:")) });
@@ -165,11 +172,46 @@ function showChallenge(el) {
     button("Show", "Select all its checkpoints", () => { View3D.choose(list); picked = list[0]; showBox(); View3D.frame(); redraw() });
   }
   add("p", {textContent: list.length ? `${list.length} checkpoint${list.length === 1 ? "" : "s"}.` : "It needs at least one checkpoint."});
+  showPrizes(c, add);
   const best = track.best || [];
   if (best.length) {
     add("h2", {textContent: "Best results"});
     for (const [i, b] of best.entries()) add("div", {textContent: `${i + 1}.  ${timed(c.type) ? `${Math.floor(b.value / 60)}:${(b.value % 60).toFixed(2).padStart(5, "0")}` : `${b.value} checkpoints`}   ${b.name}${b.medal ? "  (" + ["", "bronze", "silver", "gold"][b.medal] + ")" : ""}`});
+    const again = add("button", {id: "clearresults", textContent: "Clear results", title: "The best results and medals of this map go, and what they opened is locked again"}, add("p", {}));
+    again.onclick = async () => {
+      if (!confirm("Delete the best results of this map? Its medals go too, so its prizes have to be won again. This cannot be undone.")) return;
+      try { await api("/api/clear-results/" + encodeURIComponent($("#track").value), {}); track.best = []; showBox(); say("Results cleared.") } catch (error) { say(error.message) }
+    };
   }
+}
+// what the medals open: a rider or vehicle you added, or another map of yours, which stay locked in the game until then
+const PRIZES_MOST = 6, PRIZE_KINDS = {rider: "Riders", vehicle: "Vehicles", map: "Maps"};
+const canWin = prize => (track.canWin?.[prize.kind] || []).some(([name]) => name === prize.name);
+function showPrizes(c, add) {
+  c.prizes ||= [];
+  add("h2", {textContent: "Prizes"});
+  const things = Object.entries(PRIZE_KINDS).flatMap(([kind, title]) => (track.canWin?.[kind] || []).map(([name, shown]) => ({kind, title, name, shown})));
+  if (!things.length && !c.prizes.length) return add("p", {textContent: "A medal can unlock a rider or vehicle you added, or another freestyle map of yours. There are none yet."});
+  add("p", {textContent: "What a medal unlocks. It stays locked in the game until someone wins it here."});
+  const changed = () => { dirty = true; showBox() };
+  c.prizes.forEach((prize, at) => {
+    const row = add("p", {className: "prize"}), medal = add("select", {title: "This medal or a better one"}, row), thing = add("select", {}, row), out = add("button", {textContent: "Remove"}, row);
+    [[1, "Bronze"], [2, "Silver"], [3, "Gold"]].forEach(([v, name]) => medal.add(new Option(name, v))); medal.value = prize.medal;
+    medal.onchange = () => { remember(); prize.medal = +medal.value; changed() };
+    for (const title of new Set(things.map(t => t.title))) {
+      const group = add("optgroup", {label: title}, thing);
+      for (const t of things.filter(t => t.title === title)) group.append(new Option(t.shown, t.kind + "/" + t.name));
+    }
+    if (!canWin(prize)) thing.add(new Option(prize.name + " (no longer there)", prize.kind + "/" + prize.name));
+    thing.value = prize.kind + "/" + prize.name;
+    thing.onchange = () => { remember(); const [, kind, name] = /^(\w+)\/(.*)$/.exec(thing.value); Object.assign(prize, {kind, name}); changed() };
+    out.onclick = () => { remember(); c.prizes.splice(at, 1); changed() };
+  });
+  if (c.prizes.length < PRIZES_MOST && things.length) add("button", {id: "addprize", textContent: "Add a prize"}, add("p", {})).onclick = () => {
+    remember();
+    const t = things.find(t => !c.prizes.some(p => p.kind === t.kind && p.name === t.name)) || things[0];
+    c.prizes.push({medal: 1, kind: t.kind, name: t.name}); changed();
+  };
 }
 function checkChallenge(add) {
   const c = track.challenge, list = gates();
@@ -177,6 +219,7 @@ function checkChallenge(add) {
   if (!c?.type) return;
   if (!list.length) return add("error", "The challenge has no checkpoints.");
   if (list.length > MOST_GATES) add("error", `A challenge can have ${MOST_GATES} checkpoints; there are ${list.length}.`, list);
+  for (const prize of c.prizes || []) if (!canWin(prize)) add("warning", `The prize ${prize.name} is no longer there.`);
   const [g, s, b] = c.medals;
   if (timed(c.type) ? g > s || s > b : g < s || s < b) add("warning", "The medals are not in order: gold should be the hardest.");
   if (timed(c.type) && b > c.time) add("warning", "Bronze is slower than the time allowed, so everyone who gets there has a medal.");
