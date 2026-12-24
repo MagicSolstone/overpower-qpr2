@@ -31,6 +31,7 @@ out += ["",
         "void sub_0004FAD0_enter(void) { CustomTracks_PageMade(); }",
         "void sub_000AC190_enter(void) { CustomTracks_OffRoute(); }",
         "void sub_0011E860_enter(void) { CustomTracks_Mode(); }",
+        "void sub_000BBEE0_enter(void) { CustomTracks_BeforeRace(); }",
         # the matrix copy, watched for the Studio's stretched shapes (custom_tracks.c)
         "void sub_00019100_enter(void) { CustomTracks_ObjectStretch(); }",
         # the player's records being saved, loaded or reset (custom_records.c)

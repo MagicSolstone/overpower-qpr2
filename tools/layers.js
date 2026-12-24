@@ -19,6 +19,7 @@ function showTab(name) {
 const LAYERS = [
   {name: "Trails", kinds: ["trail"]},
   {name: "Checkpoints", kinds: ["checkpoint"]},
+  {name: "Challenge checkpoints", kinds: ["gate"]},
   {name: "AI line", kinds: ["AI line"]},
   {name: "Start line and positions", kinds: ["grid", "start line", "arch"]},
   {name: "Objects", kinds: ["object"]},

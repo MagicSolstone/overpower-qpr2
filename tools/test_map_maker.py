@@ -161,6 +161,77 @@ class MapMaker(unittest.TestCase):
         self.assertLess(count["decks"], 3)                      # with no drop under them
 
 
+TOWER = r"""
+const M = MapMaker, wrong = [], count = {courses: 0, full: 0, pieces: {}};
+for (const [k, setting] of Object.keys(M.SETTINGS).entries()) for (const [i, narrow] of [0, 45, 70, 100].entries()) for (const steps of [3, 6, 12]) {
+  const m = M.plan({mode: "tower", setting, narrow, steps, jumps: [20, 90, 60][(i + k) % 3], land: 5 * k + i + 1, route: 9 * k + 3 * i + steps, scenery: 2, trees: 30});
+  const tag = [setting, narrow, steps].join(" "), bad = (what, v) => wrong.push(tag + ": " + what + " " + v), c = m.challenge, g = m.gates, b = m.builds;
+  count.courses++; if (g.length === steps + 1) count.full++;
+  if (g.length < 3) bad("only", g.length);
+  if (!/ramp/.test(b[0].model) || !/goal/.test(b[b.length - 1].model)) bad("ends", b[0].model + b[b.length - 1].model);
+  if (!(c.type === "tower" && c.medals[0] < c.medals[1] && c.medals[1] < c.medals[2] && c.medals[2] < c.time)) bad("times", c.medals + " " + c.time);
+  if (Math.abs(m.height(b[0].x, b[0].z) - b[0].y) > 0.9) bad("the ramp is off the ground by", m.height(b[0].x, b[0].z) - b[0].y);
+  if (Math.abs(m.height(m.start.x, m.start.z) - b[0].y) > 1.2) bad("the start is off", m.height(m.start.x, m.start.z));
+  b.forEach((p, n) => {
+    count.pieces[p.model] = (count.pieces[p.model] || 0) + 1;
+    const s = Math.sin(p.turn), q = Math.cos(p.turn), end = [p.x + q * p.to[0] + s * p.to[1], p.z - s * p.to[0] + q * p.to[1], p.y + p.to[2]], next = b[n + 1];
+    if (next && Math.hypot(next.x - end[0], next.z - end[1], next.y - end[2]) > 0.01) bad("a break after piece", n);
+    if (n && m.height(end[0], end[1]) > p.y - 6) bad("ground too near piece", n);
+    if (/gap/.test(p.model) && !/platform|wide run/.test(b[n - 1].model)) bad("no run-up", b[n - 1].model);
+  });
+  if (steps > 5 && m.choices.jumps === 90 && !b.some(p => /gap/.test(p.model))) bad("no gaps", "");
+  if (Math.max(...b.map(p => p.y)) - b[0].y > 42) bad("higher than its posts", "");
+  if (g.some((q, n) => n && !b.some(p => /platform|goal/.test(p.model) && Math.hypot(p.x - q.x, p.z - q.z) < 13 && Math.abs(p.y - q.y) < 0.1))) bad("a checkpoint off its platform", "");
+}
+"""
+
+DARE = r"""
+const M = MapMaker, wrong = [], count = {courses: 0, jumps: 0};
+for (const mode of ["hill", "death"]) for (const [k, setting] of Object.keys(M.SETTINGS).entries()) for (const [i, twisty] of [0, 35, 70, 100].entries()) {
+  const m = M.plan({mode, setting, twisty, size: i === 3 ? 4096 : 2048, peaks: [0, 50, 100][(k + i) % 3], clock: [0, 50, 100][i % 3], land: 7 * i + k + 1, route: 3 * k + i + 2, scenery: 3, trees: 10});
+  const line = m.lines[0].line, c = m.challenge, g = m.gates, tag = [mode, setting, twisty].join(" "), bad = (what, v) => wrong.push(tag + ": " + what + " " + v), half = m.choices.size / 2;
+  count.courses++; count.jumps += m.jumps.length;
+  if (c.type !== mode || g.length < 3 || g.length > 64) bad("checkpoints", g.length);
+  if (!(c.time >= 10 && c.time < 900)) bad("time", c.time);
+  if (mode === "hill" ? !(c.medals[0] < c.medals[1] && c.medals[1] < c.medals[2] && c.medals[2] < c.time) : !(c.medals[0] > c.medals[1] && c.medals[1] > c.medals[2] && c.medals[2] > 0)) bad("medals", c.medals);
+  if (mode === "death" && !(c.add[0] > 2 && c.add[1] > 0 && c.medals[0] < 400)) bad("seconds", c.add + " " + c.medals);
+  let steep = 0;
+  line.forEach((p, n) => { const q = line[n + 1]; if (q && !p.jump && !q.jump) steep = Math.max(steep, (q.y - p.y) / (q.s - p.s)); if (Math.max(Math.abs(p.x), Math.abs(p.z)) > half - 60) bad("a road out at", p.x) });
+  if (steep > 0.6) bad("a climb of", steep);
+  for (const [n, q] of g.entries()) {
+    if (Math.abs(m.height(q.x, q.z) - q.y) > 2) bad("a checkpoint off the ground", m.height(q.x, q.z) - q.y);
+    if (m.jumps.some(j => q.s > j.s && q.s < j.s + j.long) && !(mode === "hill" && n === g.length - 1)) count.air = (count.air || 0) + 1;
+    if (!line.some(p => Math.hypot(p.x - q.x, p.z - q.z) < q.r)) bad("a checkpoint beside the road", n);
+  }
+  if (mode === "hill") {
+    const top = g[g.length - 1];
+    if (m.climb.tall < 60) bad("a hill of", m.climb.tall);
+    if (line.some(p => !p.jump && p.y > top.y + 0.5)) bad("not the top", top.y);
+  }
+  if (m.objects.some(o => line.some(p => Math.hypot(p.x - o.x, p.z - o.z) < p.half))) bad("something on", "the road");
+}
+"""
+
+
+@unittest.skipUnless(shutil.which("node") or browser(), "needs Node or a browser")
+class Challenges(unittest.TestCase):
+    def test_hill_climbs_and_death_runs(self):
+        found = run(DARE)
+        self.assertEqual(found["wrong"], [])
+        self.assertEqual(found["count"]["courses"], 48)
+        self.assertGreater(found["count"]["jumps"], 200)
+        self.assertLess(found["count"].get("air", 0), 120)     # few where riders fly over it: up to 25 m over it counts (challenges.c)
+
+
+@unittest.skipUnless(shutil.which("node") or browser(), "needs Node or a browser")
+class Towers(unittest.TestCase):
+    def test_courses(self):
+        found = run(TOWER)
+        self.assertEqual(found["wrong"], [])
+        self.assertGreater(found["count"]["full"], found["count"]["courses"] * .9)
+        self.assertGreaterEqual(len(found["count"]["pieces"]), 15)         # every kind of piece comes up somewhere
+
+
 class Watching(unittest.TestCase):
     def test_who_rode_and_who_stood_still(self):
         route = [(200 * math.cos(k * math.pi / 180), 200 * math.sin(k * math.pi / 180)) for k in range(360)]

@@ -717,7 +717,7 @@ const View3D = (() => {
     if (tool === "place" && placing && held === null) {
       const at = groundHit(...mouse);
       if (at && placing === "water:") paint(unit, modelMatrix([at[0], at[1] + WATER_OVER / 2, at[2]], UPRIGHT, [40, WATER_OVER, 40]), [...rgb(COLOURS.water), 1], true);
-      else if (at && placing !== "lamp:") for (const part of mesh(placing).parts) paint(part, modelMatrix(at, UPRIGHT, ONE), [0.7, 1.3, 0.8, 1]);
+      else if (at && placing !== "lamp:" && placing !== "gate:") for (const part of mesh(placing).parts) paint(part, modelMatrix(at, UPRIGHT, ONE), [0.7, 1.3, 0.8, 1]);
     }
     // boxes as outlines
     for (const b of track.boxes) {
@@ -1129,6 +1129,7 @@ const View3D = (() => {
       if (isPad(b) && !(op.kind === "move" && op.axis === 1)) settlePad(b);
       if (b.kind === "water") levelWater(b);
       if (b.kind === "lamp") levelLamp(b);
+      if (b.kind === "gate") levelGate(b);
     }
     op = null; showBox(); redraw();
   }

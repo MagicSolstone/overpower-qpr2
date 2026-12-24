@@ -16,6 +16,7 @@
 #include "recomp/gen/recomp_types.h"
 #include "guest.h"
 #include "dry_ground.h"
+#include "challenges.h"
 #include "../render/custom_tracks.h"
 #include "../render/water.h"
 
@@ -123,17 +124,35 @@ int DryGround_Enter(uint32_t va)
     return 1;
 }
 
+static void put_down(const Spot *spot)
+{
+    float x = spot->ahead[0], z = spot->ahead[1];
+    float axes[9] = { z, 0, -x, 0, 1, 0, x, 0, z };
+    int k;
+
+    for (k = 0; k < 3; k++)
+        GFLOAT(s_place + 4 * k) = spot->at[k] + (k == 1 ? LIFT : 0);
+    for (k = 0; k < 9; k++)
+        GFLOAT(s_axes + 4 * k) = axes[k];
+}
+
 int DryGround_Leave(uint32_t va)
 {
     Trail *t;
+    Spot tower = { 0 };
     const Spot *spot;
-    int k, n;
+    int n;
 
     if (va != PUT_BACK)
         return 0;
     follow_map();
-    if (!CustomTracks_FreeRoam() || !guest_object(s_watcher) || !guest_object(s_place) || !guest_object(s_axes)
-        || !(t = trail_of(G32(s_watcher), 0)))
+    if (!CustomTracks_FreeRoam() || !guest_object(s_watcher) || !guest_object(s_place) || !guest_object(s_axes))
+        return 1;
+    if (Challenges_PutBack(G32(s_watcher), tower.at, tower.ahead)) {
+        put_down(&tower);
+        return 1;
+    }
+    if (!(t = trail_of(G32(s_watcher), 0)))
         return 1;
     n = t->count - 1;
     while (n > 0 && t->time - t->spot[n].time < OLD)
@@ -146,15 +165,7 @@ int DryGround_Leave(uint32_t va)
     if (n < 0)
         return 1;                       /* the start */
     spot = &t->spot[n];
-    {
-        float x = spot->ahead[0], z = spot->ahead[1];
-        float axes[9] = { z, 0, -x, 0, 1, 0, x, 0, z };
-
-        for (k = 0; k < 3; k++)
-            GFLOAT(s_place + 4 * k) = spot->at[k] + (k == 1 ? LIFT : 0);
-        for (k = 0; k < 9; k++)
-            GFLOAT(s_axes + 4 * k) = axes[k];
-    }
+    put_down(spot);
     if (getenv("QPR2_RACE_LOG"))
         fprintf(stderr, "[BACK] %.1f to %.1f %.1f %.1f, spot %d\n", t->time, spot->at[0], spot->at[1], spot->at[2], n);
     return 1;

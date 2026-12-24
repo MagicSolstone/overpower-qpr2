@@ -223,13 +223,14 @@ hotkeys (1 to 5, Tab, F1 lists every key); frames round chosen and hovered objec
 a group for every map (`prefabs\*.json` in the mods folder), placed from Add an object, My groups.
 
 ### Custom track details (asked for December 2026)
-- Challenges: how a challenge is defined, medal times and scores (bronze, silver, gold), a way to make new ones.
+- Challenges: hill climbs, death runs and tower runs are done, with medals, best results and split screen (see `docs/challenges.md`).
+  Next: tower and obstacle runs, things to unlock, trick target, treasure hunt, long jump, beat the ghost.
 - Records on custom tracks: lap and best times (races) and best score (freeroam) are done, in `mods\records\`
-  (see `docs/track-format.md`). Still to do: top times and medals for challenges.
+  (see `docs/track-format.md`), and best results and medals for challenges of your own.
 - Own track card picture and Track Select icon (done). The loading screen draws no track picture, so there is none to replace.
 - The camera flyover before the start.
 - Weather per track: snow, rain.
-- A custom challenge entry in the menu, by the tower or the trick challenges.
+- A custom challenge entry in the menu (done: the list under Challenge).
 
 ### Vehicle editor (asked for December 2026)
 A vehicle section in the editor (or a separate vehicle editor, started the way the map editor was): copy or change the current vehicles, lay out the parts and tyres, set the physics for the body and the tyres, and make brand new ones. Needs the vehicle data files and physics values found first; new racers (minecart, jeep, trike, motorcycle) come after that.

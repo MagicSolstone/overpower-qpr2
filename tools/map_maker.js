@@ -124,8 +124,8 @@ const MapMaker = (() => {
     },
   };
 
-  const DEFAULTS = {mode: "race", setting: "forest", size: 2048, hills: 55, water: 30, trees: 55, jumps: 70, tall: 60, feats: 60, peaks: 60, finds: 60, banks: 60,
-    lap: 2400, twisty: 55, width: 14, road: "", look: "", land: 1, route: 1, scenery: 1,
+  const DEFAULTS = {mode: "race", setting: "forest", size: 2048, hills: 55, water: 30, trees: 55, jumps: 70, tall: 60, feats: 60, peaks: 60, finds: 60, banks: 60, steps: 6, narrow: 45,
+    lap: 2400, twisty: 55, width: 14, clock: 50, road: "", look: "", land: 1, route: 1, scenery: 1,
     spots: 7, ramps: 60, areas: ["arena", "terraces", "tower", "bowl", "lines", "halfpipe", "park", "peak"]};
 
   // ---- the ground without roads -----------------------------------------------------
@@ -782,7 +782,7 @@ const MapMaker = (() => {
 
   // ---- all of it but the ground's grids -----------------------------------------------------------
   function plan(choices) {
-    const c = {...DEFAULTS, ...choices}, s = SETTINGS[c.setting] || SETTINGS.forest, race = c.mode === "race";
+    const c = {...DEFAULTS, ...choices}, s = SETTINGS[c.setting] || SETTINGS.forest, race = c.mode === "race" || c.mode === "death";
     let ground = landOf(c); const rnd = random(c.route + 90001), kind = c.road || s.road;
     const out = {choices: c, setting: s, roads: [], lines: [], jumps: [], pads: [], spots: [], start: null, water: null};
     if (s.sea || s.shallow || c.water > 0) out.water = {level: WATER, colour: s.water[0], murk: s.water[1]};
@@ -813,7 +813,10 @@ const MapMaker = (() => {
       out.lines.push({line, closed: true});
       const p = line[0], q = line[2], l = Math.hypot(q.x - p.x, q.z - p.z);
       out.start = {x: p.x, z: p.z, ahead: [(q.x - p.x) / l, (q.z - p.z) / l]};
-    } else ground = freestyle(c, ground, rnd, kind, out);
+      if (c.mode === "death") deathRun(c, out);
+    } else if (c.mode === "hill") ground = hillClimb(c, ground, rnd, kind, out);
+    else if (c.mode === "tower") ground = towerRun(c, ground, rnd, out);
+    else ground = freestyle(c, ground, rnd, kind, out);
 
     out.pads = [...out.boosts || [], ...out.climbs || [], ...out.jumps.filter(j => j.pad).map(j => j.pad)].slice(0, 100);
     out.height = shaped(ground.height, out);
@@ -821,6 +824,192 @@ const MapMaker = (() => {
     out.objects = scenery(c, s, out);
     out.name = nameOf(c);
     return out;
+  }
+
+  // ---- challenges: gates to go through against a clock (src/decomp/challenges.h) -----------------------------
+  // How long a rider takes from one metre of a road to another, at `speed` on the level: slower uphill and round corners.
+  function rideTime(line, from, to, speed) {
+    let sum = 0;
+    for (let i = 1; i < line.length; i++) {
+      const p = line[i - 1], q = line[i], long = q.s - p.s;
+      if (q.s <= from || p.s >= to || long <= 0) continue;
+      const up = Math.max(0, p.jump || q.jump ? 0 : (q.y - p.y) / long);
+      sum += long / (speed * clamp(1 - 0.9 * up, 0.4, 1) * clamp(1 - Math.abs(p.bend) * 7, 0.6, 1));
+    }
+    return sum;
+  }
+  const GOOD = {gold: 21, silver: 18.5, bronze: 16};             // metres a second on the level
+  const gateAt = (line, s, half) => {
+    const p = line.reduce((b, q) => Math.abs(q.s - s) < Math.abs(b.s - s) ? q : b);
+    return {x: p.x, y: p.y, z: p.z, r: +(half + 5).toFixed(1), s: p.s, half, turn: 0};
+  };
+  // each gate looks along the road; and none of them where riders are in the air over it
+  function lookAhead(line, gates) {
+    for (const g of gates) {
+      const i = Math.min(line.length - 2, line.findIndex(p => p.s === g.s)), p = line[i], q = line[i + 1];
+      g.turn = Math.atan2(q.x - p.x, q.z - p.z);
+    }
+  }
+  const clearOf = (jumps, s, step) => {
+    for (let d = 0; d <= step; d += 4) for (const t of [s + d, s - d]) if (!jumps.some(j => t > j.s - 6 && t < j.s + j.long + 22)) return t;
+    return s;
+  };
+
+  // Round and round a loop, each checkpoint giving a few seconds more, and fewer each time. The seconds are such that a good
+  // rider lasts some laps; medals are how far riders of three speeds get.
+  function deathRun(c, out) {
+    const line = out.lines[0].line, count = clamp(Math.round(out.lap / 110), 4, 60), gap = out.lap / count;
+    out.gates = [];
+    for (let i = 1; i < count; i++) out.gates.push(gateAt(line, clearOf(out.jumps, i * gap, gap * 0.35), c.width / 2));
+    out.gates.push({...gateAt(line, 0, c.width / 2)});
+    lookAhead(line, out.gates);
+    const tight = c.clock / 100, each = v => rideTime(line, 0, out.lap, v) / count, one = each(GOOD.silver);
+    const time = Math.round(one * 2.5), add = +(one * lerp(1.8, 1.25, tight)).toFixed(1), last = Math.max(count, Math.round(count * lerp(2.6, 1.3, tight)));
+    const less = Math.max(0.01, +(2 * (time + last * (add - one)) / (last * (last - 1))).toFixed(2)), least = 1;
+    const far = v => { let left = time, n = 0; const t = each(v); while (n < 2000 && (left -= t) > 0) left += Math.max(least, add - less * n++); return n };
+    out.challenge = {type: "death", time, add: [add, less, least], medals: [far(GOOD.gold), far(GOOD.silver), far(GOOD.bronze)]};
+    const m = out.challenge.medals; m[1] = Math.min(m[1], m[0] - 1); m[2] = Math.max(1, Math.min(m[2], m[1] - 1));
+  }
+
+  // One great mountain and a road up it in steps, from its foot to its top. The more it winds, the longer and the less steep.
+  function hillClimb(c, ground, rnd, kind, out) {
+    const half = c.size / 2, r = Math.min(half - 220, lerp(330, 640, c.peaks / 100) * (c.size > 2048 ? 1.3 : 1)), wind = lerp(0.12, 1.05, c.twisty / 100), tall = r * lerp(0.3, 0.42, c.peaks / 100) * lerp(0.9, 1.15, Math.min(1, wind * 1.5));
+    out.peaks = [{x: 0, z: 0, r, form: "point", tall}];
+    const land = withPeaks(ground, out.peaks, c.land), way = rnd() < 0.5 ? 1 : -1, first = rnd() * 2 * Math.PI;
+    // a spiral with a few swings in it, that does not cross itself
+    const outer = r * 1.06, swings = 2 + 3 * wind + rnd() * 2, wide = Math.min(26, outer / (wind + 1) * 0.12), phase = rnd() * 6, points = [];
+    for (let i = 0; i <= 200; i++) {
+      const t = i / 200, d = outer * (1 - t) + 14, a = first + way * (2 * Math.PI * wind * t + wide * Math.sin(phase + t * swings * 2 * Math.PI) * Math.min(1, t * 6) * Math.min(1, (1 - t) * 4) / Math.max(60, d));
+      points.push([Math.cos(a) * d, Math.sin(a) * d]);
+    }
+    const road = evenly(rounded(smoothed(evenly(points, 16), 4), 30), 26).map(p => p.map(v => +v.toFixed(2)));
+    const line = lay(road, false, c.width, land.height, {steepest: 0.5, banks: c.banks / 100}), total = line[line.length - 1].s;
+    // in steps: a level stretch to get up speed and jump on, then a climb, never steeper than a quad gets up
+    const most = lerp(0.42, 0.56, c.hills / 100), steps = Math.max(2, Math.round(total / 150)), base = line.map(p => p.y), at = s => { const i = line.findIndex(p => p.s >= s); return base[i < 0 ? base.length - 1 : i] };
+    for (const p of line) {
+      const n = Math.min(steps - 1, Math.floor(p.s / total * steps)), a = n * total / steps, b = (n + 1) * total / steps, up = (at(b) - at(a)) / (b - a);
+      const level = clamp(1 - Math.max(0, up) / most, 0, 0.55), u = (p.s - a) / (b - a);
+      if (up <= 0.05) continue;
+      const v = clamp((u - level) / (1 - level), 0, 1);
+      p.y = lerp(at(a), at(b), u < level ? 0.06 * u / (level || 1) : 0.06 + 0.94 * v);
+    }
+    for (let t = 0; t < 2; t++) { const y = line.map(p => p.y); line.forEach((p, i) => { let sum = 0, n = 0; for (let k = -2; k <= 2; k++) if (y[i + k] !== undefined) { sum += y[i + k]; n++ } p.y = sum / n }) }
+    // and nowhere steeper than that: what is too high is cut away, from the foot up
+    for (let i = 1; i < line.length; i++) line[i].y = Math.min(line[i].y, line[i - 1].y + (most + 0.02) * (line[i].s - line[i - 1].s));
+    for (const p of line) p.y = Math.min(p.y, line[line.length - 1].y);       // the top is the top
+    for (const p of line) { const t = ease(Math.min(p.s, total - p.s) / 26); p.lean *= t; p.berm *= t; p.y = Math.max(p.y, DRY); p.soft = softOf(p) }
+    const top = line[line.length - 1], foot = line[0];
+    out.spots.push({x: foot.x, z: foot.z, y: foot.y, r: 26, kind: "", soft: 45, k: 1, c: 1, s: 0, jumps: []}, {x: 0, z: 0, y: top.y, r: 22, kind: "peak", soft: 36, k: 1, c: 1, s: 0, jumps: []});
+    out.jumps = jumpsOn(line, false, c.jumps / 100, rnd, {from: 70, to: total - 30, k: sizeOf(c.tall) * 0.85, feats: c.feats / 100 * 0.6, pieces: ["giant", "rhythm"]});
+    out.climbs = climbPads(line, out.jumps);
+    out.roads.push({kind, width: c.width, points: road}); out.lines.push({line, closed: false});
+    const count = clamp(Math.round(total / 130), 3, 40);
+    out.gates = [];
+    for (let i = 1; i < count; i++) out.gates.push(gateAt(line, clearOf(out.jumps, i * total / count, 40), c.width / 2));
+    lookAhead(line, out.gates);
+    out.gates.push({x: 0, y: top.y, z: 0, r: 16, s: total, half: 12, turn: Math.atan2(-top.x, -top.z)});
+    const times = Object.values(GOOD).map(v => rideTime(line, 0, total, v) + 1.5), time = Math.ceil(times[1] * lerp(1.7, 1.12, c.clock / 100));
+    out.climb = {long: total, tall: top.y - foot.y};
+    out.challenge = {type: "hill", time, medals: [+times[0].toFixed(1), +times[1].toFixed(1), +((times[1] + time) / 2).toFixed(1)]};
+    const q = line[3], l = Math.hypot(q.x - foot.x, q.z - foot.z) || 1;
+    out.start = {x: foot.x, z: foot.z, ahead: [(q.x - foot.x) / l, (q.z - foot.z) / l]};
+    return land;
+  }
+
+  // A course high up, of pieces that follow on each other from platform to platform, each with a checkpoint: whoever falls off
+  // is put back at the last. The pieces are world_pieces.py's COURSE: how far each leads (to the right, ahead, up, quarters turned
+  // to the right), how many triangles, half its deck's width, and how fast a good rider takes it (metres a second).
+  const COURSE = {
+    "Course ramp": {to: [0, 36, 10, 0], tris: 156, half: 5, speed: 12},
+    "Course platform": {to: [0, 14, 0, 0], tris: 44, half: 7, speed: 12},
+    "Course goal": {to: [0, 20, 0, 0], tris: 116, half: 8, speed: 12},
+    "Course wide run": {to: [0, 24, 0, 0], tris: 12, half: 4, speed: 15},
+    "Course narrow run": {to: [0, 24, 0, 0], tris: 12, half: 2.5, speed: 12},
+    "Course beam": {to: [0, 24, 0, 0], tris: 12, half: 1.5, speed: 8},
+    "Course wide climb": {to: [0, 26, 5, 0], tris: 44, half: 4, speed: 13},
+    "Course narrow climb": {to: [0, 26, 5, 0], tris: 44, half: 2.5, speed: 11},
+    "Course wide right": {to: [14, 14, 0, 1], tris: 120, half: 4, speed: 9},
+    "Course wide left": {to: [-14, 14, 0, -1], tris: 120, half: 4, speed: 9},
+    "Course narrow right": {to: [14, 14, 0, 1], tris: 120, half: 2.5, speed: 7},
+    "Course narrow left": {to: [-14, 14, 0, -1], tris: 120, half: 2.5, speed: 7},
+    "Course bumps": {to: [0, 30, 0, 0], tris: 164, half: 4, speed: 11},
+    "Course slalom": {to: [0, 30, 0, 0], tris: 48, half: 5.5, speed: 6},
+    "Course gap": {to: [0, 36, 0, 0], tris: 72, half: 4, speed: 14},
+    "Course big gap": {to: [0, 42, 0, 0], tris: 72, half: 4, speed: 15},
+  };
+  function towerRun(c, ground, rnd, out) {
+    const slim = c.narrow / 100, air = c.jumps / 100, steps = clamp(Math.round(c.steps), 2, 16);
+    // what may come between two platforms, and how often; the narrow and the far only when it is to be hard
+    const straight = [["wide run", 2 - 1.8 * slim], ["narrow run", 2.4 * slim], ["beam", Math.max(0, slim - 0.4) * 3], ["wide climb", 2 - slim], ["narrow climb", 1.6 * slim],
+      ["bumps", 0.7], ["slalom", 0.25 + 0.7 * slim], ["gap", 2.2 * air], ["big gap", Math.max(0, air - 0.55) * 3]];
+    const corners = narrow => rnd() < 0.5 ? [narrow + " right", narrow + " left"] : [narrow + " left", narrow + " right"];
+    const pickOne = (list, last) => {
+      const open = list.filter(([n]) => n !== last), all = open.reduce((s, q) => s + q[1], 0); let k = rnd() * all;
+      return (open.find(q => (k -= q[1]) <= 0) || open[0])[0];
+    };
+    let best = null;
+    for (let go = 0; go < 60 && !(best && best.gates.length === steps + 1); go++) {
+      const parts = [], gates = [], seen = []; let x = 0, z = 0, y = 0, turn = 0, stuck = false;
+      const put = name => {
+        const label = "Course " + name, p = COURSE[label], [right, ahead, up, quarter] = p.to, s = Math.sin(turn * Math.PI / 2), k = Math.cos(turn * Math.PI / 2);
+        const at = (u, v) => [x + k * u + s * v, z - s * u + k * v], own = [];
+        for (let i = 1; i <= 6; i++) {              // along its middle; a corner bends
+          const t = i / 6, a = t * Math.PI / 2, [px, pz] = quarter ? at(right * (1 - Math.cos(a)), ahead * Math.sin(a)) : at(0, ahead * t);
+          own.push([px, pz, p.half, parts.length]);
+        }
+        // nothing over or under what is there already: posts go all the way down
+        if (own.some(q => seen.some(o => o[3] < parts.length - 1 && Math.hypot(o[0] - q[0], o[1] - q[1]) < o[2] + q[2] + 5))) return false;
+        parts.push({label, x, z, y, turn, long: quarter ? 22 : ahead}); seen.push(...own);
+        [x, z] = at(right, ahead); y += up; turn += quarter;
+        return true;
+      };
+      const stop = name => {
+        const from = [x, z, turn];
+        if (!put(name)) return false;
+        const p = parts[parts.length - 1], t = from[2] * Math.PI / 2, far = name === "goal" ? 12 : 7;
+        gates.push({x: from[0] + Math.sin(t) * far, z: from[1] + Math.cos(t) * far, up: p.y, r: name === "goal" ? 9 : 8, turn: t, half: 3.4, s: parts.length});
+        return true;
+      };
+      put("ramp"); stop("platform");
+      for (let n = 1; n <= steps && !stuck; n++) {
+        let count = 2 + (rnd() < 0.35 + 0.3 * slim ? 1 : 0), bendAt = rnd() < 0.8 ? Math.floor(rnd() * count) : -1, last = "", owed = "";
+        for (let i = 0; i < count && !stuck; i++) {
+          const kind = rnd() < slim * 1.1 - 0.1 ? "narrow" : "wide";
+          if (owed && i === bendAt) bendAt++;
+          let ways = owed ? [owed] : i === bendAt ? corners(kind) : [pickOne(y > 34 ? straight.filter(q => !/climb/.test(q[0])) : straight, last)]      /* as high as its posts are long */;
+          owed = "";
+          if (/gap/.test(ways[0]) && i && last !== "wide run") { owed = ways[0]; ways = ["wide run"]; count++ }      // room to get up speed first
+          stuck = !ways.some(put) && !corners(kind).some(put);
+          last = stuck ? "" : parts[parts.length - 1].label.slice(7);
+        }
+        stuck = stuck || !stop(n === steps ? "goal" : "platform");
+      }
+      if (!stuck && gates.length === steps + 1 || !best || gates.length > best.gates.length) best = {parts, gates, done: !stuck, seen};
+    }
+    if (!best.done) {                               // no room for all of it: it ends at the last platform there was
+      const last = best.gates[best.gates.length - 1].s;
+      best.parts = best.parts.slice(0, last); best.parts[last - 1].label = "Course goal";
+    }
+    // in the middle of the map, over a level floor
+    const xs = best.seen.map(p => p[0]), zs = best.seen.map(p => p[1]), mx = (Math.min(...xs) + Math.max(...xs)) / 2, mz = (Math.min(...zs) + Math.max(...zs)) / 2;
+    const reach = Math.max(...best.seen.map(p => Math.hypot(p[0] - mx, p[1] - mz))) + 45;
+    let sum = 0, n = 0;
+    for (let a = 0; a < 6.2; a += 0.4) for (const d of [0.3, 0.7, 1]) { sum += ground.height(Math.cos(a) * reach * d, Math.sin(a) * reach * d); n++ }
+    const floor = Math.max(DRY + 0.8, sum / n), land = ground.height;
+    ground = {...ground, height: (px, pz) => { const y0 = land(px, pz), t = ease((Math.hypot(px, pz) - reach) / 130); return lerp(floor + clamp((y0 - floor) * 0.05, -0.6, 0.6), y0, t) }};
+    out.builds = []; out.gates = []; let good = 0;
+    for (const p of best.parts) {
+      const q = COURSE[p.label];
+      out.builds.push({model: p.label, x: p.x - mx, z: p.z - mz, y: p.y + floor, turn: p.turn * Math.PI / 2, tris: q.tris, r: 13 + Math.abs(q.to[1]) / 2, half: q.half, to: q.to, kind: "course"});
+      good += p.long / q.speed;
+    }
+    for (const g of best.gates) out.gates.push({x: g.x - mx, z: g.z - mz, y: g.up + floor, high: true, r: g.r, turn: g.turn, half: g.half, s: g.s});
+    const top = Math.max(...best.parts.map(p => p.y)), long = best.parts.reduce((s, p) => s + p.long, 0);
+    good += 2;
+    out.tower = {long, tall: top, reach};
+    out.challenge = {type: "tower", time: Math.ceil(good * lerp(5, 2.2, c.clock / 100)), fall: [5, 0], medals: [+good.toFixed(1), +(good * 1.35).toFixed(1), +(good * 1.8).toFixed(1)]};
+    out.start = {x: -mx, z: -mz - 24, ahead: [0, 1]};
+    return ground;
   }
 
   // a freestyle map: stunt areas over the land, tracks with jumps that flow from each to the next, and a run down from
@@ -1153,5 +1342,5 @@ const MapMaker = (() => {
     return a[rnd() * a.length | 0] + " " + b[rnd() * b.length | 0];
   }
 
-  return {SETTINGS, DEFAULTS, JUMPS, AREAS, FINDS, planksAt, plan, fill, across, bend, tightest, lengthOf};
+  return {SETTINGS, DEFAULTS, JUMPS, AREAS, FINDS, COURSE, planksAt, plan, fill, across, bend, tightest, lengthOf};
 })();

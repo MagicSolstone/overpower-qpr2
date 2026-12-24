@@ -24,6 +24,7 @@
 #include "custom_records.h"
 #include "cameras.h"
 #include "quick_start.h"
+#include "../decomp/challenges.h"
 
 /* from the runtime */
 #ifdef _WIN32
@@ -46,6 +47,7 @@ void usb_gamepad_set_filter(void (*filter)(int pad, uint8_t *report));
 #define SETTINGS_SIZE (4u + SLOTS * RECORD)
 #define FREESTYLE_SLOT 15          /* the track number the freestyle screens set */
 static uint32_t call_game(void (*function)(void), uint32_t object, const uint32_t *argument);
+static int challenge_file(int t, char *out, size_t size);
 static int track_number(const char *name);
 
 #define ARG(n) MEM32(g_esp + 4u + 4u * (n))
@@ -78,8 +80,17 @@ static struct {
     float light[3], sky[3];     /* its lighting: red, green, blue multipliers of the scene, and of its sky besides */
     float lamps[TRACK_LAMPS][8];/* its lamps (track.json "lights") */
     int lamp_count;
+    int challenge;              /* a free-roam map with a challenge.txt: its type (challenges.h), or 0 */
+    float seconds;              /* on its clock at the start */
 } tracks[MOST];
 static int track_count;
+
+/* Whether a map is one of those to choose from in a mode. A challenge of your own is a free-roam map: it is offered with
+ * the challenges, and in freestyle as well, which is where several players find it. */
+static int offered(int t, int m)
+{
+    return tracks[t].mode == m || (m == CHALLENGE && tracks[t].challenge);
+}
 
 void Vehicles_QuickPick(void);
 void Riders_QuickPick(void);
@@ -138,7 +149,7 @@ static void banner_text(char *out, size_t size)
         return;
     c = chosen[m];
     for (i = 0; i < track_count; i++) {
-        if (tracks[i].mode != m)
+        if (!offered(i, m))
             continue;
         total++;
         if (i == c)
@@ -371,7 +382,7 @@ static int picker_list(int m, int *list)
 
     list[count++] = NONE;
     for (i = 0; i < track_count; i++)
-        if (tracks[i].mode == m)
+        if (offered(i, m))
             list[count++] = i;
     return count;
 }
@@ -479,7 +490,7 @@ static int hint_panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_t
         return 0;
     c = chosen[m];
     for (i = 0; i < track_count; i++) {
-        if (tracks[i].mode != m)
+        if (!offered(i, m))
             continue;
         total++;
         if (i == c)
@@ -566,12 +577,27 @@ int CustomTracks_Panel(uint32_t *pixels, uint32_t room, uint32_t *width, uint32_
             char about[160];
             int row, where = 0;
 
-            if (tracks[t].author[0]) {
+            if (tracks[t].challenge) {      /* what it is, and the best so far in place of the author */
+                static const char *const MEDAL[4] = { "NO MEDAL", "BRONZE", "SILVER", "GOLD" };
+                char file[1200], value[32];
+                Best best[CHALLENGE_BEST];
+                int n = challenge_file(t, file, sizeof file) ? Challenge_ReadBest(file, best) : 0;
+
+                Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 130, Challenge_Name(tracks[t].challenge), PICK, 1);
+                Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 142, n ? "BEST SO FAR" : "NOT DONE YET", DIM, 1);
+                for (row = 0; row < n && row < 1; row++) {
+                    Challenge_Value(tracks[t].challenge, best[row].value, value, sizeof value);
+                    Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 151, value, TEXT, 1);
+                    snprintf(line, sizeof line, "%.16s", best[row].name);
+                    Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 160, line, TEXT, 1);
+                    Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 169, MEDAL[best[row].medal], PICK, 1);
+                }
+            } else if (tracks[t].author[0]) {
                 snprintf(line, sizeof line, "BY %.15s", tracks[t].author);
                 Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 130, line, PICK, 1);
             }
             clip_copy(about, sizeof about, tracks[t].about, 120);
-            for (row = 0; row < 4 && wrap_line(about, 17, &where, line, sizeof line); row++)
+            for (row = 0; !tracks[t].challenge && row < 4 && wrap_line(about, 17, &where, line, sizeof line); row++)
                 Overlay_Text(pixels, PANEL_W, PANEL_H, 212, 142 + row * 9, line, TEXT, 1);
         }
     }
@@ -592,7 +618,7 @@ static void step(int direction)
     int m = mode, i, list[MOST + 1], count = 0, at = 0;
     list[count++] = NONE;
     for (i = 0; i < track_count; i++) {
-        if (tracks[i].mode != m)
+        if (!offered(i, m))
             continue;
         if (i == chosen[m])
             at = count;
@@ -635,6 +661,7 @@ static void refresh_page(void)
 static void watch_pad(int pad, uint8_t *report)
 {
     static uint8_t before[4][3], y_was[4], b_was[4], dpad_before[4], quiet[4];
+    static uint32_t start_at[4];
     uint8_t lb, rb, a;
     if (pad < 0 || pad > 3)
         return;
@@ -662,6 +689,8 @@ static void watch_pad(int pad, uint8_t *report)
             if (pick != -2 && mode != NONE) {
                 chosen[mode] = pick;
                 refresh = 1;
+                if (mode == CHALLENGE && pick != NONE && tracks[pick].challenge)
+                    start_at[pad] = GetTickCount() | 1;     /* the cards behind the list are the game's: go straight on */
             }
             before[pad][2] = a_now;
             y_was[pad] = y_now;
@@ -681,6 +710,14 @@ static void watch_pad(int pad, uint8_t *report)
             before[pad][2] = a_now;
             return;
         }
+    }
+    if (start_at[pad]) {
+        uint32_t since = GetTickCount() - start_at[pad];
+
+        if (since > 550)
+            start_at[pad] = 0;
+        else if (since > 350)
+            report[PAD_A] = 255;
     }
     lb = report[PAD_LB] > 64;
     rb = report[PAD_RB] > 64;
@@ -741,6 +778,33 @@ void CustomTracks_Mode(void)
     }
 }
 
+/* What the menus chose for the next race (0x001D8620): its kind, its track, and the seconds of a freestyle one. */
+#define RACE_KIND 0x001D867Cu
+#define RACE_TRACK 0x001D8654u
+#define RACE_SECONDS 0x001D8660u
+#define KIND_FREESTYLE 4u
+#define KIND_CHALLENGE 5u
+static int as_freestyle;
+
+/* Entry hook of 0x000BBEE0, the loading screen, which is made just before the race is. The game's own challenge rules want
+ * a stadium and its checkpoints; a challenge of your own is free roam with rules of ours (challenges.c), so what is
+ * loaded from the challenge menu becomes a freestyle ride here. */
+void CustomTracks_BeforeRace(void)
+{
+    int t = mode == NONE ? NONE : chosen[mode];
+
+    if (t == NONE || !tracks[t].challenge)
+        return;
+    if (MEM32(RACE_KIND) == KIND_CHALLENGE) {
+        MEM32(RACE_KIND) = KIND_FREESTYLE;
+        MEM32(RACE_TRACK) = FREESTYLE_SLOT;
+        as_freestyle = 1;
+    }
+    memcpy((void *)XBOX_PTR(RACE_SECONDS), &tracks[t].seconds, 4);
+    Challenges_NameRide();
+    fprintf(stderr, "[CUSTOM] challenge '%s', kind %u\n", tracks[t].name, MEM32(RACE_KIND));
+}
+
 void CustomTracks_Page(void)
 {
     const char *page;
@@ -748,6 +812,13 @@ void CustomTracks_Page(void)
     if (!track_count && !vehicle_wanted())
         return;
     page = text_at(ARG(1));
+    if (!strncmp(page, "ID_", 3) && strncmp(page, "ID_RACEMENU", 11))
+        Challenges_TextBack();
+    if (as_freestyle && !strncmp(page, "ID_", 3)) {     /* back in the menus */
+        as_freestyle = 0;
+        if (mode == CHALLENGE)
+            MEM32(RACE_KIND) = KIND_CHALLENGE;
+    }
     QuickStart_Page(page);
     if (QuickStart_Choosing()) {
         Vehicles_QuickPick();
@@ -784,9 +855,9 @@ void CustomTracks_Page(void)
     /* Freestyle has one original map, so its screens have no strip to scroll: the first
      * of them opens the list of maps by itself (original first) when there are custom ones.
      * A picks, B keeps the original; Y there opens it again. */
-    if (m == FREESTYLE && !strcmp(page, "ID_FREESTYLE_TIME_SELECT")) {
+    if ((m == FREESTYLE && !strcmp(page, "ID_FREESTYLE_TIME_SELECT")) || (m == CHALLENGE && !strcmp(page, "ID_FREESTYLE_CH_SELECT"))) {
         int list[MOST + 1];
-        if (picker_list(FREESTYLE, list) > 1 && !QuickStart_Choosing())
+        if (picker_list(m, list) > 1 && !QuickStart_Choosing())
             picker_open_now();
     }
     fprintf(stderr, "[CUSTOM] page %s%s\n", page, show ? " (your maps offered)" : "");
@@ -1036,6 +1107,28 @@ static void records_follow(void)
     }
     snprintf(file, sizeof file, "%s/../records/%s.txt", root, tracks[applied].folder);
     CustomRecords_Frame(tracks[applied].folder, file);
+}
+
+/* Where the best results of a map's challenge are kept: records\<the map's folder>.challenge.txt. */
+static int challenge_file(int t, char *out, size_t size)
+{
+    const char *root = getenv("QPR2_TRACKS");
+
+    if (t == NONE || !tracks[t].challenge || !root)
+        return 0;
+    snprintf(out, size, "%s/../records", root);
+#ifdef _WIN32
+    CreateDirectoryA(out, NULL);
+#else
+    mkdir(out, 0755);
+#endif
+    snprintf(out, size, "%s/../records/%s.challenge.txt", root, tracks[t].folder);
+    return 1;
+}
+
+int CustomTracks_ChallengeFile(char *out, size_t size)
+{
+    return challenge_file(applied, out, size);
 }
 
 void CustomTracks_Frame(void)
@@ -1407,7 +1500,14 @@ static void add_track(const char *folder, const char *name)
 #else
     snprintf(tracks[track_count].files, MAX_PATH, "%s/%s/files", folder, name);
 #endif
-    fprintf(stderr, "[CUSTOM] found '%s' (%s)\n", tracks[track_count].name, MODE_NAME[m]);
+    {
+        static Challenge read;
+
+        snprintf(path, sizeof path, "%s/challenge.txt", tracks[track_count].files_name);
+        tracks[track_count].challenge = m == FREESTYLE && Challenge_Read(&read, path) ? read.type : 0;
+        tracks[track_count].seconds = read.time;
+    }
+    fprintf(stderr, "[CUSTOM] found '%s' (%s%s)\n", tracks[track_count].name, MODE_NAME[m], tracks[track_count].challenge ? ", a challenge" : "");
     track_count++;
 }
 

@@ -488,20 +488,20 @@
 </div>
 <div id="library" style="display:none">
   <div id="libpanel">
-    <div id="libhead"><h2>Map library</h2><span><button id="libmake" class="primary" title="Choose a setting and get a whole map: land, road, jumps and scenery">Make me a map</button> <button id="libnew" class="primary" title="A new map of your own: blank, or a copy to build on">New track</button> <button id="libclose">Close</button></span></div>
+    <div id="libhead"><h2>Map library</h2><span><button id="libmake" class="primary" title="Choose a setting and get a whole map: land, road, jumps and scenery">Make me a map</button> <button id="libdare" class="primary" title="A hill climb or a death run: choose a setting and the course, times and medals are made">Make a challenge</button> <button id="libnew" class="primary" title="A new map of your own: blank, or a copy to build on">New track</button> <button id="libclose">Close</button></span></div>
     <div id="libbody"></div>
   </div>
 </div>
 <script>
 const COLOURS={checkpoint:"#ff4040","start line":"#ffffff",grid:"#40ff60",respawn:"#40d0ff",
-  "trick box":"#ff60ff",arch:"#e05050",object:"#ff9020",other:"#ffd040","AI line":"#40f0e0",water:"#40a0e0",trail:"#ffe040",lamp:"#ffb060"};
+  "trick box":"#ff60ff",arch:"#e05050",object:"#ff9020",other:"#ffd040","AI line":"#40f0e0",water:"#40a0e0",trail:"#ffe040",lamp:"#ffb060",gate:"#ff5a1f"};
 const $=s=>document.querySelector(s), cv=$("#map"), ctx=cv.getContext("2d");
 let track=null, paintedGround=null, view={x:0,z:0,scale:1}, picked=null, mapHeld=null, dirty=false;
 let prefabs=[];
 let list=null, past=[], future=[], library=new Map(), textureNames=[], tool="select", placing=null;
 let snapping=false, listed="";
 const brush={mode:"raise",radius:18,strength:8,texture:0};
-const shown=new Set(["checkpoint","start line","grid","respawn","trick box","arch","object","AI line","water","trail","lamp"]);
+const shown=new Set(["checkpoint","start line","grid","respawn","trick box","arch","object","AI line","water","trail","lamp","gate"]);
 const IDENTITY=[1,0,0,0,1,0,0,0,1];
 
 function say(text){$("#status").textContent=text}
@@ -665,7 +665,7 @@ function drawMap(){
       ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(sx+b.rotation[6]*14,sy-b.rotation[8]*14); ctx.stroke();
     }
     ctx.beginPath(); ctx.arc(sx,sy,b===picked?5:3,0,7); ctx.fill();
-    if(b===picked||(b.kind==="checkpoint"&&view.scale>0.6)) label(b.name,sx+7,sy-5);
+    if(b===picked||(["checkpoint","gate"].includes(b.kind)&&view.scale>0.6)) label(b.name,sx+7,sy-5);
   }
   if(picked&&shown.has(picked.kind)&&!["AI line","lamp"].includes(picked.kind)){
     const [sx,sy]=toScreen(picked.position[0],picked.position[2]), [hx,hy]=handle(picked);
@@ -810,6 +810,7 @@ function showBox(){
   }
   if(b.kind==="water") return waterFields(el,b,n);
   if(b.kind==="lamp") return lampFields(el,b,n);
+  if(b.kind==="gate") return gateFields(el,b,n);
   if(b.kind==="respawn"){const p=document.createElement("p"); p.textContent="A wall: whoever drives through it is put back on the track. Stand these along places riders must not go, never across the road."; el.append(p)}
   const object=b.kind==="object", arch=b.kind==="arch";
   const named=field(el,"Name",b.name,v=>b.name=v); named.maxLength=63; named.disabled=object||arch;
@@ -871,13 +872,13 @@ function showCollision(el,b){
 
 // ---- undo -----------------------------------------------------------------
 // undo and redo keep whole copies of what can change
-const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked),track.terrain,!!track.terrainChanged,track.lighting||null,!!track.lightingChanged,track.solid,track.water]);
+const snapshot=()=>JSON.stringify([track.boxes,track.removed,track.settings,track.colours,track.boxes.indexOf(picked),track.terrain,!!track.terrainChanged,track.lighting||null,!!track.lightingChanged,track.solid,track.water,track.challenge]);
 // (a large map's ground is not in them: a stroke keeps the tiles it changes, in .tiles)
 function remember(){past.push({state:snapshot()}); if(past.length>60) past.shift(); future=[]}
 function restore(state){
-  const [boxes,removed,settings,colours,at,terrain,terrainChanged,lighting,lightingChanged,solid,water]=JSON.parse(state);
+  const [boxes,removed,settings,colours,at,terrain,terrainChanged,lighting,lightingChanged,solid,water,challenge]=JSON.parse(state);
   const groundDiffers=JSON.stringify(terrain)!==JSON.stringify(track.terrain);
-  Object.assign(track,{boxes,removed,settings,colours,terrain,terrainChanged:terrainChanged||groundDiffers,lighting:lighting||undefined,lightingChanged:!!lightingChanged,solid,water}); picked=boxes[at]||null; dirty=true;
+  Object.assign(track,{boxes,removed,settings,colours,terrain,terrainChanged:terrainChanged||groundDiffers,lighting:lighting||undefined,lightingChanged:!!lightingChanged,solid,water,challenge}); picked=boxes[at]||null; dirty=true;
   showBox(); showSettings(); showGround(); showLighting(); if(trailPick||tool==="road") showTrails(); View3D.groundChanged(); redraw();
 }
 function step(from,to){
@@ -895,6 +896,7 @@ function copyOf(b){
   c.copy=b.copy??b.at; delete c.at;
   if(c.kind==="water") c.name=waterName();
   if(c.kind==="lamp") c.name=lampName();
+  if(c.kind==="gate") c.name="Gate "+(gates().length+1);
   c.position[0]+=4; c.position[2]+=4;
   track.boxes.push(c); return c;
 }
@@ -1109,11 +1111,11 @@ function pasteClipboard(){
   remember();
   // a copy is made from the file record it came from, which only exists in the same track;
   // in another track a model object is made new instead
-  const same=clipboardFrom===track.name, own=b=>["water","lamp"].includes(b.kind)&&!!track.custom;       // made new on any map of your own
+  const same=clipboardFrom===track.name, own=b=>(["water","lamp"].includes(b.kind)||b.kind==="gate"&&mapMode()==="freestyle")&&!!track.custom;       // made new on any map of your own
   const usable=withinLamps(clipboard.filter(b=>same&&b.copy!==undefined||b.kind==="object"||own(b)));
   if(!usable.length){past.pop(); return say(clipboard.some(b=>b.kind==="lamp")?noLamps():"Only objects, lamps and water can be carried to another track; the other kinds are copied within their own track.")}
   const added=usable.map(b=>{const c=structuredClone(b); if(!same||c.copy===undefined){delete c.copy; if(c.kind==="object") c.model=true}
-    if(c.kind==="lamp") c.name=lampName(); if(c.kind==="water") c.name=waterName();
+    if(c.kind==="lamp") c.name=lampName(); if(c.kind==="water") c.name=waterName(); if(c.kind==="gate") c.name="Gate "+(gates().length+1);
     track.boxes.push(c); return c});
   for(const b of added) if(b.kind==="lamp"||b.kind==="water") reveal(b.kind);
   View3D.choose(added); dirty=true; showBox(); redraw();
@@ -1174,7 +1176,7 @@ function dropPicked(){
     if(b.kind==="water"){if(under[i]!==null) b.position[1]=under[i]+WATER_OVER-b.size[1]/2; return}
     if(b.kind==="lamp"){if(under[i]!==null) b.position[1]=under[i]+LAMP_UP; return}
     if(under[i]!==null)
-    b.position[1]=under[i]+(b.kind==="AI line"?lineHeight():b.kind==="object"?0:b.kind==="arch"?b.size[1]/2:Math.min(b.size[1]/2,1.5))});
+    b.position[1]=under[i]+(b.kind==="AI line"?lineHeight():b.kind==="gate"?GATE_UP:b.kind==="object"?0:b.kind==="arch"?b.size[1]/2:Math.min(b.size[1]/2,1.5))});
   dirty=true; showBox(); redraw();
 }
 function nudge(metres){
@@ -1188,6 +1190,7 @@ function setGizmo(kind){
 }
 function placeObject(name,position,more){
   if(name==="lamp:") return placeLamp(position,more);
+  if(name==="gate:") return placeGate(position,more);
   if(name==="water:"){
     if(!track.custom) return say("Water can only be added to your own maps. Copy this track in the Map library first.");
     remember();
@@ -1218,16 +1221,18 @@ function placeObject(name,position,more){
 const SPECIAL="Lamps, water and boost pads";
 const SPECIALS=[["lamp:","Lamp","background:radial-gradient(circle at 50% 35%,#fff 0 5px,#ffb060 9px,#6b4a2c 26px,#1c1e24 46px)","Lights the ground and everything near it. Set its colour, reach and strength; copies keep them. Up to 64 on a map."],
   ["water:","Water","background:linear-gradient(#5aa9c0,#1d5a68)","A pool, lake or river. Dig a hollow, then place it: riders splash through, and come off where it is deeper than 1 m."],
+  ["gate:","Challenge checkpoint","background:linear-gradient(90deg,#1c1e24 12px,#ff5a1f 12px 18px,#1c1e24 18px calc(100% - 18px),#ff5a1f calc(100% - 18px) calc(100% - 12px),#1c1e24 0)","For a hill climb or a death run on a freestyle map: riders go through them in order, against the clock."],
   ["mod_Boost_pad","Boost pad","background:repeating-linear-gradient(160deg,#ff9614 0 9px,#1c1e24 9px 18px)","Riding over it gives a push and a second and a half of boost, without using up the rider's own."],
   ["mod_Strong_boost_pad","Strong boost pad","background:repeating-linear-gradient(160deg,#28beff 0 9px,#1c1e24 9px 18px)","As the boost pad, but pushing harder and to a higher speed."]];
 async function chooseSpecial([name,label]){
   if(name==="lamp:"&&!track.custom) return say(noLamps());
+  if(name==="gate:"&&(!track.custom||mapMode()!=="freestyle")) return say("Challenge checkpoints go on your own freestyle maps.");
   if(!name.endsWith(":")&&!library.has(name.toLowerCase())){
     try{say("Making the boost pads..."); await api("/api/pads",{}); await loadLibrary(); await View3D.load(true)}
     catch(err){return say("Not made: "+err.message)}
   }
   placing=name; setTool("place"); showPalette();
-  say(name==="lamp:"?`Click the ground to hang a lamp ${lampLook.up.toFixed(1)} m above it. Shift keeps placing.`:name==="water:"?"Click the lowest ground the water is to cover.":`Click the ground to place the ${label.toLowerCase()}. It points away from you; its arrows show the way it is ridden.`);
+  say(name==="lamp:"?`Click the ground to hang a lamp ${lampLook.up.toFixed(1)} m above it. Shift keeps placing.`:name==="gate:"?"Click the ground where riders are to go through. Shift keeps placing.":name==="water:"?"Click the lowest ground the water is to cover.":`Click the ground to place the ${label.toLowerCase()}. It points away from you; its arrows show the way it is ridden.`);
 }
 
 // ---- the object list -------------------------------------------------------
@@ -2125,6 +2130,7 @@ async function openTrack(name,keepView){
   track.name=name; track.removed=[]; track.terrainChanged=false; track.lighting=newerLighting(track.custom&&track.custom.lighting); track.lightingChanged=!!track.custom&&track.lighting!==track.custom.lighting;
   track.boxes.push(...lampsFrom(track.custom&&track.custom.lights)); track.lightsWas=JSON.stringify(lampsForSaving());
   track.water={...WATER_LOOK,...(track.custom&&track.custom.water)}; track.waterWas=JSON.stringify(track.water);
+  challengeFrom(track.custom&&track.custom.challenge); track.challengeWas=JSON.stringify(challengeForSaving());
   track.boxes.push(...(track.line||[]).map((p,i)=>linePoint(i+1,p.slice(0,3),p[3].map(n=>n+1),p[4])));
   delete track.line;
   track.lineWas=lineState();
@@ -2183,7 +2189,7 @@ function groundAt(x,z){
 }
 // What stands on the ground: the game puts a rider back at a respawn, start or
 // gate box's own height, so one left under raised ground drops the quad through it.
-const ON_GROUND=["grid","start line","respawn","checkpoint","AI line"];
+const ON_GROUND=["grid","start line","respawn","checkpoint","AI line","gate"];
 // where one of them goes when it is put on ground of height `under`
 const above=(b,under)=>under+(b.kind==="AI line"?0:b.kind==="lamp"?LAMP_UP:["grid","start line","respawn"].includes(b.kind)?1.5:Math.min(b.size[1]/2,4));
 // Runs a change to the ground within `reach` of (x, z), and moves what stands
@@ -2244,6 +2250,7 @@ function showRace(){
     row(!extra,extra?"Still has race checkpoints or a start line":"No checkpoints, as freestyle should be",extra?"Take the race off":"",()=>{
       remember(); for(const b of raceThings()) forget(b); track.settings.Checkpoints="";
       View3D.choose([]); picked=null; dirty=true; showBox(); showSettings(); redraw()});
+    showChallenge(el);
   }
 }
 function moveStart(){
@@ -2268,6 +2275,7 @@ function checkTrack(){
     if(across.length) add("warning",`${across.length} respawn box${across.length>1?"es stand":" stands"} across the driving line: driving through one puts you back. Move or delete.`,across);
   }else if(mapMode()==="freestyle"&&track.terrain&&of("respawn").length)
     add("warning",`${of("respawn").length} respawn boxes: each is a wall that puts you back when you drive through it. Delete those you do not want.`,of("respawn"));
+  checkChallenge(add);
   checkWorld(out,add,of);
   return out;
 }
@@ -2400,11 +2408,12 @@ async function save(){
   if(errors.length&&!confirm(`${errors.length} problem(s) would stop this track playing:`+NL+NL+errors.slice(0,6).map(p=>"- "+p.text).join(NL)+NL+NL+"Save anyway?")) return;
   const original=new Map(JSON.parse(track.original).map(b=>[b.kind+":"+b.at,JSON.stringify(b)]));
   const boxes=track.boxes.filter(b=>b.at!==undefined&&JSON.stringify(b)!==original.get(b.kind+":"+b.at));
-  const added=track.boxes.filter(b=>b.at===undefined&&b.kind!=="AI line"&&b.kind!=="lamp");
+  const added=track.boxes.filter(b=>b.at===undefined&&b.kind!=="AI line"&&b.kind!=="lamp"&&b.kind!=="gate");
   const changes={boxes,added,removed:track.removed,settings:track.settings,colours:track.colours};
   if(track.lightingChanged) changes.lighting=track.lighting;
   const lit=lampsForSaving(); if(JSON.stringify(lit)!==track.lightsWas) changes.lights=lit;
   if(JSON.stringify(track.water)!==track.waterWas) changes.water=track.water;
+  const dared=challengeForSaving(); if(JSON.stringify(dared)!==track.challengeWas) changes.challenge=dared||{};
   if(JSON.stringify(track.solid)!==track.solidWas) changes.solid=track.solid;
   if(track.introChanged) changes.intro=track.intro;
   if(JSON.stringify(trails())!==track.roadsWas) changes.roads=trails();
@@ -2800,7 +2809,8 @@ $("#libnew").onclick=()=>{ // over the library, with "Blank map" chosen; Cancel 
   if($("#newmode").value==="challenge") $("#newmode").value="race";   // no blank challenge
   showSources(); $("#newfrom").value=BLANK; showBlank(); $("#newmap").style.display="flex"; $("#newname").focus()};
 $("#newclose").onclick=closeNew;
-$("#libmake").onclick=()=>MakerPage.open();
+$("#libmake").onclick=()=>MakerPage.open(["hill","death"].includes(MakerPage.choices.mode)?{mode:"race"}:null);
+$("#libdare").onclick=()=>MakerPage.open(["hill","death"].includes(MakerPage.choices.mode)?null:{mode:"hill",size:2048});
 $("#newmode").onchange=showSources;
 $("#newfrom").onchange=showBlank;
 $("#create").onclick=async()=>{
@@ -2822,6 +2832,7 @@ $("#create").onclick=async()=>{
 <script src="/course.js"></script>
 <script src="/water.js"></script>
 <script src="/lamps.js"></script>
+<script src="/challenge.js"></script>
 <script src="/layers.js"></script>
 <script src="/shape.js"></script>
 <script src="/map_maker.js"></script>

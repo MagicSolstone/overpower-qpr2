@@ -14,6 +14,15 @@ static const char *files;
 static int free_roam = 1, failed;
 const char *CustomTracks_Files(void) { return files; }
 int CustomTracks_FreeRoam(void) { return free_roam; }
+static int tower;
+int Challenges_PutBack(uint32_t rider, float at[3], float ahead[2])
+{
+    if (!tower || !rider)
+        return 0;
+    at[0] = 500; at[1] = 20; at[2] = 7;
+    ahead[0] = 1; ahead[1] = 0;
+    return 1;
+}
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); failed = 1; } } while (0)
 
 enum { QUAD = 0x40000, RIDER = 0x18000, WATCHER = 0x1A000, STACK = 0x1C000, PLACE = 0x1D000, AXES = 0x1D100 };
@@ -70,6 +79,9 @@ int main(int argc, char **argv)
     CHECK(second == -999);
     ride(0, 130, 7);                    /* a wheel in the air all the way: no place to keep */
     CHECK(back() == -999);
+    tower = 1;                          /* a tower's last checkpoint goes before all of it */
+    CHECK(back() == 500 && GFLOAT(PLACE + 4) > 20 && GFLOAT(AXES + 24) == 1);
+    tower = 0;
     ride(0, 90, 15);
     free_roam = 0;
     CHECK(back() == -999);              /* races are as they were */

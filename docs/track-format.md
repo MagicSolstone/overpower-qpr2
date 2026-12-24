@@ -102,10 +102,12 @@ Limits and things to know:
 - A freestyle map is made without the checkpoints and start line of what it was
   copied from, as the game's own freestyle map has none.
 - A challenge map copied from a stadium carries that stadium's checkpoints for
-  all of its challenges; the editor cannot make new challenges yet.
+  all of its challenges. New ones (hill climbs, death runs and tower runs) are made on
+  freestyle maps: see [challenges.md](challenges.md).
 - A new track appears after the game is restarted.
-- A custom map has its own records (see **Records** below). Challenge maps do
-  not yet: their medals are the original challenges'.
+- A custom map has its own records (see **Records** below), and so does a
+  challenge of your own. A copy of a stadium's challenges does not: its medals
+  are the original challenges'.
 - Freestyle has no card screen, so your map's name shows only in the list.
 - **Respawn boxes** are walls: driving through one puts you back. The game's own
   stand 30 to 130 m off the line, and Swamp and Glacier have none.

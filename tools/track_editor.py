@@ -88,6 +88,7 @@ MAKER_SCRIPTS = {"/map_maker.js": Path(__file__).with_name("map_maker.js"), "/ma
 WATER_SCRIPT = Path(__file__).with_name("water.js")
 LAYERS_SCRIPT = Path(__file__).with_name("layers.js")
 LAMPS_SCRIPT = Path(__file__).with_name("lamps.js")
+CHALLENGE_SCRIPT = Path(__file__).with_name("challenge.js")
 SHAPE_SCRIPT = Path(__file__).with_name("shape.js")
 PROFILE_SCRIPT = Path(__file__).with_name("profile.js")
 PORT = int(os.environ.get("PORT") or 8137)
@@ -3844,6 +3845,63 @@ def set_lights(target, lamps):
     path.write_text(json.dumps(info, indent=1), "utf-8")
 
 
+GATES_MOST = 64     # and of a challenge's checkpoints (src/decomp/challenges.h CHALLENGE_GATES)
+
+
+def write_challenge(target):
+    """What the game reads of a map's challenge, files/challenge.txt, out of its track.json."""
+    info = json.loads((target.folder.parent / "track.json").read_text("utf-8"))
+    dare, path = info.get("challenge"), target.folder / "challenge.txt"
+    if not dare or dare["type"] not in ("hill", "death", "tower") or not dare["gates"] or info.get("mode") != "freestyle":
+        path.unlink(missing_ok=True)
+        return
+    lines = [f"type {dare['type']}", f"time {dare['time']:g}"]
+    if dare["type"] == "death":
+        lines.append("add {:g} {:g} {:g}".format(*dare["add"]))
+    if dare["type"] == "tower":
+        lines.append("fall {:g} {:g}".format(*dare.get("fall", [5, 0])))
+    lines.append("medals {:g} {:g} {:g}".format(*dare["medals"]))
+    lines += ["gate {:g} {:g} {:g} {:g} {:g}".format(*(round(v, 2) for v in gate[:5])) for gate in dare["gates"]]
+    path.write_text("\n".join(lines) + "\n", "utf-8")
+
+
+def set_challenge(target, dare):
+    """A challenge on a free-roam map of your own: its kind, times, medals and checkpoints [x, y, z, reach, degrees]. {} takes it off."""
+    if not target.custom or target.custom.get("mode") != "freestyle":
+        raise ValueError("a challenge goes on your own freestyle maps")
+    path = target.folder.parent / "track.json"
+    info = json.loads(path.read_text("utf-8"))
+    info.pop("challenge", None)
+    if dare:
+        if dare.get("type") not in ("", "hill", "death", "tower"):
+            raise ValueError("a challenge is a hill climb, a death run or a tower")
+        def numbers(values, count, most=1e5):
+            values = [round(float(v), 2) for v in values]
+            if len(values) != count or not all(abs(v) <= most for v in values):        # neither inf nor nan
+                raise ValueError("a challenge's numbers must be numbers")
+            return values
+        gates = [numbers(gate, 5) for gate in dare.get("gates", [])]
+        if len(gates) > GATES_MOST or any(gate[3] <= 0 for gate in gates):
+            raise ValueError(f"a challenge can have up to {GATES_MOST} checkpoints, each with some reach")
+        time, = numbers([dare.get("time", 60)], 1)
+        info["challenge"] = {"type": dare["type"], "time": max(5.0, min(1800.0, time)), "add": numbers(dare.get("add", [10, 0.3, 1]), 3),
+                             "medals": numbers(dare.get("medals", [0, 0, 0]), 3), "gates": gates}
+        if dare["type"] == "tower":
+            low, most = numbers(dare.get("fall", [5, 0]), 2)
+            info["challenge"]["fall"] = [max(1.0, min(100.0, low)), int(max(0, min(999, most)))]
+    path.write_text(json.dumps(info, indent=1), "utf-8")
+    write_challenge(target)
+
+
+def best_results(target):
+    """The best results of a map's challenge, which the game keeps: [{value, medal, name}], best first."""
+    path = MODS_HOME / "records" / f"{target.folder.parent.name}.challenge.txt"
+    if not target.custom or not path.is_file():
+        return []
+    found = re.findall(r"^(\d+(?:\.\d+)?) ([0-3]) (.+)$", path.read_text("latin-1"), re.M)
+    return [{"value": float(value), "medal": int(medal), "name": name.strip()} for value, medal, name in found]
+
+
 def set_water(target, look):
     """The look of a track's own water, kept in its track.json."""
     path = target.folder.parent / "track.json"
@@ -4098,7 +4156,7 @@ def load(key):
             "env": environment(target.base), "terrain": ground,
             # your free-roam maps have no route: the line left in the files only places riders after a crash
             "line": [] if (target.custom or {}).get("mode") == "freestyle" else ai_line(target),
-            "passable": sorted(models.passable(DISC)), "solid": (target.custom or {}).get("solid", []),
+            "best": best_results(target), "passable": sorted(models.passable(DISC)), "solid": (target.custom or {}).get("solid", []),
             "triangles": [[round(v, 1) for p in corners for v in p] for corners, _, _ in mesh],
             "shades": ["#" + track_view.shade(normal, kind).hex() for _, normal, kind in mesh]}
 
@@ -4144,6 +4202,9 @@ def save(key, changes):
             raise ValueError("make your own track first: only your own tracks can have water added")
         set_water(target, changes["water"])
         done.append("water")
+    if changes.get("challenge") is not None:
+        set_challenge(target, changes["challenge"])
+        done.append("challenge")
     for box in [*changes.get("boxes", []), *changes.get("added", [])]:
         if box.get("kind") == "water":
             if not water.is_own(box["name"]) or min(box["size"]) <= 0:
@@ -4271,7 +4332,7 @@ def new_track(name, mode, source):
 
     folder.mkdir(parents=True)
     info = {"name": name, "mode": mode, "base": origin.base}
-    for kept in ("lighting", "lights", "author", "about", "blank", "solid", "shadows", "water"):         # what describes the map goes with its copy
+    for kept in ("lighting", "lights", "author", "about", "blank", "solid", "shadows", "water", "challenge"):         # what describes the map goes with its copy
         if origin.custom and origin.custom.get(kept):
             info[kept] = origin.custom[kept]
     (folder / "track.json").write_text(json.dumps(info, indent=1) + "\n", "utf-8")
@@ -4298,6 +4359,7 @@ def new_track(name, mode, source):
                 shutil.copy2(origin.folder / beside, target.folder / beside)
     if mode == "freestyle":
         clear_race(key)
+        write_challenge(target)
     follow_water(target, True)          # its collision was copied, wet or dry
     supply_track(target)
     use_loose_files()
@@ -4571,6 +4633,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(WATER_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/layers.js":
             return self.reply(LAYERS_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
+        if self.path == "/challenge.js":
+            return self.reply(CHALLENGE_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/lamps.js":
             return self.reply(LAMPS_SCRIPT.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/api/choices":
@@ -4725,7 +4789,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/pads":
                 return self.reply({"made": water.make_pads(DISC, MODELS)})
             if self.path == "/api/world":
-                return self.reply({"made": world_pieces.make(DISC, MODELS)})
+                return self.reply({"made": world_pieces.make(DISC, MODELS, changes.get("course") is True)})
             if self.path == "/api/model":
                 return self.reply({"name": new_model(changes)})
             if self.path == "/api/prefab":

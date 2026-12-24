@@ -140,6 +140,7 @@ void sub_00037010_enter(void) { CustomTracks_Page(); }
 void sub_0004FAD0_enter(void) { CustomTracks_PageMade(); }
 void sub_000AC190_enter(void) { CustomTracks_OffRoute(); }
 void sub_0011E860_enter(void) { CustomTracks_Mode(); }
+void sub_000BBEE0_enter(void) { CustomTracks_BeforeRace(); }
 void sub_00019100_enter(void) { CustomTracks_ObjectStretch(); }
 #include "custom_records.h"
 void sub_00012B50_enter(void) { CustomRecords_Serialize(); }

@@ -17,6 +17,8 @@ and dice, on your own computer. A 2 km map takes about 20 seconds to make, a 4 k
   with trails to its top. **Places to find** lie at the ends of narrow trails: a tower ridden up round and round with a lip off its top, decks out from
   mountainsides, boardwalks on stilts with gaps, hidden craters, buttes, stone rings, and rock tables and mountain ledges with sheer sides, which
   only a boosted launch off the ramp before them reaches; a gold marker stands on those. The game's own menu says how long you ride: 1 to 30 minutes.
+- **Hill climb**, **Death run** and **Tower run**: a course against the clock, with checkpoints, times and medals; see [challenges.md](challenges.md). A hill climb goes
+  up one big mountain (60 m and more) to its top; a death run is a loop; a tower run is a course of decks, beams and gaps on posts.
 
 ## How it works
 

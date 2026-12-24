@@ -14,6 +14,7 @@
 #include "../render/cameras.h"
 #include "object_room.h"
 #include "boost_pads.h"
+#include "challenges.h"
 #include "dry_ground.h"
 #include "moves_ext.h"
 #include "audio_game.h"
@@ -319,8 +320,10 @@ void qpr2_trace_enter(uint32_t va)
         AudioGame_TyreEnter();
         return;
     }
-    if (va == 0x0001C150u)
+    if (va == 0x0001C150u) {
         Moves_QuadStep();
+        Challenges_Enter(va);
+    }
     if (Moves_Enter(va) || ObjectRoom_Enter(va) || BoostPads_Enter(va) || DryGround_Enter(va))
         return;
     if (va == 0x000FD000u) {
